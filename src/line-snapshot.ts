@@ -1,0 +1,85 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import type { TunnelLineSnapshots } from './linear-span-query.js'
+import type { PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
+import { normalizeCalibration, type MileageConfig } from './mileage.js'
+
+interface Segment {
+  tagId: number
+  name: string
+  length: number
+  lengthSource: SegmentLengthSource
+  positioning: PositioningResolution
+}
+
+interface StraightLineFile {
+  schemaVersion: 1
+  lineTagId: number
+  segments: Segment[]
+  mileage: MileageConfig
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function segment(value: unknown): value is Segment {
+  if (!record(value) || !record(value.positioning)) return false
+  const position = value.positioning
+  return (
+    Number.isSafeInteger(value.tagId) &&
+    typeof value.name === 'string' &&
+    finite(value.length) && value.length >= 0 &&
+    ['override', 'spacing', 'name', 'default'].some(source => value.lengthSource === source) &&
+    position.tagId === value.tagId && position.ok === true &&
+    (position.source === 'explicit' || position.source === 'legacy-offset-v1') &&
+    finite(position.offsetX) && finite(position.offsetY) && finite(position.offsetZ) &&
+    typeof position.axis === 'string' &&
+    Array.isArray(position.rotation) && position.rotation.length === 3 && position.rotation.every(finite) &&
+    Array.isArray(position.anchorPath) && position.anchorPath.every(Number.isSafeInteger) &&
+    Array.isArray(position.conflicts) && position.conflicts.length === 0
+  )
+}
+
+function straightLine(value: unknown): value is StraightLineFile {
+  if (!record(value) || !record(value.mileage) || !record(value.mileage.thresholds)) return false
+  const threshold = value.mileage.thresholds.mismatchMeters
+  return (
+    value.schemaVersion === 1 &&
+    Number.isSafeInteger(value.lineTagId) &&
+    Array.isArray(value.segments) && value.segments.length > 0 &&
+    value.segments.every(segment) &&
+    new Set(value.segments.map(entry => entry.tagId)).size === value.segments.length &&
+    finite(threshold) && threshold >= 0 &&
+    (value.mileage.calibration == null || normalizeCalibration(value.mileage.calibration) !== null)
+  )
+}
+
+export async function loadLineSnapshot(file: string): Promise<TunnelLineSnapshots> {
+  if (typeof file !== 'string' || !isAbsolute(file)) throw new Error('线路快照必须配置为绝对路径')
+
+  const content = await readFile(file, 'utf8')
+  const data: unknown = JSON.parse(content)
+  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、线段、标定和里程容差')
+
+  const { lineTagId, segments, mileage } = data
+  const order = segments.map(entry => entry.tagId)
+  const snapshot = {
+    lineTagId,
+    layout: 'active' as const,
+    membership: { lineTagId, ok: true, source: 'explicit' as const, segmentIds: order, conflicts: [] },
+    knownSegmentIds: order,
+    lengths: new Map(segments.map(entry => [entry.tagId, { length: entry.length, source: entry.lengthSource }])),
+    positioning: new Map(segments.map(entry => [entry.tagId, entry.positioning])),
+    curves: new Map(),
+    bendEnabled: false,
+    mileage: { ...mileage, names: new Map(segments.map(entry => [entry.tagId, entry.name])) },
+    revision: createHash('sha256').update(content).digest('hex'),
+  }
+  return { read: id => id === lineTagId ? snapshot : null }
+}

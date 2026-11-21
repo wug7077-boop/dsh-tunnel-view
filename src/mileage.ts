@@ -130,11 +130,9 @@ const AXES: readonly MileageAxis[] = ['x', 'y', 'z']
 const DIRECTIONS: readonly MileageDirection[] = ['positive', 'negative']
 const SOURCES: readonly MileageSource[] = ['design', 'as-built', 'surveyed', 'derived-arc']
 
-function normalizeCalibration(
-  raw: MileageCalibration | null | undefined,
-): MileageCalibration | null {
+export function normalizeCalibration(raw: unknown): MileageCalibration | null {
   if (!raw || typeof raw !== 'object') return null
-  const { axis, originAxisValue, originChainage, increasesToward, source, revision } = raw
+  const { axis, originAxisValue, originChainage, increasesToward, source, revision } = raw as MileageCalibration
   if (!AXES.includes(axis)) return null
   if (!Number.isFinite(originAxisValue) || !Number.isFinite(originChainage)) return null
   if (!DIRECTIONS.includes(increasesToward)) return null
