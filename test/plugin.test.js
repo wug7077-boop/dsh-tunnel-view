@@ -3,13 +3,82 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view'
 
-test('Cordis 可加载和卸载包入口', async () => {
+test('Cordis 加载包入口，卸载时释放只读路由', async () => {
   const ctx = new Context()
+  const routes = new Map()
+  ctx.provide('webServer', {
+    register(route) {
+      assert.equal(route.kind, 'exact')
+      assert.equal(route.auth, 'required')
+      routes.set(route.path, route.resource)
+      return () => routes.delete(route.path)
+    },
+  })
+
   try {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
+    assert.equal(routes.size, 1)
+    const query = routes.get('/twin/api/linear-spans')
+    assert.equal(typeof query, 'function')
+    const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
+
+    for (const suffix of ['', '?lineTagId=foo', '?lineTagId=1.5', '?lineTagId=1&lineTagId=2', '?lineTagId=9007199254740993']) {
+      const response = await send(suffix)
+      assert.equal(response.status, 400)
+      assert.equal((await response.json()).code, 400)
+    }
+    assert.equal((await send('?lineTagId=9')).status, 503)
+
+    const reads = []
+    const disposeSource = ctx.provide('tunnelLineSnapshots', {
+      async read(lineTagId) {
+        reads.push(lineTagId)
+        if (lineTagId !== 9) return null
+        return {
+          lineTagId: 9,
+          layout: 'active',
+          membership: { lineTagId: 9, ok: true, source: 'explicit', segmentIds: [2], conflicts: [] },
+          knownSegmentIds: [2],
+          lengths: new Map([[2, { length: 10, source: 'override' }]]),
+          curves: new Map(),
+          positioning: new Map([[2, {
+            tagId: 2, ok: true, source: 'explicit', axis: 'z', offsetX: 0, offsetY: 0,
+            offsetZ: 5, rotation: [0, 0, 0], anchorPath: [2], conflicts: [],
+          }]]),
+          revision: '测试快照',
+          mileage: {
+            names: new Map([[2, 'ZK6_690-700']]),
+            thresholds: { mismatchMeters: 1 },
+            calibration: {
+              axis: 'z', originAxisValue: 0, originChainage: 6700, increasesToward: 'negative',
+              source: 'surveyed', revision: '测试标定',
+            },
+          },
+        }
+      },
+    })
+
+    const response = await send('?lineTagId=9')
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const result = await response.json()
+    assert.equal(result.code, 0)
+    assert.deepEqual(result.data.order, [2])
+    assert.equal(result.data.spans[0].linearEnd, 10)
+    assert.equal(result.data.spans[0].mileage.mid, 6695)
+    assert.equal(result.data.revision, '测试快照')
+
+    const unknown = await send('?lineTagId=8')
+    assert.equal(unknown.status, 404)
+    assert.equal((await unknown.json()).data, null)
+    assert.deepEqual(reads, [9, 8])
+    disposeSource()
+    assert.equal((await send('?lineTagId=9')).status, 503)
+
     await fiber.dispose()
+    assert.equal(routes.size, 0)
   } finally {
     await ctx.fiber.dispose()
   }
