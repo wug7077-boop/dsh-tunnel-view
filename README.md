@@ -301,6 +301,8 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 环境预设管理前端已接入只读目录、详情和场景预览。预设编辑、持久化容器绑定、历史与回滚分批接入。
 
+环境管理后续以[原项目预设工作台](../tunnel-view-dsh/frontend/src/admin/domains/seedthree/SeedThreeConfig.tsx)及[预设接口](../tunnel-view-dsh/dsh-plugin/src/features/seedthree/rest.ts)为行为基准。目录保留预设身份与修订；编辑采用当前预设草稿，切换和新建前确认未保存改动；保存按当前修订校验，失败或冲突时保留草稿，成功后更新修订并生成历史记录。容器绑定单独保存，引用清单同时覆盖停用容器；有引用的预设阻止删除。回滚按预设读取历史，并以新修订保存。
+
 每个分组可拆成多个待审批次，按实际使用场景和依赖决定取舍。
 
 | 旧仓能力 | 详细内容与作用 | 建议先做 |
