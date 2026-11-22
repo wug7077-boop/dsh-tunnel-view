@@ -2,13 +2,13 @@ import type { TagWithCount } from '@shared/types'
 import { memberDetailKindOf, type MemberDetailKind } from '@shared/utils/tag-class'
 
 /**
- * F1 剩余子句：**对象名称取 Assembly** + **成员明细与持久树节点区分**。
+ * F1 剩余子句：**对象名称取 Assembly** + **摆放实例与持久树节点区分**。
  *
  * 语义（任务书 F1 句尾）：
  * - 对象节点（`nodeKind === 'object'`）挂有主对象 Assembly 时，展示名取 **Assembly.name**（不是标签名）；
  * - 未挂 Assembly 时回退标签名，**不编造** code/name；
  * - 非对象类型（space/group/未分类）一律用标签名，不取 Assembly；
- * - 「成员明细」（实例标签 / 带 `metaModelInstance` 的查询产物）与「持久树节点」须可区分。
+ * - 「摆放实例」（实例标签 / 带 `metaModelInstance` 的查询产物）与「持久树节点」须可区分。
  *
  * U1（t3，2026-09-16）新增**带实体类别的稳定身份**（计划 §3.5 / UI 说明 §2）：
  * 树节点、业务对象（Assembly）与成员记录即使数值 id 相同也**不得互相串选**，
@@ -21,7 +21,7 @@ export interface AssemblyRef {
   name: string
 }
 
-/** 成员明细 与 持久树节点 的二分类型 —— **再导出共享单一实现**（原定义处已收口） */
+/** 摆放实例 与 持久树节点 的二分类型 —— **再导出共享单一实现**（原定义处已收口） */
 export type { MemberDetailKind } from '@shared/utils/tag-class'
 
 type NameSource = Pick<TagWithCount, 'name' | 'nodeKind' | 'assembly'>
@@ -40,7 +40,7 @@ export function objectAssemblyCode(tag: CodeSource): string | null {
 }
 
 /**
- * 成员明细 与 持久树节点 的区分判定。
+ * 摆放实例 与 持久树节点 的区分判定。
  *
  * **判据已收口到 `@shared/utils/tag-class#memberDetailKindOf`**（2026-09-22）：此处只做委托，
  * 不再各自实现 —— 旧实现与本函数同式但与插件侧读面分叉（那边只看 `isInstanceTag`），
@@ -50,7 +50,7 @@ export function memberDetailKind(tag: KindSource): MemberDetailKind {
   return memberDetailKindOf(tag)
 }
 
-/** 实体类别：树节点（持久标签）/ 业务对象（Assembly）/ 成员明细 */
+/** 实体类别：树节点（持久标签）/ 业务对象（Assembly）/ 摆放实例 */
 export type TreeEntityCategory = 'tag' | 'assembly' | 'member'
 
 /**
@@ -68,7 +68,7 @@ export function entityKey(category: TreeEntityCategory, id: number): string {
   return `${category}:${id}`
 }
 
-/** 标签实体身份：成员明细 ⇒ `member`，其余持久节点 ⇒ `tag` */
+/** 标签实体身份：摆放实例 ⇒ `member`，其余持久节点 ⇒ `tag` */
 export function tagEntityIdentity(
   tag: Pick<TagWithCount, 'id' | 'isInstanceTag' | 'metaModelInstance'>,
 ): TreeEntityIdentity {

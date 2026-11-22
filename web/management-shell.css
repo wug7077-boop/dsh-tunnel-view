@@ -2,5 +2,5 @@
 #management-root { min-width: 0; }
 #management-root .ant-table-wrapper { overflow-x: auto; }
 @media (max-width: 640px) {
-  #management-root { padding: var(--space-3); }
+  #management-root > .base-card { padding: var(--space-3); }
 }

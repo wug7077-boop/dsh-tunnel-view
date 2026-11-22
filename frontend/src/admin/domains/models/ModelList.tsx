@@ -292,20 +292,21 @@ export default function ModelList() {
       description="浏览模型资产、版本与空间引用。统一列表和详情布局，保留现有业务能力。"
       actions={
         <>
-          <button type="button" className="btn" onClick={refreshAll}>
+          <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={refreshAll}>
             <IconRefresh /> 刷新
           </button>
           {/* 既有入口保留：管理标签跳转（详情卡「查看组织」同目的地，此处保页面级入口） */}
-          <button type="button" className="btn" onClick={() => navigate('/tags')}>
+          <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={() => navigate('/tags')}>
             管理标签
           </button>
           {/* 既有能力保留：仅登记名称创建模型（不立即上传版本） */}
-          <button type="button" className="btn" onClick={() => setCreateOpen(true)}>
+          <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={() => setCreateOpen(true)}>
             <PlusOutlined /> 新增模型
           </button>
           <button
             type="button"
             className="btn"
+            data-control-kind="button"
             data-variant="primary"
             onClick={() => setUploadOpen(true)}
           >
@@ -387,7 +388,7 @@ export default function ModelList() {
                   <option value="instance">实例模型</option>
                   <option value="normal">普通模型</option>
                 </select>
-                <button type="button" className="btn" onClick={resetFilters}>
+                <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={resetFilters}>
                   重置
                 </button>
                 <span
@@ -469,7 +470,7 @@ export default function ModelList() {
                   title="模型列表读取失败"
                   description="列表来源暂不可读，不把失败显示为空数据。"
                 >
-                  <button type="button" className="btn" onClick={() => refetchModels()}>
+                  <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={() => refetchModels()}>
                     重试
                   </button>
                 </EmptyState>
@@ -483,7 +484,7 @@ export default function ModelList() {
                       : '调整关键词、发布状态或类型后再次查看。'
                   }
                 >
-                  <button type="button" className="btn" onClick={resetFilters}>
+                  <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={resetFilters}>
                     清除筛选
                   </button>
                 </EmptyState>

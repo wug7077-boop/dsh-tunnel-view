@@ -17,8 +17,8 @@ import { entityKey } from './tagIdentity'
  *    `linearLayouts`「有布局行」同源），段 = 该线的**直接子标签**且**不是组织节点**
  *    （`object`/`group` 不冒充段）—— 与后端「段候选 = 线性布局线标签的直接子标签」同构，
  *    本模块**不自建第二套段判据**（也不按名称/形状猜段）；布局权威缺席 ⇒ **不冒充段**（按 space 档）；
- * 3. **成员明细判据复用共享权威**（`@shared/utils/tag-class#tagClassOf`）：`isInstanceTag` /
- *    `metaModelInstance` 任一为真 ⇒ `kind='member'`。⚠️ 成员明细 ≠ **业务成员**
+ * 3. **摆放实例判据复用共享权威**（`@shared/utils/tag-class#tagClassOf`）：`isInstanceTag` /
+ *    `metaModelInstance` 任一为真 ⇒ `kind='member'`。⚠️ 摆放实例 ≠ **业务成员**
  *    （`AssemblyMember`，无坐标、不直接渲染）。
  *
  * ⚠️ `PL-08`：本层**只产目标引用**，绝不产相机帧（`position`/`target`/`up`/`distance` 由服务端
@@ -55,7 +55,7 @@ export type TreeFocusRef =
     }
   | {
       kind: 'space' | 'member'
-      /** 稳定身份 = 标签 id（对象/空间/成员明细同口径：标签地址） */
+      /** 稳定身份 = 标签 id（对象/空间/摆放实例同口径：标签地址） */
       id: number
       nodeKind: FocusNodeKind
       lineTagId?: number
@@ -89,7 +89,7 @@ export function focusNodeKindOf(tag: TagWithCount): FocusNodeKind {
 
 /**
  * 树行 → 目标引用：
- * - 成员明细（实例身份）⇒ `kind='member'`；
+ * - 摆放实例（实例身份）⇒ `kind='member'`；
  * - **段标签**（父级是「有布局行」的线标签，且自身不是组织节点 `object`/`group`）
  *   ⇒ `kind='segment'` + `lineTagId`；
  * - 其余（对象/空间/分组/未分类）⇒ `kind='space'` + `nodeKind` 加注。
@@ -112,7 +112,7 @@ export function focusRefOf(tag: TagWithCount, layoutLineTagIds: ReadonlySet<numb
  *
  * 为什么段档不经服务端出帧（t15 分工，非回退）：段聚焦的载荷是**身份 + 取景规则值**（无相机帧），
  * 树侧已持有全部权威值（段标签 id / 段名 / 线标签 id / 身份键 `tag:<id>`），既有 `focus-segment`
- * 路径端到端可用 ⇒ **逐值不变**（零回归）。对象 / 成员明细 / 空间档则走
+ * 路径端到端可用 ⇒ **逐值不变**（零回归）。对象 / 摆放实例 / 空间档则走
  * {@link serverFocusBodyOf} 的**服务端出帧**面（客户端要求完整帧，PL-08 禁调用方自算）。
  *
  * 与既有生产者（`uc_display_chainage_focus` / 驾驶舱 `focusSegmentPayloadOf`）逐值同形。

@@ -53,11 +53,11 @@ export const WORKBENCH_CONTENT_LABEL: Record<WorkbenchContent, string> = {
 
 /**
  * **各视图的中间内容类别**（2026-09-22 用户确认）：与 {@link tagsInView} 的投影对应 ——
- * 空间树 = 空间节点 + 成员明细，组织树 = 分组与对象；「关联资源」「待整理」两树都保留
+ * 空间树 = 空间节点 + 摆放实例，组织树 = 分组与对象；「关联资源」「待整理」两树都保留
  * （二者锚在"选中的标签"上，与视图无关）。计数一律**按当前范围**（`scope` + `mode`）。
  *
  * 旧写法是一份**固定四类常量**（`object/node/resource/pending`，已于 2026-09-22 O3 删除）⇒ 空间树下
- * 给不出「空间节点 / 成员明细」，与类型过滤同一类问题（过滤项已按视图分，见
+ * 给不出「空间节点 / 摆放实例」，与类型过滤同一类问题（过滤项已按视图分，见
  * `tagKind.TAG_KIND_FILTER_OPTIONS_BY_VIEW`）；留着会诱导复用，故不留任何"并集"副本。
  */
 export const WORKBENCH_CONTENTS_BY_VIEW: Record<TagTreeView, WorkbenchContent[]> = {
@@ -180,10 +180,10 @@ export function resolveEntityRef(
   const tag = tags.find(t => t.id === ref.id)
   if (!tag) return { status: 'invalid', ref, reason: '标签节点不存在或不可读' }
   if (ref.category === 'member' && memberDetailKind(tag) !== 'member-detail') {
-    return { status: 'invalid', ref, reason: '该记录不是成员明细' }
+    return { status: 'invalid', ref, reason: '该记录不是摆放实例' }
   }
   if (ref.category === 'tag' && memberDetailKind(tag) === 'member-detail') {
-    return { status: 'invalid', ref, reason: '该记录是成员明细，不是持久树节点' }
+    return { status: 'invalid', ref, reason: '该记录是摆放实例，不是持久树节点' }
   }
   return { status: 'ok', ref, tag }
 }

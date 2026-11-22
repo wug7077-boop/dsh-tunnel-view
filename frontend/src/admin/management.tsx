@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App, ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
@@ -17,6 +17,10 @@ const MeshCatalog = lazy(() => import('./domains/models/MeshCatalog'))
 
 const SpaceManagement = lazy(() => import('./domains/tags/SpaceManagement'))
 
+function ManagementCard() {
+  return <section className="base-card" data-surface="card"><Outlet /></section>
+}
+
 const mount = document.getElementById('management-root')
 if (!mount) throw new Error('管理页面缺少挂载节点。')
 
@@ -29,13 +33,15 @@ createRoot(mount).render(
         <HashRouter>
           <Suspense fallback={<p role="status">正在载入管理页面…</p>}>
             <Routes>
-              <Route path="/meta-models" element={<MetaModelList />} />
-              <Route path="/meta-models/:id" element={<MetaModelDetail />} />
+              <Route element={<ManagementCard />}>
+                <Route path="/meta-models" element={<MetaModelList />} />
+                <Route path="/meta-models/:id" element={<MetaModelDetail />} />
+                <Route path="/tags" element={<SpaceManagement />} />
+              </Route>
               <Route path="/models" element={<ModelList />} />
               <Route path="/models/upload" element={<ModelUpload />} />
               <Route path="/models/:id" element={<ModelDetail />} />
               <Route path="/mesh-manager" element={<MeshCatalog />} />
-              <Route path="/tags" element={<SpaceManagement />} />
               <Route path="*" element={<Navigate to={initialRoute} replace />} />
             </Routes>
           </Suspense>

@@ -268,7 +268,7 @@ export default function WorkbenchTree({
     const tag = tags.find(t => t.id === node.id)
     if (!tag) return null
     const ref = focusRefOf(tag, lineTagIds)
-    const label = `在大屏聚焦该节点（${ref.kind}${ref.nodeKind === 'object' ? ' · 对象' : ref.nodeKind === 'member' ? ' · 成员明细' : ''}）`
+    const label = `在大屏聚焦该节点（${ref.kind}${ref.nodeKind === 'object' ? ' · 对象' : ref.nodeKind === 'member' ? ' · 摆放实例' : ''}）`
     return (
       <Button
         size="small"

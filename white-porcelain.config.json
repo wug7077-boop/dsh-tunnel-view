@@ -218,7 +218,7 @@
       "route": "meta-models",
       "url": "http://127.0.0.1:4178/twin/meta-models",
       "scope": "html",
-      "selector": "#management-root",
+      "selector": "#management-root .base-card",
       "readySelector": "#management-root .ant-table",
       "appearance": {
         "theme": "light",
@@ -231,7 +231,7 @@
       "route": "models",
       "url": "http://127.0.0.1:4178/twin/models",
       "scope": "html",
-      "selector": "#management-root",
+      "selector": "#management-root .base-card",
       "readySelector": "#management-root h1",
       "appearance": {
         "theme": "light",
@@ -244,7 +244,7 @@
       "route": "tags",
       "url": "http://127.0.0.1:4178/twin/tags",
       "scope": "html",
-      "selector": "#management-root",
+      "selector": "#management-root .base-card",
       "readySelector": ".space-management h1",
       "appearance": {
         "theme": "light",

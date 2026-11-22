@@ -17,7 +17,7 @@ import { memberDetailKind, tagEntityIdentity } from './tagIdentity'
  * （`isInstanceTag` ∨ `metaModelInstance`）**优先于** `nodeKind`，与 `workbenchLists` 的同口径修复
  * （F1）一致 —— 否则「`nodeKind='object'` ∧ 实例身份」的记录会被当成对象节点，既进「无空间归属」，
  * 又让其装配被算作"已被引用"而不进「未挂树对象」。行键一律走 `tagEntityIdentity(t).key`
- * （持久节点 `tag:<id>` / 成员明细 `member:<id>`），本文件不再另拼键格式。
+ * （持久节点 `tag:<id>` / 摆放实例 `member:<id>`），本文件不再另拼键格式。
  *
  * U2（t4，2026-09-16）在本文件追加**四类待整理队列**（UI-09）：
  * 类别**可重叠**（同一对象可能同时命中多项），`counts` 之和**不是**全局对象总数，
@@ -78,7 +78,7 @@ export function deriveUnassignedAssemblies(
 
 /**
  * 待整理类别（与 UI 说明 §5.3 的四行一一对应）：
- * - `unclassified`：未分类标签（`nodeKind == null` **且非成员明细**，**只按显式字段判**）；
+ * - `unclassified`：未分类标签（`nodeKind == null` **且非摆放实例**，**只按显式字段判**）；
  * - `unassigned-assembly`：未挂树对象（记录身份 = **Assembly**）；
  * - `no-space`：有主对象节点但沿父链无有效空间祖先（记录身份 = Tag→Assembly）；
  * - `broken-reference`：对象不存在 / 引用失效 / 关系异常（**不自动删除**）。
@@ -101,7 +101,7 @@ export const PENDING_KIND_LABEL: Record<PendingKind, string> = {
 
 export const PENDING_KIND_HINT: Record<PendingKind, string> = {
   unclassified:
-    '尚未确认类型（nodeKind 为空）；成员明细不计入本队列（其 nodeKind 为空是正常终态）。处理：单条/选中批量确认类型。',
+    '尚未确认类型（nodeKind 为空）；摆放实例不计入本队列（其 nodeKind 为空是正常终态）。处理：单条/选中批量确认类型。',
   'unassigned-assembly': '业务对象不存在主对象节点。处理：查看对象；创建节点后再关联。',
   'no-space': '有主对象节点但沿父链没有有效空间祖先。处理：查看完整路径与既有父级编辑入口。',
   'broken-reference':
@@ -146,7 +146,7 @@ export function buildPendingQueues(tags: TagWithCount[], assemblies: AssemblyRef
   for (const t of tags) {
     if (t.nodeKind != null) continue
     /**
-     * 成员明细（实例标签）**不进**未分类队列：它的 `nodeKind == null` 是**正常终态**
+     * 摆放实例（实例标签）**不进**未分类队列：它的 `nodeKind == null` 是**正常终态**
      * （场景记录不参与组织类型分类），不是"待确认类型"。
      * 旧实现把它列进来并加一句提示 —— 实测全库 3213/3216 条都是它，队列失去可操作性。
      */

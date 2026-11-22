@@ -15,7 +15,7 @@ import { objectDisplayName } from './tagIdentity'
  * - 计划 §3.1：直属/递归计数与列表使用**同一口径**。
  */
 
-/** 归一后的类型：三业务类型 + **成员明细** + 未分类 */
+/** 归一后的类型：三业务类型 + **摆放实例** + 未分类 */
 export type TagKind = TagNodeKind | 'member' | 'unclassified'
 
 /** 过滤取值：具体类型或 `all` */
@@ -44,10 +44,10 @@ export const TAG_KIND_FILTER_OPTIONS: TagKindFilter[] = [
  * 不得出现"选了必然空集"的组合。
  *
  * 由来（`tagsInView` 的实际集合）：
- * - **空间树** = `nodeKind==='space'` **或** 成员明细 ⇒ 只有 `space` / `member`；
+ * - **空间树** = `nodeKind==='space'` **或** 摆放实例 ⇒ 只有 `space` / `member`；
  *   `group` / `object` / `unclassified` 在此视图**不可能出现**（旧写法把六项共用 ⇒ 空间树选「对象」恒空）。
  * - **组织树** = 持久节点 ⇒ `space` / `group` / `object` / `unclassified`；
- *   成员明细**不是组织树节点**（`resolveViewSwitch` 与 `workbenchLists.listOrgNodes` 同口径）⇒ 无 `member`。
+ *   摆放实例**不是组织树节点**（`resolveViewSwitch` 与 `workbenchLists.listOrgNodes` 同口径）⇒ 无 `member`。
  */
 export const TAG_KIND_FILTER_OPTIONS_BY_VIEW: Record<TagTreeView, TagKindFilter[]> = {
   space: ['all', 'space', 'member'],
@@ -68,7 +68,7 @@ export function convergeKindFilter(
 }
 
 /**
- * 归一输入：**完整标签**（不是裸 `nodeKind`）——成员明细的判据是**实例身份**
+ * 归一输入：**完整标签**（不是裸 `nodeKind`）——摆放实例的判据是**实例身份**
  * （`isInstanceTag` / `metaModelInstance`），不是 `nodeKind`：实例记录的 `nodeKind` 恒为 `null`，
  * 且那是它的**正常终态**而非"待确认"。
  */
@@ -76,17 +76,17 @@ type KindSource = Pick<TagWithCount, 'nodeKind'> &
   Partial<Pick<TagWithCount, 'isInstanceTag' | 'metaModelInstance'>>
 
 /**
- * 归一：**成员明细优先**（身份判据与 `tagIdentity.memberDetailKind` 同源），其余按 `nodeKind`；
+ * 归一：**摆放实例优先**（身份判据与 `tagIdentity.memberDetailKind` 同源），其余按 `nodeKind`；
  * `null`/`undefined` ⇒ `unclassified`（不猜测）。
  *
- * 为什么成员优先：成员明细是**场景记录**，不参与组织类型分类 —— 与中央列表
+ * 为什么成员优先：摆放实例是**场景记录**，不参与组织类型分类 —— 与中央列表
  * `workbenchLists.listOrgNodes`（先排成员、再判类型）保持同一口径。
- * 修正的问题（实测：全库 3494 标签中 3213 条为成员明细，真正未分类只有 3 条）：
- * 旧口径把成员明细全算进「未分类」，导致该类别 99.9% 是噪声、提示条数字失真。
+ * 修正的问题（实测：全库 3494 标签中 3213 条为摆放实例，真正未分类只有 3 条）：
+ * 旧口径把摆放实例全算进「未分类」，导致该类别 99.9% 是噪声、提示条数字失真。
  */
 export function toTagKind(tag?: KindSource | null): TagKind {
   // 判据收口在 `@shared/utils/tag-class#tagClassOf`（单一实现）；此处只做**词汇映射**
-  // ——工作台 UI 用 `member` 表示「成员明细」，与读面 `tagClass: 'member-detail'` 同判据不同词。
+  // ——工作台 UI 用 `member` 表示「摆放实例」，与读面 `tagClass: 'member-detail'` 同判据不同词。
   const cls = sharedTagClassOf(tag)
   return cls === 'member-detail' ? 'member' : cls
 }
@@ -120,7 +120,7 @@ export function countTagsByKind(tags: TagWithCount[]): Record<TagKindFilter, num
 export function unclassifiedHint(tags: TagWithCount[]): string | null {
   const n = countTagsByKind(tags).unclassified
   if (n === 0) return null
-  return `有 ${n} 个标签未分类（未设置空间/分组/对象类型；成员明细不计入）；未分类不参与空间归属判定，请人工确认后再归入组织树。`
+  return `有 ${n} 个标签未分类（未设置空间/分组/对象类型；摆放实例不计入）；未分类不参与空间归属判定，请人工确认后再归入组织树。`
 }
 
 /** 显示名：`[系统]` 后缀沿用现有树/表的既有约定 */
@@ -132,8 +132,8 @@ export function tagDisplayName(tag: Pick<TagWithCount, 'name' | 'isBuiltin'>): s
 
 /**
  * 树视图（UI-02/UI-03；2026-09-20 重绘分派）：
- * - `space`：**空间树** = 「场景里有什么、在哪」⇒ **空间节点 + 成员明细**
- *   （只有成员明细带参考点/弯曲层/实例模型，是可定位的"那个具体东西"）；
+ * - `space`：**空间树** = 「场景里有什么、在哪」⇒ **空间节点 + 摆放实例**
+ *   （只有摆放实例带参考点/弯曲层/实例模型，是可定位的"那个具体东西"）；
  * - `organization`：**组织树** = 「业务上归谁管」⇒ **持久节点**（空间/分组/对象；
  *   对象节点是业务身份把手，无几何、无自己的定位）。
  *
@@ -152,10 +152,10 @@ export const TAG_TREE_VIEW_LABEL: Record<TagTreeView, string> = {
 /**
  * 视图投影（同一入参数组，不生成第二份父子数据、不写回 `parentId`）。
  *
- * 为什么成员明细归空间树、对象节点归组织树：成员明细**不是组织树节点** —— 这与本域两条既有
+ * 为什么摆放实例归空间树、对象节点归组织树：摆放实例**不是组织树节点** —— 这与本域两条既有
  * 口径同源，而非新规则：`resolveViewSwitch` 的成员分支原文「选中的是成员记录，**不作为组织树
  * 节点**」，以及 `workbenchLists.listOrgNodes` 的 `.filter(memberDetailKind === 'persistent-node')`
- * （「成员明细不进组织节点列表」）。旧实现把成员明细塞进组织树，与上述两处直接冲突。
+ * （「摆放实例不进组织节点列表」）。旧实现把摆放实例塞进组织树，与上述两处直接冲突。
  */
 export function tagsInView(tags: TagWithCount[], view: TagTreeView): TagWithCount[] {
   // 成员判定直接用共享单一实现（`isMemberDetail`）——与 `memberDetailKind` 同源，少一次委托

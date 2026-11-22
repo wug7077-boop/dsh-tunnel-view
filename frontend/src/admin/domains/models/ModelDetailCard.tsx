@@ -248,14 +248,15 @@ export default function ModelDetailCard({
         <button
           type="button"
           className="btn"
+          data-control-kind="button"
           data-variant="primary"
           onClick={() => navigate(`/models/${model.id}`)}
         >
           查看完整详情 <IconArrow />
         </button>
-        <Link to="/scene-containers" className="btn">
+        <a href="/twin/scene-containers" className="btn" data-control-kind="button" data-variant="secondary">
           查看场景容器 <IconArrow />
-        </Link>
+        </a>
       </DetailActions>
 
       {/* 既有单模型维护动作（标签编辑 / 启停 / 删除）收拢到详情卡尾部行，
