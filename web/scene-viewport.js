@@ -8,6 +8,7 @@ import { createSceneShadows } from './scene-shadows.js'
 import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
 import { createSceneAmbience } from './scene-ambience.js'
+import { createSceneClouds } from './scene-clouds.js'
 
 function translucentColor(hex, opacity) {
   const color = Number.parseInt(hex.slice(1), 16)
@@ -131,9 +132,11 @@ export function createSceneViewport(host, run, onContextLost) {
   const fog = createSceneFog(scene)
   const sky = createSceneSky(scene, fog.uniforms)
   const ambience = createSceneAmbience(host)
+  const clouds = createSceneClouds(scene)
   let lighting
   let shadow
   let vignette
+  let cloudConfig
   function installEnvironment(environment) {
     lighting?.dispose()
     const background = environment?.background
@@ -163,6 +166,7 @@ export function createSceneViewport(host, run, onContextLost) {
     lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
     fog.configure(environment?.fog, environment?.lighting)
     sky.configure(environment?.sky)
+    cloudConfig = environment?.cloud
   }
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
@@ -197,11 +201,14 @@ export function createSceneViewport(host, run, onContextLost) {
     lighting.update(controls.target)
     shadows.beforeDraw()
     sky.beforeDraw()
+    clouds.beforeDraw()
     renderer.render(scene, camera)
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
-    canvas.dataset.triangles = String(renderer.info.render.triangles - sky.drawnTriangles() - (shadowFrame.receiverDrawn ? 2 : 0))
+    const cloudFrame = clouds.evidence()
+    canvas.dataset.triangles = String(renderer.info.render.triangles - sky.drawnTriangles() - cloudFrame.drawn * 12 - (shadowFrame.receiverDrawn ? 2 : 0))
+    canvas.dataset.cloud = JSON.stringify(cloudFrame)
     canvas.dataset.sky = String(sky.drawnTriangles() > 0)
     canvas.dataset.shadow = JSON.stringify(shadowFrame)
     canvas.dataset.fog = JSON.stringify(fog.evidence())
@@ -222,6 +229,10 @@ export function createSceneViewport(host, run, onContextLost) {
     const distance = camera.position.distanceTo(center)
     camera.near = Math.max(0.001, (distance - radius) / 4)
     camera.far = Math.max(distance + radius * 10, distance * 3, camera.near + 1)
+    if (cloudConfig?.count) {
+      const { x, y, z } = camera.position
+      camera.far = Math.max(camera.far, Math.hypot(x - center.x, y - cloudConfig.altitude, z - center.z) + 240)
+    }
     camera.updateProjectionMatrix()
   }
 
@@ -242,6 +253,7 @@ export function createSceneViewport(host, run, onContextLost) {
       await nextFrame(signal)
       await ambience.configure(environment?.ambience, signal)
       installEnvironment(environment)
+      clouds.configure(cloudConfig, sphere.center)
       shadows.configure(shadow, lighting.castsShadow, bounds)
       draw()
       if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
@@ -268,6 +280,7 @@ export function createSceneViewport(host, run, onContextLost) {
       }
       shadows.registerModel(model)
       fog.registerModel(model)
+      clouds.configure(cloudConfig, sphere.center)
       lighting.invalidateShadow()
       shadows.configure(shadow, lighting.castsShadow, bounds)
       await nextFrame(signal)
@@ -327,6 +340,7 @@ export function createSceneViewport(host, run, onContextLost) {
       fog.configure()
       sky.dispose()
       ambience.dispose()
+      clouds.dispose()
       vignette?.remove()
       lighting.dispose()
       renderer.dispose()

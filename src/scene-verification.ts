@@ -43,6 +43,7 @@ interface EnvironmentReceipt {
   sky?: SceneBaseline['sky']
   vignette?: SceneBaseline['vignette']
   ambience?: SceneBaseline['ambience']
+  cloud?: SceneBaseline['cloud']
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -132,6 +133,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
     baseline.sky = chosen.sky
     baseline.vignette = chosen.vignette
     baseline.ambience = chosen.ambience
+    baseline.cloud = chosen.cloud
     if (chosen.view.zone !== 'overview' || chosen.view.theme !== 'light') baseline.environmentView = chosen.view
   } else {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
@@ -259,6 +261,7 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
       sky: resolved?.sky,
       vignette: resolved?.vignette,
       ambience: resolved?.ambience,
+      cloud: resolved?.cloud,
     }
     if (await publishEvent(dir, 'environment-' + receipts.length + '.json', receipt)) {
       return publicRun(run, events, [...receipts, receipt])

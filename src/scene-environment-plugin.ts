@@ -153,13 +153,24 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
     }
     ambience = { biome: desert ? 'desert' : 'temperate', volume: audio.volume }
   }
+  const clouds = record(atmosphere.cloud)
+  let cloud: SceneBaseline['cloud']
+  if (config.enabled === true && atmosphere.enabled === true && clouds.enabled === true) {
+    const { count, altitude } = clouds
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || count > 512 ||
+        typeof altitude !== 'number' || !Number.isFinite(altitude) || altitude < 0) {
+      throw new VerificationError(503, '环境预设云量或高度无效。')
+    }
+    cloud = { count, altitude }
+  }
   return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky,
-    vignette: readVignette(bg, bgEnabled), ambience }
+    vignette: readVignette(bg, bgEnabled), ambience, cloud }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir, ambienceComparison }: EnvironmentConfig) {
+function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
+  ambienceComparison, cloudComparison }: EnvironmentConfig) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -210,6 +221,14 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         })
       }
     }
+    if (cloudComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      const id = 'verify-clouds'
+      catalog.entries.set(id, {
+        identity: { id, name: '验收对照 · 低空体积云', revision: identity.revision },
+        config: merge(config, { atmosphere: { cloud: { enabled: true, count: 8, altitude: 102 } } }),
+      })
+    }
     return catalog
   }
   return {
@@ -256,6 +275,7 @@ interface EnvironmentConfig {
   appearanceComparison?: boolean
   ambienceAssetsDir?: string
   ambienceComparison?: boolean
+  cloudComparison?: boolean
 }
 
 export function apply(ctx: Context, config?: EnvironmentConfig) {

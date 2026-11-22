@@ -81,6 +81,7 @@ export interface SceneBaseline {
   vignette?: SceneVignette
   environmentView?: SceneEnvironmentView
   ambience?: { biome: 'temperate' | 'desert'; volume: number }
+  cloud?: { count: number; altitude: number }
   environmentPreset?: ScenePreset
   source?: unknown
 }

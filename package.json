@@ -24,6 +24,8 @@
     "!web/scene-fog.js",
     "!web/scene-sky.js",
     "!web/scene-ambience.js",
+    "!web/scene-clouds.js",
+    "licenses",
     "cordis.patch.yml"
   ],
   "dsh": {

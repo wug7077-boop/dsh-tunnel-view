@@ -48,6 +48,7 @@ try {
     shadow: JSON.parse(el.dataset.shadow),
     fog: JSON.parse(el.dataset.fog),
     sky: el.dataset.sky === 'true',
+    cloud: JSON.parse(el.dataset.cloud),
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
   function checkLighting(frame) {
@@ -182,7 +183,7 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 7)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 8)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
@@ -388,6 +389,36 @@ try {
   assert.deepEqual(audioReceipts.slice(-3).map(event => event.ambience), [
     { biome: 'temperate', volume: 0.6 }, { biome: 'desert', volume: 0.3 }, undefined,
   ])
+  const cloudImages = []
+  for (const [index, id] of [catalog.defaultId, 'verify-clouds', catalog.defaultId].entries()) {
+    await page.selectOption('#scene-preset', id)
+    await page.locator('#scene-apply-environment').click()
+    await page.locator('#scene-events li[data-step="environment"]').nth(index + 5).waitFor()
+    const frame = await snapshot()
+    assert.equal(frame.cloud.count, index === 1 ? 8 : 0)
+    assert.equal(frame.cloud.drawn > 0, index === 1)
+    assert.equal(frame.triangles, baseline.source.triangles)
+    cloudImages.push(await host.screenshot({ path: join(output, `体积云-${index}.png`) }))
+  }
+  const cloudPixels = await page.evaluate(async images => {
+    const values = await Promise.all(images.map(async src => {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + src
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = 200
+      canvas.height = 100
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0, 200, 100)
+      return ctx.getImageData(0, 0, 200, 100).data
+    }))
+    return {
+      on: values[0].filter((channel, i) => Math.abs(channel - values[1][i]) >= 12).length,
+      recovered: values[0].filter((channel, i) => Math.abs(channel - values[2][i]) >= 3).length,
+    }
+  }, cloudImages.map(image => image.toString('base64')))
+  assert.ok(cloudPixels.on > 500 && cloudPixels.recovered === 0, JSON.stringify(cloudPixels))
+  console.log('体积云画面色通道差', cloudPixels)
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
   console.log('接收面阴影像素', pixelCounts)
