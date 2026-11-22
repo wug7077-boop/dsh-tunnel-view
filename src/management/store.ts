@@ -19,11 +19,14 @@ export interface Model {
 }
 export interface Mesh {
   id: number; name: string; nodePath: string; glbNodePath: string; primitiveCount: number
+  boundingBox?: { min: Vector; max: Vector }
 }
 export interface Resource {
   id: number; modelId: number; version: string; notes: string | null; fileSize: number; sha256?: string
   fileToken: string; uploadToken?: string; createdAt: string
-  transform: { upAxis: string; forwardAxis: string; scale: number }
+  transform: { upAxis: string; forwardAxis: string; scale: number; offset?: Vector }
+  metadata?: { boundingBox: { min: Vector; max: Vector; center: number[]; size: number[] };
+    nodeCount: number; meshCount: number; materialCount: number; namedNodeCount: number }
   meshes?: Mesh[]; clips?: { index: number; name: string }[]
 }
 export interface ModuleSelectionRule {

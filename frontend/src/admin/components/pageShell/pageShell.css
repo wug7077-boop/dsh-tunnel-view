@@ -1,0 +1,833 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   admin 业务页面统一槽位组件 —— 白瓷基线（C-057）
+   ----------------------------------------------------------------------------
+   视觉权威 = docs/common/design/previews/admin-shell-home-redesign.html
+   （数值照抄其自定义 CSS：布局槽位 / 指标卡 / 业务双栏 / 详情卡 / 空态 /
+   提示条 / 骨架）。类名统一 `page-shell-` 前缀，避免与域页样式冲突；
+   颜色/材质/圆角/阴影一律 var(--*) 取自 vendor/porcelain（css-style-kit），
+   禁止裸 hex。卡片材质复用 kit `.base-card`，按钮/徽标复用 kit `.btn`/
+   `.badge`——本文件不改写任何全局类，只做 `page-shell-*` 作用域内的布局。
+   消费方：模型管理页 / 场景容器页（admin-shell-home-01 方案 §五 §六）与
+   后续域页；本文件同时兜底承载 U4/U5 的列表行/表格/预览示意等无独立 CSS
+   文件面的槽位内容类。
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── 页面外壳与页头（设计稿 .content + .page-heading）────────────────────── */
+.page-shell {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.page-shell-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.page-shell-heading h1 {
+  margin: 0;
+  font-size: 29px;
+  line-height: 1.3;
+  font-weight: 650;
+  letter-spacing: -0.8px;
+}
+
+.page-shell-eyebrow {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  font-weight: 650;
+  letter-spacing: 1.8px;
+}
+
+.page-shell-heading .page-shell-eyebrow {
+  margin-bottom: 10px;
+}
+
+.page-shell-heading-description {
+  margin: var(--space-2) 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  line-height: 1.9;
+}
+
+.page-shell-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* 动作按钮防压缩（2026-10-06 目视修复：flex 行内空间不足时按钮被收缩，
+   中文 min-content 仅单字宽 ⇒「刷新」竖排、「上传模型」溢出裁切）：
+   shrink=0 + nowrap 保按钮完整，放不下由容器 wrap 换行；窄档 media 的
+   flex:1 均分规则在其后覆盖（简写含 shrink，顺序正确）。 */
+.page-shell-heading-actions .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ── 按钮内图标尺寸（设计稿 `.btn svg{width:16px;height:16px}` 的移植）─────────
+   navIcons 按组件约定不自带宽高（见 navIcons.tsx 头注），kit 只覆盖带 `.icon` 类的
+   图标（components.css `.btn .icon`）；本层补上设计稿这条。缺它时按钮内裸用的
+   <IconArrow /> 会退化成替换元素缺省尺寸：全宽按钮里箭头胀到 ~300px 压住整张卡
+   （模型详情动作组「查看完整详情」「查看场景容器」），窄按钮里被 flex 压成 0 宽
+   （页头「刷新」「上传模型」图标不可见）。用直接子选择器：只命中内联 navIcons，
+   antd 图标经 <span class="anticon"> 包裹不受影响（实测 PlusOutlined 仍为 12px）。 */
+.page-shell .btn > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+/* ── 指标卡组（设计稿 .page-metrics / .page-metric）─────────────────────────
+   断点口径按方案 §三：≤1300px 收 2 列（设计稿提取件收在 1080px，方案为准）。 */
+.page-shell-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.page-shell-metric {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.page-shell-metric small {
+  display: block;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-metric strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+
+/* ── 语义图标底座（设计稿 .surface-icon；tone=kit 语义色组）───────────────── */
+.page-shell-surface-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-md);
+  background: var(--color-info-soft);
+  color: var(--color-info);
+}
+
+.page-shell-surface-icon[data-tone='warning'] {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.page-shell-surface-icon[data-tone='success'] {
+  border-color: var(--color-success-border);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.page-shell-surface-icon[data-tone='primary'] {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.page-shell-surface-icon[data-tone='data'] {
+  border-color: var(--color-data-border);
+  background: var(--color-data-soft);
+  color: var(--color-data);
+}
+
+.page-shell-surface-icon[data-tone='neutral'] {
+  border-color: var(--color-neutral-border);
+  background: var(--color-neutral-soft);
+  color: var(--color-neutral);
+}
+
+.page-shell-surface-icon[data-tone='danger'] {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+/* ── 业务双栏栅格（设计稿 .business-grid）────────────────────────────────── */
+.page-shell-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.page-shell-list-panel {
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+/* 宽松面板变体（设计稿 .panel：容器卡片列表页用，区别于紧凑 .list-panel）*/
+.page-shell-panel {
+  min-width: 0;
+  padding: var(--space-5);
+}
+
+.page-shell-detail-card {
+  min-width: 0;
+  padding: var(--space-5);
+}
+
+/* 详情卡内眉标缩小一档（设计稿 .detail-card .eyebrow）*/
+.page-shell-detail-card .page-shell-eyebrow {
+  margin-bottom: var(--space-2);
+  font-size: 9px;
+}
+
+.page-shell-detail-title {
+  margin-bottom: var(--space-2);
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.page-shell-badge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.page-shell-detail-description {
+  margin: var(--space-3) 0 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.9;
+}
+
+.page-shell-detail-actions {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.page-shell-detail-actions .btn {
+  justify-content: center;
+}
+
+/* 详情内嵌信息块（设计稿 .detail-block：引用来源等）*/
+.page-shell-detail-block {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  box-shadow: var(--shadow-control-inset);
+  font-size: 11px;
+  line-height: 1.9;
+}
+
+/* ── 列表面板内部（工具栏 / 搜索框 / 表格滚动区 / 底部分页行）──────────────── */
+.page-shell-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+
+.page-shell-toolbar .page-shell-search-field {
+  flex: 1;
+  min-width: 180px;
+}
+
+.page-shell-search-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  box-shadow: var(--shadow-control-inset);
+}
+
+.page-shell-search-field input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--color-text);
+  font-size: 11px;
+}
+
+.page-shell-search-field:focus-within {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+.page-shell-search-field svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-toolbar select {
+  height: 36px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-input-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  box-shadow: var(--shadow-control-inset);
+  color: var(--color-text);
+  font-size: 11px;
+}
+
+.page-shell-table-scroll {
+  overflow: auto;
+}
+
+.page-shell-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  text-align: left;
+}
+
+.page-shell-data-table th {
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.page-shell-data-table td {
+  padding: var(--space-4) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+.page-shell-data-table tr:last-child td {
+  border: 0;
+}
+
+.page-shell-data-table tr.selected {
+  background: var(--color-primary-subtle);
+}
+
+.page-shell-data-table tr:hover {
+  background: var(--color-hover-veil);
+}
+
+.page-shell-data-table tr.selected:hover {
+  background: var(--color-primary-subtle);
+}
+
+/* 行首选择钮（设计稿 .select-row：file-symbol + 名称 + code·类型）*/
+.page-shell-select-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+}
+
+.page-shell-select-row strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.page-shell-select-row small {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-file-symbol {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--color-info-border);
+  border-radius: var(--radius-md);
+  background: var(--color-info-soft);
+  color: var(--color-info);
+}
+
+.page-shell-file-symbol svg {
+  width: 15px;
+  height: 15px;
+}
+
+.page-shell-list-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-pagination {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.page-shell-pagination button {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.page-shell-pagination button[aria-current='page'] {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+/* ── 小节头（设计稿 .section-head / .panel-heading）───────────────────────── */
+.page-shell-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.page-shell-section-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.page-shell-section-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.page-shell-section-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.page-shell-section-heading small {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+/* ── 详情卡槽位原子件（rule / property-grid / tag-list / feature-row）──────── */
+.page-shell-rule {
+  height: 1px;
+  margin: var(--space-4) 0;
+  background: var(--color-border);
+}
+
+.page-shell-property-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4) var(--space-3);
+  margin: var(--space-4) 0;
+}
+
+.page-shell-property-grid dt {
+  margin-bottom: 5px;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-property-grid dd {
+  margin: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.page-shell-tag-list {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.page-shell-feature-row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 11px;
+}
+
+.page-shell-feature-row:last-child {
+  border-bottom: 0;
+}
+
+.page-shell-feature-row > span {
+  color: var(--color-text-muted);
+}
+
+/* ── 语义徽标（复用 kit .badge 底；tone 配方照抄设计稿 .badge[data-tone=neutral]
+      并按 surface-icon 同构扩展到 kit 语义色组）+ 文本链接（设计稿 .text-link）── */
+.page-shell-badge {
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.page-shell-badge[data-tone='neutral'] {
+  color: var(--color-neutral);
+  background: var(--color-neutral-soft);
+  border-color: var(--color-neutral-border);
+}
+
+.page-shell-badge[data-tone='info'] {
+  color: var(--color-info);
+  background: var(--color-info-soft);
+  border-color: var(--color-info-border);
+}
+
+.page-shell-badge[data-tone='success'] {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+}
+
+.page-shell-badge[data-tone='warning'] {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+}
+
+.page-shell-badge[data-tone='danger'] {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+}
+
+.page-shell-badge[data-tone='data'] {
+  color: var(--color-data);
+  background: var(--color-data-soft);
+  border-color: var(--color-data-border);
+}
+
+.page-shell-badge[data-tone='primary'] {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  border-color: var(--color-border-brand);
+}
+
+.page-shell-text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-info);
+  font-size: 11px;
+}
+
+.page-shell-text-link svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ── 资产预览示意（设计稿 .model-preview / .preview-caption）──────────────── */
+.page-shell-model-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 160px;
+  margin: var(--space-4) 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--gradient-card-ice);
+  box-shadow: var(--shadow-control-inset);
+}
+
+.page-shell-model-preview svg {
+  width: 90%;
+  height: 145px;
+  color: var(--color-info);
+  stroke-width: 1;
+}
+
+.page-shell-preview-caption {
+  position: absolute;
+  bottom: var(--space-2);
+  left: var(--space-3);
+  font-size: 9px;
+  color: var(--color-text-muted);
+}
+
+/* ── 容器行卡（设计稿 .container-list / .container-row，U5 列表用）─────────── */
+.page-shell-container-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.page-shell-container-row {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.page-shell-container-row.selected {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+}
+
+.page-shell-container-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.page-shell-container-row h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.page-shell-container-row p {
+  margin: var(--space-2) 0 var(--space-3);
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.8;
+}
+
+.page-shell-container-row-foot {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+.page-shell-container-row .page-shell-surface-icon {
+  width: 40px;
+  height: 40px;
+}
+
+/* ── 视口承载示意（设计稿 .split-example / .split-slot）───────────────────── */
+.page-shell-split-example {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: var(--space-2);
+  height: 95px;
+  margin: var(--space-3) 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  box-shadow: var(--shadow-control-inset);
+}
+
+.page-shell-split-slot {
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--gradient-card-ice);
+  font-size: 10px;
+  color: var(--color-text-muted);
+}
+
+/* ── 空态（设计稿 .empty-state；surface-icon 放大到 44px）─────────────────── */
+.page-shell-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+}
+
+.page-shell-empty-state .page-shell-surface-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
+}
+
+.page-shell-empty-state h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.page-shell-empty-state p {
+  margin: 0;
+  max-width: 480px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--color-text-muted);
+}
+
+/* ── 提示条（设计稿 .notice；warning/info 双 tone）────────────────────────── */
+.page-shell-notice {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warning-border);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.page-shell-notice[data-tone='info'] {
+  border-color: var(--color-info-border);
+  background: var(--color-info-soft);
+  color: var(--color-info);
+}
+
+.page-shell-notice svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+/* ── 骨架占位（设计稿 .skeleton-line / .skeleton-card）────────────────────── */
+.page-shell-skeleton-line {
+  width: 100%;
+  height: 14px;
+  margin: var(--space-3) 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-track);
+}
+
+.page-shell-skeleton-card {
+  width: 100%;
+  height: 75px;
+  border-radius: var(--radius-lg);
+  background: var(--color-track);
+}
+
+/* ── 响应式（断点与数值照抄设计稿；metrics 2 列按方案提前到 1300px）────────── */
+@media (max-width: 1300px) {
+  .page-shell-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page-shell-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .page-shell-detail-card .page-shell-property-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1080px) {
+  .page-shell {
+    gap: var(--space-4);
+  }
+
+  .page-shell-panel {
+    padding: var(--space-4);
+  }
+}
+
+@media (max-width: 800px) {
+  .page-shell-heading {
+    align-items: start;
+    flex-wrap: wrap;
+  }
+
+  .page-shell-heading h1 {
+    font-size: 25px;
+  }
+
+  .page-shell-detail-card .page-shell-property-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .page-shell-metrics {
+    gap: var(--space-3);
+  }
+
+  .page-shell-metric {
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+
+  .page-shell-metric strong {
+    font-size: 23px;
+  }
+
+  .page-shell-grid {
+    gap: var(--space-3);
+  }
+
+  .page-shell-list-panel {
+    padding: var(--space-3);
+  }
+
+  .page-shell-panel,
+  .page-shell-detail-card {
+    padding: var(--space-4);
+  }
+
+  .page-shell-data-table {
+    min-width: 530px;
+  }
+
+  .page-shell-toolbar .page-shell-search-field {
+    min-width: 100%;
+  }
+
+  .page-shell-toolbar select {
+    flex: 1;
+  }
+
+  .page-shell-heading-actions {
+    width: 100%;
+  }
+
+  .page-shell-heading-actions .btn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .page-shell-container-row {
+    flex-wrap: wrap;
+  }
+
+  .page-shell-container-row .btn {
+    width: 100%;
+    justify-content: center;
+  }
+}

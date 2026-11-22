@@ -9,9 +9,11 @@ import { allowOrigin } from '../web-resource.js'
 import { record } from '../scene-baseline.js'
 import { failure, label, newId, now, type Catalog, type Model, type Resource, type State } from './store.js'
 
+import { compose, emptyBounds, extend, hasBounds, identity, meshBounds, nodeMatrix, type Matrix } from './model-bounds.js'
+
 const assetUrl = '/twin/api/model-versions/assets/'
 const maxSize = 512 * 1024 * 1024
-const defaultTransform = { upAxis: '+Y', forwardAxis: '+Z', scale: 1 }
+const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] as [number, number, number] }
 
 export function reserve(state: State, model: Model, input: Record<string, unknown>) {
   const fileName = label(input.fileName, '文件名')
@@ -105,7 +107,9 @@ async function inspectGlb(file: string, size: number) {
     if (external) return failure(422, '请上传内嵌缓冲和纹理的 GLB。')
     const meshes: NonNullable<Resource['meshes']> = []
     const visited = new Set<number>()
-    const walk = (siblings: unknown[], prefix: string, depth: number) => {
+    const accessors = Array.isArray(doc.accessors) ? doc.accessors : []
+    const bounds = emptyBounds()
+    const walk = (siblings: unknown[], prefix: string, depth: number, parent: Matrix) => {
       if (depth > 128) return failure(422, 'GLB 节点层级超过上限。')
       const used = new Map<string, number>()
       for (const index of siblings) {
@@ -114,6 +118,7 @@ async function inspectGlb(file: string, size: number) {
         }
         visited.add(index)
         const node = nodes[index]
+        const matrix = compose(parent, nodeMatrix(node))
         const name = typeof node.name === 'string' && node.name.trim() ? node.name : '节点 ' + index
         const rawPath = name.replaceAll('~', '~0').replaceAll('/', '~1').replaceAll('#', '~2')
         const count = used.get(rawPath) ?? 0
@@ -122,18 +127,27 @@ async function inspectGlb(file: string, size: number) {
         if (typeof node.mesh === 'number') {
           const definition = definitions[node.mesh]
           if (!definition || !Array.isArray(definition.primitives)) return failure(422, 'GLB 网格索引无效。')
-          meshes.push({ id: index + 1, name, nodePath, glbNodePath: nodePath, primitiveCount: definition.primitives.length })
+          const boundingBox = meshBounds(definition.primitives, accessors, matrix)
+          if (boundingBox) extend(bounds, boundingBox)
+          meshes.push({ id: index + 1, name, nodePath, glbNodePath: nodePath, primitiveCount: definition.primitives.length, boundingBox })
         }
-        if (Array.isArray(node.children)) walk(node.children, nodePath + '/', depth + 1)
+        if (Array.isArray(node.children)) walk(node.children, nodePath + '/', depth + 1, matrix)
       }
     }
-    if (scene && Array.isArray(scene.nodes)) walk(scene.nodes, '', 0)
+    if (scene && Array.isArray(scene.nodes)) walk(scene.nodes, '', 0, identity)
     if (!meshes.length) return failure(422, 'GLB 默认场景没有可用的网格。')
     const clips = Array.isArray(doc.animations) ? doc.animations.map((animation, index) => {
       const { name } = record(animation)
       return { index, name: typeof name === 'string' ? name : '' }
     }) : []
-    return { meshes, clips }
+    const metadata = hasBounds(bounds) ? {
+      boundingBox: { ...bounds, size: bounds.max.map((end, index) => end - bounds.min[index]),
+        center: bounds.max.map((end, index) => (end + bounds.min[index]) / 2) },
+      nodeCount: visited.size, meshCount: meshes.length,
+      materialCount: Array.isArray(doc.materials) ? doc.materials.length : 0,
+      namedNodeCount: nodes.filter(node => typeof node.name === 'string' && node.name.trim()).length,
+    } : undefined
+    return { meshes, clips, metadata }
   } finally {
     await handle.close()
   }

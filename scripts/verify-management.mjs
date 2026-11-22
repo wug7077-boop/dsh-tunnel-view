@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
-const [origin, modelFile] = process.argv.slice(2)
+const [origin, modelFile, scope = 'meta'] = process.argv.slice(2)
 assert.ok(origin && modelFile, '请指定独立 DSH 实例和验收 GLB 文件。')
 const base = new URL(origin)
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
@@ -56,6 +56,42 @@ try {
   assert.equal(modules[0].resourceVersionId, detail.currentVersion.id)
   assert.deepEqual(modules[0].meshPaths, [meshes[0].nodePath])
   console.log('元模型、真实 GLB 上传发布、模块保存和批量实例已通过浏览器验证')
+  if (scope !== 'meta') {
+    const name = '验收模型-' + suffix
+    await page.goto(new URL('/twin/models', base).href)
+    await page.getByRole('button', { name: '上传模型', exact: true }).click()
+    const upload = page.getByRole('dialog')
+    await upload.getByPlaceholder('例如：K12+200~K13+500 右线').fill(name)
+    await upload.locator('input[type=file]').setInputFiles(modelFile)
+    await upload.getByRole('button', { name: '开始上传' }).click()
+    await upload.waitFor({ state: 'hidden' })
+    const model = (await api('models')).find(item => item.name === name)
+    assert.ok(model)
+    await page.goto(new URL('/twin/models#/models/' + model.id, base).href)
+    await page.getByRole('button', { name: '发布', exact: true }).click()
+    await page.getByRole('button', { name: /确\s*认/, exact: true }).click()
+    await page.getByRole('button', { name: /下\s*载/, exact: true }).waitFor()
+    const published = await api('models/' + model.id)
+    const version = published.currentVersion
+    assert.equal(version.modelId, model.id)
+    assert.notEqual(version.id, model.id)
+    const metadata = await api('model-versions/' + version.id + '/metadata')
+    assert.ok(metadata.meshCount > 0)
+    assert.equal(metadata.boundingBox.size.length, 3)
+    const transform = page.getByRole('spinbutton')
+    await transform.fill('1.25')
+    const saved = page.waitForResponse(response => response.url().endsWith('/transform') && response.request().method() === 'PUT')
+    await page.getByRole('button', { name: /保\s*存/, exact: true }).click()
+    const expected = { upAxis: 'y', forwardAxis: 'z', scale: 1.25, offset: [0, 0, 0] }
+    assert.ok((await saved).ok())
+    assert.deepEqual(await api('model-versions/' + version.id + '/transform'), expected)
+    await page.getByRole('button', { name: 'Mesh 管理' }).click()
+    await page.getByRole('heading', { name: '网格目录' }).waitFor()
+    await page.getByRole('columnheader', { name: '模型内路径' }).waitFor()
+    const resource = await api('model-versions/' + version.id + '/download-url')
+    assert.ok((await page.request.get(new URL(resource.downloadUrl, base).href)).ok())
+    console.log('普通模型上传、版本发布、坐标变换、网格目录和资源下载已通过浏览器验证')
+  }
 } catch (error) {
   console.error('验收页面', page.url(), (await page.locator('main').innerText().catch(() => '')).slice(0, 2500))
   throw error

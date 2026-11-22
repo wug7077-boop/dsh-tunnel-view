@@ -2,7 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { isAbsolute } from 'node:path'
 import { VerificationError } from '../scene-baseline.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
-import { acceptAsset, sendAsset, versionWire } from './assets.js'
+import { acceptAsset, sendAsset } from './assets.js'
+import { modelRequest } from './models.js'
 import { metaRequest } from './meta-models.js'
 import { currentOf, failure, modelOf, openCatalog, positiveId, resourceOf } from './store.js'
 
@@ -53,12 +54,14 @@ export function registerManagement(ctx: Context, config?: ManagementConfig) {
           const model = modelOf(state, positiveId(mesh[1]))
           return json(200, 'ok', (currentOf(state, model)?.meshes ?? []).map(row => ({ ...row, modelId: model.id })))
         }
-        if (group === 'models' && path === '/versions' && method === 'GET') {
-          const tagId = url.searchParams.get('tagId')
-          const models = tagId ? state.models.filter(model => state.placements.some(row =>
-            row.modelId === model.id && row.id === Number(tagId))) : state.models
-          return json(200, 'ok', models.flatMap(model => state.resources.filter(row => row.modelId === model.id)
-            .map(row => ({ ...versionWire(row, model), model: { id: model.id, name: model.name, enabled: model.enabled } }))))
+        if (group === 'models' || group === 'model-versions') {
+          const result = await modelRequest(catalog, group, path, method, input, url.searchParams)
+          if (result instanceof Response) {
+            res.writeHead(result.status, Object.fromEntries(result.headers))
+            res.end()
+            return
+          }
+          return json(200, 'ok', result)
         }
         failure(404, '管理接口不存在。')
       } catch (error) {

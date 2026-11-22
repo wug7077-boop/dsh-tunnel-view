@@ -12,6 +12,7 @@ const pages = [
   { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
   { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
+  { path: '/twin/models', file: 'management.html', title: '模型管理' },
 ] as const
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],

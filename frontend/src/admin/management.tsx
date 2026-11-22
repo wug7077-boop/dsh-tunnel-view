@@ -10,6 +10,11 @@ import 'antd/dist/reset.css'
 const MetaModelList = lazy(() => import('./domains/meta-model/MetaModelList'))
 const MetaModelDetail = lazy(() => import('./domains/meta-model/MetaModelDetail'))
 
+const ModelList = lazy(() => import('./domains/models/ModelList'))
+const ModelDetail = lazy(() => import('./domains/models/ModelDetail'))
+const ModelUpload = lazy(() => import('./domains/models/ModelUpload'))
+const MeshCatalog = lazy(() => import('./domains/models/MeshCatalog'))
+
 const mount = document.getElementById('management-root')
 if (!mount) throw new Error('管理页面缺少挂载节点。')
 
@@ -24,6 +29,10 @@ createRoot(mount).render(
             <Routes>
               <Route path="/meta-models" element={<MetaModelList />} />
               <Route path="/meta-models/:id" element={<MetaModelDetail />} />
+              <Route path="/models" element={<ModelList />} />
+              <Route path="/models/upload" element={<ModelUpload />} />
+              <Route path="/models/:id" element={<ModelDetail />} />
+              <Route path="/mesh-manager" element={<MeshCatalog />} />
               <Route path="*" element={<Navigate to={initialRoute} replace />} />
             </Routes>
           </Suspense>

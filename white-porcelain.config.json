@@ -31,7 +31,10 @@
     "web/scene-stage.js",
     "web/scene-containers.html",
     "web/scene-containers.css",
-    "web/scene-containers.js"
+    "web/scene-containers.js",
+    "web/management.html",
+    "web/management-shell.css",
+    "frontend/src/admin/management.tsx"
   ],
   "style": {
     "source": "bundle",
@@ -217,6 +220,19 @@
       "scope": "html",
       "selector": "#management-root",
       "readySelector": "#management-root .ant-table",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
+    },
+    {
+      "name": "模型管理",
+      "route": "models",
+      "url": "http://127.0.0.1:4178/twin/models",
+      "scope": "html",
+      "selector": "#management-root",
+      "readySelector": "#management-root h1",
       "appearance": {
         "theme": "light",
         "depth": "raised",
