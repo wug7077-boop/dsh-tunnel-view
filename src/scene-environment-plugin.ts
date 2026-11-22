@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import { readBackground, readLighting, record, VerificationError, type SceneFog, type SceneShadow } from './scene-baseline.js'
+import { readBackground, readLighting, record, VerificationError, type SceneFog, type SceneShadow,
+  type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export const environmentService = 'tunnelSceneEnvironment'
@@ -94,13 +95,24 @@ function readFog(config: Record<string, unknown>): SceneFog | undefined {
   }
 }
 
-function resolvePreset(raw: Record<string, unknown>) {
+function readVignette(background: Record<string, unknown>, enabled: boolean): SceneVignette | undefined {
+  const { enabled: vignetteOn, color, topOpacity, bottomOpacity, topReach, bottomReach } = record(background.vignette)
+  if (!enabled || !vignetteOn) return undefined
+  const range = (value: unknown, max: number): value is number => typeof value === 'number' && value >= 0 && value <= max
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color) || !range(topOpacity, 1) ||
+      !range(bottomOpacity, 1) || !range(topReach, 100) || !range(bottomReach, 100)) {
+    throw new VerificationError(503, '环境预设的暗角颜色、强度或范围无效。')
+  }
+  return { color, topOpacity, bottomOpacity, topReach, bottomReach }
+}
+
+function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView) {
   const appearance = record(raw.appearance)
-  const variant = appearance.mode === 'dark' ? appearance.dark
-    : ['light', 'follow-ui'].includes(String(appearance.mode)) ? appearance.light : undefined
+  const mode = appearance.mode === 'follow-ui' ? view.theme : appearance.mode
+  const variant = mode === 'dark' || mode === 'light' ? appearance[mode] : undefined
   const config = merge(raw, record(variant))
   const bg = record(config.background)
-  const zone = record(record(record(config.lighting).zones).overview)
+  const zone = record(record(record(config.lighting).zones)[view.zone])
   const ambient = record(zone.ambient)
   const hemisphere = record(zone.hemisphere)
   const directional = record(zone.directional)
@@ -118,20 +130,26 @@ function resolvePreset(raw: Record<string, unknown>) {
     hemisphere: { ...hemisphere, skyColor: hex(hemisphere.skyColor), groundColor: hex(hemisphere.groundColor) },
     directional: { ...directional, color: hex(directional.color), direction: unit },
   })!
-  const background = readBackground(!config.enabled || !bg.enabled ? { mode: 'transparent' }
-    : bg.mode === 'gradient' ? { ...record(record(bg.gradient).radial), mode: 'gradient' }
+  const bgEnabled = config.enabled === true && bg.enabled === true
+  const gradient = record(bg.gradient)
+  const radial = record(gradient.radial)
+  const background = readBackground(!bgEnabled ? { mode: 'transparent' }
+    : bg.mode === 'gradient' ? {
+      ...radial, mode: 'gradient', midColor: radial.midColor ?? undefined,
+      midOffset: radial.midOffset ?? 65, opacity: gradient.overlayOpacity === 1 ? undefined : gradient.overlayOpacity,
+    }
       : { mode: bg.mode, color: hex(bg.color) })
   const atmosphere = record(config.atmosphere)
   const desert = record(atmosphere.ambience).biome === 'desert'
   const sky = config.enabled === true && atmosphere.enabled === true && record(atmosphere.sky).enabled === true
     ? (desert ? { zenith: '#7a9cc4', horizon: '#dcc6a0' } : { zenith: '#3f6ea8', horizon: '#c6dcec' })
     : undefined
-  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky }
+  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky, vignette: readVignette(bg, bgEnabled) }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, { shadowComparison, fogComparison, skyComparison }: EnvironmentConfig) {
+function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison }: EnvironmentConfig) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -161,6 +179,17 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison 
         config: merge(config, { atmosphere: { sky: { enabled: false } } }),
       })
     }
+    if (appearanceComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      const id = 'verify-vignette'
+      catalog.entries.set(id, {
+        identity: { id, name: '验收对照 · 背景暗角', revision: identity.revision },
+        config: merge(config, {
+          background: { vignette: { enabled: true } },
+          lighting: { zones: { detail: { directional: { intensity: 2 } } } },
+        }),
+      })
+    }
     return catalog
   }
   return {
@@ -168,7 +197,10 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison 
       const { defaultId, entries } = await readCatalog()
       return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
     },
-    async resolve(id?: unknown, revision?: unknown) {
+    async resolve(id?: unknown, revision?: unknown, zone: unknown = 'overview', theme: unknown = 'light') {
+      if ((zone !== 'overview' && zone !== 'detail') || (theme !== 'light' && theme !== 'dark')) {
+        throw new VerificationError(400, '环境验证的灯光区域或主题无效。')
+      }
       const { defaultId, entries } = await readCatalog()
       const selected = id ?? defaultId
       const entry = typeof selected === 'string' ? entries.get(selected) : undefined
@@ -176,7 +208,8 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison 
       if (revision !== undefined && entry.identity.revision !== revision) {
         throw new VerificationError(409, '环境预设修订已变更，请刷新列表。')
       }
-      return { ...resolvePreset(entry.config), identity: entry.identity }
+      const view = { zone, theme } as SceneEnvironmentView
+      return { ...resolvePreset(entry.config, view), identity: entry.identity, view }
     },
   }
 }
@@ -188,6 +221,7 @@ interface EnvironmentConfig {
   shadowComparison?: boolean
   fogComparison?: boolean
   skyComparison?: boolean
+  appearanceComparison?: boolean
 }
 
 export function apply(ctx: Context, config?: EnvironmentConfig) {

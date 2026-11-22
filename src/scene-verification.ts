@@ -39,6 +39,7 @@ interface EnvironmentReceipt {
   shadow?: SceneBaseline['shadow']
   fog?: SceneBaseline['fog']
   sky?: SceneBaseline['sky']
+  vignette?: SceneBaseline['vignette']
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -101,17 +102,19 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
-async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision }: Record<string, unknown>, provider?: SceneEnvironmentService) {
+async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme }: Record<string, unknown>, provider?: SceneEnvironmentService) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const baseline = await readBaseline(config.baselineFile)
   if (provider) {
-    const chosen = await provider.resolve(presetId, presetRevision)
+    const chosen = await provider.resolve(presetId, presetRevision, zone, theme)
     baseline.environmentPreset = chosen.identity
     baseline.lighting = chosen.lighting
     baseline.background = chosen.background
     baseline.shadow = chosen.shadow
     baseline.fog = chosen.fog
     baseline.sky = chosen.sky
+    baseline.vignette = chosen.vignette
+    if (chosen.view.zone !== 'overview' || chosen.view.theme !== 'light') baseline.environmentView = chosen.view
   } else {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
     const selection = presetId ?? defaultId
@@ -228,11 +231,13 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
       return publicRun(run, events, receipts)
     }
     if (intent !== null && !provider) throw new VerificationError(503, '环境插件未启用。')
-    const resolved = intent === null ? null : await provider!.resolve(intent, input.presetRevision)
+    const view = run.baseline.environmentView
+    const resolved = intent === null ? null : await provider!.resolve(intent, input.presetRevision, view?.zone, view?.theme)
     const receipt = {
       id: receiptId, at: new Date().toISOString(), preset: resolved?.identity ?? null,
       lighting: resolved?.lighting, background: resolved?.background, shadow: resolved?.shadow, fog: resolved?.fog,
       sky: resolved?.sky,
+      vignette: resolved?.vignette,
     }
     if (await publishEvent(dir, 'environment-' + receipts.length + '.json', receipt)) {
       return publicRun(run, events, [...receipts, receipt])
@@ -294,7 +299,8 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       const params = new URL(request.url).searchParams
       if (params.has('presetId')) {
         if (!environment) throw new VerificationError(503, '环境插件未启用。')
-        return json(await environment.resolve(params.get('presetId'), Number(params.get('presetRevision'))))
+        return json(await environment.resolve(params.get('presetId'), Number(params.get('presetRevision')),
+          params.get('zone') ?? undefined, params.get('theme') ?? undefined))
       }
       if (environment) return json({ ...await environment.list(), live: true })
       const { defaultId, presets } = await readScenePresets(settings.presetCatalogFile)

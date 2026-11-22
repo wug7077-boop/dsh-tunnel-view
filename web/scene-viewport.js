@@ -8,6 +8,11 @@ import { createSceneShadows } from './scene-shadows.js'
 import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
 
+function translucentColor(hex, opacity) {
+  const color = Number.parseInt(hex.slice(1), 16)
+  return `rgba(${color >> 16}, ${(color >> 8) & 255}, ${color & 255}, ${opacity})`
+}
+
 const fallbackLighting = {
   enabled: true,
   ambient: { enabled: false },
@@ -126,14 +131,31 @@ export function createSceneViewport(host, run, onContextLost) {
   const sky = createSceneSky(scene, fog.uniforms)
   let lighting
   let shadow
+  let vignette
   function installEnvironment(environment) {
     lighting?.dispose()
     const background = environment?.background
     scene.background = !background || background.mode === 'color' ? new Color(background?.color ?? '#243746') : null
     host.style.removeProperty('background-image')
     if (background?.mode === 'gradient') {
-      const { centerX, centerY, centerColor, midColor, midOffset, edgeColor } = background
-      host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${centerColor} 0%, ${midColor} ${midOffset}%, ${edgeColor} 100%)`
+      const { centerX, centerY, centerColor, midColor, midOffset, edgeColor, opacity = 1 } = background
+      const stop = (color, position) => `${opacity < 1 ? translucentColor(color, opacity) : color} ${position}%`
+      const stops = [stop(centerColor, 0), ...(midColor ? [stop(midColor, midOffset)] : []), stop(edgeColor, 100)]
+      host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${stops.join(', ')})`
+    }
+    vignette?.remove()
+    vignette = undefined
+    if (environment?.vignette) {
+      const { color, topOpacity, bottomOpacity, topReach, bottomReach } = environment.vignette
+      const shade = alpha => translucentColor(color, alpha)
+      vignette = document.createElement('div')
+      vignette.dataset.skyVignette = ''
+      vignette.setAttribute('aria-hidden', 'true')
+      Object.assign(vignette.style, {
+        position: 'absolute', inset: '0', pointerEvents: 'none',
+        backgroundImage: `linear-gradient(130deg, ${shade(topOpacity)} 0%, ${shade(topOpacity * 0.4)} 29%, ${shade(0)} ${topReach}%), linear-gradient(0deg, ${shade(bottomOpacity)} 0%, ${shade(0)} ${bottomReach}%)`,
+      })
+      host.append(vignette)
     }
     shadow = environment?.shadow
     lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
@@ -300,6 +322,7 @@ export function createSceneViewport(host, run, onContextLost) {
       shadows.dispose()
       fog.configure()
       sky.dispose()
+      vignette?.remove()
       lighting.dispose()
       renderer.dispose()
       renderer.forceContextLoss()

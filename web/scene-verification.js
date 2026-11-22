@@ -7,6 +7,7 @@ const focusButton = element('scene-focus')
 const historySelect = element('scene-history')
 const host = element('scene-viewport')
 const notice = element('scene-status')
+const viewParams = new URL(location.href).searchParams
 const records = new Map()
 const stepLabels = {
   'layout-ready': '布局槽位就绪',
@@ -185,6 +186,8 @@ async function start() {
       mode: modeSelect.value,
       presetId: selected?.value,
       presetRevision: selected ? Number(selected.dataset.revision) : undefined,
+      zone: viewParams.get('zone') ?? undefined,
+      theme: viewParams.get('theme') ?? undefined,
     })
     id = active.id
     currentPreset = active.baseline.environmentPreset ?? null
@@ -251,8 +254,9 @@ async function changeEnvironment(detach) {
   updateControls()
   let applied = false
   try {
+    const { zone, theme } = active.baseline.environmentView ?? { zone: 'overview', theme: 'light' }
     const preset = detach ? null : await read('presets?' + new URLSearchParams({
-      presetId: option.value, presetRevision: option.dataset.revision,
+      presetId: option.value, presetRevision: option.dataset.revision, zone, theme,
     }))
     await viewport.setEnvironment(preset)
     currentPreset = preset?.identity ?? null
