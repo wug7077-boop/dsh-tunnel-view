@@ -10,7 +10,11 @@
       "default": "./dist/index.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./environment": {
+      "types": "./dist/scene-environment-plugin.d.ts",
+      "default": "./dist/scene-environment-plugin.js"
+    }
   },
   "files": [
     "dist",

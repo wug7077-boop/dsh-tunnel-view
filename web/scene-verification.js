@@ -24,6 +24,8 @@ let active
 let viewport
 let busy = false
 let available = false
+let environmentAvailable = false
+let currentPreset = null
 
 function feedback(text, tone = '') {
   notice.textContent = text
@@ -42,6 +44,10 @@ function updateControls() {
   startButton.textContent = active ? '重新验证' : '开始验证'
   focusButton.disabled = busy || !viewport || active?.status !== 'running' ||
     active.events.at(-1)?.step !== 'model-mounted'
+  const canChangeEnvironment = environmentAvailable && !busy && viewport &&
+    active?.status !== 'failed' && active?.events.some(event => event.step === 'model-mounted')
+  element('scene-apply-environment').disabled = !canChangeEnvironment
+  element('scene-detach-environment').disabled = !canChangeEnvironment || !currentPreset
 }
 
 async function read(path, body) {
@@ -85,6 +91,9 @@ function showSelected() {
     const { name, revision } = baseline.environmentPreset
     addField(identities, '环境预设', name + ' · 修订 ' + revision)
   }
+  const latest = record.environmentReceipts?.at(-1)
+  if (latest) addField(identities, '最近一次环境操作', latest.preset
+    ? latest.preset.name + ' · 修订 ' + latest.preset.revision : '已解绑')
   addField(identities, '容器 / 槽位', baseline.container.name + ' / ' + baseline.slot.id)
   addField(identities, '目标模型', baseline.model.name + '（' + baseline.model.id + '）')
   addField(identities, '模型校验值', baseline.model.sha256)
@@ -108,6 +117,15 @@ function showSelected() {
       request.textContent = '聚焦请求 ' + event.requestId
       row.append(request)
     }
+    events.append(row)
+  }
+  for (const receipt of record.environmentReceipts ?? []) {
+    const row = document.createElement('li')
+    row.dataset.step = 'environment'
+    const time = document.createElement('time')
+    time.dateTime = receipt.at
+    time.textContent = new Date(receipt.at).toLocaleTimeString('zh-CN', { hour12: false })
+    row.append(receipt.preset ? '预设已生效：' + receipt.preset.name + ' · 修订 ' + receipt.preset.revision : '环境已解绑', time)
     events.append(row)
   }
 }
@@ -169,6 +187,7 @@ async function start() {
       presetRevision: selected ? Number(selected.dataset.revision) : undefined,
     })
     id = active.id
+    currentPreset = active.baseline.environmentPreset ?? null
     remember(active, true)
     const owner = element('scene-view-owner')
     owner.textContent = active.baseline.container.name + ' · 本页运行 ' + id
@@ -224,11 +243,43 @@ async function focus() {
   }
 }
 
+async function changeEnvironment(detach) {
+  const button = element(detach ? 'scene-detach-environment' : 'scene-apply-environment')
+  if (button.disabled) return
+  const option = presetSelect.selectedOptions[0]
+  busy = true
+  updateControls()
+  let applied = false
+  try {
+    const preset = detach ? null : await read('presets?' + new URLSearchParams({
+      presetId: option.value, presetRevision: option.dataset.revision,
+    }))
+    await viewport.setEnvironment(preset)
+    currentPreset = preset?.identity ?? null
+    applied = true
+    active = await read('environment', {
+      runId: active.id, receiptId: crypto.randomUUID(), presetId: currentPreset?.id ?? null,
+      presetRevision: currentPreset?.revision,
+    })
+    remember(active, true)
+    feedback(preset ? '环境已应用，当前模型和镜头已保留。' : '环境已解绑，当前模型和镜头已保留。')
+  } catch (error) {
+    feedback((applied ? '当前画面已更新，回执保存失败。' : '') + explain(error), 'danger')
+  } finally {
+    busy = false
+    updateControls()
+  }
+}
+
 startButton.addEventListener('click', start)
 focusButton.addEventListener('click', focus)
+element('scene-apply-environment').addEventListener('click', () => changeEnvironment(false))
+element('scene-detach-environment').addEventListener('click', () => changeEnvironment(true))
 historySelect.addEventListener('change', showSelected)
 try {
   const [history, catalog] = await Promise.all([read('runs'), read('presets')])
+  environmentAvailable = catalog.live === true
+  element('scene-environment-controls').hidden = !environmentAvailable
   for (const run of history.reverse()) remember(run, true)
   for (const { id, name, revision } of catalog.presets) {
     const option = new Option(name + ' · 修订 ' + revision, id)

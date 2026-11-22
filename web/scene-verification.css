@@ -2,6 +2,7 @@
 .scene-controls .query-field { min-width: 10rem; }
 #scene-preset-field { max-width: 19rem; min-width: 0; }
 #scene-preset-field[hidden] { display: none; }
+#scene-environment-controls[hidden] { display: none; }
 #scene-view-owner { overflow-wrap: anywhere; }
 #scene-viewport {
   display: grid;

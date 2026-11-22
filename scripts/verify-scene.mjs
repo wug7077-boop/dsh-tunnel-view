@@ -43,6 +43,7 @@ try {
     position: JSON.parse(el.dataset.cameraPosition), target: JSON.parse(el.dataset.cameraTarget),
     triangles: Number(el.dataset.triangles), modelId: el.dataset.modelId,
     lighting: JSON.parse(el.dataset.lighting),
+    lightCount: Number(el.dataset.lightCount),
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
   function checkLighting(frame) {
@@ -72,8 +73,11 @@ try {
     await visibleStep(mode === 'normal' ? 'model-mounted' : 'failed')
     const run = (await readHistory()).find(item => item.id === id)
     assert.equal(run?.mode, mode)
+    assert.ok(closeTo(run.baseline.lighting.directional.direction, lighting.directional.direction))
     assert.deepEqual(run.baseline, {
-      ...baseline, model: publicModel, lighting, background, environmentPreset: identity,
+      ...baseline, model: publicModel,
+      lighting: { ...lighting, directional: { ...lighting.directional, direction: run.baseline.lighting.directional.direction } },
+      background, environmentPreset: identity,
     }, `运行基线应匹配仓内锁定的 ${assetFilename} 和所选预设`)
     if (mode === 'normal') {
       assert.equal(response.status(), 200)
@@ -172,6 +176,27 @@ try {
   assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length)
   const first = await start('normal')
   await land(first)
+  const sameCanvas = await canvas.elementHandle()
+  const initial = await snapshot()
+  const alternative = catalog.presets.find(preset => preset.background.mode === 'color')
+  for (const [index, preset] of [alternative, null, catalog.presets.find(preset => preset.id === catalog.defaultId)].entries()) {
+    if (preset) await page.selectOption('#scene-preset', preset.id)
+    await page.locator(preset ? '#scene-apply-environment' : '#scene-detach-environment').click()
+    await page.locator('#scene-events li[data-step="environment"]').nth(index).waitFor()
+    const frame = await snapshot()
+    assert.ok(await canvas.evaluate((node, original) => node === original, sameCanvas))
+    assert.deepEqual(frame.position, initial.position)
+    assert.deepEqual(frame.target, initial.target)
+    assert.equal(frame.modelId, initial.modelId)
+    assert.equal(frame.triangles, initial.triangles)
+    assert.equal(frame.lightCount, 2)
+    const gradient = await host.evaluate(el => getComputedStyle(el).backgroundImage)
+    assert.equal(gradient.startsWith('radial-gradient('), preset?.background.mode === 'gradient')
+    assert.equal(frame.lighting.directional.intensity, preset ? 4 : 2.7)
+  }
+  const receipts = (await readHistory()).find(run => run.id === first.id).environmentReceipts
+  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [alternative.id, null, catalog.defaultId])
+  await sameCanvas.dispose()
   await orbit()
   const second = await start('normal')
   assert.notEqual(first.id, second.id)
@@ -188,6 +213,7 @@ try {
   await visibleStep('failed')
   await history.selectOption(first.id)
   await visibleStep('focus-landed')
+  assert.equal(await page.locator('#scene-events li[data-step="environment"]').count(), 3)
   assert.match(await page.locator('#scene-identities').innerText(), /当前有效环境 · 修订 138/)
   assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
   assert.deepEqual(pageErrors, [])

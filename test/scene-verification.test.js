@@ -1,21 +1,23 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import * as environmentPlugin from 'dsh-tunnel-view/environment'
 import { registerSceneVerification } from '../dist/scene-verification.js'
 
-async function openServer(t, config) {
+async function openServer(t, config, getEnvironment = () => undefined) {
   const routes = new Map()
   registerSceneVerification({
-    get: () => ({ register(route) {
+    get: key => key === 'webServer' ? ({ register(route) {
       assert.equal(route.auth, 'required')
       assert.equal(route.kind, 'exact')
       routes.set(route.path, route)
       return () => routes.delete(route.path)
-    } }),
+    } }) : getEnvironment(),
     effect(start) { t.after(start()) },
   }, config)
   const server = createServer(async (req, res) => {
@@ -123,6 +125,36 @@ test('运行固定所选环境预设并拒绝失效修订', async t => {
   alternate.revision++
   await writeFile(file, JSON.stringify(catalog))
   assert.deepEqual((await (await request('runs')).json())[0], run)
+})
+
+test('环境插件可安装和卸载，回执跨提供方生命周期保留', async t => {
+  const { config } = await setup(t)
+  const ctx = new Context()
+  const provider = () => ctx.get(environmentPlugin.environmentService)
+  const request = await openServer(t, config, provider)
+  assert.deepEqual((await (await request('presets')).json()).presets, [])
+  const catalogFile = new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url).pathname
+  const fiber = ctx.plugin(environmentPlugin, { catalogFile })
+  await fiber.await()
+  const catalog = await (await request('presets')).json()
+  assert.equal(catalog.live, true)
+  assert.equal(catalog.presets.length, 5)
+  const { id } = await start(request, 'normal')
+  for (const step of ['layout-ready', 'model-mounted']) {
+    assert.equal((await request('events', { runId: id, step })).status, 200)
+  }
+  const selected = catalog.presets.find(preset => preset.id !== catalog.defaultId)
+  const change = { runId: id, receiptId: randomUUID(), presetId: selected.id, presetRevision: selected.revision }
+  assert.equal((await request('environment', change)).status, 200)
+  fiber.dispose()
+  assert.deepEqual((await (await request('presets')).json()).presets, [])
+  assert.equal((await request('environment', { ...change, receiptId: randomUUID() })).status, 503)
+  assert.equal((await request('environment', change)).status, 200)
+  assert.equal((await request('environment', { runId: id, receiptId: randomUUID(), presetId: null })).status, 200)
+  const [saved] = await (await request('runs')).json()
+  assert.deepEqual(saved.environmentReceipts.map(item => item.preset?.id ?? null), [selected.id, null])
+  assert.equal(saved.baseline.environmentPreset.id, catalog.defaultId)
+  assert.equal((await request('model?runId=' + id)).status, 200)
 })
 
 test('回执按执行顺序落盘，重复投递只记一次，并发与迟到都维持终态', async t => {

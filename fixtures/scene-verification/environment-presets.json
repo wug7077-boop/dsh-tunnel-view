@@ -1,0 +1,990 @@
+{
+  "defaultId": "1241277b-8577-4da4-a5af-b59a824601e9",
+  "presets": [
+    {
+      "id": "edebb1bd-7805-4ff0-be83-448d0affb93e",
+      "name": "迁移：旧原生灯光（未生效保存值）",
+      "config": {
+        "enabled": true,
+        "lighting": {
+          "zones": {
+            "detail": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": true,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "rgb(183,197,226)",
+                "intensity": 5,
+                "groundColor": "rgb(222,244,239)"
+              },
+              "directional": {
+                "color": "#fff4e6",
+                "enabled": true,
+                "direction": {
+                  "mode": "offset",
+                  "offset": [
+                    500,
+                    500,
+                    500
+                  ]
+                },
+                "intensity": 3.5,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            },
+            "overview": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": true,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "rgb(183,197,226)",
+                "intensity": 5,
+                "groundColor": "rgb(222,244,239)"
+              },
+              "directional": {
+                "color": "#fff4e6",
+                "enabled": true,
+                "direction": {
+                  "mode": "offset",
+                  "offset": [
+                    500,
+                    500,
+                    500
+                  ]
+                },
+                "intensity": 3.5,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            }
+          }
+        },
+        "atmosphere": {
+          "fog": {
+            "mode": "linear",
+            "enabled": false,
+            "distance": 200,
+            "mountain": {
+              "color": null,
+              "start": 65,
+              "height": {
+                "base": 0,
+                "enabled": false,
+                "falloff": 150
+              },
+              "density": 0.000576,
+              "sunTint": {
+                "power": 8,
+                "enabled": false,
+                "strength": 0.15
+              },
+              "maxOpacity": 0.9
+            }
+          },
+          "sky": {
+            "enabled": false
+          },
+          "wind": {
+            "speed": 1,
+            "enabled": false,
+            "strength": 0.5
+          },
+          "cloud": {
+            "count": 24,
+            "enabled": false,
+            "altitude": 120
+          },
+          "effects": {
+            "ao": {
+              "enabled": false
+            },
+            "msaa": {
+              "enabled": false
+            },
+            "spom": {
+              "enabled": false
+            }
+          },
+          "enabled": false,
+          "ambience": {
+            "biome": "temperate",
+            "volume": 0.6,
+            "enabled": false
+          }
+        },
+        "background": {
+          "mode": "gradient",
+          "color": "#cfe4e3",
+          "enabled": true,
+          "gradient": {
+            "type": "radial",
+            "radial": {
+              "radius": 100,
+              "centerX": 50,
+              "centerY": 45,
+              "midColor": "#cfe4e3",
+              "edgeColor": "#d9f2e1",
+              "midOffset": 80,
+              "centerColor": "#ffffff"
+            },
+            "overlayOpacity": 1,
+            "groundOpacityScale": 0.45
+          },
+          "vignette": {
+            "color": "#c3caca",
+            "enabled": false,
+            "topReach": 64,
+            "topOpacity": 0.54,
+            "bottomReach": 9,
+            "bottomOpacity": 0.25
+          }
+        },
+        "schemaVersion": 1
+      },
+      "revision": 1,
+      "createdAt": "2026-10-15T14:00:06.446Z",
+      "updatedAt": "2026-10-15T14:00:06.446Z"
+    },
+    {
+      "id": "1241277b-8577-4da4-a5af-b59a824601e9",
+      "name": "迁移：当前有效环境",
+      "config": {
+        "enabled": true,
+        "lighting": {
+          "zones": {
+            "detail": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            },
+            "overview": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            }
+          }
+        },
+        "appearance": {
+          "dark": {},
+          "mode": "custom",
+          "light": {}
+        },
+        "atmosphere": {
+          "fog": {
+            "mode": "mountain",
+            "enabled": true,
+            "distance": 1000,
+            "mountain": {
+              "color": null,
+              "start": 500,
+              "height": {
+                "base": 200,
+                "enabled": true,
+                "falloff": 150
+              },
+              "density": 0.0003,
+              "sunTint": {
+                "power": 8,
+                "enabled": false,
+                "strength": 0.3
+              },
+              "maxOpacity": 0.35
+            }
+          },
+          "sky": {
+            "enabled": true
+          },
+          "wind": {
+            "speed": 1,
+            "enabled": false,
+            "strength": 0.5
+          },
+          "cloud": {
+            "count": 121,
+            "enabled": false,
+            "altitude": 800
+          },
+          "effects": {
+            "ao": {
+              "enabled": false
+            },
+            "msaa": {
+              "enabled": false
+            },
+            "spom": {
+              "enabled": false
+            }
+          },
+          "enabled": true,
+          "ambience": {
+            "biome": "temperate",
+            "volume": 0.6,
+            "enabled": false
+          }
+        },
+        "background": {
+          "mode": "gradient",
+          "color": "#cfe4e3",
+          "enabled": true,
+          "gradient": {
+            "type": "radial",
+            "radial": {
+              "radius": 100,
+              "centerX": 50,
+              "centerY": 45,
+              "midColor": "#cfe4e3",
+              "edgeColor": "#d9f2e1",
+              "midOffset": 80,
+              "centerColor": "#ffffff"
+            },
+            "overlayOpacity": 1,
+            "groundOpacityScale": 0.45
+          },
+          "vignette": {
+            "color": "#c3caca",
+            "enabled": false,
+            "topReach": 64,
+            "topOpacity": 0.54,
+            "bottomReach": 9,
+            "bottomOpacity": 0.25
+          }
+        },
+        "schemaVersion": 2
+      },
+      "revision": 138,
+      "createdAt": "2026-10-15T14:00:06.446Z",
+      "updatedAt": "2026-10-20T00:20:29.803Z"
+    },
+    {
+      "id": "e8191a5b-ef82-44dd-b3dc-15ef92d4ba30",
+      "name": "分屏·单体·设计稿",
+      "config": {
+        "enabled": true,
+        "lighting": {
+          "zones": {
+            "detail": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            },
+            "overview": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            }
+          }
+        },
+        "appearance": {
+          "dark": {
+            "background": {
+              "color": "#16222c"
+            }
+          },
+          "mode": "follow-ui",
+          "light": {
+            "background": {
+              "color": "#e9f1f3"
+            }
+          }
+        },
+        "atmosphere": {
+          "fog": {
+            "mode": "mountain",
+            "enabled": true,
+            "distance": 1000,
+            "mountain": {
+              "color": null,
+              "start": 100,
+              "height": {
+                "base": 200,
+                "enabled": true,
+                "falloff": 150
+              },
+              "density": 0.0003,
+              "sunTint": {
+                "power": 8,
+                "enabled": false,
+                "strength": 0.3
+              },
+              "maxOpacity": 0.35
+            }
+          },
+          "sky": {
+            "enabled": false
+          },
+          "wind": {
+            "speed": 1,
+            "enabled": false,
+            "strength": 0.5
+          },
+          "cloud": {
+            "count": 121,
+            "enabled": false,
+            "altitude": 800
+          },
+          "effects": {
+            "ao": {
+              "enabled": false
+            },
+            "msaa": {
+              "enabled": false
+            },
+            "spom": {
+              "enabled": false
+            }
+          },
+          "enabled": true,
+          "ambience": {
+            "biome": "temperate",
+            "volume": 0.6,
+            "enabled": false
+          }
+        },
+        "background": {
+          "mode": "color",
+          "color": "#16222c",
+          "enabled": true,
+          "gradient": {
+            "type": "radial",
+            "radial": {
+              "radius": 100,
+              "centerX": 50,
+              "centerY": 45,
+              "midColor": "#cfe4e3",
+              "edgeColor": "#d9f2e1",
+              "midOffset": 80,
+              "centerColor": "#ffffff"
+            },
+            "overlayOpacity": 1,
+            "groundOpacityScale": 0.45
+          },
+          "vignette": {
+            "color": "#c3caca",
+            "enabled": false,
+            "topReach": 64,
+            "topOpacity": 0.54,
+            "bottomReach": 9,
+            "bottomOpacity": 0.25
+          }
+        },
+        "schemaVersion": 2
+      },
+      "revision": 1,
+      "createdAt": "2026-10-19T02:18:31.210Z",
+      "updatedAt": "2026-10-19T02:18:31.210Z"
+    },
+    {
+      "id": "9db78329-ee91-4199-b72d-9e7ffbbc9321",
+      "name": "分屏·分段·设计稿",
+      "config": {
+        "enabled": true,
+        "lighting": {
+          "zones": {
+            "detail": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            },
+            "overview": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            }
+          }
+        },
+        "appearance": {
+          "dark": {
+            "background": {
+              "color": "#16222c"
+            }
+          },
+          "mode": "follow-ui",
+          "light": {
+            "background": {
+              "color": "#e9f1f3"
+            }
+          }
+        },
+        "atmosphere": {
+          "fog": {
+            "mode": "mountain",
+            "enabled": true,
+            "distance": 1000,
+            "mountain": {
+              "color": null,
+              "start": 100,
+              "height": {
+                "base": 200,
+                "enabled": true,
+                "falloff": 150
+              },
+              "density": 0.0003,
+              "sunTint": {
+                "power": 8,
+                "enabled": false,
+                "strength": 0.3
+              },
+              "maxOpacity": 0.35
+            }
+          },
+          "sky": {
+            "enabled": false
+          },
+          "wind": {
+            "speed": 1,
+            "enabled": false,
+            "strength": 0.5
+          },
+          "cloud": {
+            "count": 121,
+            "enabled": false,
+            "altitude": 800
+          },
+          "effects": {
+            "ao": {
+              "enabled": false
+            },
+            "msaa": {
+              "enabled": false
+            },
+            "spom": {
+              "enabled": false
+            }
+          },
+          "enabled": true,
+          "ambience": {
+            "biome": "temperate",
+            "volume": 0.6,
+            "enabled": false
+          }
+        },
+        "background": {
+          "mode": "color",
+          "color": "#16222c",
+          "enabled": true,
+          "gradient": {
+            "type": "radial",
+            "radial": {
+              "radius": 100,
+              "centerX": 50,
+              "centerY": 45,
+              "midColor": "#cfe4e3",
+              "edgeColor": "#d9f2e1",
+              "midOffset": 80,
+              "centerColor": "#ffffff"
+            },
+            "overlayOpacity": 1,
+            "groundOpacityScale": 0.45
+          },
+          "vignette": {
+            "color": "#c3caca",
+            "enabled": false,
+            "topReach": 64,
+            "topOpacity": 0.54,
+            "bottomReach": 9,
+            "bottomOpacity": 0.25
+          }
+        },
+        "schemaVersion": 2
+      },
+      "revision": 1,
+      "createdAt": "2026-10-19T02:18:31.309Z",
+      "updatedAt": "2026-10-19T02:18:31.309Z"
+    },
+    {
+      "id": "85cebf76-9f24-4ea4-898d-03536b01b6d9",
+      "name": "分屏·构件·设备·设计稿",
+      "config": {
+        "enabled": true,
+        "lighting": {
+          "zones": {
+            "detail": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            },
+            "overview": {
+              "shadow": {
+                "far": 500,
+                "top": 200,
+                "bias": -0.001,
+                "left": -200,
+                "near": 1,
+                "right": 200,
+                "bottom": -200,
+                "radius": 1,
+                "mapSize": 4096,
+                "normalBias": 0.1,
+                "castEnabled": true,
+                "canvasEnabled": true,
+                "modelReceiveShadow": true,
+                "modelShadowStrength": 1
+              },
+              "ambient": {
+                "color": "rgb(214,221,236)",
+                "enabled": false,
+                "intensity": 2
+              },
+              "hemisphere": {
+                "enabled": true,
+                "skyColor": "#c5e2ef",
+                "intensity": 3,
+                "groundColor": "#829e64"
+              },
+              "directional": {
+                "color": "#ffffff",
+                "enabled": true,
+                "direction": {
+                  "mode": "angles",
+                  "azimuth": 285,
+                  "elevation": 38
+                },
+                "intensity": 4,
+                "followGaze": true
+              },
+              "terrainSunOcclusion": {
+                "floor": 0.55,
+                "enabled": false,
+                "softness": 0.004,
+                "filterRadius": 3
+              }
+            }
+          }
+        },
+        "appearance": {
+          "dark": {
+            "background": {
+              "color": "#16222c"
+            }
+          },
+          "mode": "follow-ui",
+          "light": {
+            "background": {
+              "color": "#e9f1f3"
+            }
+          }
+        },
+        "atmosphere": {
+          "fog": {
+            "mode": "mountain",
+            "enabled": true,
+            "distance": 1000,
+            "mountain": {
+              "color": null,
+              "start": 100,
+              "height": {
+                "base": 200,
+                "enabled": true,
+                "falloff": 150
+              },
+              "density": 0.0003,
+              "sunTint": {
+                "power": 8,
+                "enabled": false,
+                "strength": 0.3
+              },
+              "maxOpacity": 0.35
+            }
+          },
+          "sky": {
+            "enabled": false
+          },
+          "wind": {
+            "speed": 1,
+            "enabled": false,
+            "strength": 0.5
+          },
+          "cloud": {
+            "count": 121,
+            "enabled": false,
+            "altitude": 800
+          },
+          "effects": {
+            "ao": {
+              "enabled": false
+            },
+            "msaa": {
+              "enabled": false
+            },
+            "spom": {
+              "enabled": false
+            }
+          },
+          "enabled": true,
+          "ambience": {
+            "biome": "temperate",
+            "volume": 0.6,
+            "enabled": false
+          }
+        },
+        "background": {
+          "mode": "color",
+          "color": "#16222c",
+          "enabled": true,
+          "gradient": {
+            "type": "radial",
+            "radial": {
+              "radius": 100,
+              "centerX": 50,
+              "centerY": 45,
+              "midColor": "#cfe4e3",
+              "edgeColor": "#d9f2e1",
+              "midOffset": 80,
+              "centerColor": "#ffffff"
+            },
+            "overlayOpacity": 1,
+            "groundOpacityScale": 0.45
+          },
+          "vignette": {
+            "color": "#c3caca",
+            "enabled": false,
+            "topReach": 64,
+            "topOpacity": 0.54,
+            "bottomReach": 9,
+            "bottomOpacity": 0.25
+          }
+        },
+        "schemaVersion": 2
+      },
+      "revision": 1,
+      "createdAt": "2026-10-19T02:18:31.339Z",
+      "updatedAt": "2026-10-19T02:18:31.339Z"
+    }
+  ]
+}

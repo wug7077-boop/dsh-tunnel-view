@@ -22,6 +22,10 @@
         <label class="query-field" for="scene-preset" id="scene-preset-field" hidden>环境预设
           <select id="scene-preset" class="select" data-control-kind="input" disabled></select>
         </label>
+        <div class="scene-controls" id="scene-environment-controls" hidden>
+          <button id="scene-apply-environment" class="btn" data-control-kind="button" data-variant="secondary" type="button" disabled>应用预设</button>
+          <button id="scene-detach-environment" class="btn" data-control-kind="button" data-variant="secondary" type="button" disabled>解绑环境</button>
+        </div>
         <label class="query-field" for="scene-mode">验证条件
           <select id="scene-mode" class="select" data-control-kind="input">
             <option value="normal">正常模型</option>

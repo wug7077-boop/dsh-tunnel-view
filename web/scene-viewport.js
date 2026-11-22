@@ -21,6 +21,10 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }) 
   const offset = sun ? new Vector3().fromArray(directional.direction) : null
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
+    dispose() {
+      for (const light of [fill, sky, sun, sun?.target]) if (light) scene.remove(light)
+      sun?.dispose()
+    },
     update(gaze) {
       if (!sun) return
       if (directional.followGaze) sun.target.position.copy(gaze)
@@ -98,19 +102,25 @@ export function createSceneViewport(host, run, onContextLost) {
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
   const scene = new Scene()
-  const background = baseline.background
-  if (!background || background.mode === 'color') scene.background = new Color(background?.color ?? '#243746')
-  const lighting = addSceneLighting(scene, baseline.lighting ?? fallbackLighting)
+  let lighting
+  function installEnvironment(environment) {
+    lighting?.dispose()
+    const background = environment?.background
+    scene.background = !background || background.mode === 'color' ? new Color(background?.color ?? '#243746') : null
+    host.style.removeProperty('background-image')
+    if (background?.mode === 'gradient') {
+      const { centerX, centerY, centerColor, midColor, midOffset, edgeColor } = background
+      host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${centerColor} 0%, ${midColor} ${midOffset}%, ${edgeColor} 100%)`
+    }
+    lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting)
+  }
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
   catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
   const canvas = renderer.domElement
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
   host.replaceChildren(canvas)
-  if (background?.mode === 'gradient') {
-    const { centerX, centerY, centerColor, midColor, midOffset, edgeColor } = background
-    host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${centerColor} 0%, ${midColor} ${midOffset}%, ${edgeColor} 100%)`
-  }
+  installEnvironment(baseline)
   host.dataset.runId = run.id
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
@@ -138,6 +148,7 @@ export function createSceneViewport(host, run, onContextLost) {
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
     canvas.dataset.triangles = String(renderer.info.render.triangles)
     canvas.dataset.lighting = JSON.stringify(lighting.evidence())
+    canvas.dataset.lightCount = String(scene.children.filter(node => node.isLight).length)
   }
 
   function resize() {
@@ -168,6 +179,15 @@ export function createSceneViewport(host, run, onContextLost) {
   resize()
 
   return {
+    async setEnvironment(environment) {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
+      await nextFrame(signal)
+      installEnvironment(environment)
+      draw()
+      if (!renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+        throw new Error('环境切换后视口未绘制模型。')
+      }
+    },
     async mount() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
       const response = await fetch('/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id }), { signal })
@@ -238,6 +258,7 @@ export function createSceneViewport(host, run, onContextLost) {
       controls.removeEventListener('change', draw)
       controls.dispose()
       disposeModel(model)
+      lighting.dispose()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

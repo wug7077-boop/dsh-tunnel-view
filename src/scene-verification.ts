@@ -3,9 +3,10 @@ import type { IncomingMessage } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline } from './scene-baseline.js'
+import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline, type ScenePreset } from './scene-baseline.js'
 import { registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
+import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
 
 export interface SceneVerificationConfig {
   baselineFile: string
@@ -28,6 +29,13 @@ interface SavedRun {
   mode: Mode
   baseline: SceneBaseline
   assetRoot: string
+}
+interface EnvironmentReceipt {
+  id: string
+  at: string
+  preset: ScenePreset | null
+  lighting?: SceneBaseline['lighting']
+  background?: SceneBaseline['background']
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -90,20 +98,27 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
-async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision }: Record<string, unknown>) {
+async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision }: Record<string, unknown>, provider?: SceneEnvironmentService) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const baseline = await readBaseline(config.baselineFile)
-  const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
-  const selection = presetId ?? defaultId
-  if (selection !== null || presetRevision !== undefined) {
-    const chosen = typeof selection === 'string' ? presets.get(selection) : undefined
-    if (!chosen) throw new VerificationError(400, '找不到所选环境预设，请刷新列表。')
-    if (presetRevision !== undefined && chosen.identity.revision !== presetRevision) {
-      throw new VerificationError(409, '环境预设修订已变更，请刷新列表后重试。')
-    }
+  if (provider) {
+    const chosen = await provider.resolve(presetId, presetRevision)
     baseline.environmentPreset = chosen.identity
     baseline.lighting = chosen.lighting
     baseline.background = chosen.background
+  } else {
+    const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
+    const selection = presetId ?? defaultId
+    if (selection !== null || presetRevision !== undefined) {
+      const chosen = typeof selection === 'string' ? presets.get(selection) : undefined
+      if (!chosen) throw new VerificationError(400, '找不到所选环境预设，请刷新列表。')
+      if (presetRevision !== undefined && chosen.identity.revision !== presetRevision) {
+        throw new VerificationError(409, '环境预设修订已变更，请刷新列表后重试。')
+      }
+      baseline.environmentPreset = chosen.identity
+      baseline.lighting = chosen.lighting
+      baseline.background = chosen.background
+    }
   }
   const id = randomUUID()
   const run: SavedRun = {
@@ -126,11 +141,11 @@ async function readRun(root: string, id: string): Promise<SavedRun> {
   }
 }
 
-async function readEvents(dir: string) {
-  const events: SceneEvent[] = []
-  for (let index = 0; index < steps.length; index++) {
+async function readSequence<T>(dir: string, prefix = '', max: number = steps.length) {
+  const events: T[] = []
+  for (let index = 0; index < max; index++) {
     try {
-      events.push(JSON.parse(await readFile(join(dir, index + '.json'), 'utf8')))
+      events.push(JSON.parse(await readFile(join(dir, prefix + index + '.json'), 'utf8')))
     } catch (error) {
       if (fileError(error, 'ENOENT')) break
       throw error
@@ -139,13 +154,13 @@ async function readEvents(dir: string) {
   return events
 }
 
-function publicRun(run: SavedRun, events: SceneEvent[]) {
+function publicRun(run: SavedRun, events: SceneEvent[], environmentReceipts: EnvironmentReceipt[] = []) {
   const { file, ...model } = run.baseline.model
   const last = events.at(-1)?.step
   const status = last === 'failed' ? 'failed' : last === 'focus-landed' ? 'passed' : 'running'
   return {
     id: run.id, mode: run.mode, createdAt: run.createdAt, status,
-    baseline: { ...run.baseline, model }, events,
+    baseline: { ...run.baseline, model }, events, environmentReceipts,
   }
 }
 
@@ -161,9 +176,61 @@ async function listRuns(root: string) {
   for (const entry of entries) {
     if (!entry.isDirectory() || !uuid.test(entry.name)) continue
     const run = await readRun(root, entry.name)
-    runs.push(publicRun(run, await readEvents(join(root, entry.name))))
+    const dir = join(root, entry.name)
+    runs.push(publicRun(run, await readSequence<SceneEvent>(dir), await readEnvironmentReceipts(dir)))
   }
   return runs.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+}
+
+const readEnvironmentReceipts = (dir: string) => readSequence<EnvironmentReceipt>(dir, 'environment-', Infinity)
+
+async function publishEvent(dir: string, filename: string, value: SceneEvent | EnvironmentReceipt) {
+  const pending = join(dir, '.event-' + randomUUID())
+  await writeFile(pending, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+  try {
+    await link(pending, join(dir, filename))
+    return true
+  } catch (error) {
+    if (!fileError(error, 'EEXIST')) throw error
+    return false
+  } finally {
+    await unlink(pending)
+  }
+}
+
+async function appendEnvironmentReceipt(root: string, input: Record<string, unknown>, provider?: SceneEnvironmentService) {
+  const id = runId(input.runId)
+  const receiptId = runId(input.receiptId)
+  const dir = join(root, id)
+  const run = await readRun(root, id)
+  const events = await readSequence<SceneEvent>(dir)
+  if (!events.some(event => event.step === 'model-mounted') || events.at(-1)?.step === 'failed') {
+    throw new VerificationError(409, '请在模型成功挂载后验证环境。')
+  }
+  const intent = input.presetId
+  if (intent !== null && (typeof intent !== 'string' || typeof input.presetRevision !== 'number')) {
+    throw new VerificationError(400, '环境回执须包含所选预设及其修订，或明确解绑。')
+  }
+  while (true) {
+    const receipts = await readEnvironmentReceipts(dir)
+    const existing = receipts.find(receipt => receipt.id === receiptId)
+    if (existing) {
+      if ((existing.preset?.id ?? null) !== intent ||
+          (existing.preset && existing.preset.revision !== input.presetRevision)) {
+        throw new VerificationError(409, '环境回执编号已用于其他操作。')
+      }
+      return publicRun(run, events, receipts)
+    }
+    if (intent !== null && !provider) throw new VerificationError(503, '环境插件未启用。')
+    const resolved = intent === null ? null : await provider!.resolve(intent, input.presetRevision)
+    const receipt = {
+      id: receiptId, at: new Date().toISOString(), preset: resolved?.identity ?? null,
+      lighting: resolved?.lighting, background: resolved?.background,
+    }
+    if (await publishEvent(dir, 'environment-' + receipts.length + '.json', receipt)) {
+      return publicRun(run, events, [...receipts, receipt])
+    }
+  }
 }
 
 async function appendEvent(root: string, input: Record<string, unknown>) {
@@ -172,10 +239,10 @@ async function appendEvent(root: string, input: Record<string, unknown>) {
   const dir = join(root, id)
   const event = parseEvent(input)
   while (true) {
-    const events = await readEvents(dir)
+    const events = await readSequence<SceneEvent>(dir)
     const duplicate = events.find(e => e.step === event.step)
     if (duplicate?.step === event.step && duplicate.requestId === event.requestId && duplicate.detail === event.detail) {
-      return publicRun(run, events)
+      return publicRun(run, events, await readEnvironmentReceipts(dir))
     }
     if (events.some(e => e.step === 'failed' || e.step === 'focus-landed')) {
       throw new VerificationError(409, '本轮验证已结束，请开始新的验证。')
@@ -191,16 +258,8 @@ async function appendEvent(root: string, input: Record<string, unknown>) {
       throw new VerificationError(409, '回执的聚焦请求编号与本次视口请求不匹配。')
     }
     const next = { ...event, at: new Date().toISOString() }
-    const pending = join(dir, '.event-' + randomUUID())
-    await writeFile(pending, JSON.stringify(next), { mode: 0o600, flag: 'wx' })
-    try {
-      // 发布到唯一序号；其他写者先落盘时，重新读取其结果再判定回执。
-      await link(pending, join(dir, events.length + '.json'))
-      return publicRun(run, [...events, next])
-    } catch (error) {
-      if (!fileError(error, 'EEXIST')) throw error
-    } finally {
-      await unlink(pending)
+    if (await publishEvent(dir, events.length + '.json', next)) {
+      return publicRun(run, [...events, next], await readEnvironmentReceipts(dir))
     }
   }
 }
@@ -220,9 +279,18 @@ function errorResponse(error: unknown) {
 
 export function registerSceneVerification(ctx: Context, config?: SceneVerificationConfig) {
   const prefix = '/twin/api/scene-verification/'
-  ctx.effect(() => registerProtectedResource(ctx, prefix + 'presets', async () => {
+  const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
+  ctx.effect(() => registerProtectedResource(ctx, prefix + 'presets', async request => {
     try {
-      const { defaultId, presets } = await readScenePresets(requireConfig(config).presetCatalogFile)
+      const settings = requireConfig(config)
+      const environment = provider()
+      const params = new URL(request.url).searchParams
+      if (params.has('presetId')) {
+        if (!environment) throw new VerificationError(503, '环境插件未启用。')
+        return json(await environment.resolve(params.get('presetId'), Number(params.get('presetRevision'))))
+      }
+      if (environment) return json({ ...await environment.list(), live: true })
+      const { defaultId, presets } = await readScenePresets(settings.presetCatalogFile)
       return json({ defaultId, presets: [...presets.values()].map(preset => preset.identity) })
     } catch (error) {
       return errorResponse(error)
@@ -242,14 +310,15 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       return errorResponse(error)
     }
   }))
-  for (const endpoint of ['runs', 'events'] as const) {
+  for (const endpoint of ['runs', 'events', 'environment'] as const) {
     ctx.effect(() => registerProtectedHandler(ctx, prefix + endpoint, async (req, res) => {
       let result: Response
       try {
         const settings = requireConfig(config)
         if (endpoint === 'runs' && req.method === 'GET') result = json(await listRuns(settings.runsDir))
-        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req)), 201)
+        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req), provider()), 201)
         else if (endpoint === 'events' && req.method === 'POST') result = json(await appendEvent(settings.runsDir, await readInput(req)))
+        else if (endpoint === 'environment' && req.method === 'POST') result = json(await appendEnvironmentReceipt(settings.runsDir, await readInput(req), provider()))
         else result = json({ error: '该场景验证接口不支持此请求方法。' }, 405)
       } catch (error) {
         result = errorResponse(error)
