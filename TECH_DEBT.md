@@ -7,3 +7,13 @@
 旧 SeedThree 使用植被顶点或实例携带的风权重驱动树干、叶片及草地。导出 GLB 不包含这套顶点动画。旧运行时在单视口的同步绘制和烘焙期间应用风参数，结束后恢复原值。 [旧风场实现](../tunnel-view-dsh/vendor/seedthree/src/core/wind.js) · [旧视口风场作用域](../tunnel-view-dsh/frontend/src/scene-runtime/seedthree/wind-scope.ts)
 
 恢复时先准备带风权重的植被样本和配套材质，再接入环境预设。验收在固定镜头下比较开关、强度和速度，核对解绑后停止形变，以及两个视口采用各自配置。现有拱圈夹具可继续用于环境回归。
+
+## 环境渲染效果 AO、MSAA 和 SPOM
+
+状态为延期。三项均移出当前环境预设迁移和管理前端的前置清单，原始预设字段保留。旧 WebGL 视口只提示兼容性；旧 SeedThree 实现依赖对应的后处理或地形材质链。 [旧视口兼容提示](../tunnel-view-dsh/frontend/src/scene-runtime/components/SeedthreeEnvironment.tsx)
+
+| 项目 | 恢复条件与验收 |
+| --- | --- |
+| AO 环境光遮蔽 | 准备稳定的深度输入与接触面样本，比较边角和接触阴影，核对解绑后恢复。 |
+| MSAA 多重采样抗锯齿 | 确认视口或渲染目标支持的采样数及切换方式，用同视角的斜线和几何边缘对比采样效果。 |
+| SPOM 视差与遮蔽材质 | 准备旧地形材质所需的纹理和高度数据，用斜视测试对比视差与遮蔽，并核对解绑后恢复原材质。 |
