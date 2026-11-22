@@ -16,6 +16,8 @@
 .stage-header select { min-width: 9rem; }
 .stage-grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(var(--stage-columns, 1), minmax(0, 1fr)); }
 .stage-slot { min-width: 0; }
+.stage-slot [hidden] { display: none; }
+.stage-slot .select { max-width: 100%; }
 .stage-slot .stage-slot-header h2 { margin: 0; overflow-wrap: anywhere; }
 .stage-viewport {
   position: relative;

@@ -6,6 +6,7 @@ import { readBaseline, readSceneModel, record, VerificationError, type SceneBase
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
+import { stageCatalogService, stageSelection, type SceneStageCatalogReader } from './scene-stage.js'
 
 export interface SceneVerificationConfig {
   baselineFile: string
@@ -85,11 +86,22 @@ function snapshotEnvironmentOverride(override?: Record<string, unknown>) {
   return structuredClone(override)
 }
 
-async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme }: Record<string, unknown>, provider?: SceneEnvironmentService) {
+async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme, layoutId, slotId, containerId }: Record<string, unknown>,
+  provider?: SceneEnvironmentService, stage?: SceneStageCatalogReader) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const baseline = await readBaseline(config.baselineFile)
+  if (layoutId !== undefined || slotId !== undefined) {
+    if (!stage) throw new VerificationError(503, '当前实例未配置场景展示。')
+    const { container, slot } = stageSelection(await stage(), layoutId, slotId, typeof containerId === 'string' ? containerId : undefined)
+    baseline.container = { id: container.id, name: container.name }
+    baseline.slot = slot
+    baseline.camera = container.camera
+    zone ??= container.zone
+    if (presetId === undefined && container.presetId !== null) presetId = container.presetId
+    if (presetId === undefined && container.presetId === null) presetId = null
+  }
   const environmentOverride = provider ? snapshotEnvironmentOverride(config.environmentOverride) : undefined
-  if (provider) {
+  if (provider && presetId !== null) {
     const chosen = await provider.resolve(presetId, presetRevision, zone, theme, environmentOverride)
     baseline.environmentPreset = chosen.identity
     baseline.lighting = chosen.lighting
@@ -101,7 +113,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
     baseline.ambience = chosen.ambience
     baseline.cloud = chosen.cloud
     if (chosen.view.zone !== 'overview' || chosen.view.theme !== 'light') baseline.environmentView = chosen.view
-  } else {
+  } else if (presetId !== null) {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
     const selection = presetId ?? defaultId
     if (selection !== null || presetRevision !== undefined) {
@@ -336,7 +348,8 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       try {
         const settings = requireConfig(config)
         if (endpoint === 'runs' && req.method === 'GET') result = json(await listRuns(settings.runsDir))
-        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req), provider()), 201)
+        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req), provider(),
+          ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined), 201)
         else if (endpoint === 'events' && req.method === 'POST') result = json(await appendEvent(settings.runsDir, await readInput(req)))
         else if (endpoint === 'environment' && req.method === 'POST') result = json(await appendEnvironmentReceipt(settings.runsDir, await readInput(req), provider()))
         else result = json({ error: '该场景验证接口不支持此请求方法。' }, 405)

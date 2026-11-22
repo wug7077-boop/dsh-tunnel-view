@@ -31,6 +31,18 @@ interface StageCatalog {
   layouts: Layout[]
 }
 
+export const stageCatalogService = 'tunnelSceneStageCatalog'
+export type SceneStageCatalogReader = () => Promise<StageCatalog>
+
+export function stageSelection(catalog: StageCatalog, layoutId: unknown, slotId: unknown, requested?: string | null) {
+  const layout = catalog.layouts.find(entry => entry.id === layoutId)
+  const slot = layout?.slots.find(entry => entry.id === slotId)
+  const container = catalog.containers.find(entry => entry.id === (requested ?? slot?.containerId))
+  if (!slot || !container) throw new VerificationError(404, '找不到指定布局槽位或场景容器。')
+  if (!container.enabled) throw new VerificationError(409, '所选场景容器已停用。')
+  return { slot: { id: slot.id, containerId: container.id }, container }
+}
+
 function checkedCatalog(value: unknown): StageCatalog {
   const { revision, containers, layouts } = record(value)
   const invalid = () => new VerificationError(400, '场景目录中的容器、镜头或布局无效。')
@@ -76,11 +88,16 @@ async function loadCatalog(file: string) {
 
 export function registerSceneStage(ctx: Context, config?: SceneStageConfig, baselineFile?: string) {
   const prefix = '/twin/api/scene-stage'
+  const readStage = async () => {
+    if (!config?.catalogFile) throw new VerificationError(503, '当前实例未配置场景目录。')
+    return loadCatalog(config.catalogFile)
+  }
+  ctx.provide(stageCatalogService, readStage)
   const resource = (suffix: string, handler: (query: URLSearchParams, catalog: StageCatalog, file: string) => Promise<unknown>) => {
     ctx.effect(() => registerProtectedResource(ctx, prefix + suffix, async request => {
       try {
-        if (!config?.catalogFile || !baselineFile) throw new VerificationError(503, '当前实例未配置场景目录。')
-        const result = await handler(new URL(request.url).searchParams, await loadCatalog(config.catalogFile), baselineFile)
+        if (!baselineFile) throw new VerificationError(503, '当前实例未配置场景模型基线。')
+        const result = await handler(new URL(request.url).searchParams, await readStage(), baselineFile)
         return result instanceof Response ? result : Response.json(result, { headers: { 'cache-control': 'no-store' } })
       } catch (error) {
         return Response.json({ error: error instanceof VerificationError ? error.message : '场景载入失败。' },
@@ -90,11 +107,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, base
   }
   resource('', async (_, catalog) => catalog)
   resource('/instance', async (query, catalog, file) => {
-    const layout = catalog.layouts.find(entry => entry.id === query.get('layoutId'))
-    const slot = layout?.slots.find(entry => entry.id === query.get('slotId'))
-    const container = catalog.containers.find(entry => entry.id === slot?.containerId)
-    if (!slot || !container) throw new VerificationError(404, '找不到指定布局槽位。')
-    if (!container.enabled) throw new VerificationError(409, '所选场景容器已停用。')
+    const { slot, container } = stageSelection(catalog, query.get('layoutId'), query.get('slotId'), query.get('containerId'))
     const base = await readBaseline(file)
     const { file: _, ...model } = base.model
     const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
@@ -102,7 +115,8 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, base
     return {
       id: randomUUID(),
       baseline: {
-        version: base.version, container: { id: container.id, name: container.name }, slot, model, camera: container.camera,
+        version: base.version, container: { id: container.id, name: container.name },
+        slot: { id: slot.id, containerId: container.id }, model, camera: container.camera,
         lighting: chosen?.lighting, background: chosen?.background, shadow: chosen?.shadow,
         fog: chosen?.fog, sky: chosen?.sky, ambience: chosen?.ambience, cloud: chosen?.cloud,
         vignette: chosen?.vignette, environmentPreset: chosen?.identity, environmentView: chosen?.view,

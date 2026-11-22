@@ -9,6 +9,7 @@ const host = element('scene-viewport')
 const notice = element('scene-status')
 const viewParams = new URL(location.href).searchParams
 let linkedRevision = Number(viewParams.get('presetRevision')) || undefined
+let selectPresetForLinkedSlot = !viewParams.has('layoutId') || viewParams.has('presetId')
 const records = new Map()
 const stepLabels = {
   'layout-ready': '布局槽位就绪',
@@ -185,13 +186,19 @@ async function start() {
     const selected = presetSelect.selectedOptions[0]
     active = await read('runs', {
       mode: modeSelect.value,
-      presetId: selected?.value,
-      presetRevision: selected ? linkedRevision ?? Number(selected.dataset.revision) : undefined,
+      presetId: selectPresetForLinkedSlot ? selected?.value : undefined,
+      presetRevision: selected && selectPresetForLinkedSlot ? linkedRevision ?? Number(selected.dataset.revision) : undefined,
       zone: viewParams.get('zone') ?? undefined,
       theme: viewParams.get('theme') ?? undefined,
+      layoutId: viewParams.get('layoutId') ?? undefined,
+      slotId: viewParams.get('slotId') ?? undefined,
+      containerId: viewParams.get('containerId') ?? undefined,
     })
     id = active.id
     currentPreset = active.baseline.environmentPreset ?? null
+    if (currentPreset && presetSelect.querySelector('option[value="' + CSS.escape(currentPreset.id) + '"]')) {
+      presetSelect.value = currentPreset.id
+    }
     remember(active, true)
     const owner = element('scene-view-owner')
     owner.textContent = active.baseline.container.name + ' · 本页运行 ' + id
@@ -276,7 +283,10 @@ async function changeEnvironment(detach) {
 }
 
 startButton.addEventListener('click', start)
-presetSelect.addEventListener('change', () => { linkedRevision = undefined })
+presetSelect.addEventListener('change', () => {
+  linkedRevision = undefined
+  selectPresetForLinkedSlot = true
+})
 focusButton.addEventListener('click', focus)
 element('scene-apply-environment').addEventListener('click', () => changeEnvironment(false))
 element('scene-detach-environment').addEventListener('click', () => changeEnvironment(true))
