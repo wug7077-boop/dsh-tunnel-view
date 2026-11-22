@@ -101,3 +101,12 @@ body {
   .ordered-segments li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .ordered-segments li strong { grid-column: 1 / -1; }
 }
+.calibration-fields {
+  display: grid;
+  grid-template-columns: minmax(104px, 160px) minmax(0, 1fr);
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0 0;
+}
+.calibration-fields[hidden] { display: none; }
+.calibration-fields dt { color: var(--color-text-muted); }
+.calibration-fields dd { margin: 0; overflow-wrap: anywhere; }

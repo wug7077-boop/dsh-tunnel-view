@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 import { lookupChainage, parseChainageExpression } from './chainage.js'
+import { normalizeCalibration } from './mileage.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
 
 export interface LineDirectoryEntry {
@@ -25,6 +26,7 @@ const queryPaths = {
   spans: '/twin/api/linear-spans',
   chainage: '/twin/api/chainage',
   segment: '/twin/api/segment-detail',
+  calibration: '/twin/api/mileage-calibration',
 }
 
 function reply(status: number, message: string, data: unknown = null): Response {
@@ -70,6 +72,14 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
     if (!source) return reply(503, '线路数据源尚未接入')
     const snapshot = await source.read(lineTagId)
     if (!snapshot) return reply(404, `未找到线路 #${lineTagId}`)
+
+    if (kind === 'calibration') {
+      return reply(200, 'ok', {
+        lineTagId,
+        calibration: normalizeCalibration(snapshot.mileage?.calibration),
+        thresholds: snapshot.mileage?.thresholds ?? null,
+      })
+    }
 
     const line = projectLinearSpans(snapshot)
     if (!line.ok && (tagId !== null || chainage !== null)) {

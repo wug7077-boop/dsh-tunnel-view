@@ -14,7 +14,9 @@
     "web/line-query.js",
     "web/admin-query.js",
     "web/segment-layout.html",
-    "web/segment-layout.js"
+    "web/segment-layout.js",
+    "web/mileage-calibration.html",
+    "web/mileage-calibration.js"
   ],
   "style": {
     "source": "bundle",
@@ -58,6 +60,24 @@
       "actions": [
         {
           "focus": "#layout-line"
+        }
+      ]
+    },
+    {
+      "name": "里程标定查看",
+      "route": "mileage-calibration",
+      "url": "http://127.0.0.1:4178/twin/mileage-calibration",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#calibration-fields:not([hidden])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#calibration-line"
         }
       ]
     }

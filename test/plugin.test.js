@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 13)
+    assert.equal(routes.size, 16)
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
       assert.equal(entry.status, 302)
@@ -96,10 +96,22 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(result.data.spans[0].mileage.mid, 6695)
     assert.equal(result.data.revision, '测试快照')
 
+    const calibration = routes.get('/twin/api/mileage-calibration')
+    const readCalibration = async (lineTagId) => calibration(new Request(
+      `http://localhost/twin/api/mileage-calibration?lineTagId=${lineTagId}`,
+    ))
+    assert.equal((await readCalibration('bad')).status, 400)
+    const settings = await readCalibration(9)
+    assert.equal(settings.status, 200)
+    const { data: config } = await settings.json()
+    assert.equal(config.calibration.originChainage, 6700)
+    assert.deepEqual(config.thresholds, { mismatchMeters: 1 })
+    assert.equal((await readCalibration(8)).status, 404)
+
     const unknown = await send('?lineTagId=8')
     assert.equal(unknown.status, 404)
     assert.equal((await unknown.json()).data, null)
-    assert.deepEqual(reads, [9, 8])
+    assert.deepEqual(reads, [9, 9, 8, 8])
     const lookup = routes.get('/twin/api/chainage')
     const find = expression => lookup(new Request(
       `http://localhost/twin/api/chainage?lineTagId=9&chainage=${encodeURIComponent(expression)}`,
@@ -120,6 +132,9 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
 
     calibrated = false
     assert.equal((await find('6695')).status, 422)
+    assert.deepEqual((await (await readCalibration(9)).json()).data, {
+      lineTagId: 9, calibration: null, thresholds: null,
+    })
     const detail = routes.get('/twin/api/segment-detail')
     const getSegment = query => detail(new Request(`http://localhost/twin/api/segment-detail?${query}`))
     const segmentReply = await getSegment('lineTagId=9&tagId=2')

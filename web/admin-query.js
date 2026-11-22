@@ -14,7 +14,7 @@ export async function query(route, params = {}, signal) {
   return { status: response.status, ...(await response.json()) }
 }
 
-function station(value) {
+export function station(value) {
   const normalized = Math.round(value * 1000) / 1000
   const km = Math.floor(normalized / 1000)
   const [meters, fraction] = (normalized - km * 1000).toFixed(3).split('.')

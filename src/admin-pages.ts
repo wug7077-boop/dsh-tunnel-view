@@ -5,10 +5,12 @@ import { registerProtectedResource } from './web-resource.js'
 const pages = [
   { path: '/twin/line-query', file: 'line-query.html', title: '线路与桩号查询' },
   { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看' },
+  { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
 ] as const
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
+  ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
   ['/twin/line-query/vendor/porcelain/main.css', 'vendor/porcelain/main.css', 'text/css; charset=utf-8'],
