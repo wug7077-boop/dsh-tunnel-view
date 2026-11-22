@@ -46,6 +46,7 @@ try {
     lighting: JSON.parse(el.dataset.lighting),
     lightCount: Number(el.dataset.lightCount),
     shadow: JSON.parse(el.dataset.shadow),
+    fog: JSON.parse(el.dataset.fog),
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
   function checkLighting(frame) {
@@ -76,7 +77,10 @@ try {
     const run = (await readHistory()).find(item => item.id === id)
     assert.equal(run?.mode, mode)
     assert.ok(closeTo(run.baseline.lighting.directional.direction, lighting.directional.direction))
-    assert.deepEqual(run.baseline, {
+    const { fog, ...renderedBaseline } = run.baseline
+    assert.equal(fog.mode, 'mountain')
+    assert.equal(fog.start, original.presets.find(preset => preset.id === presetId).config.atmosphere.fog.mountain.start)
+    assert.deepEqual(renderedBaseline, {
       ...baseline, model: publicModel,
       lighting: { ...lighting, directional: { ...lighting.directional, direction: run.baseline.lighting.directional.direction } },
       background, environmentPreset: identity,
@@ -176,7 +180,7 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 1)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 3)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
@@ -233,8 +237,50 @@ try {
   }, [onImage, offImage, restoredImage, backdrop].map(image => image.toString('base64')))
   assert.ok(pixelCounts.darkened > 100, JSON.stringify(pixelCounts))
   assert.ok(pixelCounts.recovered >= pixelCounts.darkened * 0.98, JSON.stringify(pixelCounts))
+  const fogModes = [
+    ['verify-near-fog', { mode: 'mountain', start: 0 }],
+    ['verify-near-linear-fog', { mode: 'linear', near: 20, far: 40 }],
+    [null, { mode: 'off' }],
+    [catalog.defaultId, { mode: 'mountain', start: 500 }],
+  ]
+  const fogImages = []
+  for (const [index, [id, expected]] of fogModes.entries()) {
+    if (id) await page.selectOption('#scene-preset', id)
+    await page.locator(id ? '#scene-apply-environment' : '#scene-detach-environment').click()
+    await page.locator('#scene-events li[data-step="environment"]').nth(index + 3).waitFor()
+    const frame = await snapshot()
+    assert.deepEqual(frame.fog, expected)
+    assert.deepEqual(frame.position, initial.position)
+    assert.deepEqual(frame.target, initial.target)
+    assert.ok(await canvas.evaluate((node, original) => node === original, sameCanvas))
+    const image = await host.screenshot({ path: join(output, `雾效-${index + 1}.png`) })
+    fogImages.push(image)
+  }
+  const fogPixels = await page.evaluate(async screens => {
+    async function decode(src) {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + src
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = img.width
+      canvas.height = img.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 0)
+      return ctx.getImageData(0, 0, img.width, img.height).data
+    }
+    const [clear, mountain, linear, restored] = await Promise.all(screens.map(decode))
+    const counts = { mountain: 0, linear: 0, restored: 0 }
+    for (let i = 0; i < clear.length; i += 4) {
+      for (const [name, pixels] of Object.entries({ mountain, linear, restored })) {
+        if ([0, 1, 2].some(channel => Math.abs(clear[i + channel] - pixels[i + channel]) >= 3)) counts[name]++
+      }
+    }
+    return counts
+  }, [onImage, fogImages[0], fogImages[1], fogImages[3]].map(image => image.toString('base64')))
+  assert.ok(fogPixels.mountain > 500 && fogPixels.linear > 500, JSON.stringify(fogPixels))
+  assert.ok(fogPixels.restored <= 5, JSON.stringify(fogPixels))
   const receipts = (await readHistory()).find(run => run.id === first.id).environmentReceipts
-  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [shadowOff.id, null, catalog.defaultId])
+  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [shadowOff.id, null, catalog.defaultId, ...fogModes.map(([id]) => id)])
   assert.equal(receipts[0].shadow.canvasEnabled, false)
   assert.equal(receipts[2].shadow.canvasEnabled, true)
   await sameCanvas.dispose()
@@ -254,12 +300,13 @@ try {
   await visibleStep('failed')
   await history.selectOption(first.id)
   await visibleStep('focus-landed')
-  assert.equal(await page.locator('#scene-events li[data-step="environment"]').count(), 3)
+  assert.equal(await page.locator('#scene-events li[data-step="environment"]').count(), 7)
   assert.match(await page.locator('#scene-identities').innerText(), /当前有效环境 · 修订 138/)
   assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
   console.log('接收面阴影像素', pixelCounts)
+  console.log('雾效像素差', fogPixels)
 } finally {
   await browser.close()
 }

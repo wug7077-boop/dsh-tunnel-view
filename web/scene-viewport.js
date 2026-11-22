@@ -5,6 +5,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createSceneShadows } from './scene-shadows.js'
+import { createSceneFog } from './scene-fog.js'
 
 const fallbackLighting = {
   enabled: true,
@@ -120,6 +121,7 @@ export function createSceneViewport(host, run, onContextLost) {
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
   const scene = new Scene()
+  const fog = createSceneFog(scene)
   let lighting
   let shadow
   function installEnvironment(environment) {
@@ -133,6 +135,7 @@ export function createSceneViewport(host, run, onContextLost) {
     }
     shadow = environment?.shadow
     lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
+    fog.configure(environment?.fog, environment?.lighting)
   }
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
@@ -172,6 +175,7 @@ export function createSceneViewport(host, run, onContextLost) {
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
     canvas.dataset.triangles = String(renderer.info.render.triangles - (shadowFrame.receiverDrawn ? 2 : 0))
     canvas.dataset.shadow = JSON.stringify(shadowFrame)
+    canvas.dataset.fog = JSON.stringify(fog.evidence())
     canvas.dataset.lighting = JSON.stringify(lighting.evidence())
     canvas.dataset.lightCount = String(scene.children.filter(node => node.isLight).length)
   }
@@ -233,6 +237,7 @@ export function createSceneViewport(host, run, onContextLost) {
         throw new Error('模型没有可定位的几何，请检查基线模型。')
       }
       shadows.registerModel(model)
+      fog.registerModel(model)
       lighting.invalidateShadow()
       shadows.configure(shadow, lighting.castsShadow, bounds)
       await nextFrame(signal)
@@ -288,6 +293,7 @@ export function createSceneViewport(host, run, onContextLost) {
       controls.dispose()
       disposeModel(model)
       shadows.dispose()
+      fog.configure()
       lighting.dispose()
       renderer.dispose()
       renderer.forceContextLoss()

@@ -1,0 +1,114 @@
+import { Color, Fog, Vector3, Vector4 } from 'three'
+
+const worldPosition = /* glsl */ `
+  vec4 tunnelFogWorld = vec4(transformed, 1.0);
+  #ifdef USE_BATCHING
+    tunnelFogWorld = batchingMatrix * tunnelFogWorld;
+  #endif
+  #ifdef USE_INSTANCING
+    tunnelFogWorld = instanceMatrix * tunnelFogWorld;
+  #endif
+  vTunnelFogWorld = (modelMatrix * tunnelFogWorld).xyz;
+`
+
+const mountainFog = /* glsl */ `
+  varying vec3 vTunnelFogWorld;
+  uniform vec4 tunnelFogRange;
+  uniform vec3 tunnelFogColor;
+  uniform vec3 tunnelFogHeight;
+  uniform vec3 tunnelFogSunDirection;
+  uniform vec3 tunnelFogSunColor;
+  uniform vec2 tunnelFogTint;
+
+  float tunnelFogExp(float value) {
+    return exp(clamp(value, -50.0, 50.0));
+  }
+
+  vec3 applyTunnelMountainFog(vec3 color) {
+    if (tunnelFogRange.x < 0.5) return color;
+    vec3 ray = vTunnelFogWorld - cameraPosition;
+    float distanceToSurface = length(ray);
+    float lengthInFog = max(distanceToSurface - tunnelFogRange.y, 0.0);
+    if (lengthInFog <= 0.0) return color;
+    float slope = ray.y / max(distanceToSurface, 1e-6);
+    float density = tunnelFogRange.z;
+    float depth = density * lengthInFog;
+    if (tunnelFogHeight.x > 0.5) {
+      float base = tunnelFogHeight.y;
+      float falloff = tunnelFogHeight.z;
+      if (abs(slope) <= 1e-4) {
+        depth *= tunnelFogExp(-(cameraPosition.y - base) / falloff);
+      } else {
+        float entryY = cameraPosition.y + slope * tunnelFogRange.y;
+        float entry = tunnelFogExp(-(entryY - base) / falloff);
+        float exitDensity = tunnelFogExp(-(vTunnelFogWorld.y - base) / falloff);
+        depth = density * falloff * (entry - exitDensity) / slope;
+      }
+    }
+    float alpha = min(tunnelFogRange.w, 1.0 - exp(-max(depth, 0.0)));
+    float facingSun = max(dot(ray / max(distanceToSurface, 1e-6), tunnelFogSunDirection), 0.0);
+    float tint = tunnelFogTint.x > 0.0 ? tunnelFogTint.x * pow(facingSun, tunnelFogTint.y) : 0.0;
+    return mix(color, mix(tunnelFogColor, tunnelFogSunColor, tint), alpha);
+  }
+`
+
+export function createSceneFog(scene) {
+  const uniforms = {
+    tunnelFogRange: { value: new Vector4() },
+    tunnelFogColor: { value: new Color() },
+    tunnelFogHeight: { value: new Vector3() },
+    tunnelFogSunDirection: { value: new Vector3() },
+    tunnelFogSunColor: { value: new Color() },
+    tunnelFogTint: { value: { x: 0, y: 1 } },
+  }
+
+  return {
+    registerModel(root) {
+      const materials = new Set()
+      root.traverse(node => {
+        if (!node.isMesh) return
+        for (const material of [].concat(node.material)) {
+          if (material.isMeshStandardMaterial || material.isMeshBasicMaterial) materials.add(material)
+        }
+      })
+      for (const material of materials) {
+        const previous = material.onBeforeCompile
+        const cacheKey = material.customProgramCacheKey()
+        material.customProgramCacheKey = () => cacheKey + '/tunnel-mountain-fog'
+        material.onBeforeCompile = function (shader, renderer) {
+          previous.call(this, shader, renderer)
+          Object.assign(shader.uniforms, uniforms)
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vTunnelFogWorld;')
+            .replace('#include <project_vertex>', '#include <project_vertex>\n' + worldPosition)
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\n' + mountainFog)
+            .replace('#include <opaque_fragment>', 'outgoingLight = applyTunnelMountainFog(outgoingLight);\n#include <opaque_fragment>')
+        }
+      }
+    },
+    configure(fog, lighting) {
+      scene.fog = fog?.mode === 'linear' ? new Fog(fog.color, fog.near, fog.far) : null
+      const range = uniforms.tunnelFogRange.value
+      range.x = 0
+      if (fog?.mode !== 'mountain') return
+      range.set(1, fog.start, fog.density, fog.maxOpacity)
+      uniforms.tunnelFogColor.value.set(fog.color)
+      uniforms.tunnelFogHeight.value.set(Number(fog.height.enabled), fog.height.base, fog.height.falloff)
+      const sun = lighting?.directional
+      const tint = uniforms.tunnelFogTint.value
+      tint.x = 0
+      if (fog.sunTint.enabled && lighting?.enabled && sun?.enabled && sun.intensity > 0) {
+        uniforms.tunnelFogSunDirection.value.fromArray(sun.direction)
+        uniforms.tunnelFogSunColor.value.set(sun.color)
+        tint.x = fog.sunTint.strength
+        tint.y = fog.sunTint.power
+      }
+    },
+    evidence() {
+      if (scene.fog) return { mode: 'linear', near: scene.fog.near, far: scene.fog.far }
+      const range = uniforms.tunnelFogRange.value
+      return range.x ? { mode: 'mountain', start: range.y } : { mode: 'off' }
+    },
+  }
+}

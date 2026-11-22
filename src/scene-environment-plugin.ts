@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import { readBackground, readLighting, record, VerificationError, type SceneShadow } from './scene-baseline.js'
+import { readBackground, readLighting, record, VerificationError, type SceneFog, type SceneShadow } from './scene-baseline.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export const environmentService = 'tunnelSceneEnvironment'
@@ -64,6 +64,36 @@ function readShadow(value: unknown): SceneShadow {
     left, right, bottom, top, radius, bias: number('bias'), normalBias: number('normalBias') }
 }
 
+function readFog(config: Record<string, unknown>): SceneFog | undefined {
+  const atmosphere = record(config.atmosphere)
+  const fog = record(atmosphere.fog)
+  if (config.enabled !== true || atmosphere.enabled !== true || fog.enabled !== true) return undefined
+  const desert = record(atmosphere.ambience).biome === 'desert'
+  const invalid = () => new VerificationError(503, '环境预设的雾模式或参数无效。')
+  if (fog.mode === 'linear') {
+    if (typeof fog.distance !== 'number' || !Number.isFinite(fog.distance) || fog.distance <= 0) throw invalid()
+    const far = Math.max(fog.distance, 1)
+    return { mode: 'linear', color: desert ? '#d8be95' : '#c6dcec', near: far * 0.5, far }
+  }
+  if (fog.mode !== 'mountain') throw invalid()
+  const mountain = record(fog.mountain)
+  const height = record(mountain.height)
+  const tint = record(mountain.sunTint)
+  const number = (n: unknown, min = 0, max = Infinity) => {
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) throw invalid()
+    return n
+  }
+  const color = mountain.color == null ? (desert ? '#dcc6a0' : '#c6dcec') : hex(mountain.color)
+  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color) ||
+      typeof height.enabled !== 'boolean' || typeof tint.enabled !== 'boolean') throw invalid()
+  return {
+    mode: 'mountain', color, start: number(mountain.start), density: number(mountain.density),
+    maxOpacity: number(mountain.maxOpacity, 0, 1),
+    height: { enabled: height.enabled, base: number(height.base, -Infinity), falloff: number(height.falloff, 1e-6) },
+    sunTint: { enabled: tint.enabled, strength: number(tint.strength, 0, 1), power: number(tint.power) },
+  }
+}
+
 function resolvePreset(raw: Record<string, unknown>) {
   const appearance = record(raw.appearance)
   const variant = appearance.mode === 'dark' ? appearance.dark
@@ -91,12 +121,12 @@ function resolvePreset(raw: Record<string, unknown>) {
   const background = readBackground(!config.enabled || !bg.enabled ? { mode: 'transparent' }
     : bg.mode === 'gradient' ? { ...record(record(bg.gradient).radial), mode: 'gradient' }
       : { mode: bg.mode, color: hex(bg.color) })
-  return { lighting, background, shadow: readShadow(zone.shadow) }
+  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config) }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, shadowComparison: boolean) {
+function service(file: string, shadowComparison: boolean, fogComparison: boolean) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -104,6 +134,18 @@ function service(file: string, shadowComparison: boolean) {
       catalog.entries.set(shadowComparisonId, {
         identity: { id: shadowComparisonId, name: '验收对照 · 关闭太阳阴影', revision: identity.revision },
         config: merge(config, { lighting: { zones: { overview: { shadow: { canvasEnabled: false } } } } }),
+      })
+    }
+    if (fogComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      const id = 'verify-near-fog'
+      catalog.entries.set(id, {
+        identity: { id, name: '验收对照 · 近距山地雾', revision: identity.revision },
+        config: merge(config, { atmosphere: { fog: { mountain: { start: 0 } } } }),
+      })
+      catalog.entries.set('verify-near-linear-fog', {
+        identity: { id: 'verify-near-linear-fog', name: '验收对照 · 近距线性雾', revision: identity.revision },
+        config: merge(config, { atmosphere: { fog: { mode: 'linear', distance: 40 } } }),
       })
     }
     return catalog
@@ -128,7 +170,7 @@ function service(file: string, shadowComparison: boolean) {
 
 export type SceneEnvironmentService = ReturnType<typeof service>
 
-export function apply(ctx: Context, config?: { catalogFile: string; shadowComparison?: boolean }) {
+export function apply(ctx: Context, config?: { catalogFile: string; shadowComparison?: boolean; fogComparison?: boolean }) {
   if (!config?.catalogFile) throw new Error('请配置完整环境预设清单路径。')
-  ctx.provide(environmentService, service(config.catalogFile, config.shadowComparison === true))
+  ctx.provide(environmentService, service(config.catalogFile, config.shadowComparison === true, config.fogComparison === true))
 }

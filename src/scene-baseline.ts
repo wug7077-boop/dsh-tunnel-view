@@ -46,6 +46,14 @@ export interface ScenePreset {
   revision: number
 }
 
+export type SceneFog =
+  | { mode: 'linear'; color: string; near: number; far: number }
+  | {
+    mode: 'mountain'; color: string; start: number; density: number; maxOpacity: number
+    height: { enabled: boolean; base: number; falloff: number }
+    sunTint: { enabled: boolean; strength: number; power: number }
+  }
+
 export interface SceneBaseline {
   version: string
   container: { id: string; name: string }
@@ -55,6 +63,7 @@ export interface SceneBaseline {
   lighting?: SceneLighting
   background?: SceneBackground
   shadow?: SceneShadow
+  fog?: SceneFog
   environmentPreset?: ScenePreset
   source?: unknown
 }
