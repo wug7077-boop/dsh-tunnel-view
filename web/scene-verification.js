@@ -8,6 +8,11 @@ const historySelect = element('scene-history')
 const host = element('scene-viewport')
 const notice = element('scene-status')
 const viewParams = new URL(location.href).searchParams
+const sourceParams = new URLSearchParams()
+for (const key of ['layoutId', 'slotId', 'containerId']) {
+  if (viewParams.has(key)) sourceParams.set(key, viewParams.get(key))
+}
+element('scene-use-dedicated').hidden = !sourceParams.has('layoutId') && !sourceParams.has('slotId')
 let linkedRevision = Number(viewParams.get('presetRevision')) || undefined
 let selectPresetForLinkedSlot = !viewParams.has('layoutId') || viewParams.has('presetId')
 const records = new Map()
@@ -190,9 +195,7 @@ async function start() {
       presetRevision: selected && selectPresetForLinkedSlot ? linkedRevision ?? Number(selected.dataset.revision) : undefined,
       zone: viewParams.get('zone') ?? undefined,
       theme: viewParams.get('theme') ?? undefined,
-      layoutId: viewParams.get('layoutId') ?? undefined,
-      slotId: viewParams.get('slotId') ?? undefined,
-      containerId: viewParams.get('containerId') ?? undefined,
+      ...Object.fromEntries(sourceParams),
     })
     id = active.id
     currentPreset = active.baseline.environmentPreset ?? null
@@ -292,7 +295,9 @@ element('scene-apply-environment').addEventListener('click', () => changeEnviron
 element('scene-detach-environment').addEventListener('click', () => changeEnvironment(true))
 historySelect.addEventListener('change', showSelected)
 try {
-  const [history, catalog] = await Promise.all([read('runs'), read('presets')])
+  const [history, catalog, source] = await Promise.all([read('runs'), read('presets'), read('source?' + sourceParams)])
+  const sourceLabel = source.kind === 'dedicated' ? '专用验证容器' : '大屏容器'
+  element('scene-heading').textContent = sourceLabel + ' · ' + source.container.name
   environmentAvailable = catalog.live === true
   element('scene-environment-controls').hidden = !environmentAvailable
   for (const run of history.reverse()) remember(run, true)

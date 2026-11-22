@@ -76,6 +76,7 @@ test('未配置场景验证时保留入口并说明如何配置', async t => {
 
 test('独立运行钉住基线，读取模型核对校验值，重载后两次记录都在', async t => {
   const { request, baseline, bytes, asset, config } = await setup(t)
+  assert.deepEqual(await (await request('source')).json(), { kind: 'dedicated', container: baseline.container, slot: baseline.slot })
   assert.deepEqual(await (await request('runs')).json(), [])
   const first = await start(request, 'normal')
   assert.equal(first.status, 'running')

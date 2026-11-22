@@ -14,10 +14,13 @@
   <main class="line-workspace" data-surface="layout">
     <header class="page-heading">
       <h1>场景验证</h1>
-      <p>从固定基线加载模型，聚焦后核对执行轨迹。</p>
+      <p>启动容器实例后，可检查模型、环境和镜头的执行轨迹。</p>
     </header>
     <section class="base-card" data-surface="card" aria-labelledby="scene-heading">
-      <h2 id="scene-heading">验证场景</h2>
+      <div class="scene-source">
+        <h2 id="scene-heading">验证场景</h2>
+        <a href="/twin/scene-verification" id="scene-use-dedicated" class="btn" data-control-kind="button" data-variant="secondary" hidden>使用专用验证容器</a>
+      </div>
       <div class="scene-controls">
         <label class="query-field" for="scene-preset" id="scene-preset-field" hidden>环境预设
           <select id="scene-preset" class="select" data-control-kind="input" disabled></select>

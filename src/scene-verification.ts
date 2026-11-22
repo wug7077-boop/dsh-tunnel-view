@@ -73,16 +73,22 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
+async function verificationSource(config: SceneVerificationConfig, { layoutId, slotId, containerId }: Record<string, unknown>,
+  stage?: SceneStageCatalogReader) {
+  if (layoutId === undefined && slotId === undefined) return { baselineFile: config.baselineFile }
+  if (!stage) throw new VerificationError(503, '当前实例未配置场景展示。')
+  const selection = stageSelection(await stage(), layoutId, slotId, typeof containerId === 'string' ? containerId : undefined)
+  return { baselineFile: stage.baselineFile ?? config.baselineFile, selection }
+}
+
 async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme, layoutId, slotId, containerId }: Record<string, unknown>,
   provider?: SceneEnvironmentService, stage?: SceneStageCatalogReader) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
-  const useStage = layoutId !== undefined || slotId !== undefined
-  const baselineFile = useStage ? stage?.baselineFile ?? config.baselineFile : config.baselineFile
+  const { baselineFile, selection } = await verificationSource(config, { layoutId, slotId, containerId }, stage)
   const baseline = await readBaseline(baselineFile)
   let environmentOverride: Record<string, unknown> | undefined
-  if (useStage) {
-    if (!stage) throw new VerificationError(503, '当前实例未配置场景展示。')
-    const { container, slot } = stageSelection(await stage(), layoutId, slotId, typeof containerId === 'string' ? containerId : undefined)
+  if (selection) {
+    const { container, slot } = selection
     baseline.container = { id: container.id, name: container.name }
     baseline.slot = slot
     baseline.camera = container.camera
@@ -287,6 +293,25 @@ function errorResponse(error: unknown) {
 export function registerSceneVerification(ctx: Context, config?: SceneVerificationConfig) {
   const prefix = '/twin/api/scene-verification/'
   const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
+  const stage = () => ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined
+  ctx.effect(() => registerProtectedResource(ctx, prefix + 'source', async request => {
+    try {
+      const params = new URL(request.url).searchParams
+      const { baselineFile, selection } = await verificationSource(requireConfig(config), {
+        layoutId: params.get('layoutId') ?? undefined,
+        slotId: params.get('slotId') ?? undefined,
+        containerId: params.get('containerId') ?? undefined,
+      }, stage())
+      if (selection) {
+        const { id, name } = selection.container
+        return json({ kind: 'stage', container: { id, name }, slot: selection.slot })
+      }
+      const { container, slot } = await readBaseline(baselineFile)
+      return json({ kind: 'dedicated', container, slot })
+    } catch (error) {
+      return errorResponse(error)
+    }
+  }))
   ctx.effect(() => registerProtectedResource(ctx, prefix + 'ambient-audio', async request => {
     try {
       requireConfig(config)
@@ -341,8 +366,7 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       try {
         const settings = requireConfig(config)
         if (endpoint === 'runs' && req.method === 'GET') result = json(await listRuns(settings.runsDir))
-        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req), provider(),
-          ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined), 201)
+        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req), provider(), stage()), 201)
         else if (endpoint === 'events' && req.method === 'POST') result = json(await appendEvent(settings.runsDir, await readInput(req)))
         else if (endpoint === 'environment' && req.method === 'POST') result = json(await appendEnvironmentReceipt(settings.runsDir, await readInput(req), provider()))
         else result = json({ error: '该场景验证接口不支持此请求方法。' }, 405)

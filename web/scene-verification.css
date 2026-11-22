@@ -1,3 +1,6 @@
+.scene-source { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+#scene-use-dedicated { margin-block-end: var(--space-3); }
+#scene-use-dedicated[hidden] { display: none; }
 .scene-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); }
 .scene-controls .query-field { min-width: 10rem; }
 #scene-preset-field { max-width: 19rem; min-width: 0; }
