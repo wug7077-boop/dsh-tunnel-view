@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { record, VerificationError } from './scene-baseline.js'
 
 interface Route {
-  kind: 'exact'
+  kind: 'exact' | 'prefix'
   path: string
   auth: 'required'
 }
@@ -23,12 +23,17 @@ export function registerProtectedResource(
 
 type WebHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
 
-export function registerProtectedHandler(ctx: Context, path: string, handler: WebHandler): () => void {
+export function registerProtectedHandler(
+  ctx: Context,
+  path: string,
+  handler: WebHandler,
+  kind: Route['kind'] = 'exact',
+): () => void {
   const webServer = ctx.get('webServer') as WebServer
-  return webServer.register({ kind: 'exact', path, auth: 'required', handler })
+  return webServer.register({ kind, path, auth: 'required', handler })
 }
 
-function allowOrigin(request: IncomingMessage) {
+export function allowOrigin(request: IncomingMessage) {
   const origin = request.headers.origin
   const site = request.headers['sec-fetch-site']
   if (!origin && site !== 'cross-site' && site !== 'same-site') return

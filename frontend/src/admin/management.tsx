@@ -1,0 +1,34 @@
+import React, { Suspense, lazy } from 'react'
+import { createRoot } from 'react-dom/client'
+import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { App, ConfigProvider } from 'antd'
+import zhCN from 'antd/locale/zh_CN'
+import { porcelainAntdToken } from './theme/porcelainAntd'
+import 'antd/dist/reset.css'
+
+const MetaModelList = lazy(() => import('./domains/meta-model/MetaModelList'))
+const MetaModelDetail = lazy(() => import('./domains/meta-model/MetaModelDetail'))
+
+const mount = document.getElementById('management-root')
+if (!mount) throw new Error('管理页面缺少挂载节点。')
+
+const initialRoute = location.pathname.slice('/twin'.length)
+const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+createRoot(mount).render(
+  <QueryClientProvider client={queries}>
+    <ConfigProvider locale={zhCN} theme={{ token: porcelainAntdToken }}>
+      <App>
+        <HashRouter>
+          <Suspense fallback={<p role="status">正在载入管理页面…</p>}>
+            <Routes>
+              <Route path="/meta-models" element={<MetaModelList />} />
+              <Route path="/meta-models/:id" element={<MetaModelDetail />} />
+              <Route path="*" element={<Navigate to={initialRoute} replace />} />
+            </Routes>
+          </Suspense>
+        </HashRouter>
+      </App>
+    </ConfigProvider>
+  </QueryClientProvider>,
+)

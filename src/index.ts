@@ -6,10 +6,13 @@ import { registerLinearSpanQuery } from './linear-span-query.js'
 import { registerSceneVerification, type SceneVerificationConfig } from './scene-verification.js'
 import { registerSceneStage, type SceneStageConfig } from './scene-stage.js'
 
+import { registerManagement, type ManagementConfig } from './management/index.js'
+
 export const name = 'dsh-tunnel-view'
 export const inject = ['webServer']
 
 export interface Config {
+  management?: ManagementConfig
   sceneStage?: SceneStageConfig
   sceneVerification?: SceneVerificationConfig
   lineSnapshotFile?: string
@@ -36,6 +39,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
   registerSceneVerification(ctx, config?.sceneVerification)
   registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
+  registerManagement(ctx, config?.management)
   registerAdminPages(ctx)
   registerEnvironmentPresetAdmin(ctx)
 }

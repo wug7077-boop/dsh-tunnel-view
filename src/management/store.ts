@@ -1,0 +1,117 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { VerificationError } from '../scene-baseline.js'
+import { replaceSceneJson } from '../scene-config-write.js'
+
+export type Vector = [number, number, number]
+export type Anchor =
+  | { kind: 'world'; position: Vector; rotation: Vector }
+  | { kind: 'chainage'; lineId: number; metres: number; lateral: number; vertical: number; heading: number }
+export type SpaceKind = 'tunnel' | 'line' | 'segment'
+export interface Space { id: number; name: string; kind: SpaceKind; parentId: number | null; revision: number }
+export interface Placement {
+  id: number; name: string; modelId: number; metaModelId?: number; assetVersionId?: number
+  spaceId: number | null; anchor: Anchor | null; revision: number
+}
+export interface Model {
+  id: number; name: string; enabled: boolean; ownerMetaId?: number; tagIds: number[]
+  createdAt: string; currentVersionId: number | null; revision: number
+}
+export interface Mesh {
+  id: number; name: string; nodePath: string; glbNodePath: string; primitiveCount: number
+}
+export interface Resource {
+  id: number; modelId: number; version: string; notes: string | null; fileSize: number; sha256?: string
+  fileToken: string; uploadToken?: string; createdAt: string
+  transform: { upAxis: string; forwardAxis: string; scale: number }
+  meshes?: Mesh[]; clips?: { index: number; name: string }[]
+}
+export interface ModuleSelectionRule {
+  schemaVersion: 1
+  keyword: { operator?: string; includeAny?: string[]; includeAll?: string[]; excludeAny?: string[]; caseSensitive?: boolean }
+}
+export interface Module {
+  moduleKey: string; name: string; meshNodeIds: number[]; meshPaths: string[]; resourceVersionId: number | null
+  capabilities: string[]; pivot: Vector | null; axis: Vector | null
+  selectionRule?: ModuleSelectionRule; selectionSourceFingerprint?: string; revision: number
+}
+export interface MetaModel {
+  id: number; modelId: number; name: string; codePrefix: string | null; isDecorative: boolean
+  createdAt: string; modules: Module[]
+}
+export interface State {
+  schemaVersion: 1; nextId: number; templates: MetaModel[]; models: Model[]; resources: Resource[]
+  placements: Placement[]; spaces: Space[]
+}
+
+export const failure = (status: number, message: string): never => { throw new VerificationError(status, message) }
+export function unique<T extends { id: number }>(rows: T[], id: number, label: string): T {
+  return rows.find(row => row.id === id) ?? failure(404, '找不到' + label + '。')
+}
+export function newId(state: State) { return state.nextId++ }
+export const now = () => new Date().toISOString()
+export function label(value: unknown, field = '名称') {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 180) {
+    return failure(400, field + '须为 1 至 180 个字符。')
+  }
+  return value.trim()
+}
+export function positiveId(value: unknown) {
+  const id = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) return failure(400, '标识无效。')
+  return id
+}
+export function finite(value: unknown) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return failure(400, '请填写有限的坐标或偏移值。')
+  return value
+}
+export function vector(value: unknown): Vector {
+  if (!Array.isArray(value) || value.length !== 3) return failure(400, '坐标须包含三个分量。')
+  return [finite(value[0]), finite(value[1]), finite(value[2])]
+}
+export const modelOf = (state: State, id: number) => unique(state.models, id, '模型')
+export const metaOf = (state: State, id: number) => unique(state.templates, id, '元模型')
+export const resourceOf = (state: State, id: number) => unique(state.resources, id, '模型版本')
+export const currentOf = (state: State, model: Model) =>
+  model.currentVersionId === null ? null : resourceOf(state, model.currentVersionId)
+export function createModel(state: State, name: string, ownerMetaId?: number) {
+  const row: Model = { id: newId(state), name, ownerMetaId, enabled: true, tagIds: [],
+    createdAt: now(), currentVersionId: null, revision: 1 }
+  state.models.push(row)
+  return row
+}
+export function requireRevision(value: unknown, revision: number) {
+  if (value !== revision) failure(409, '资料已更新，请刷新后重新编辑。')
+}
+
+export function openCatalog(directory: string | undefined) {
+  let pending: Promise<unknown> = Promise.resolve()
+  const root = () => directory ?? failure(503, '请在独立 DSH 配置中设置 management.dataDir。')
+  const file = () => join(root(), 'catalog.json')
+  async function read(): Promise<State> {
+    try {
+      const saved = JSON.parse(await readFile(file(), 'utf8')) as State
+      if (saved.schemaVersion !== 1 || !Number.isSafeInteger(saved.nextId) ||
+        ![saved.templates, saved.models, saved.resources, saved.placements, saved.spaces].every(Array.isArray)) {
+        failure(503, '管理目录格式无法识别。')
+      }
+      return saved
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return { schemaVersion: 1, nextId: 1_000_000, templates: [], models: [], resources: [], placements: [], spaces: [] }
+    }
+  }
+  function write<T>(change: (state: State) => T | Promise<T>): Promise<T> {
+    const operation = pending.then(async () => {
+      const state = await read()
+      const result = await change(state)
+      await replaceSceneJson(file(), state)
+      return result
+    })
+    pending = operation.catch(() => undefined)
+    return operation
+  }
+  const asset = (token: string) => join(root(), 'assets', token + '.glb')
+  return { read, write, asset }
+}
+export type Catalog = ReturnType<typeof openCatalog>

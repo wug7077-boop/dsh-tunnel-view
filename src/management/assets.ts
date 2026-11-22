@@ -1,0 +1,169 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, open, rename, rm } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { dirname } from 'node:path'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { allowOrigin } from '../web-resource.js'
+import { record } from '../scene-baseline.js'
+import { failure, label, newId, now, type Catalog, type Model, type Resource, type State } from './store.js'
+
+const assetUrl = '/twin/api/model-versions/assets/'
+const maxSize = 512 * 1024 * 1024
+const defaultTransform = { upAxis: '+Y', forwardAxis: '+Z', scale: 1 }
+
+export function reserve(state: State, model: Model, input: Record<string, unknown>) {
+  const fileName = label(input.fileName, '文件名')
+  if (!/\.glb$/i.test(fileName)) failure(400, '请选择 GLB 模型。')
+  const size = Number(input.fileSize)
+  if (!Number.isSafeInteger(size) || size < 20 || size > maxSize) failure(400, '模型文件大小无效，单文件上限为 512 MB。')
+  const existing = state.resources.filter(row => row.modelId === model.id)
+  let sequence = existing.length + 1
+  while (existing.some(row => row.version === 'v' + sequence)) sequence++
+  const version = input.version ? label(input.version, '版本') : 'v' + sequence
+  if (existing.some(row => row.version === version)) failure(409, '该模型已有同名版本。')
+  const resource: Resource = { id: newId(state), modelId: model.id, version, notes: typeof input.notes === 'string' ? input.notes : null,
+    fileSize: size, fileToken: randomUUID(), uploadToken: randomUUID(), createdAt: now(), transform: { ...defaultTransform } }
+  state.resources.push(resource)
+  return { id: resource.id, version, modelId: model.id, versionId: resource.id,
+    uploadUrl: assetUrl + resource.id + '?upload=' + resource.uploadToken, objectKey: 'glb/' + resource.id, expiresIn: 0 }
+}
+
+export const downloadUrl = (id: number) => assetUrl + id
+
+export function versionWire(resource: Resource, model: Model) {
+  return { id: resource.id, modelId: model.id, modelVersionId: resource.id, version: resource.version,
+    isCurrent: model.currentVersionId === resource.id, filePath: 'glb/' + resource.id, fileSize: resource.fileSize,
+    notes: resource.notes, createdAt: resource.createdAt, modelTransform: resource.transform,
+    lodLevel: 0, chainageStart: null, chainageEnd: null, sha256: resource.sha256 ?? null }
+}
+
+export async function acceptAsset(catalog: Catalog, id: number, token: string | null, req: IncomingMessage) {
+  allowOrigin(req)
+  const state = await catalog.read()
+  const resource = state.resources.find(row => row.id === id)
+  if (!resource?.uploadToken || resource.uploadToken !== token) return failure(404, '上传地址已失效。')
+  const exact = resource.fileSize
+  const destination = catalog.asset(resource.fileToken)
+  const temporary = destination + '.' + randomUUID()
+  const hash = createHash('sha256')
+  let size = 0
+  const counter = new Transform({
+    transform(chunk: Buffer, _encoding, next) {
+      size += chunk.length
+      if (size > exact) return next(new Error('文件大小超出声明值。'))
+      hash.update(chunk)
+      next(null, chunk)
+    },
+  })
+  try {
+    await mkdir(dirname(destination), { recursive: true })
+    try {
+      await pipeline(req, counter, createWriteStream(temporary, { flags: 'wx', mode: 0o600 }))
+    } catch (error) {
+      if (size > exact) return failure(413, '文件大小超出声明值。')
+      throw error
+    }
+    if (size !== exact) return failure(400, '文件大小与声明值不一致，请重新上传。')
+    const geometry = await inspectGlb(temporary, size)
+    await catalog.write(draft => {
+      const row = draft.resources.find(item => item.id === id)
+      if (!row || row.uploadToken !== token || row.sha256) return failure(409, '该版本已上传或已失效。')
+      geometry.meshes.forEach(mesh => { mesh.id = newId(draft) })
+      Object.assign(row, geometry, { sha256: hash.digest('hex') })
+      return rename(temporary, destination)
+    })
+  } finally {
+    await rm(temporary, { force: true })
+  }
+}
+
+async function inspectGlb(file: string, size: number) {
+  const handle = await open(file)
+  try {
+    const header = Buffer.alloc(20)
+    await handle.read(header, 0, header.length, 0)
+    const jsonSize = header.readUInt32LE(12)
+    if (header.toString('ascii', 0, 4) !== 'glTF' || header.readUInt32LE(4) !== 2 ||
+        header.readUInt32LE(8) !== size || header.readUInt32LE(16) !== 0x4e4f534a ||
+        jsonSize < 2 || jsonSize > size - 20 || jsonSize > 32 * 1024 * 1024) return failure(422, 'GLB 模型头无效。')
+    const content = Buffer.alloc(jsonSize)
+    await handle.read(content, 0, jsonSize, 20)
+    let doc
+    try { doc = record(JSON.parse(content.toString('utf8'))) }
+    catch { return failure(422, 'GLB 模型目录无法解析。') }
+    const nodes = Array.isArray(doc.nodes) ? doc.nodes.map(record) : []
+    const definitions = Array.isArray(doc.meshes) ? doc.meshes.map(record) : []
+    const scenes = Array.isArray(doc.scenes) ? doc.scenes.map(record) : []
+    const scene = scenes[typeof doc.scene === 'number' ? doc.scene : 0]
+    if (nodes.length > 200_000) return failure(422, 'GLB 模型节点数量超过上限。')
+    const external = [doc.buffers, doc.images].some(rows => Array.isArray(rows) && rows.some(item => {
+      const uri = record(item).uri
+      return typeof uri === 'string' && !uri.startsWith('data:')
+    }))
+    if (external) return failure(422, '请上传内嵌缓冲和纹理的 GLB。')
+    const meshes: NonNullable<Resource['meshes']> = []
+    const visited = new Set<number>()
+    const walk = (siblings: unknown[], prefix: string, depth: number) => {
+      if (depth > 128) return failure(422, 'GLB 节点层级超过上限。')
+      const used = new Map<string, number>()
+      for (const index of siblings) {
+        if (typeof index !== 'number' || !Number.isInteger(index) || !nodes[index] || visited.has(index)) {
+          return failure(422, 'GLB 模型节点树包含无效或重复的引用。')
+        }
+        visited.add(index)
+        const node = nodes[index]
+        const name = typeof node.name === 'string' && node.name.trim() ? node.name : '节点 ' + index
+        const rawPath = name.replaceAll('~', '~0').replaceAll('/', '~1').replaceAll('#', '~2')
+        const count = used.get(rawPath) ?? 0
+        used.set(rawPath, count + 1)
+        const nodePath = prefix + rawPath + (count ? '#' + count : '')
+        if (typeof node.mesh === 'number') {
+          const definition = definitions[node.mesh]
+          if (!definition || !Array.isArray(definition.primitives)) return failure(422, 'GLB 网格索引无效。')
+          meshes.push({ id: index + 1, name, nodePath, glbNodePath: nodePath, primitiveCount: definition.primitives.length })
+        }
+        if (Array.isArray(node.children)) walk(node.children, nodePath + '/', depth + 1)
+      }
+    }
+    if (scene && Array.isArray(scene.nodes)) walk(scene.nodes, '', 0)
+    if (!meshes.length) return failure(422, 'GLB 默认场景没有可用的网格。')
+    const clips = Array.isArray(doc.animations) ? doc.animations.map((animation, index) => {
+      const { name } = record(animation)
+      return { index, name: typeof name === 'string' ? name : '' }
+    }) : []
+    return { meshes, clips }
+  } finally {
+    await handle.close()
+  }
+}
+
+export async function sendAsset(catalog: Catalog, resource: Resource, req: IncomingMessage, res: ServerResponse) {
+  if (!resource.sha256 || resource.uploadToken) return failure(404, '该版本尚未确认上传。')
+  const file = await open(catalog.asset(resource.fileToken)).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return failure(404, '模型文件缺失。')
+    throw error
+  })
+  try {
+    res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': resource.fileSize, 'cache-control': 'private, no-store',
+      etag: '"' + resource.sha256 + '"' })
+    if (req.method === 'HEAD') { res.end(); return }
+    await pipeline(createReadStream('', { fd: file, autoClose: false }), res)
+  } finally {
+    await file.close()
+  }
+}
+
+export function confirm(resource: Resource) {
+  if (!resource.sha256) return failure(409, '模型文件尚未完成上传。')
+  delete resource.uploadToken
+  return { fileSize: resource.fileSize }
+}
+
+export function publish(resource: Resource, model: Model) {
+  if (resource.modelId !== model.id) return failure(404, '该版本不属于所选模型。')
+  if (!resource.sha256 || resource.uploadToken) return failure(409, '请先上传并确认模型版本。')
+  model.currentVersionId = resource.id
+  model.revision++
+}

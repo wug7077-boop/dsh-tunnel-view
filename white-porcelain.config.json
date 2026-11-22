@@ -209,6 +209,19 @@
           "hover": "#container-save"
         }
       ]
+    },
+    {
+      "name": "元模型管理",
+      "route": "meta-models",
+      "url": "http://127.0.0.1:4178/twin/meta-models",
+      "scope": "html",
+      "selector": "#management-root",
+      "readySelector": "#management-root .ant-table",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
     }
   ]
 }

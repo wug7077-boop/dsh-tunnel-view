@@ -1,0 +1,4 @@
+/* 元模型详情深链高亮（对象配置线 ?instanceId= 承接；色值消费 kit token，不自建光影） */
+.cp-deeplink-highlight > td {
+  background: var(--teal-50, var(--paper)) !important;
+}
