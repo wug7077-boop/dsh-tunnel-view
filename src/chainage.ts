@@ -11,8 +11,12 @@ export function parseChainageExpression(text: string): number | null {
   return Number.isSafeInteger(meters) ? meters : null
 }
 
+export function hasUsableMileage(line: LinearSpanPayloadDto): boolean {
+  return line.ok && line.spans.some(span => span.mileage !== null)
+}
+
 export function lookupChainage(line: LinearSpanPayloadDto, chainage: number) {
-  const ready = line.ok && line.spans.some(span => span.mileage !== null)
+  const ready = hasUsableMileage(line)
   const hits = ready ? line.spans.filter(({ mileage }) =>
     mileage !== null && chainage >= mileage.start && chainage <= mileage.end,
   ) : []

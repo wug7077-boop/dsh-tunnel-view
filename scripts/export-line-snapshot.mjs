@@ -59,6 +59,8 @@ async function captureLine(read, lineTagId, excluded) {
   if (config?.enabled) throw new Error('版本 1 快照要求该线路的弯曲配置停用')
 
   const lookupTag = new Map(tags.map(tag => [tag.id, tag]))
+  const name = lookupTag.get(lineTagId)?.name?.trim()
+  if (!name) throw new Error(`线路 #${lineTagId} 缺少有效名称`)
   const [preview, batch] = await Promise.all([
     read('linear-bend/preview', { lineTagId, mode: config?.mode ?? 'bend', params: config?.params ?? {} }),
     read('reference-points/positioning/batch', { tagIds: layout.segmentIds }),
@@ -102,7 +104,7 @@ async function captureLine(read, lineTagId, excluded) {
     throw new Error('采集期间布局、弯曲配置或里程标定发生变化，请重试')
   }
   return {
-    schemaVersion: 1, lineTagId, segments,
+    schemaVersion: 1, lineTagId, name, segments,
     mileage: { calibration: calibration.calibration, thresholds: calibration.thresholds },
   }
 }

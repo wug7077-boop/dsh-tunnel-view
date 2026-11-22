@@ -75,5 +75,15 @@ test('加载多条线路，拒绝重复线路并保留旧布局冲突', async t 
   assert.deepEqual(projection.conflicts, [conflict])
   assert.deepEqual(projection.spans, [])
   assert.equal(source.read(7), null)
+  const uncalibrated = join(folder, 'uncalibrated.json')
+  await writeFile(uncalibrated, JSON.stringify({
+    ...data, lineTagId: 7, name: ' 左线 ', mileage: { ...data.mileage, calibration: null },
+  }))
+  const catalog = await loadLineSnapshots([normal, conflicted, uncalibrated])
+  assert.deepEqual(catalog.list(), [
+    { lineTagId: 7, name: '左线', status: 'mileage-unavailable' },
+    { lineTagId: 8, name: '线路 #8', status: 'layout-conflict' },
+    { lineTagId: 9, name: '线路 #9', status: 'ready' },
+  ])
   await assert.rejects(loadLineSnapshots([normal, normal]), /重复配置线路 #9/)
 })

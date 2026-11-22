@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 2)
+    assert.equal(routes.size, 3)
     const query = routes.get('/twin/api/linear-spans')
     assert.equal(typeof query, 'function')
     const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
@@ -31,9 +31,14 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     }
     assert.equal((await send('?lineTagId=9')).status, 503)
 
+    const directory = routes.get('/twin/api/lines')
+    const list = () => directory(new Request('http://localhost/twin/api/lines'))
+    assert.equal((await list()).status, 503)
+
     const reads = []
     let calibrated = true
     const disposeSource = ctx.provide('tunnelLineSnapshots', {
+      list: () => [{ lineTagId: 9, name: '右线', status: 'ready' }],
       async read(lineTagId) {
         reads.push(lineTagId)
         if (lineTagId !== 9) return null
@@ -63,6 +68,12 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
         }
       },
     })
+
+    const directoryResponse = await list()
+    assert.equal(directoryResponse.status, 200)
+    assert.deepEqual((await directoryResponse.json()).data, [
+      { lineTagId: 9, name: '右线', status: 'ready' },
+    ])
 
     const response = await send('?lineTagId=9')
     assert.equal(response.status, 200)

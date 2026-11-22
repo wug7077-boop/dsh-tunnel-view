@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
-import type { ProjectLinearSpanInput } from './linear-span.js'
-import type { TunnelLineSnapshots } from './linear-span-query.js'
+import { hasUsableMileage } from './chainage.js'
+import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
+import type { LineDirectoryEntry, TunnelLineSnapshots } from './linear-span-query.js'
 import type { PositioningConflict, PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
 import { normalizeCalibration, type MileageConfig } from './mileage.js'
 
@@ -17,6 +18,7 @@ interface Segment {
 interface StraightLineFile {
   schemaVersion: 1
   lineTagId: number
+  name?: string
   segments: Segment[]
   mileage: MileageConfig
   layoutConflicts?: PositioningConflict[]
@@ -71,6 +73,7 @@ function straightLine(value: unknown): value is StraightLineFile {
   return (
     value.schemaVersion === 1 &&
     Number.isSafeInteger(value.lineTagId) &&
+    (value.name === undefined || (typeof value.name === 'string' && value.name.trim() !== '')) &&
     Array.isArray(value.segments) && (value.segments.length > 0 || Boolean(conflicts?.length)) &&
     value.segments.every(segment) &&
     new Set(value.segments.map(entry => entry.tagId)).size === value.segments.length &&
@@ -79,16 +82,21 @@ function straightLine(value: unknown): value is StraightLineFile {
   )
 }
 
-async function readLineSnapshot(file: string): Promise<ProjectLinearSpanInput> {
+interface NamedLineSnapshot {
+  name: string
+  projectionInput: ProjectLinearSpanInput
+}
+
+async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
   if (typeof file !== 'string' || !isAbsolute(file)) throw new Error('线路快照必须配置为绝对路径')
 
   const content = await readFile(file, 'utf8')
   const data: unknown = JSON.parse(content)
-  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、线段、布局冲突、标定和里程容差')
+  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、名称、线段、布局冲突、标定和里程容差')
 
   const { lineTagId, segments, mileage, layoutConflicts = [] } = data
   const order = segments.map(entry => entry.tagId)
-  return {
+  const projectionInput: ProjectLinearSpanInput = {
     lineTagId,
     layout: 'active',
     membership: {
@@ -106,15 +114,24 @@ async function readLineSnapshot(file: string): Promise<ProjectLinearSpanInput> {
     mileage: { ...mileage, names: new Map(segments.map(entry => [entry.tagId, entry.name])) },
     revision: createHash('sha256').update(content).digest('hex'),
   }
+  return { name: data.name?.trim() ?? `线路 #${lineTagId}`, projectionInput }
 }
 
 export async function loadLineSnapshots(files: readonly string[]): Promise<TunnelLineSnapshots> {
-  const snapshots = new Map<number, ProjectLinearSpanInput>()
+  const snapshots = new Map<number, NamedLineSnapshot>()
   for (const snapshot of await Promise.all(files.map(readLineSnapshot))) {
-    if (snapshots.has(snapshot.lineTagId)) {
-      throw new Error(`线路快照重复配置线路 #${snapshot.lineTagId}`)
+    const { lineTagId } = snapshot.projectionInput
+    if (snapshots.has(lineTagId)) {
+      throw new Error(`线路快照重复配置线路 #${lineTagId}`)
     }
-    snapshots.set(snapshot.lineTagId, snapshot)
+    snapshots.set(lineTagId, snapshot)
   }
-  return { read: id => snapshots.get(id) ?? null }
+  return {
+    read: id => snapshots.get(id)?.projectionInput ?? null,
+    list: () => Array.from(snapshots, ([lineTagId, { name, projectionInput }]): LineDirectoryEntry => {
+      const line = projectLinearSpans(projectionInput)
+      const status = !line.ok ? 'layout-conflict' : hasUsableMileage(line) ? 'ready' : 'mileage-unavailable'
+      return { lineTagId, name, status }
+    }).sort((left, right) => left.lineTagId - right.lineTagId),
+  }
 }

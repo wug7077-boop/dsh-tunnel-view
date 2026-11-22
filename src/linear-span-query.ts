@@ -2,7 +2,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { lookupChainage, parseChainageExpression } from './chainage.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
 
+export interface LineDirectoryEntry {
+  lineTagId: number
+  name: string
+  status: 'ready' | 'mileage-unavailable' | 'layout-conflict'
+}
+
 export interface TunnelLineSnapshots {
+  list?(): readonly LineDirectoryEntry[] | Promise<readonly LineDirectoryEntry[]>
   read(lineTagId: number): ProjectLinearSpanInput | null | Promise<ProjectLinearSpanInput | null>
 }
 
@@ -13,6 +20,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const queryPaths = {
+  lines: '/twin/api/lines',
   spans: '/twin/api/linear-spans',
   chainage: '/twin/api/chainage',
 }
@@ -40,6 +48,12 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
     path: queryPaths[kind],
     auth: 'required',
     async resource(request) {
+      if (kind === 'lines') {
+        const source = ctx.get('tunnelLineSnapshots')
+        if (!source?.list) return reply(503, '线路目录数据源尚未接入')
+        return reply(200, 'ok', await source.list())
+      }
+
       const params = new URL(request.url).searchParams
       const values = params.getAll('lineTagId')
       const raw = values[0]?.trim() ?? ''
