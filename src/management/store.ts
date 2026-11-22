@@ -6,9 +6,11 @@ import { replaceSceneJson } from '../scene-config-write.js'
 export type Vector = [number, number, number]
 export type Anchor =
   | { kind: 'world'; position: Vector; rotation: Vector }
+  | { kind: 'space'; spaceId: number; offset: Vector; rotation: Vector }
   | { kind: 'chainage'; lineId: number; metres: number; lateral: number; vertical: number; heading: number }
 export type SpaceKind = 'tunnel' | 'line' | 'segment'
-export interface Space { id: number; name: string; kind: SpaceKind; parentId: number | null; revision: number }
+export interface SpaceReference { position: Vector; rotation: Vector }
+export interface Space { id: number; name: string; kind: SpaceKind; parentId: number | null; revision: number; reference?: SpaceReference }
 export interface Placement {
   id: number; name: string; modelId: number; metaModelId?: number; assetVersionId?: number
   spaceId: number | null; anchor: Anchor | null; revision: number

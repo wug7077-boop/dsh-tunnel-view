@@ -1,0 +1,11 @@
+.space-management-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.space-management-heading h2 { margin-block: var(--space-2); }
+.space-management-grid { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 3fr); gap: var(--space-4); }
+.space-management-grid aside, .space-management-grid section { min-width: 0; }
+.space-object-tree-viewport { max-height: 60dvh; overflow: auto; }
+.space-object-tree-toolbar, .space-object-tree-toolbar-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.space-object-tree-pending { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.space-object-tree-icon-button svg { width: 16px; height: 16px; }
+@media (max-width: 800px) {
+  .space-management-grid { grid-template-columns: minmax(0, 1fr); }
+}

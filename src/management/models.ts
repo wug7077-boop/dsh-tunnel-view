@@ -44,6 +44,7 @@ export async function modelRequest(catalog: Catalog, group: string, route: strin
       return { ...row.transform, upAxis: canonical(row.transform.upAxis), forwardAxis: canonical(row.transform.forwardAxis),
         offset: row.transform.offset ?? [0, 0, 0] }
     }
+    if (sub === 'meshes' && method === 'GET') return (row.meshes ?? []).map(mesh => ({ ...mesh, modelId: model.id }))
     if (sub === 'metadata' && method === 'GET') {
       if (!row.metadata) return failure(404, '该版本没有可用的模型元数据。')
       return { ...row.metadata, modelAxis: row.transform.forwardAxis, fileSize: row.fileSize }

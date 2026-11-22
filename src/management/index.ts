@@ -3,18 +3,19 @@ import { isAbsolute } from 'node:path'
 import { VerificationError } from '../scene-baseline.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
 import { acceptAsset, sendAsset } from './assets.js'
+import { spatialRequest, type TunnelSpaceSeed } from './spaces.js'
 import { modelRequest } from './models.js'
 import { metaRequest } from './meta-models.js'
 import { currentOf, failure, modelOf, openCatalog, positiveId, resourceOf } from './store.js'
 
-export interface ManagementConfig { dataDir: string }
+export interface ManagementConfig { dataDir: string; spaceSeed?: TunnelSpaceSeed }
 
 export function registerManagement(ctx: Context, config?: ManagementConfig) {
   if (config && (typeof config.dataDir !== 'string' || !isAbsolute(config.dataDir))) {
     throw new Error('management.dataDir 必须是独立数据目录的绝对路径。')
   }
   const catalog = openCatalog(config?.dataDir)
-  for (const group of ['meta-models', 'models', 'model-versions', 'tags']) {
+  for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces']) {
     const prefix = '/twin/api/' + group
     ctx.effect(() => registerProtectedHandler(ctx, prefix, async (req, res) => {
       function json(status: number, message: string, data?: unknown) {
@@ -40,15 +41,15 @@ export function registerManagement(ctx: Context, config?: ManagementConfig) {
           }
           return failure(405, '该模型文件不支持此操作。')
         }
-        const input = ['PUT', 'PATCH', 'POST'].includes(method) && req.headers['content-type']
+        const input = ['PUT', 'PATCH', 'POST', 'DELETE'].includes(method) && req.headers['content-type']
           ? await readInput(req, 512 * 1024) : {}
         if (method !== 'GET' && method !== 'HEAD') allowOrigin(req)
         if (group === 'meta-models') return json(200, 'ok', await metaRequest(catalog, path, method, input))
-        const state = await catalog.read()
-        if (group === 'tags' && !path && method === 'GET') {
-          return json(200, 'ok', state.spaces.map(space => ({ ...space,
-            _count: { children: state.spaces.filter(child => child.parentId === space.id).length, models: 0 } })))
+        if (group === 'spaces' || (group === 'tags' && !path && method === 'GET')) {
+          return json(200, 'ok', await spatialRequest(catalog, ctx.get('tunnelLineSnapshots'), path, method,
+            input, url.searchParams, config?.spaceSeed))
         }
+        const state = await catalog.read()
         const mesh = /^\/(\d+)\/meshes$/.exec(path)
         if (group === 'models' && mesh && method === 'GET') {
           const model = modelOf(state, positiveId(mesh[1]))

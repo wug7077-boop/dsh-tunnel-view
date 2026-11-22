@@ -91,6 +91,76 @@ try {
     const resource = await api('model-versions/' + version.id + '/download-url')
     assert.ok((await page.request.get(new URL(resource.downloadUrl, base).href)).ok())
     console.log('普通模型上传、版本发布、坐标变换、网格目录和资源下载已通过浏览器验证')
+    if (scope === 'spaces') {
+      await page.goto(new URL('/twin/tags', base).href)
+      await page.getByRole('button', { name: '导入已有隧道与线路' }).click()
+      await page.getByRole('heading', { name: '田东隧道', exact: true }).waitFor()
+      const tree = await api('spaces')
+      assert.equal(tree.find(row => row.id === 2).kind, 'tunnel')
+      assert.deepEqual(tree.filter(row => row.parentId === 2).map(row => row.id).sort(), [4983, 6035])
+      for (const id of [4983, 6035]) assert.equal(tree.filter(row => row.parentId === id).length, 181)
+
+      const right = await api('spaces/6035')
+      const left = await api('spaces/4983')
+      const first = detail.instances[0], second = detail.instances[1]
+      const anchor = { kind: 'chainage', lineId: 6035, metres: 8005, lateral: 0, vertical: 0, heading: 0 }
+      const a = await api('spaces/placements/' + first.id, 'PUT', { spaceId: 6830, expectRevision: first.revision, anchor })
+      const b = await api('spaces/placements/' + second.id, 'PUT', {
+        spaceId: 6830, expectRevision: second.revision, anchor: { ...anchor, lateral: 2 },
+      })
+      const c = await api('spaces/placements', 'POST', { name: '左线示范拱圈', spaceId: 6013, modelId: model.id,
+        anchor: { ...anchor, lineId: 4983 } })
+      assert.equal(right.children[0].id, 6830)
+      assert.equal(left.children[0].id, 6013)
+      assert.deepEqual(a.path.map(row => row.id), [2, 6035, 6830])
+      assert.deepEqual(c.path.map(row => row.id), [2, 4983, 6013])
+      assert.equal(a.positioning.position[0], -28.25)
+      assert.equal(b.positioning.position[0], -30.25)
+      assert.equal(c.positioning.position[0], 28.25)
+      assert.equal(a.modelId, b.modelId)
+      assert.notEqual(a.id, b.id)
+      const conflict = await page.request.put(new URL('/twin/api/spaces/placements/' + a.id, base).href,
+        { data: { spaceId: 6013, expectRevision: a.revision, anchor } })
+      assert.equal(conflict.status(), 400)
+      const deleteSegment = await page.request.delete(new URL('/twin/api/spaces/6830', base).href,
+        { data: { expectRevision: tree.find(row => row.id === 6830).revision } })
+      assert.equal(deleteSegment.status(), 409)
+
+      await page.goto(new URL('/twin/tags#/tags?space=6830&view=placements', base).href)
+      await page.getByRole('cell', { name: prefix + '-1', exact: true }).waitFor()
+      await page.getByRole('cell', { name: prefix + '-2', exact: true }).waitFor()
+      const aRow = page.getByRole('row').filter({ hasText: prefix + '-1' })
+      await aRow.getByRole('button', { name: '调整归属与定位' }).click()
+      const placementDialog = page.getByRole('dialog')
+      await placementDialog.getByPlaceholder('K8+005 或 8005').fill('K8+000')
+      await placementDialog.getByRole('button', { name: /确\s*定/ }).click()
+      await placementDialog.waitFor({ state: 'hidden' })
+      const updated = await api('spaces/placements/' + a.id)
+      assert.equal(updated.anchor.metres, 8000)
+      assert.equal(updated.positioning.segmentId, 6830)
+      assert.ok(updated.positioning.candidateSegmentIds.length > 1)
+      await page.reload()
+      await aRow.getByRole('link', { name: /个网格/ }).click()
+      await page.getByRole('button', { name: '核对实例定位' }).first().click()
+      await page.getByText('已匹配实例资源版本', { exact: true }).waitFor()
+      const stale = await api('spaces/placements/' + a.id + '?' + new URLSearchParams({
+        versionId: String(version.id), meshPath: meshes[0].nodePath,
+      }))
+      assert.equal(stale.mesh.status, 'stale')
+      await page.goto(new URL('/twin/tags#/tags?space=6013&view=placements', base).href)
+      await page.getByRole('button', { name: '编辑空间' }).click()
+      const spaceDialog = page.getByRole('dialog')
+      await spaceDialog.getByPlaceholder('例如 0, 0, 0').fill('30, 105, -1305')
+      await spaceDialog.getByRole('button', { name: '保存参考点' }).click()
+      await spaceDialog.waitFor({ state: 'hidden' })
+      const local = await api('spaces/placements/' + c.id, 'PUT', {
+        spaceId: 6013, expectRevision: c.revision,
+        anchor: { kind: 'space', spaceId: 6013, offset: [2, 1, 3], rotation: [0, 0, 0] },
+      })
+      assert.deepEqual(local.positioning.position, [32, 106, -1302])
+      assert.equal((await api('spaces/6013')).referencePoint.offsetZ, -1305)
+      console.log('单体隧道、两条线、同段多实例、交界桩号和版本网格核对已通过浏览器验证')
+    }
   }
 } catch (error) {
   console.error('验收页面', page.url(), (await page.locator('main').innerText().catch(() => '')).slice(0, 2500))

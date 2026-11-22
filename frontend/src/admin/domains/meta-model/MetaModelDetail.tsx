@@ -23,6 +23,7 @@ import {
 import { UploadOutlined, PlusOutlined, LinkOutlined } from '@ant-design/icons'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { metaModelsApi } from '@shared/api/meta-models'
+import { spaceApi, type Anchor } from '../tags/spaceApi'
 import { tagsApi } from '@shared/api/tags'
 import { modelsApi } from '@shared/api/models'
 import { uploadFileWithProgress } from '@shared/utils/upload'
@@ -507,7 +508,7 @@ function InstanceTab({
     onSuccess: res => {
       queryClient.invalidateQueries({ queryKey: ['meta-model', metaModelId] })
       setBatchOpen(false)
-      message.success(`成功创建 ${res.data?.count ?? 0} 个实例标签`)
+      message.success(`成功创建 ${res.data?.count ?? 0} 个摆放实例`)
     },
     onError: (err: any) => message.error(err?.response?.data?.message || '创建失败'),
   })
@@ -516,7 +517,7 @@ function InstanceTab({
     mutationFn: (instanceId: number) => metaModelsApi.deleteInstance(instanceId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['meta-model', metaModelId] })
-      message.success('已删除实例及对应标签')
+      message.success('已删除摆放实例')
     },
     onError: (err: any) => message.error(err?.response?.data?.message || '删除失败'),
   })
@@ -555,13 +556,17 @@ function InstanceTab({
   )
 
   const setParentMutation = useMutation({
-    mutationFn: () => tagsApi.update(parentTarget!.tagId, { parentId: parentId ?? null }),
+    mutationFn: () => {
+      const target = parentTarget! as MetaModelInstance & { anchor: Anchor | null; revision: number }
+      return spaceApi.savePlacement({ spaceId: parentId ?? null, anchor: target.anchor,
+        expectRevision: target.revision }, target.id)
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['meta-model', metaModelId] })
       setParentOpen(false)
       setParentTarget(null)
       setParentId(undefined)
-      message.success('父级已更新')
+      message.success('归属空间已更新')
     },
     onError: (err: any) => message.error(err?.response?.data?.message || '更新失败'),
   })
@@ -586,7 +591,7 @@ function InstanceTab({
       render: (_: any, record: MetaModelInstance) => record.tag?.name ?? '-',
     },
     {
-      title: '实例标签',
+      title: '摆放实例',
       key: 'tag',
       render: (_: any, record: MetaModelInstance) => (
         <Link to={`/tags/${record.tagId}`}>
@@ -600,7 +605,7 @@ function InstanceTab({
       render: (_: any, record: MetaModelInstance) => <InstanceBoundModels tagId={record.tagId} />,
     },
     {
-      title: '标签路径',
+      title: '归属空间',
       key: 'tagPath',
       render: (_: any, record: MetaModelInstance) => {
         const ancestors = record.tag?.tagAncestors ?? []
@@ -610,7 +615,7 @@ function InstanceTab({
             {ancestors.map((a, i) => (
               <span key={a.id}>
                 {i > 0 && <span style={{ margin: '0 4px', color: 'var(--faint)' }}>/</span>}
-                <Link to={`/tags/${a.id}`}>{a.name}</Link>
+                <Link to={`/tags?space=${a.id}`}>{a.name}</Link>
               </span>
             ))}
           </span>
@@ -632,7 +637,7 @@ function InstanceTab({
                 setParentOpen(true)
               }}
             >
-              设置父级
+              设置归属
             </Button>
             <Button
               type="link"
@@ -654,7 +659,7 @@ function InstanceTab({
             </Button>
             <Popconfirm
               title="删除实例"
-              description="将同时删除对应标签与内部模型，不可恢复"
+              description="该摆放实例和定位会被删除"
               onConfirm={() => deleteMutation.mutate(record.id)}
               okText="确认"
               cancelText="取消"
@@ -701,7 +706,7 @@ function InstanceTab({
           {instances.length > 0 && (
             <Popconfirm
               title="清空全部实例"
-              description={`将删除全部 ${instances.length} 个实例及其标签与内部模型，不可恢复`}
+              description={`将删除全部 ${instances.length} 个摆放实例和它们的定位`}
               onConfirm={() => clearAllMutation.mutate()}
               okText="确认"
               cancelText="取消"
@@ -820,7 +825,7 @@ function InstanceTab({
         {detail?.codePrefix && batchCount >= 1 && (
           <div>
             <div style={{ marginBottom: 4, color: 'var(--muted)' }}>
-              预览（将创建 {batchCount} 个标签）：
+              预览（将创建 {batchCount} 个摆放实例）：
             </div>
             <div
               style={{
@@ -849,7 +854,7 @@ function InstanceTab({
       </Modal>
 
       <Modal
-        title="设置父级标签"
+        title="设置归属空间"
         open={parentOpen}
         onCancel={() => {
           setParentOpen(false)
@@ -873,7 +878,7 @@ function InstanceTab({
           }
         />
         <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-          清空选择 = 移至标签树顶层;不能选择自身或其后代
+          可将尚未定位的实例移到待归属列表
         </div>
       </Modal>
 

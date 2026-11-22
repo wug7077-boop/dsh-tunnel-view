@@ -15,6 +15,8 @@ const ModelDetail = lazy(() => import('./domains/models/ModelDetail'))
 const ModelUpload = lazy(() => import('./domains/models/ModelUpload'))
 const MeshCatalog = lazy(() => import('./domains/models/MeshCatalog'))
 
+const SpaceManagement = lazy(() => import('./domains/tags/SpaceManagement'))
+
 const mount = document.getElementById('management-root')
 if (!mount) throw new Error('管理页面缺少挂载节点。')
 
@@ -33,6 +35,7 @@ createRoot(mount).render(
               <Route path="/models/upload" element={<ModelUpload />} />
               <Route path="/models/:id" element={<ModelDetail />} />
               <Route path="/mesh-manager" element={<MeshCatalog />} />
+              <Route path="/tags" element={<SpaceManagement />} />
               <Route path="*" element={<Navigate to={initialRoute} replace />} />
             </Routes>
           </Suspense>

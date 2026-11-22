@@ -238,6 +238,19 @@
         "depth": "raised",
         "cardBackground": "original"
       }
+    },
+    {
+      "name": "空间管理",
+      "route": "tags",
+      "url": "http://127.0.0.1:4178/twin/tags",
+      "scope": "html",
+      "selector": "#management-root",
+      "readySelector": ".space-management h1",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
     }
   ]
 }
