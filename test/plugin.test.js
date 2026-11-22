@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 1)
+    assert.equal(routes.size, 2)
     const query = routes.get('/twin/api/linear-spans')
     assert.equal(typeof query, 'function')
     const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
@@ -32,6 +32,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal((await send('?lineTagId=9')).status, 503)
 
     const reads = []
+    let calibrated = true
     const disposeSource = ctx.provide('tunnelLineSnapshots', {
       async read(lineTagId) {
         reads.push(lineTagId)
@@ -39,23 +40,26 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
         return {
           lineTagId: 9,
           layout: 'active',
-          membership: { lineTagId: 9, ok: true, source: 'explicit', segmentIds: [2], conflicts: [] },
-          knownSegmentIds: [2],
-          lengths: new Map([[2, { length: 10, source: 'override' }]]),
+          membership: { lineTagId: 9, ok: true, source: 'explicit', segmentIds: [2, 3], conflicts: [] },
+          knownSegmentIds: [2, 3],
+          lengths: new Map([[2, { length: 10, source: 'override' }], [3, { length: 10, source: 'override' }]]),
           curves: new Map(),
           positioning: new Map([[2, {
             tagId: 2, ok: true, source: 'explicit', axis: 'z', offsetX: 0, offsetY: 0,
             offsetZ: 5, rotation: [0, 0, 0], anchorPath: [2], conflicts: [],
+          }], [3, {
+            tagId: 3, ok: true, source: 'explicit', axis: 'z', offsetX: 0, offsetY: 0,
+            offsetZ: 15, rotation: [0, 0, 0], anchorPath: [3], conflicts: [],
           }]]),
           revision: '测试快照',
-          mileage: {
-            names: new Map([[2, 'ZK6_690-700']]),
+          mileage: calibrated ? {
+            names: new Map([[2, 'ZK6_690-700'], [3, 'ZK6_680-690']]),
             thresholds: { mismatchMeters: 1 },
             calibration: {
               axis: 'z', originAxisValue: 0, originChainage: 6700, increasesToward: 'negative',
               source: 'surveyed', revision: '测试标定',
             },
-          },
+          } : null,
         }
       },
     })
@@ -65,7 +69,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const result = await response.json()
     assert.equal(result.code, 0)
-    assert.deepEqual(result.data.order, [2])
+    assert.deepEqual(result.data.order, [2, 3])
     assert.equal(result.data.spans[0].linearEnd, 10)
     assert.equal(result.data.spans[0].mileage.mid, 6695)
     assert.equal(result.data.revision, '测试快照')
@@ -74,6 +78,26 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(unknown.status, 404)
     assert.equal((await unknown.json()).data, null)
     assert.deepEqual(reads, [9, 8])
+    const lookup = routes.get('/twin/api/chainage')
+    const find = expression => lookup(new Request(
+      `http://localhost/twin/api/chainage?lineTagId=9&chainage=${encodeURIComponent(expression)}`,
+    ))
+    const found = await find('K6+695')
+    assert.equal(found.status, 200)
+    const hit = (await found.json()).data.hits[0]
+    assert.equal(hit.tagId, 2)
+    assert.equal(hit.positioning.offsetZ, 5)
+
+    const intersection = await find('6+69')
+    assert.equal(intersection.status, 409)
+    assert.deepEqual((await intersection.json()).data.hits.map(row => row.tagId), [2, 3])
+    assert.equal((await find('100')).status, 404)
+    for (const invalid of ['', 'K6+6900', '9007199254740993']) {
+      assert.equal((await find(invalid)).status, 400)
+    }
+
+    calibrated = false
+    assert.equal((await find('6695')).status, 422)
     disposeSource()
     assert.equal((await send('?lineTagId=9')).status, 503)
 

@@ -14,5 +14,6 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     const source = await loadLineSnapshot(config.lineSnapshotFile)
     ctx.provide('tunnelLineSnapshots', source)
   }
-  ctx.effect(() => registerLinearSpanQuery(ctx))
+  ctx.effect(() => registerLinearSpanQuery(ctx, 'spans'))
+  ctx.effect(() => registerLinearSpanQuery(ctx, 'chainage'))
 }

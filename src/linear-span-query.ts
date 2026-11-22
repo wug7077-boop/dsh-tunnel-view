@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { lookupChainage, parseChainageExpression } from './chainage.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
 
 export interface TunnelLineSnapshots {
@@ -11,7 +12,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-export const linearSpanPath = '/twin/api/linear-spans'
+const queryPaths = {
+  spans: '/twin/api/linear-spans',
+  chainage: '/twin/api/chainage',
+}
 
 interface WebServer {
   register(route: {
@@ -22,36 +26,48 @@ interface WebServer {
   }): () => void
 }
 
-function failure(status: number, message: string): Response {
+function reply(status: number, message: string, data: unknown = null): Response {
   return Response.json(
-    { code: status, data: null, message },
+    { code: status === 200 ? 0 : status, data, message },
     { status, headers: { 'cache-control': 'no-store' } },
   )
 }
 
-export function registerLinearSpanQuery(ctx: Context): () => void {
+export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPaths): () => void {
   const webServer = ctx.get('webServer') as WebServer
   return webServer.register({
     kind: 'exact',
-    path: linearSpanPath,
+    path: queryPaths[kind],
     auth: 'required',
     async resource(request) {
-      const values = new URL(request.url).searchParams.getAll('lineTagId')
+      const params = new URL(request.url).searchParams
+      const values = params.getAll('lineTagId')
       const raw = values[0]?.trim() ?? ''
       const lineTagId = Number(raw)
       if (values.length !== 1 || !/^-?\d+$/.test(raw) || !Number.isSafeInteger(lineTagId)) {
-        return failure(400, '请提供一个整数线路 ID（lineTagId）')
+        return reply(400, '请提供一个整数线路 ID（lineTagId）')
+      }
+
+      let chainage: number | null = null
+      if (kind === 'chainage') {
+        const expressions = params.getAll('chainage')
+        chainage = expressions.length === 1 ? parseChainageExpression(expressions[0]) : null
+        if (chainage === null) return reply(400, '请提供一个有效桩号，例如 K6+690 或 6690')
       }
 
       const source = ctx.get('tunnelLineSnapshots')
-      if (!source) return failure(503, '线路数据源尚未接入')
+      if (!source) return reply(503, '线路数据源尚未接入')
       const snapshot = await source.read(lineTagId)
-      if (!snapshot) return failure(404, `未找到线路 #${lineTagId}`)
+      if (!snapshot) return reply(404, `未找到线路 #${lineTagId}`)
 
-      return Response.json(
-        { code: 0, data: projectLinearSpans(snapshot), message: 'ok' },
-        { headers: { 'cache-control': 'no-store' } },
-      )
+      const line = projectLinearSpans(snapshot)
+      if (chainage === null) return reply(200, 'ok', line)
+
+      const { ready, data } = lookupChainage(line, chainage)
+      if (!ready) return reply(422, '线路没有可用的段里程')
+      if (data.hits.length === 0) return reply(404, '桩号未命中任何段', data)
+      if (data.hits.length > 1) return reply(409, '桩号命中多个段', data)
+      return reply(200, 'ok', data)
     },
   })
 }
