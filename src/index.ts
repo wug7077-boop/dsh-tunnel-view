@@ -4,11 +4,13 @@ import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
 import { registerSceneVerification, type SceneVerificationConfig } from './scene-verification.js'
+import { registerSceneStage, type SceneStageConfig } from './scene-stage.js'
 
 export const name = 'dsh-tunnel-view'
 export const inject = ['webServer']
 
 export interface Config {
+  sceneStage?: SceneStageConfig
   sceneVerification?: SceneVerificationConfig
   lineSnapshotFile?: string
   lineSnapshotFiles?: string[]
@@ -33,6 +35,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'reference'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
   registerSceneVerification(ctx, config?.sceneVerification)
+  registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
   registerAdminPages(ctx)
   registerEnvironmentPresetAdmin(ctx)
 }

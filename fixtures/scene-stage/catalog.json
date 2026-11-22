@@ -1,0 +1,13 @@
+{
+  "revision": 1,
+  "containers": [
+    { "id": "tunnel-overview", "name": "拱圈总览", "enabled": true, "zone": "overview", "presetId": "1241277b-8577-4da4-a5af-b59a824601e9", "camera": { "position": [-15.25, 118.525, -1278], "target": [-28.25, 109.525, -1305] } },
+    { "id": "tunnel-detail", "name": "拱圈详情", "enabled": true, "zone": "detail", "presetId": "e8191a5b-ef82-44dd-b3dc-15ef92d4ba30", "camera": { "position": [-40, 114, -1283], "target": [-28.25, 109.525, -1305] } },
+    { "id": "tunnel-section", "name": "隧道断面", "enabled": true, "zone": "detail", "presetId": "9db78329-ee91-4199-b72d-9e7ffbbc9321", "camera": { "position": [-28.25, 110, -1280], "target": [-28.25, 109.525, -1305] } }
+  ],
+  "layouts": [
+    { "id": "single", "name": "单格大屏", "slots": [{ "id": "screen-a", "containerId": "tunnel-overview" }] },
+    { "id": "dual", "name": "双格分屏", "slots": [{ "id": "screen-a", "containerId": "tunnel-overview" }, { "id": "screen-b", "containerId": "tunnel-detail" }] },
+    { "id": "triple", "name": "三格分屏", "slots": [{ "id": "screen-a", "containerId": "tunnel-overview" }, { "id": "screen-b", "containerId": "tunnel-detail" }, { "id": "screen-c", "containerId": "tunnel-section" }] }
+  ]
+}

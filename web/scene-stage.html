@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>场景大屏</title>
+  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <link rel="stylesheet" href="/twin/scene-stage/scene-stage.css">
+  <script type="module" src="/twin/scene-stage/scene-stage.js"></script>
+</head>
+<body class="tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace stage-workspace" data-surface="layout" id="stage-workspace">
+    <header class="page-heading stage-header">
+      <h1>场景大屏</h1>
+      <div class="stage-actions">
+        <label class="query-field" for="stage-layout">显示布局
+          <select id="stage-layout" class="select" data-control-kind="input" disabled></select>
+        </label>
+        <button type="button" id="stage-fullscreen" class="btn" data-control-kind="button" data-variant="secondary">全屏</button>
+      </div>
+    </header>
+    <p class="notice" role="status" id="stage-status">正在读取场景布局…</p>
+    <div class="stage-grid" id="stage-grid"></div>
+  </main>
+</body>
+</html>

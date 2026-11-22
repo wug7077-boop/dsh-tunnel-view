@@ -25,7 +25,10 @@
     "web/scene-verification.js",
     "web/environment-presets.html",
     "web/environment-presets.css",
-    "web/environment-presets.js"
+    "web/environment-presets.js",
+    "web/scene-stage.html",
+    "web/scene-stage.css",
+    "web/scene-stage.js"
   ],
   "style": {
     "source": "bundle",
@@ -159,6 +162,27 @@
         },
         {
           "hover": "#env-save"
+        }
+      ]
+    },
+    {
+      "name": "场景大屏",
+      "route": "scene-stage",
+      "url": "http://127.0.0.1:4178/twin/scene-stage",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#stage-layout:not([disabled])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#stage-layout"
+        },
+        {
+          "hover": "#stage-fullscreen"
         }
       ]
     }

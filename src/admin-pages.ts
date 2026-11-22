@@ -8,6 +8,7 @@ const pages = [
   { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
   { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
+  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
 ] as const
 const assets = [
@@ -17,6 +18,8 @@ const assets = [
   ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-verification/scene-verification.js', 'scene-verification.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
+  ['/twin/scene-stage/scene-stage.js', 'scene-stage.js', 'application/javascript; charset=utf-8'],
+  ['/twin/scene-stage/scene-stage.css', 'scene-stage.css', 'text/css; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],

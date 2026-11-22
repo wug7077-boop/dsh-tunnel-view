@@ -124,7 +124,7 @@ function parseGlb(buffer, signal) {
   })
 }
 
-export function createSceneViewport(host, run, onContextLost) {
+export function createSceneContainerInstance(host, run, onContextLost) {
   const { baseline } = run
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
@@ -175,6 +175,7 @@ export function createSceneViewport(host, run, onContextLost) {
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
   host.replaceChildren(canvas)
   host.dataset.runId = run.id
+  host.dataset.instanceId = run.id
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
@@ -262,7 +263,8 @@ export function createSceneViewport(host, run, onContextLost) {
     },
     async mount() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
-      const response = await fetch('/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id }), { signal })
+      const modelUrl = run.modelUrl ?? '/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id })
+      const response = await fetch(modelUrl, { signal })
       if (!response.ok) {
         const result = await response.json().catch(() => ({}))
         const reason = result.message || result.error || ('HTTP ' + response.status)
@@ -348,6 +350,7 @@ export function createSceneViewport(host, run, onContextLost) {
       canvas.remove()
       host.style.removeProperty('background-image')
       delete host.dataset.runId
+      delete host.dataset.instanceId
       delete host.dataset.containerId
       delete host.dataset.slotId
     },

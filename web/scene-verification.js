@@ -198,8 +198,8 @@ async function start() {
     owner.hidden = false
     clearViewport('正在打开验证场景…')
     feedback('正在打开「' + active.baseline.container.name + '」…')
-    const { createSceneViewport } = await import('/twin/admin-assets/scene-viewport.js')
-    viewport = createSceneViewport(host, active, () => {
+    const { createSceneContainerInstance } = await import('/twin/admin-assets/scene-viewport.js')
+    viewport = createSceneContainerInstance(host, active, () => {
       if (busy || active?.id !== id) return
       if (active.status === 'passed') {
         clearViewport('视口已关闭，可重新验证')
