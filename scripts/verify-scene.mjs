@@ -12,7 +12,7 @@ if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || !/^https?:$/
   throw new Error('请使用独立验证实例的本机 HTTP 或 HTTPS 地址。')
 }
 const output = outputDir ? resolve(outputDir) : await mkdtemp(join(tmpdir(), 'dsh-scene-evidence-'))
-const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline.json', import.meta.url)))
+const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
 const { file: assetFilename, ...publicModel } = baseline.model
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({
@@ -40,8 +40,18 @@ try {
   const snapshot = () => canvas.evaluate(el => ({
     position: JSON.parse(el.dataset.cameraPosition), target: JSON.parse(el.dataset.cameraTarget),
     triangles: Number(el.dataset.triangles), modelId: el.dataset.modelId,
+    lighting: JSON.parse(el.dataset.lighting),
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
+  function checkLighting(frame) {
+    const { hemisphere, directional } = frame.lighting
+    assert.equal(frame.lighting.ambient, null)
+    assert.deepEqual(hemisphere, { skyColor: 'c5e2ef', groundColor: '829e64', intensity: 3 })
+    assert.equal(directional.color, 'ffffff')
+    assert.equal(directional.intensity, 4)
+    assert.ok(closeTo(directional.direction, baseline.lighting.directional.direction))
+    assert.ok(closeTo(directional.target, frame.target))
+  }
   const visibleStep = step => page.locator(`#scene-events li[data-step="${step}"]`).waitFor()
   const readHistory = async () => {
     const response = await page.request.get(new URL(`${api}/runs`, base).href)
@@ -73,6 +83,7 @@ try {
       }
       assert.ok(closeTo(rendered.position, run.baseline.camera.position))
       assert.ok(closeTo(rendered.target, run.baseline.camera.target))
+      checkLighting(rendered)
     } else {
       assert.equal(response.status(), 404)
       assert.equal(run.status, 'failed')
@@ -90,6 +101,13 @@ try {
     await page.mouse.move(x + box.width / 5, y + 15, { steps: 10 })
     await page.mouse.up()
     assert.ok(!closeTo((await snapshot()).position, before.position), '拖动视口后应观测到镜头移动')
+    await page.mouse.move(x, y)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(x + 45, y + 20, { steps: 8 })
+    await page.mouse.up({ button: 'right' })
+    const panned = await snapshot()
+    assert.ok(!closeTo(panned.target, before.target), '平移视口应改变镜头注视点')
+    checkLighting(panned)
   }
   async function land(run) {
     await focus.click()
@@ -101,6 +119,7 @@ try {
     assert.ok(stored.events.at(-1).requestId)
     assert.equal(stored.events.at(-1).requestId, stored.events.at(-2).requestId)
     const current = await snapshot()
+    checkLighting(current)
     const center = await canvas.evaluate(el => JSON.parse(el.dataset.boundsCenter))
     assert.ok(closeTo(current.target, center), '落位后的相机实际观察目标应为该模型的包围盒中心')
     const image = await canvas.screenshot({ path: join(output, `${run.id}-落位.png`) })

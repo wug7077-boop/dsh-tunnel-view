@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,13 +84,21 @@ test('独立运行钉住基线，读取模型核对校验值，重载后两次�
   const resource = await request('model?runId=' + first.id)
   assert.equal(resource.headers.get('content-type'), 'model/gltf-binary')
   assert.deepEqual(Buffer.from(await resource.arrayBuffer()), bytes)
-  await writeFile(config.baselineFile, JSON.stringify({ ...baseline, version: 'v2' }))
+  const { lighting } = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
+  await writeFile(config.baselineFile, JSON.stringify({ ...baseline, version: 'v2', lighting }))
   const second = await start(request, 'normal')
   assert.notEqual(first.id, second.id)
   const restarted = await openServer(t, config)
   const list = await (await restarted('runs')).json()
   assert.deepEqual(list[1].baseline.source, baseline.source)
+  assert.deepEqual(list[0].baseline.lighting, lighting)
+  assert.equal(list[1].baseline.lighting, undefined)
   assert.deepEqual(list.map(run => [run.id, run.baseline.version]), [[second.id, 'v2'], [first.id, 'v1']])
+  lighting.directional.direction = [0, 0, 0]
+  await writeFile(config.baselineFile, JSON.stringify({ ...baseline, lighting }))
+  const invalid = await restarted('runs', { mode: 'normal' })
+  assert.equal(invalid.status, 503)
+  assert.match((await invalid.json()).error, /灯光配置无效/)
   await writeFile(asset, '不同的资产')
   assert.equal((await restarted('model?runId=' + first.id)).status, 409)
 })

@@ -9,6 +9,14 @@ export class VerificationError extends Error {
 }
 
 type Vector3 = [number, number, number]
+type Light = { enabled: boolean; intensity: number }
+
+interface SceneLighting {
+  enabled: boolean
+  ambient: Light & { color: string }
+  hemisphere: Light & { skyColor: string; groundColor: string }
+  directional: Light & { color: string; direction: Vector3; followGaze: boolean }
+}
 
 export interface SceneBaseline {
   version: string
@@ -16,6 +24,7 @@ export interface SceneBaseline {
   slot: { id: string; containerId: string }
   model: { id: string; name: string; file: string; sha256: string; position: Vector3; rotation: Vector3; scale: Vector3 }
   camera: { position: Vector3; target: Vector3 }
+  lighting?: SceneLighting
   source?: unknown
 }
 
@@ -30,6 +39,41 @@ function text(value: unknown): value is string {
 
 function vector(value: unknown): value is Vector3 {
   return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+}
+
+function light(value: Record<string, unknown>): value is Record<string, unknown> & Light {
+  return typeof value.enabled === 'boolean' && typeof value.intensity === 'number' &&
+    Number.isFinite(value.intensity) && value.intensity >= 0
+}
+
+function color(value: unknown): value is string {
+  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+}
+
+function readLighting(value: unknown): SceneLighting | undefined {
+  if (value === undefined) return undefined
+  const { enabled, ambient: ambientValue, hemisphere: hemisphereValue, directional: directionalValue } = record(value)
+  const ambient = record(ambientValue)
+  const hemisphere = record(hemisphereValue)
+  const directional = record(directionalValue)
+  if (typeof enabled !== 'boolean' || !light(ambient) || !color(ambient.color) ||
+      !light(hemisphere) || !color(hemisphere.skyColor) || !color(hemisphere.groundColor) ||
+      !light(directional) || !color(directional.color) || typeof directional.followGaze !== 'boolean' ||
+      !vector(directional.direction) || Math.abs(Math.hypot(...directional.direction) - 1) > 1e-6) {
+    throw new VerificationError(503, '验证灯光配置无效，请检查开关、非负强度、十六进制颜色和太阳单位方向。')
+  }
+  return {
+    enabled,
+    ambient: { enabled: ambient.enabled, intensity: ambient.intensity, color: ambient.color },
+    hemisphere: {
+      enabled: hemisphere.enabled, intensity: hemisphere.intensity,
+      skyColor: hemisphere.skyColor, groundColor: hemisphere.groundColor,
+    },
+    directional: {
+      enabled: directional.enabled, intensity: directional.intensity, color: directional.color,
+      direction: directional.direction, followGaze: directional.followGaze,
+    },
+  }
 }
 
 function within(root: string, path: string): boolean {
@@ -78,6 +122,7 @@ export async function readBaseline(file: string): Promise<SceneBaseline> {
       position: model.position, rotation: model.rotation, scale: model.scale,
     },
     camera: { position: camera.position, target },
+    lighting: readLighting(source.lighting),
     source: source.source,
   }
 }

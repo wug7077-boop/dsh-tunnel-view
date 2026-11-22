@@ -1,9 +1,43 @@
 import {
-  Box3, Color, DirectionalLight, Group, HemisphereLight, LoadingManager,
+  AmbientLight, Box3, Color, DirectionalLight, Group, HemisphereLight, LoadingManager,
   MathUtils, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+const fallbackLighting = {
+  enabled: true,
+  ambient: { enabled: false },
+  hemisphere: { enabled: true, skyColor: '#ffffff', groundColor: '#a1aebd', intensity: 2.3 },
+  directional: { enabled: true, color: '#fff3df', intensity: 2.7, direction: [2, 4, 3], followGaze: false },
+}
+
+function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }) {
+  const fill = enabled && ambient.enabled ? new AmbientLight(ambient.color, ambient.intensity) : null
+  const sky = enabled && hemisphere.enabled
+    ? new HemisphereLight(hemisphere.skyColor, hemisphere.groundColor, hemisphere.intensity) : null
+  const sun = enabled && directional.enabled && directional.intensity > 0
+    ? new DirectionalLight(directional.color, directional.intensity) : null
+  const offset = sun ? new Vector3().fromArray(directional.direction) : null
+  for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
+  return {
+    update(gaze) {
+      if (!sun) return
+      if (directional.followGaze) sun.target.position.copy(gaze)
+      sun.position.copy(sun.target.position).add(offset)
+    },
+    evidence() {
+      return {
+        ambient: fill && { color: fill.color.getHexString(), intensity: fill.intensity },
+        hemisphere: sky && { skyColor: sky.color.getHexString(), groundColor: sky.groundColor.getHexString(), intensity: sky.intensity },
+        directional: sun && {
+          color: sun.color.getHexString(), intensity: sun.intensity, target: sun.target.position.toArray(),
+          direction: sun.position.clone().sub(sun.target.position).normalize().toArray(),
+        },
+      }
+    },
+  }
+}
 
 function disposeModel(root) {
   if (!root) return
@@ -65,10 +99,7 @@ export function createSceneViewport(host, run, onContextLost) {
   const lifetime = new AbortController()
   const scene = new Scene()
   scene.background = new Color(0x243746)
-  scene.add(new HemisphereLight(0xffffff, 0xa1aebd, 2.3))
-  const light = new DirectionalLight(0xfff3df, 2.7)
-  light.position.set(2, 4, 3)
-  scene.add(light)
+  const lighting = addSceneLighting(scene, baseline.lighting ?? fallbackLighting)
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true }) }
   catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
@@ -96,10 +127,12 @@ export function createSceneViewport(host, run, onContextLost) {
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
     if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
+    lighting.update(controls.target)
     renderer.render(scene, camera)
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
     canvas.dataset.triangles = String(renderer.info.render.triangles)
+    canvas.dataset.lighting = JSON.stringify(lighting.evidence())
   }
 
   function resize() {
@@ -157,7 +190,9 @@ export function createSceneViewport(host, run, onContextLost) {
       canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
       canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
       canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
-      return '「' + baseline.model.name + '」首帧已绘制 ' + renderer.info.render.triangles + ' 个三角面。'
+      const source = baseline.source?.lightingPreset
+      const description = source ? ' 灯光使用旧预设「' + source.name + '」修订 ' + source.revision + '。' : ''
+      return '「' + baseline.model.name + '」首帧已绘制 ' + renderer.info.render.triangles + ' 个三角面。' + description
     },
 
     async focus() {
