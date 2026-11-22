@@ -1,4 +1,4 @@
-import { interval, lengthSources, loadLineSelect, query } from '/twin/admin-assets/query.js'
+import { interval, lengthSources, lineHref, loadLineSelect, query } from '/twin/admin-assets/query.js'
 
 const select = document.getElementById('layout-line')
 const notice = document.getElementById('layout-status')
@@ -21,7 +21,13 @@ function renderRows(data) {
     const mileage = document.createElement('span')
     const length = document.createElement('span')
     const info = data.lengths[tagId]
-    title.textContent = `${index + 1}. 段 #${tagId}`
+    title.append(`${index + 1}. `)
+    const link = document.createElement('a')
+    link.className = 'layout-segment-link'
+    link.dataset.controlKind = 'flat'
+    link.href = lineHref(`/twin/line-query?tagId=${tagId}`, data.lineTagId)
+    link.textContent = `段 #${tagId}`
+    title.append(link)
     mileage.textContent = interval(spans.get(tagId)?.mileage)
     length.textContent = info ? `${info.length} m · ${lengthSources[info.source] ?? '来源未记录'}` : '暂无段长'
     row.append(title, mileage, length)

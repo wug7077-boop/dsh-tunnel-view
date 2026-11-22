@@ -121,3 +121,12 @@ body {
   color: var(--color-primary);
   text-underline-offset: 3px;
 }
+.layout-segment-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-primary);
+  text-underline-offset: 3px;
+}
+@media (pointer: coarse) {
+  .layout-segment-link { min-height: 44px; }
+}

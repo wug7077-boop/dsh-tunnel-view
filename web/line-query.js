@@ -10,6 +10,7 @@ const emptyHits = byId('empty-hits')
 const detail = byId('detail')
 const detailStatus = byId('detail-status')
 const fields = byId('segment-fields')
+const initialParams = new URLSearchParams(location.search)
 let searchRequest
 let detailRequest
 
@@ -18,8 +19,16 @@ function feedback(message, tone = '') {
   notice.dataset.tone = tone
 }
 
+function updateDetailLink(tagId) {
+  const url = new URL(location.href)
+  if (tagId === undefined) url.searchParams.delete('tagId')
+  else url.searchParams.set('tagId', tagId)
+  if (url.href !== location.href) history.replaceState(history.state, '', url)
+}
+
 function clearDetail() {
   detailRequest?.abort()
+  updateDetailLink()
   detail.hidden = true
   detailStatus.textContent = '请选择命中的线段。'
 }
@@ -78,6 +87,8 @@ async function showDetail(lineTagId, tagId, selected) {
     }))
     detailStatus.textContent = ''
     detail.hidden = false
+    updateDetailLink(item.tagId)
+    if (!selected) detail.scrollIntoView({ block: 'nearest' })
   } catch (error) {
     if (!controller.signal.aborted) detailStatus.textContent = error.message || '线段详情读取失败。'
   }
@@ -134,6 +145,12 @@ byId('search-form').addEventListener('submit', async event => {
 try {
   if (!await loadLineSelect(lineSelect, updateLine, { preferReady: true })) {
     feedback('没有已接入的线路。', 'warning')
+  } else if (initialParams.has('tagId')) {
+    if (initialParams.get('lineTagId') === lineSelect.value) {
+      await showDetail(lineSelect.value, initialParams.get('tagId'))
+    } else {
+      detailStatus.textContent = '链接中的线路已不在目录内，请重新选择线段。'
+    }
   }
 } catch (error) {
   feedback(error.message || '线路目录加载失败。', 'danger')
