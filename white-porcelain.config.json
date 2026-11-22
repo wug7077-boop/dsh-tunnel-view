@@ -13,7 +13,7 @@
   "pages": [{
     "name": "线路查询",
     "route": "line-query",
-    "url": "http://127.0.0.1:4178/twin/line-query",
+    "url": "http://127.0.0.1:4178/twin/admin",
     "scope": "html",
     "selector": ".line-workspace .base-card",
     "readySelector": "#line:not([disabled])",

@@ -14,6 +14,12 @@ export function registerLineQueryPage(ctx: Context): void {
   const loaded = assets.map(([path, file, contentType]) => ({
     path, body: readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8'), contentType,
   }))
+  for (const path of ['/twin/admin', '/twin/admin/']) {
+    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
+      status: 302,
+      headers: { location: pagePath, 'cache-control': 'no-store' },
+    })))
+  }
   for (const { path, body, contentType } of loaded) {
     ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
       headers: { 'content-type': contentType, 'cache-control': 'no-store' },
