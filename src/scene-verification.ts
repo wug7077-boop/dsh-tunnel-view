@@ -5,10 +5,12 @@ import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:
 import { dirname, join, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline } from './scene-baseline.js'
 import { registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { readScenePresets } from './scene-presets.js'
 
 export interface SceneVerificationConfig {
   baselineFile: string
   runsDir: string
+  presetCatalogFile?: string
 }
 
 const steps = ['layout-ready', 'model-mounted', 'focus-requested', 'focus-landed'] as const
@@ -88,9 +90,21 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
-async function createRun(config: SceneVerificationConfig, mode: unknown) {
+async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision }: Record<string, unknown>) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const baseline = await readBaseline(config.baselineFile)
+  const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
+  const selection = presetId ?? defaultId
+  if (selection !== null || presetRevision !== undefined) {
+    const chosen = typeof selection === 'string' ? presets.get(selection) : undefined
+    if (!chosen) throw new VerificationError(400, '找不到所选环境预设，请刷新列表。')
+    if (presetRevision !== undefined && chosen.identity.revision !== presetRevision) {
+      throw new VerificationError(409, '环境预设修订已变更，请刷新列表后重试。')
+    }
+    baseline.environmentPreset = chosen.identity
+    baseline.lighting = chosen.lighting
+    baseline.background = chosen.background
+  }
   const id = randomUUID()
   const run: SavedRun = {
     id, mode, createdAt: new Date().toISOString(), baseline, assetRoot: dirname(resolve(config.baselineFile)),
@@ -206,6 +220,14 @@ function errorResponse(error: unknown) {
 
 export function registerSceneVerification(ctx: Context, config?: SceneVerificationConfig) {
   const prefix = '/twin/api/scene-verification/'
+  ctx.effect(() => registerProtectedResource(ctx, prefix + 'presets', async () => {
+    try {
+      const { defaultId, presets } = await readScenePresets(requireConfig(config).presetCatalogFile)
+      return json({ defaultId, presets: [...presets.values()].map(preset => preset.identity) })
+    } catch (error) {
+      return errorResponse(error)
+    }
+  }))
   ctx.effect(() => registerProtectedResource(ctx, prefix + 'model', async request => {
     try {
       const { runsDir } = requireConfig(config)
@@ -226,7 +248,7 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       try {
         const settings = requireConfig(config)
         if (endpoint === 'runs' && req.method === 'GET') result = json(await listRuns(settings.runsDir))
-        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, (await readInput(req)).mode), 201)
+        else if (endpoint === 'runs' && req.method === 'POST') result = json(await createRun(settings, await readInput(req)), 201)
         else if (endpoint === 'events' && req.method === 'POST') result = json(await appendEvent(settings.runsDir, await readInput(req)))
         else result = json({ error: '该场景验证接口不支持此请求方法。' }, 405)
       } catch (error) {

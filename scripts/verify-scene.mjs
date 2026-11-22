@@ -13,6 +13,7 @@ if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || !/^https?:$/
 }
 const output = outputDir ? resolve(outputDir) : await mkdtemp(join(tmpdir(), 'dsh-scene-evidence-'))
 const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
+const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/presets.json', import.meta.url)))
 const { file: assetFilename, ...publicModel } = baseline.model
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({
@@ -35,6 +36,7 @@ try {
   page.setDefaultTimeout(20000)
   const api = '/twin/api/scene-verification'
   const canvas = page.locator('#scene-viewport canvas')
+  const host = page.locator('#scene-viewport')
   const focus = page.locator('#scene-focus')
   const history = page.locator('#scene-history')
   const snapshot = () => canvas.evaluate(el => ({
@@ -58,7 +60,9 @@ try {
     assert.equal(response.status(), 200, '验证实例未能读取运行记录，请检查 profile 和登录状态')
     return response.json()
   }
-  async function start(mode) {
+  async function start(mode, presetId = catalog.defaultId) {
+    const { lighting, background, ...identity } = catalog.presets.find(preset => preset.id === presetId)
+    await page.selectOption('#scene-preset', presetId)
     await page.selectOption('#scene-mode', mode)
     const modelReply = page.waitForResponse(r => new URL(r.url()).pathname === `${api}/model`)
     await page.click('#scene-run')
@@ -68,7 +72,9 @@ try {
     await visibleStep(mode === 'normal' ? 'model-mounted' : 'failed')
     const run = (await readHistory()).find(item => item.id === id)
     assert.equal(run?.mode, mode)
-    assert.deepEqual(run.baseline, { ...baseline, model: publicModel }, `运行基线应匹配仓内锁定的 ${assetFilename}`)
+    assert.deepEqual(run.baseline, {
+      ...baseline, model: publicModel, lighting, background, environmentPreset: identity,
+    }, `运行基线应匹配仓内锁定的 ${assetFilename} 和所选预设`)
     if (mode === 'normal') {
       assert.equal(response.status(), 200)
       assert.equal(createHash('sha256').update(await response.body()).digest('hex'), run.baseline.model.sha256)
@@ -84,6 +90,12 @@ try {
       assert.ok(closeTo(rendered.position, run.baseline.camera.position))
       assert.ok(closeTo(rendered.target, run.baseline.camera.target))
       checkLighting(rendered)
+      const image = await host.evaluate(el => getComputedStyle(el).backgroundImage)
+      if (background.mode === 'gradient') {
+        assert.match(image, /radial-gradient\((?:ellipse )?at 50% 45%, rgb\(255, 255, 255\) 0%, rgb\(207, 228, 227\) 80%, rgb\(217, 242, 225\) 100%\)/)
+      } else {
+        assert.equal(image, 'none')
+      }
     } else {
       assert.equal(response.status(), 404)
       assert.equal(run.status, 'failed')
@@ -122,30 +134,42 @@ try {
     checkLighting(current)
     const center = await canvas.evaluate(el => JSON.parse(el.dataset.boundsCenter))
     assert.ok(closeTo(current.target, center), '落位后的相机实际观察目标应为该模型的包围盒中心')
-    const image = await canvas.screenshot({ path: join(output, `${run.id}-落位.png`) })
-    const visibleFraction = await page.evaluate(async base64 => {
-      const img = new Image()
-      img.src = 'data:image/png;base64,' + base64
-      await img.decode()
-      const sample = document.createElement('canvas')
-      sample.width = 128
-      sample.height = 64
-      const ctx = sample.getContext('2d')
-      ctx.drawImage(img, 0, 0, sample.width, sample.height)
-      const { data } = ctx.getImageData(0, 0, sample.width, sample.height)
-      const background = 4 * (sample.width + 2)
+    const image = await host.screenshot({ path: join(output, `${run.id}-落位.png`) })
+    const gradient = run.baseline.background.mode === 'gradient'
+    const backdrop = gradient ? await host.screenshot({ style: '#scene-viewport canvas { visibility: hidden }' }) : null
+    const visibleFraction = await page.evaluate(async ({ image, backdrop }) => {
+      async function pixels(base64) {
+        const img = new Image()
+        img.src = 'data:image/png;base64,' + base64
+        await img.decode()
+        const sample = document.createElement('canvas')
+        sample.width = 128
+        sample.height = 64
+        const ctx = sample.getContext('2d')
+        ctx.drawImage(img, 0, 0, sample.width, sample.height)
+        return ctx.getImageData(0, 0, sample.width, sample.height).data
+      }
+      const data = await pixels(image)
+      const background = backdrop ? await pixels(backdrop) : null
+      const corner = 4 * 130
+      if (!background && [233, 241, 243].some((v, channel) => Math.abs(v - data[corner + channel]) > 2)) {
+        throw new Error('纯色画面与旧预设的浅色模式不一致')
+      }
       let visible = 0
       for (let i = 0; i < data.length; i += 4) {
-        if ([0, 1, 2].some(ch => Math.abs(data[i + ch] - data[background + ch]) > 20)) visible++
+        if ([0, 1, 2].some(ch => Math.abs(data[i + ch] - (background?.[i + ch] ?? data[corner + ch])) > 20)) visible++
       }
-      return visible / (sample.width * sample.height)
-    }, image.toString('base64'))
+      return visible / (128 * 64)
+    }, { image: image.toString('base64'), backdrop: backdrop?.toString('base64') })
     assert.ok(visibleFraction > 0.01, '实际截图中应能辨认出已聚焦的拱圈')
   }
 
   await page.goto(new URL('/twin/admin', base).href)
   await page.getByRole('link', { name: '场景验证', exact: true }).click()
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
+  await page.locator('#scene-preset:not([disabled])').waitFor()
+  assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length)
   const first = await start('normal')
   await land(first)
   await orbit()
@@ -157,11 +181,14 @@ try {
   await page.screenshot({ path: join(output, `${missing.id}-缺少模型.png`), fullPage: true })
   const restored = await start('normal')
   await land(restored)
+  const alternate = await start('normal', catalog.presets.find(preset => preset.background.mode === 'color').id)
+  await land(alternate)
   await page.reload()
   await history.selectOption(missing.id)
   await visibleStep('failed')
   await history.selectOption(first.id)
   await visibleStep('focus-landed')
+  assert.match(await page.locator('#scene-identities').innerText(), /当前有效环境 · 修订 138/)
   assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)

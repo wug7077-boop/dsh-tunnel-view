@@ -1,0 +1,186 @@
+{
+  "defaultId": "1241277b-8577-4da4-a5af-b59a824601e9",
+  "source": "/twin/api/seedthree/env-presets",
+  "presets": [
+    {
+      "id": "edebb1bd-7805-4ff0-be83-448d0affb93e",
+      "name": "迁移：旧原生灯光（未生效保存值）",
+      "revision": 1,
+      "background": {
+        "mode": "gradient",
+        "centerColor": "#ffffff",
+        "midColor": "#cfe4e3",
+        "edgeColor": "#d9f2e1",
+        "centerX": 50,
+        "centerY": 45,
+        "midOffset": 80
+      },
+      "lighting": {
+        "enabled": true,
+        "ambient": {
+          "color": "#d6ddec",
+          "enabled": true,
+          "intensity": 2
+        },
+        "hemisphere": {
+          "enabled": true,
+          "skyColor": "#b7c5e2",
+          "intensity": 5,
+          "groundColor": "#def4ef"
+        },
+        "directional": {
+          "color": "#fff4e6",
+          "enabled": true,
+          "direction": [
+            0.5773502691896258,
+            0.5773502691896258,
+            0.5773502691896258
+          ],
+          "intensity": 3.5,
+          "followGaze": true
+        }
+      }
+    },
+    {
+      "id": "1241277b-8577-4da4-a5af-b59a824601e9",
+      "name": "迁移：当前有效环境",
+      "revision": 138,
+      "background": {
+        "mode": "gradient",
+        "centerColor": "#ffffff",
+        "midColor": "#cfe4e3",
+        "edgeColor": "#d9f2e1",
+        "centerX": 50,
+        "centerY": 45,
+        "midOffset": 80
+      },
+      "lighting": {
+        "enabled": true,
+        "ambient": {
+          "color": "#d6ddec",
+          "enabled": false,
+          "intensity": 2
+        },
+        "hemisphere": {
+          "enabled": true,
+          "skyColor": "#c5e2ef",
+          "intensity": 3,
+          "groundColor": "#829e64"
+        },
+        "directional": {
+          "color": "#ffffff",
+          "enabled": true,
+          "direction": [
+            -0.7611599383022444,
+            0.6156614753256583,
+            0.20395219077900917
+          ],
+          "intensity": 4,
+          "followGaze": true
+        }
+      }
+    },
+    {
+      "id": "e8191a5b-ef82-44dd-b3dc-15ef92d4ba30",
+      "name": "分屏·单体·设计稿",
+      "revision": 1,
+      "background": {
+        "mode": "color",
+        "color": "#e9f1f3"
+      },
+      "lighting": {
+        "enabled": true,
+        "ambient": {
+          "color": "#d6ddec",
+          "enabled": false,
+          "intensity": 2
+        },
+        "hemisphere": {
+          "enabled": true,
+          "skyColor": "#c5e2ef",
+          "intensity": 3,
+          "groundColor": "#829e64"
+        },
+        "directional": {
+          "color": "#ffffff",
+          "enabled": true,
+          "direction": [
+            -0.7611599383022444,
+            0.6156614753256583,
+            0.20395219077900917
+          ],
+          "intensity": 4,
+          "followGaze": true
+        }
+      }
+    },
+    {
+      "id": "9db78329-ee91-4199-b72d-9e7ffbbc9321",
+      "name": "分屏·分段·设计稿",
+      "revision": 1,
+      "background": {
+        "mode": "color",
+        "color": "#e9f1f3"
+      },
+      "lighting": {
+        "enabled": true,
+        "ambient": {
+          "color": "#d6ddec",
+          "enabled": false,
+          "intensity": 2
+        },
+        "hemisphere": {
+          "enabled": true,
+          "skyColor": "#c5e2ef",
+          "intensity": 3,
+          "groundColor": "#829e64"
+        },
+        "directional": {
+          "color": "#ffffff",
+          "enabled": true,
+          "direction": [
+            -0.7611599383022444,
+            0.6156614753256583,
+            0.20395219077900917
+          ],
+          "intensity": 4,
+          "followGaze": true
+        }
+      }
+    },
+    {
+      "id": "85cebf76-9f24-4ea4-898d-03536b01b6d9",
+      "name": "分屏·构件·设备·设计稿",
+      "revision": 1,
+      "background": {
+        "mode": "color",
+        "color": "#e9f1f3"
+      },
+      "lighting": {
+        "enabled": true,
+        "ambient": {
+          "color": "#d6ddec",
+          "enabled": false,
+          "intensity": 2
+        },
+        "hemisphere": {
+          "enabled": true,
+          "skyColor": "#c5e2ef",
+          "intensity": 3,
+          "groundColor": "#829e64"
+        },
+        "directional": {
+          "color": "#ffffff",
+          "enabled": true,
+          "direction": [
+            -0.7611599383022444,
+            0.6156614753256583,
+            0.20395219077900917
+          ],
+          "intensity": 4,
+          "followGaze": true
+        }
+      }
+    }
+  ]
+}

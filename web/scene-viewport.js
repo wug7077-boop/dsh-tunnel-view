@@ -98,14 +98,19 @@ export function createSceneViewport(host, run, onContextLost) {
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
   const scene = new Scene()
-  scene.background = new Color(0x243746)
+  const background = baseline.background
+  if (!background || background.mode === 'color') scene.background = new Color(background?.color ?? '#243746')
   const lighting = addSceneLighting(scene, baseline.lighting ?? fallbackLighting)
   let renderer
-  try { renderer = new WebGLRenderer({ antialias: true }) }
+  try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
   catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
   const canvas = renderer.domElement
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
   host.replaceChildren(canvas)
+  if (background?.mode === 'gradient') {
+    const { centerX, centerY, centerColor, midColor, midOffset, edgeColor } = background
+    host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${centerColor} 0%, ${midColor} ${midOffset}%, ${edgeColor} 100%)`
+  }
   host.dataset.runId = run.id
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
@@ -190,7 +195,7 @@ export function createSceneViewport(host, run, onContextLost) {
       canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
       canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
       canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
-      const source = baseline.source?.lightingPreset
+      const source = baseline.environmentPreset ?? baseline.source?.lightingPreset
       const description = source ? ' 灯光使用旧预设「' + source.name + '」修订 ' + source.revision + '。' : ''
       return '「' + baseline.model.name + '」首帧已绘制 ' + renderer.info.render.triangles + ' 个三角面。' + description
     },
@@ -236,6 +241,7 @@ export function createSceneViewport(host, run, onContextLost) {
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()
+      host.style.removeProperty('background-image')
       delete host.dataset.runId
       delete host.dataset.containerId
       delete host.dataset.slotId

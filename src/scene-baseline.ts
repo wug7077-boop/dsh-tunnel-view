@@ -11,11 +11,22 @@ export class VerificationError extends Error {
 type Vector3 = [number, number, number]
 type Light = { enabled: boolean; intensity: number }
 
-interface SceneLighting {
+export interface SceneLighting {
   enabled: boolean
   ambient: Light & { color: string }
   hemisphere: Light & { skyColor: string; groundColor: string }
   directional: Light & { color: string; direction: Vector3; followGaze: boolean }
+}
+
+export type SceneBackground =
+  | { mode: 'transparent' }
+  | { mode: 'color'; color: string }
+  | { mode: 'gradient'; centerColor: string; midColor: string; edgeColor: string; centerX: number; centerY: number; midOffset: number }
+
+export interface ScenePreset {
+  id: string
+  name: string
+  revision: number
 }
 
 export interface SceneBaseline {
@@ -25,6 +36,8 @@ export interface SceneBaseline {
   model: { id: string; name: string; file: string; sha256: string; position: Vector3; rotation: Vector3; scale: Vector3 }
   camera: { position: Vector3; target: Vector3 }
   lighting?: SceneLighting
+  background?: SceneBackground
+  environmentPreset?: ScenePreset
   source?: unknown
 }
 
@@ -50,7 +63,7 @@ function color(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
 }
 
-function readLighting(value: unknown): SceneLighting | undefined {
+export function readLighting(value: unknown): SceneLighting | undefined {
   if (value === undefined) return undefined
   const { enabled, ambient: ambientValue, hemisphere: hemisphereValue, directional: directionalValue } = record(value)
   const ambient = record(ambientValue)
@@ -74,6 +87,18 @@ function readLighting(value: unknown): SceneLighting | undefined {
       direction: directional.direction, followGaze: directional.followGaze,
     },
   }
+}
+
+export function readBackground(value: unknown): SceneBackground {
+  const { mode, color: base, centerColor, midColor, edgeColor, centerX, centerY, midOffset } = record(value)
+  const percent = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 100
+  if (mode === 'transparent') return { mode }
+  if (mode === 'color' && color(base)) return { mode, color: base }
+  if (mode === 'gradient' && color(centerColor) && color(midColor) && color(edgeColor) &&
+      percent(centerX) && percent(centerY) && percent(midOffset)) {
+    return { mode, centerColor, midColor, edgeColor, centerX, centerY, midOffset }
+  }
+  throw new VerificationError(503, '验证预设背景无效，请检查背景模式、颜色和渐变位置。')
 }
 
 function within(root: string, path: string): boolean {

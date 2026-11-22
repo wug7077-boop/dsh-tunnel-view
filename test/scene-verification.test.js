@@ -103,6 +103,28 @@ test('独立运行钉住基线，读取模型核对校验值，重载后两次�
   assert.equal((await restarted('model?runId=' + first.id)).status, 409)
 })
 
+test('运行固定所选环境预设并拒绝失效修订', async t => {
+  const { config, root } = await setup(t)
+  const file = join(root, 'presets.json')
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/presets.json', import.meta.url)))
+  await writeFile(file, JSON.stringify(catalog))
+  const request = await openServer(t, { ...config, presetCatalogFile: file })
+  const list = await (await request('presets')).json()
+  assert.equal(list.defaultId, catalog.defaultId)
+  assert.equal(list.presets.length, 5)
+  const alternate = catalog.presets.find(preset => preset.background.mode === 'color')
+  assert.equal((await request('runs', { mode: 'normal', presetId: 'missing' })).status, 400)
+  assert.equal((await request('runs', { mode: 'normal', presetId: alternate.id, presetRevision: 99 })).status, 409)
+  const result = await request('runs', { mode: 'normal', presetId: alternate.id, presetRevision: alternate.revision })
+  assert.equal(result.status, 201)
+  const run = await result.json()
+  assert.deepEqual(run.baseline.background, alternate.background)
+  assert.equal(run.baseline.environmentPreset.id, alternate.id)
+  alternate.revision++
+  await writeFile(file, JSON.stringify(catalog))
+  assert.deepEqual((await (await request('runs')).json())[0], run)
+})
+
 test('回执按执行顺序落盘，重复投递只记一次，并发与迟到都维持终态', async t => {
   const { request, config } = await setup(t)
   const { id } = await start(request, 'normal')

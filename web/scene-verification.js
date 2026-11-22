@@ -1,6 +1,7 @@
 const api = '/twin/api/scene-verification/'
 const element = id => document.getElementById(id)
 const modeSelect = element('scene-mode')
+const presetSelect = element('scene-preset')
 const startButton = element('scene-run')
 const focusButton = element('scene-focus')
 const historySelect = element('scene-history')
@@ -37,6 +38,7 @@ function explain(error) {
 
 function updateControls() {
   modeSelect.disabled = startButton.disabled = busy || !available
+  presetSelect.disabled = busy || !available || !presetSelect.options.length
   startButton.textContent = active ? '重新验证' : '开始验证'
   focusButton.disabled = busy || !viewport || active?.status !== 'running' ||
     active.events.at(-1)?.step !== 'model-mounted'
@@ -79,6 +81,10 @@ function showSelected() {
   element('scene-summary').textContent = [owner, modeLabel(record.mode), statusLabel(record)].join(' · ')
   addField(identities, '运行编号', record.id)
   addField(identities, '基线版本', baseline.version)
+  if (baseline.environmentPreset) {
+    const { name, revision } = baseline.environmentPreset
+    addField(identities, '环境预设', name + ' · 修订 ' + revision)
+  }
   addField(identities, '容器 / 槽位', baseline.container.name + ' / ' + baseline.slot.id)
   addField(identities, '目标模型', baseline.model.name + '（' + baseline.model.id + '）')
   addField(identities, '模型校验值', baseline.model.sha256)
@@ -156,7 +162,12 @@ async function start() {
     if (active?.status === 'running') {
       await recordStep(active.id, 'failed', '用户重新开始验证，本次运行已结束。')
     }
-    active = await read('runs', { mode: modeSelect.value })
+    const selected = presetSelect.selectedOptions[0]
+    active = await read('runs', {
+      mode: modeSelect.value,
+      presetId: selected?.value,
+      presetRevision: selected ? Number(selected.dataset.revision) : undefined,
+    })
     id = active.id
     remember(active, true)
     const owner = element('scene-view-owner')
@@ -217,8 +228,17 @@ startButton.addEventListener('click', start)
 focusButton.addEventListener('click', focus)
 historySelect.addEventListener('change', showSelected)
 try {
-  const history = await read('runs')
+  const [history, catalog] = await Promise.all([read('runs'), read('presets')])
   for (const run of history.reverse()) remember(run, true)
+  for (const { id, name, revision } of catalog.presets) {
+    const option = new Option(name + ' · 修订 ' + revision, id)
+    option.dataset.revision = revision
+    presetSelect.add(option)
+  }
+  if (catalog.defaultId) {
+    presetSelect.value = catalog.defaultId
+    element('scene-preset-field').hidden = false
+  }
   available = true
   feedback('选择验证条件后开始，每次使用基线中的初始镜头。')
 } catch (error) {
