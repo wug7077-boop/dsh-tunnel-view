@@ -63,6 +63,7 @@ export function createSceneFog(scene) {
   }
 
   return {
+    uniforms,
     registerModel(root) {
       const materials = new Set()
       root.traverse(node => {

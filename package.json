@@ -22,6 +22,7 @@
     "!web/scene-viewport.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",
+    "!web/scene-sky.js",
     "cordis.patch.yml"
   ],
   "dsh": {

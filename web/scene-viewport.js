@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createSceneShadows } from './scene-shadows.js'
 import { createSceneFog } from './scene-fog.js'
+import { createSceneSky } from './scene-sky.js'
 
 const fallbackLighting = {
   enabled: true,
@@ -122,6 +123,7 @@ export function createSceneViewport(host, run, onContextLost) {
   const lifetime = new AbortController()
   const scene = new Scene()
   const fog = createSceneFog(scene)
+  const sky = createSceneSky(scene, fog.uniforms)
   let lighting
   let shadow
   function installEnvironment(environment) {
@@ -136,6 +138,7 @@ export function createSceneViewport(host, run, onContextLost) {
     shadow = environment?.shadow
     lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
     fog.configure(environment?.fog, environment?.lighting)
+    sky.configure(environment?.sky)
   }
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
@@ -169,11 +172,13 @@ export function createSceneViewport(host, run, onContextLost) {
     if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
     lighting.update(controls.target)
     shadows.beforeDraw()
+    sky.beforeDraw()
     renderer.render(scene, camera)
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
-    canvas.dataset.triangles = String(renderer.info.render.triangles - (shadowFrame.receiverDrawn ? 2 : 0))
+    canvas.dataset.triangles = String(renderer.info.render.triangles - sky.drawnTriangles() - (shadowFrame.receiverDrawn ? 2 : 0))
+    canvas.dataset.sky = String(sky.drawnTriangles() > 0)
     canvas.dataset.shadow = JSON.stringify(shadowFrame)
     canvas.dataset.fog = JSON.stringify(fog.evidence())
     canvas.dataset.lighting = JSON.stringify(lighting.evidence())
@@ -294,6 +299,7 @@ export function createSceneViewport(host, run, onContextLost) {
       disposeModel(model)
       shadows.dispose()
       fog.configure()
+      sky.dispose()
       lighting.dispose()
       renderer.dispose()
       renderer.forceContextLoss()

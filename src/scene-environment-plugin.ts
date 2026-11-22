@@ -121,12 +121,17 @@ function resolvePreset(raw: Record<string, unknown>) {
   const background = readBackground(!config.enabled || !bg.enabled ? { mode: 'transparent' }
     : bg.mode === 'gradient' ? { ...record(record(bg.gradient).radial), mode: 'gradient' }
       : { mode: bg.mode, color: hex(bg.color) })
-  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config) }
+  const atmosphere = record(config.atmosphere)
+  const desert = record(atmosphere.ambience).biome === 'desert'
+  const sky = config.enabled === true && atmosphere.enabled === true && record(atmosphere.sky).enabled === true
+    ? (desert ? { zenith: '#7a9cc4', horizon: '#dcc6a0' } : { zenith: '#3f6ea8', horizon: '#c6dcec' })
+    : undefined
+  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, shadowComparison: boolean, fogComparison: boolean) {
+function service(file: string, { shadowComparison, fogComparison, skyComparison }: EnvironmentConfig) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -146,6 +151,14 @@ function service(file: string, shadowComparison: boolean, fogComparison: boolean
       catalog.entries.set('verify-near-linear-fog', {
         identity: { id: 'verify-near-linear-fog', name: '验收对照 · 近距线性雾', revision: identity.revision },
         config: merge(config, { atmosphere: { fog: { mode: 'linear', distance: 40 } } }),
+      })
+    }
+    if (skyComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      const id = 'verify-sky-off'
+      catalog.entries.set(id, {
+        identity: { id, name: '验收对照 · 关闭天空', revision: identity.revision },
+        config: merge(config, { atmosphere: { sky: { enabled: false } } }),
       })
     }
     return catalog
@@ -170,7 +183,14 @@ function service(file: string, shadowComparison: boolean, fogComparison: boolean
 
 export type SceneEnvironmentService = ReturnType<typeof service>
 
-export function apply(ctx: Context, config?: { catalogFile: string; shadowComparison?: boolean; fogComparison?: boolean }) {
+interface EnvironmentConfig {
+  catalogFile: string
+  shadowComparison?: boolean
+  fogComparison?: boolean
+  skyComparison?: boolean
+}
+
+export function apply(ctx: Context, config?: EnvironmentConfig) {
   if (!config?.catalogFile) throw new Error('请配置完整环境预设清单路径。')
-  ctx.provide(environmentService, service(config.catalogFile, config.shadowComparison === true, config.fogComparison === true))
+  ctx.provide(environmentService, service(config.catalogFile, config))
 }

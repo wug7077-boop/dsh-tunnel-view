@@ -38,6 +38,7 @@ interface EnvironmentReceipt {
   background?: SceneBaseline['background']
   shadow?: SceneBaseline['shadow']
   fog?: SceneBaseline['fog']
+  sky?: SceneBaseline['sky']
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -110,6 +111,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
     baseline.background = chosen.background
     baseline.shadow = chosen.shadow
     baseline.fog = chosen.fog
+    baseline.sky = chosen.sky
   } else {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
     const selection = presetId ?? defaultId
@@ -230,6 +232,7 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
     const receipt = {
       id: receiptId, at: new Date().toISOString(), preset: resolved?.identity ?? null,
       lighting: resolved?.lighting, background: resolved?.background, shadow: resolved?.shadow, fog: resolved?.fog,
+      sky: resolved?.sky,
     }
     if (await publishEvent(dir, 'environment-' + receipts.length + '.json', receipt)) {
       return publicRun(run, events, [...receipts, receipt])

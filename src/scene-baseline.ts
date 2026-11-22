@@ -64,6 +64,7 @@ export interface SceneBaseline {
   background?: SceneBackground
   shadow?: SceneShadow
   fog?: SceneFog
+  sky?: { zenith: string; horizon: string }
   environmentPreset?: ScenePreset
   source?: unknown
 }

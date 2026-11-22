@@ -47,6 +47,7 @@ try {
     lightCount: Number(el.dataset.lightCount),
     shadow: JSON.parse(el.dataset.shadow),
     fog: JSON.parse(el.dataset.fog),
+    sky: el.dataset.sky === 'true',
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
   function checkLighting(frame) {
@@ -77,7 +78,8 @@ try {
     const run = (await readHistory()).find(item => item.id === id)
     assert.equal(run?.mode, mode)
     assert.ok(closeTo(run.baseline.lighting.directional.direction, lighting.directional.direction))
-    const { fog, ...renderedBaseline } = run.baseline
+    const { fog, sky, ...renderedBaseline } = run.baseline
+    assert.deepEqual(sky, presetId === catalog.defaultId ? { zenith: '#3f6ea8', horizon: '#c6dcec' } : undefined)
     assert.equal(fog.mode, 'mountain')
     assert.equal(fog.start, original.presets.find(preset => preset.id === presetId).config.atmosphere.fog.mountain.start)
     assert.deepEqual(renderedBaseline, {
@@ -147,8 +149,8 @@ try {
     assert.ok(closeTo(current.target, center), '落位后的相机实际观察目标应为该模型的包围盒中心')
     const image = await host.screenshot({ path: join(output, `${run.id}-落位.png`) })
     const gradient = run.baseline.background.mode === 'gradient'
-    const backdrop = gradient ? await host.screenshot({ style: '#scene-viewport canvas { visibility: hidden }' }) : null
-    const visibleFraction = await page.evaluate(async ({ image, backdrop }) => {
+    const backdrop = gradient && !current.sky ? await host.screenshot({ style: '#scene-viewport canvas { visibility: hidden }' }) : null
+    const visibleFraction = await page.evaluate(async ({ image, backdrop, sky }) => {
       async function pixels(base64) {
         const img = new Image()
         img.src = 'data:image/png;base64,' + base64
@@ -163,7 +165,7 @@ try {
       const data = await pixels(image)
       const background = backdrop ? await pixels(backdrop) : null
       const corner = 4 * 130
-      if (!background && [233, 241, 243].some((v, channel) => Math.abs(v - data[corner + channel]) > 2)) {
+      if (!background && !sky && [233, 241, 243].some((v, channel) => Math.abs(v - data[corner + channel]) > 2)) {
         throw new Error('纯色画面与旧预设的浅色模式不一致')
       }
       let visible = 0
@@ -171,7 +173,7 @@ try {
         if ([0, 1, 2].some(ch => Math.abs(data[i + ch] - (background?.[i + ch] ?? data[corner + ch])) > 20)) visible++
       }
       return visible / (128 * 64)
-    }, { image: image.toString('base64'), backdrop: backdrop?.toString('base64') })
+    }, { image: image.toString('base64'), backdrop: backdrop?.toString('base64'), sky: current.sky })
     assert.ok(visibleFraction > 0.01, '实际截图中应能辨认出已聚焦的拱圈')
   }
 
@@ -180,11 +182,12 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 3)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 4)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
   const initial = await snapshot()
+  assert.equal(initial.sky, true)
   assert.deepEqual(initial.shadow, { enabled: true, receiverDrawn: true, modelStrength: 1 })
   const onImage = await host.screenshot({ path: join(output, '阴影开启.png') })
   const alternative = catalog.presets.find(preset => preset.background.mode === 'color')
@@ -211,7 +214,6 @@ try {
     if (!preset) await host.screenshot({ path: join(output, '环境解绑.png') })
     if (shadowEnabled) restoredImage = await host.screenshot({ path: join(output, '重新挂载阴影.png') })
   }
-  const backdrop = await host.screenshot({ style: '#scene-viewport canvas { visibility: hidden }' })
   const pixelCounts = await page.evaluate(async images => {
     async function decode(src) {
       const image = new Image()
@@ -224,17 +226,17 @@ try {
       ctx.drawImage(image, 0, 0)
       return ctx.getImageData(0, 0, canvas.width, canvas.height).data
     }
-    const [on, off, restored, base] = await Promise.all(images.map(decode))
+    const [on, off, restored] = await Promise.all(images.map(decode))
     let darkened = 0, recovered = 0
     for (let i = 0; i < on.length; i += 4) {
       const channels = [0, 1, 2]
-      if (channels.every(ch => Math.abs(off[i + ch] - base[i + ch]) <= 2 && off[i + ch] - on[i + ch] >= 16)) {
+      if (channels.every(ch => off[i + ch] - on[i + ch] >= 16)) {
         darkened++
         if (channels.every(ch => Math.abs(restored[i + ch] - on[i + ch]) <= 2)) recovered++
       }
     }
     return { darkened, recovered }
-  }, [onImage, offImage, restoredImage, backdrop].map(image => image.toString('base64')))
+  }, [onImage, offImage, restoredImage].map(image => image.toString('base64')))
   assert.ok(pixelCounts.darkened > 100, JSON.stringify(pixelCounts))
   assert.ok(pixelCounts.recovered >= pixelCounts.darkened * 0.98, JSON.stringify(pixelCounts))
   const fogModes = [
@@ -279,8 +281,41 @@ try {
   }, [onImage, fogImages[0], fogImages[1], fogImages[3]].map(image => image.toString('base64')))
   assert.ok(fogPixels.mountain > 500 && fogPixels.linear > 500, JSON.stringify(fogPixels))
   assert.ok(fogPixels.restored <= 5, JSON.stringify(fogPixels))
+  const skyModes = ['verify-sky-off', catalog.defaultId]
+  const skyImages = []
+  for (const [index, id] of skyModes.entries()) {
+    await page.selectOption('#scene-preset', id)
+    await page.locator('#scene-apply-environment').click()
+    await page.locator('#scene-events li[data-step="environment"]').nth(index + 7).waitFor()
+    const frame = await snapshot()
+    assert.equal(frame.sky, index === 1)
+    assert.equal(frame.triangles, initial.triangles)
+    assert.deepEqual(frame.position, initial.position)
+    assert.deepEqual(frame.target, initial.target)
+    assert.ok(await canvas.evaluate((node, original) => node === original, sameCanvas))
+    skyImages.push(await host.screenshot({ path: join(output, `天空-${index ? '恢复' : '关闭'}.png`) }))
+  }
+  const skyPixels = await page.evaluate(async images => {
+    async function sample(src) {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + src
+      await img.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = 128
+      canvas.height = 32
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(img, 0, 16, img.width, Math.floor(img.height / 6), 0, 0, 128, 32)
+      return ctx.getImageData(0, 0, 128, 32).data
+    }
+    const [on, off, restored] = await Promise.all(images.map(sample))
+    const different = (a, b) => a.filter((v, i) => Math.abs(v - b[i]) > 5).length
+    return { off: different(on, off), restored: different(on, restored) }
+  }, [onImage, ...skyImages].map(image => image.toString('base64')))
+  assert.ok(skyPixels.off > 3000 && skyPixels.restored === 0, JSON.stringify(skyPixels))
   const receipts = (await readHistory()).find(run => run.id === first.id).environmentReceipts
-  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [shadowOff.id, null, catalog.defaultId, ...fogModes.map(([id]) => id)])
+  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [shadowOff.id, null, catalog.defaultId, ...fogModes.map(([id]) => id), ...skyModes])
+  assert.equal(receipts.at(-2).sky, undefined)
+  assert.deepEqual(receipts.at(-1).sky, first.baseline.sky)
   assert.equal(receipts[0].shadow.canvasEnabled, false)
   assert.equal(receipts[2].shadow.canvasEnabled, true)
   await sameCanvas.dispose()
@@ -300,13 +335,14 @@ try {
   await visibleStep('failed')
   await history.selectOption(first.id)
   await visibleStep('focus-landed')
-  assert.equal(await page.locator('#scene-events li[data-step="environment"]').count(), 7)
+  assert.equal(await page.locator('#scene-events li[data-step="environment"]').count(), 9)
   assert.match(await page.locator('#scene-identities').innerText(), /当前有效环境 · 修订 138/)
   assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
   console.log('接收面阴影像素', pixelCounts)
   console.log('雾效像素差', fogPixels)
+  console.log('天空画面色通道差', skyPixels)
 } finally {
   await browser.close()
 }
