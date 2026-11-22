@@ -23,6 +23,7 @@ const queryPaths = {
   lines: '/twin/api/lines',
   spans: '/twin/api/linear-spans',
   chainage: '/twin/api/chainage',
+  segment: '/twin/api/segment-detail',
 }
 
 interface WebServer {
@@ -41,6 +42,13 @@ function reply(status: number, message: string, data: unknown = null): Response 
   )
 }
 
+function integerParam(params: URLSearchParams, key: string): number | null {
+  const values = params.getAll(key)
+  const raw = values[0]?.trim() ?? ''
+  const value = Number(raw)
+  return values.length === 1 && /^-?\d+$/.test(raw) && Number.isSafeInteger(value) ? value : null
+}
+
 export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPaths): () => void {
   const webServer = ctx.get('webServer') as WebServer
   return webServer.register({
@@ -55,11 +63,13 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
       }
 
       const params = new URL(request.url).searchParams
-      const values = params.getAll('lineTagId')
-      const raw = values[0]?.trim() ?? ''
-      const lineTagId = Number(raw)
-      if (values.length !== 1 || !/^-?\d+$/.test(raw) || !Number.isSafeInteger(lineTagId)) {
-        return reply(400, '请提供一个整数线路 ID（lineTagId）')
+      const lineTagId = integerParam(params, 'lineTagId')
+      if (lineTagId === null) return reply(400, '请提供一个整数线路 ID（lineTagId）')
+
+      let tagId: number | null = null
+      if (kind === 'segment') {
+        tagId = integerParam(params, 'tagId')
+        if (tagId === null || tagId <= 0) return reply(400, '请提供一个正整数段 ID（tagId）')
       }
 
       let chainage: number | null = null
@@ -75,11 +85,23 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
       if (!snapshot) return reply(404, `未找到线路 #${lineTagId}`)
 
       const line = projectLinearSpans(snapshot)
-      if (chainage === null) return reply(200, 'ok', line)
-
-      if (!line.ok) {
+      if (!line.ok && (tagId !== null || chainage !== null)) {
         return reply(409, '线路布局存在冲突', { lineTagId, conflicts: line.conflicts })
       }
+      if (tagId !== null) {
+        const span = line.spans.find(entry => entry.tagId === tagId)
+        if (!span) return reply(404, `线路 #${lineTagId} 未找到段 #${tagId}`)
+        const name = snapshot.segmentNames?.get(tagId) ?? snapshot.mileage?.names.get(tagId)
+        return reply(200, 'ok', {
+          lineTagId,
+          name: name?.trim() || `段 #${tagId}`,
+          ...span,
+          length: line.lengths[tagId] ?? null,
+          revision: line.revision,
+        })
+      }
+      if (chainage === null) return reply(200, 'ok', line)
+
       const { ready, data } = lookupChainage(line, chainage)
       if (!ready) return reply(422, '线路没有可用的段里程')
       if (data.hits.length === 0) return reply(404, '桩号未命中任何段', data)

@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 3)
+    assert.equal(routes.size, 4)
     const query = routes.get('/twin/api/linear-spans')
     assert.equal(typeof query, 'function')
     const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
@@ -47,6 +47,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
           layout: 'active',
           membership: { lineTagId: 9, ok: true, source: 'explicit', segmentIds: [2, 3], conflicts: [] },
           knownSegmentIds: [2, 3],
+          segmentNames: new Map([[2, 'ZK6_690-700']]),
           lengths: new Map([[2, { length: 10, source: 'override' }], [3, { length: 10, source: 'override' }]]),
           curves: new Map(),
           positioning: new Map([[2, {
@@ -109,6 +110,20 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
 
     calibrated = false
     assert.equal((await find('6695')).status, 422)
+    const detail = routes.get('/twin/api/segment-detail')
+    const getSegment = query => detail(new Request(`http://localhost/twin/api/segment-detail?${query}`))
+    const segmentReply = await getSegment('lineTagId=9&tagId=2')
+    assert.equal(segmentReply.status, 200)
+    const { data: segment } = await segmentReply.json()
+    assert.equal(segment.name, 'ZK6_690-700')
+    assert.deepEqual(segment.length, { length: 10, source: 'override' })
+    assert.equal(segment.positioning.offsetZ, 5)
+    assert.equal(segment.mileage, null)
+    const unnamed = await getSegment('lineTagId=9&tagId=3')
+    assert.equal((await unnamed.json()).data.name, '段 #3')
+    assert.equal((await getSegment('lineTagId=9&tagId=8')).status, 404)
+    assert.equal((await getSegment('lineTagId=9&tagId=2&tagId=3')).status, 400)
+
     disposeSource()
     assert.equal((await send('?lineTagId=9')).status, 503)
 

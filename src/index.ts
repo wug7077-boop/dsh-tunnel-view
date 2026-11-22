@@ -24,4 +24,5 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'lines'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'spans'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'chainage'))
+  ctx.effect(() => registerLinearSpanQuery(ctx, 'segment'))
 }

@@ -93,6 +93,7 @@ export interface ProjectLinearSpanInput {
   /** 活动布局的有序成员及已检测的冲突。 */
   membership: LayoutMembershipResult | null
   knownSegmentIds: number[]
+  segmentNames?: ReadonlyMap<number, string>
   lengths: Map<number, SegmentLengthInfo>
   curves: Map<number, BendSegmentCurve>
   positioning: Map<number, PositioningResolution>

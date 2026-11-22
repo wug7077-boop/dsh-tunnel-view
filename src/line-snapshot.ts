@@ -96,6 +96,7 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
 
   const { lineTagId, segments, mileage, layoutConflicts = [] } = data
   const order = segments.map(entry => entry.tagId)
+  const segmentNames = new Map(segments.map(entry => [entry.tagId, entry.name]))
   const projectionInput: ProjectLinearSpanInput = {
     lineTagId,
     layout: 'active',
@@ -107,11 +108,12 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
       conflicts: layoutConflicts,
     },
     knownSegmentIds: order,
+    segmentNames,
     lengths: new Map(segments.map(entry => [entry.tagId, { length: entry.length, source: entry.lengthSource }])),
     positioning: new Map(segments.map(entry => [entry.tagId, entry.positioning])),
     curves: new Map(),
     bendEnabled: false,
-    mileage: { ...mileage, names: new Map(segments.map(entry => [entry.tagId, entry.name])) },
+    mileage: { ...mileage, names: segmentNames },
     revision: createHash('sha256').update(content).digest('hex'),
   }
   return { name: data.name?.trim() ?? `线路 #${lineTagId}`, projectionInput }
