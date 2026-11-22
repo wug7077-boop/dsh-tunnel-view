@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline, type ScenePreset } from './scene-baseline.js'
+import { readBaseline, readSceneModel, record, snapshotEnvironmentOverride, VerificationError, type SceneBaseline, type ScenePreset } from './scene-baseline.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
@@ -73,34 +73,27 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
-function snapshotEnvironmentOverride(override?: Record<string, unknown>) {
-  if (override === undefined) return undefined
-  const allowed = new Set(['enabled', 'appearance', 'background', 'lighting', 'atmosphere'])
-  const forbidden = new Set(['__proto__', 'constructor', 'prototype', 'schemaVersion', 'byContainerId', 'migration', 'level', 'containerId', 'slotId'])
-  const hasForbidden = (value: unknown): boolean => value !== null && typeof value === 'object' &&
-    Object.entries(value).some(([key, child]) => forbidden.has(key) || hasForbidden(child))
-  if (override === null || typeof override !== 'object' || Array.isArray(override) ||
-      Object.keys(override).some(key => !allowed.has(key)) || hasForbidden(override)) {
-    throw new VerificationError(503, '容器环境覆盖只能修改环境、主题、背景、灯光及氛围配置。')
-  }
-  return structuredClone(override)
-}
-
 async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme, layoutId, slotId, containerId }: Record<string, unknown>,
   provider?: SceneEnvironmentService, stage?: SceneStageCatalogReader) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
-  const baseline = await readBaseline(config.baselineFile)
-  if (layoutId !== undefined || slotId !== undefined) {
+  const useStage = layoutId !== undefined || slotId !== undefined
+  const baselineFile = useStage ? stage?.baselineFile ?? config.baselineFile : config.baselineFile
+  const baseline = await readBaseline(baselineFile)
+  let environmentOverride: Record<string, unknown> | undefined
+  if (useStage) {
     if (!stage) throw new VerificationError(503, '当前实例未配置场景展示。')
     const { container, slot } = stageSelection(await stage(), layoutId, slotId, typeof containerId === 'string' ? containerId : undefined)
     baseline.container = { id: container.id, name: container.name }
     baseline.slot = slot
     baseline.camera = container.camera
+    baseline.lighting = undefined
+    environmentOverride = container.environmentOverride
     zone ??= container.zone
     if (presetId === undefined && container.presetId !== null) presetId = container.presetId
     if (presetId === undefined && container.presetId === null) presetId = null
+  } else if (provider) {
+    environmentOverride = snapshotEnvironmentOverride(config.environmentOverride)
   }
-  const environmentOverride = provider ? snapshotEnvironmentOverride(config.environmentOverride) : undefined
   if (provider && presetId !== null) {
     const chosen = await provider.resolve(presetId, presetRevision, zone, theme, environmentOverride)
     baseline.environmentPreset = chosen.identity
@@ -129,7 +122,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
   }
   const id = randomUUID()
   const run: SavedRun = {
-    id, mode, createdAt: new Date().toISOString(), baseline, assetRoot: dirname(resolve(config.baselineFile)),
+    id, mode, createdAt: new Date().toISOString(), baseline, assetRoot: dirname(resolve(baselineFile)),
     environmentOverride,
   }
   await mkdir(config.runsDir, { recursive: true, mode: 0o700 })

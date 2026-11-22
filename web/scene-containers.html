@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>场景容器</title>
+  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <link rel="stylesheet" href="/twin/scene-containers/scene-containers.css">
+  <script type="module" src="/twin/scene-containers/scene-containers.js"></script>
+</head>
+<body class="tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace" data-surface="layout">
+    <header class="page-heading"><h1>场景容器</h1></header>
+    <p id="container-status" class="notice" role="status">正在读取场景配置…</p>
+    <div class="result-grid">
+      <section class="base-card" data-surface="card">
+        <h2>容器配置</h2>
+        <label class="query-field" for="container-select">容器
+          <select class="select" data-control-kind="input" id="container-select" disabled></select>
+        </label>
+        <form id="container-form" class="container-form" hidden>
+          <label class="query-field" for="container-name">容器名称
+            <input id="container-name" class="input" data-control-kind="input" required maxlength="120">
+          </label>
+          <label><input type="checkbox" id="container-enabled"> 启用容器</label>
+          <label class="query-field" for="container-preset">环境预设
+            <select id="container-preset" class="select" data-control-kind="input"></select>
+          </label>
+          <label class="query-field" for="container-zone">灯光区域
+            <select id="container-zone" class="select" data-control-kind="input">
+              <option value="overview">总览</option><option value="detail">详情</option>
+            </select>
+          </label>
+          <label class="query-field" for="container-position">镜头位置 X, Y, Z
+            <input id="container-position" class="input" data-control-kind="input" required>
+          </label>
+          <label class="query-field" for="container-target">镜头目标 X, Y, Z
+            <input id="container-target" class="input" data-control-kind="input" required>
+          </label>
+          <button class="btn" data-control-kind="button" data-variant="primary" id="container-save">保存容器</button>
+        </form>
+      </section>
+      <section class="base-card" data-surface="card">
+        <h2>显示布局</h2>
+        <label class="query-field" for="container-layout">布局
+          <select id="container-layout" class="select" data-control-kind="input" disabled></select>
+        </label>
+        <form class="container-form" id="container-layout-form" hidden>
+          <div class="container-form" id="container-layout-slots"></div>
+          <div class="container-actions">
+            <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
+            <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage">查看大屏</a>
+          </div>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

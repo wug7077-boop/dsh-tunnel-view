@@ -8,7 +8,8 @@ const pages = [
   { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
   { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
-  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏' },
+  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', standalone: true },
+  { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
 ] as const
 const assets = [
@@ -20,6 +21,8 @@ const assets = [
   ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
   ['/twin/scene-stage/scene-stage.js', 'scene-stage.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-stage/scene-stage.css', 'scene-stage.css', 'text/css; charset=utf-8'],
+  ['/twin/scene-containers/scene-containers.js', 'scene-containers.js', 'application/javascript; charset=utf-8'],
+  ['/twin/scene-containers/scene-containers.css', 'scene-containers.css', 'text/css; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
@@ -41,9 +44,9 @@ function adminMenu(current: string): string {
 export function registerAdminPages(ctx: Context): void {
   const read = (file: string) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8')
   const loaded = [
-    ...pages.map(({ path, file }) => ({
-      path,
-      body: read(file).replace('{{admin-menu}}', adminMenu(path)),
+    ...pages.map(page => ({
+      path: page.path,
+      body: 'standalone' in page ? read(page.file) : read(page.file).replace('{{admin-menu}}', adminMenu(page.path)),
       contentType: 'text/html; charset=utf-8',
     })),
     ...assets.map(([path, file, contentType]) => ({ path, body: read(file), contentType })),

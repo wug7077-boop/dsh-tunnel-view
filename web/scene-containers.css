@@ -1,0 +1,4 @@
+.container-form { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
+.container-form[hidden] { display: none; }
+.container-form .btn { width: fit-content; }
+.container-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; }

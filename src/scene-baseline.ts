@@ -152,6 +152,19 @@ function within(root: string, path: string): boolean {
   return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
 }
 
+export function snapshotEnvironmentOverride(override: unknown) {
+  if (override === undefined) return undefined
+  const allowed = new Set(['enabled', 'appearance', 'background', 'lighting', 'atmosphere'])
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype', 'schemaVersion', 'byContainerId', 'migration', 'level', 'containerId', 'slotId'])
+  const hasForbidden = (value: unknown): boolean => value !== null && typeof value === 'object' &&
+    Object.entries(value).some(([key, child]) => forbidden.has(key) || hasForbidden(child))
+  if (override === null || typeof override !== 'object' || Array.isArray(override) ||
+      Object.keys(override).some(key => !allowed.has(key)) || hasForbidden(override)) {
+    throw new VerificationError(503, '容器环境覆盖只能修改环境、主题、背景、灯光及氛围配置。')
+  }
+  return structuredClone(record(override))
+}
+
 function assetPath(root: string, file: string): string {
   const path = resolve(root, file)
   if (isAbsolute(file) || !within(root, path) || /[:\\\0]/.test(file) || !file.toLowerCase().endsWith('.glb')) {

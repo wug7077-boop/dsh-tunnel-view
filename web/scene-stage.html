@@ -9,8 +9,7 @@
   <link rel="stylesheet" href="/twin/scene-stage/scene-stage.css">
   <script type="module" src="/twin/scene-stage/scene-stage.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
-  {{admin-menu}}
+<body class="scene-stage-page" data-surface="layout">
   <main class="line-workspace stage-workspace" data-surface="layout" id="stage-workspace">
     <header class="page-heading stage-header">
       <h1>场景大屏</h1>
@@ -18,6 +17,7 @@
         <label class="query-field" for="stage-layout">显示布局
           <select id="stage-layout" class="select" data-control-kind="input" disabled></select>
         </label>
+        <a href="/twin/admin" class="btn" data-control-kind="button" data-variant="secondary">返回管理</a>
         <button type="button" id="stage-fullscreen" class="btn" data-control-kind="button" data-variant="secondary">全屏</button>
       </div>
     </header>

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { readBackground, readLighting, record, VerificationError, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
+import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export const environmentService = 'tunnelSceneEnvironment'
@@ -185,7 +186,6 @@ export const shadowComparisonId = 'verify-shadow-off'
 function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
   ambienceComparison, cloudComparison, sunTintComparison, editableCatalogFile }: EnvironmentConfig) {
   const originals = () => loadCatalog(file, editableCatalogFile)
-  let writes: Promise<unknown> = Promise.resolve()
 
   async function save(input: Record<string, unknown>) {
     if (!editableCatalogFile) throw new VerificationError(503, '当前实例的环境预设目录为只读。')
@@ -227,14 +227,7 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
     }
     const replacement = { ...previous, ...saved, config, createdAt: previous?.createdAt ?? now, updatedAt: now }
     const presets = previous ? rows.map(row => row === previous ? replacement : row) : [...rows, replacement]
-    await mkdir(dirname(editableCatalogFile), { recursive: true })
-    const temporary = editableCatalogFile + '.' + randomUUID() + '.tmp'
-    try {
-      await writeFile(temporary, JSON.stringify({ ...raw, presets }, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-      await rename(temporary, editableCatalogFile)
-    } finally {
-      await rm(temporary, { force: true })
-    }
+    await replaceSceneJson(editableCatalogFile, { ...raw, presets })
     return saved
   }
   async function readCatalog() {
@@ -334,9 +327,23 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
     },
     saveOriginal(input: Record<string, unknown>) {
-      const operation = writes.then(() => save(input))
-      writes = operation.catch(() => undefined)
-      return operation
+      return serializeSceneWrite(() => save(input))
+    },
+    deleteOriginal(id: string, revision: unknown, references: () => Promise<{ id: string; name: string }[]>) {
+      return serializeSceneWrite(async () => {
+        if (!editableCatalogFile) throw new VerificationError(503, '当前实例的环境预设目录为只读。')
+        const { defaultId, raw, entries } = await originals()
+        const selected = entries.get(id)
+        if (!selected) throw new VerificationError(404, '找不到该环境预设。')
+        if (selected.identity.revision !== revision) throw new VerificationError(409, '预设修订已更新，请刷新后重试。')
+        const refs = await references()
+        if (refs.length) throw new VerificationError(409, '预设仍被场景容器引用：' + refs.map(item => item.name).join('、'))
+        if (id === defaultId) throw new VerificationError(409, '场景默认预设须保留。')
+        await replaceSceneJson(editableCatalogFile, {
+          ...raw, presets: (raw.presets as Record<string, unknown>[]).filter(row => row.id !== id),
+        })
+        return { id }
+      })
     },
     async readAudio(biome: string | null) {
       if (biome !== 'temperate' && biome !== 'desert') throw new VerificationError(400, '环境声音素材编号无效。')

@@ -40,6 +40,7 @@
             <div class="env-toolbar">
               <button type="button" id="env-edit" class="btn" data-control-kind="button" data-variant="secondary" hidden>编辑预设</button>
               <button type="button" id="env-copy" class="btn" data-control-kind="button" data-variant="secondary" hidden>复制已保存预设</button>
+              <button type="button" id="env-delete" class="btn" data-control-kind="button" data-variant="danger" hidden disabled>删除预设</button>
               <a id="env-preview" class="btn" data-control-kind="button" data-variant="primary" href="/twin/scene-verification">在场景中预览</a>
             </div>
           </div>
@@ -58,6 +59,8 @@
             </label>
           </div>
           <dl class="calibration-fields env-fields" id="env-fields"></dl>
+          <h3 class="env-reference-heading">引用此预设的场景</h3>
+          <p id="env-references" class="notice" role="status"></p>
           <details class="env-original" data-surface="group">
             <summary data-control-kind="flat">原始配置</summary>
             <pre id="env-original"></pre>

@@ -25,6 +25,8 @@ const editorStatus = element('env-editor-status')
 const enabledField = element('env-edit-enabled')
 const sunField = element('env-edit-sun')
 const fogField = element('env-edit-fog')
+const deleteButton = element('env-delete')
+const referencesStatus = element('env-references')
 
 async function read(params, signal) {
   const url = new URL('/twin/api/environment-presets', location.origin)
@@ -109,6 +111,7 @@ function renderDetail(preset) {
   preview.hidden = false
   element('env-edit').hidden = !editable
   element('env-copy').hidden = !editable
+  deleteButton.hidden = !editable
   details.hidden = false
 }
 
@@ -126,17 +129,33 @@ async function loadDetail(id) {
   preview.hidden = true
   element('env-edit').hidden = true
   element('env-copy').hidden = true
+  deleteButton.disabled = true
+  status(referencesStatus, '正在读取引用…')
   status(detailStatus, '正在读取生效配置…')
   try {
     const preset = await read({ id, zone: zone.value, theme: theme.value }, controller.signal)
     if (detailRequest !== controller) return
     renderDetail(preset)
     status(detailStatus, '')
+    void loadReferences(preset, controller.signal)
   } catch (error) {
     if (detailRequest === controller) {
       details.hidden = true
       status(detailStatus, error.message, true)
     }
+  }
+}
+
+async function loadReferences(preset, signal) {
+  try {
+    const { references } = await read({ id: preset.id, references: 1 }, signal)
+    if (signal.aborted) return
+    status(referencesStatus, references.length
+      ? references.map(ref => ref.name + (ref.enabled ? '' : '（已停用）')).join('、')
+      : '无容器引用')
+    deleteButton.disabled = preset.isDefault || references.length > 0
+  } catch {
+    if (!signal.aborted) status(referencesStatus, '无法读取引用，当前不能删除。', true)
   }
 }
 
@@ -196,14 +215,15 @@ async function savePreset(body) {
     draft = undefined
     editor.hidden = true
     const index = presets.findIndex(item => item.id === result.id)
-    if (index < 0) presets.push(result)
+    if (body.action === 'delete') presets.splice(index, 1)
+    else if (index < 0) presets.push(result)
     else presets[index] = result
     search.value = ''
     renderList()
-    await loadDetail(result.id)
-    status(detailStatus, '已保存修订 ' + result.revision + '。')
+    await loadDetail(body.action === 'delete' ? defaultId : result.id)
+    status(detailStatus, body.action === 'delete' ? '预设已删除。' : '已保存修订 ' + result.revision + '。')
   } catch (error) {
-    status(body.action === 'copy' ? detailStatus : editorStatus, error.message, true)
+    status(body.action === 'copy' || body.action === 'delete' ? detailStatus : editorStatus, error.message, true)
   } finally {
     saving = false
     element('env-save').disabled = false
@@ -248,6 +268,10 @@ element('env-copy').addEventListener('click', () => {
   if (saving || !currentPreset || !discardDraft()) return
   savePreset({ action: 'copy', id: currentPreset.id, expectRevision: currentPreset.revision,
     name: currentPreset.name.slice(0, 117) + ' 副本' })
+})
+deleteButton.addEventListener('click', () => {
+  if (saving || !currentPreset || !discardDraft() || !window.confirm('删除预设「' + currentPreset.name + '」？')) return
+  savePreset({ action: 'delete', id: currentPreset.id, expectRevision: currentPreset.revision })
 })
 element('env-cancel').addEventListener('click', () => { if (!saving) discardDraft() })
 window.addEventListener('beforeunload', event => {

@@ -39,7 +39,8 @@
     "check:porcelain": "node \"${CSS_STYLE_KIT_HOME:-$HOME/.zcode/workspace/default/css-style-kit}/scripts/check-integration.mjs\" --config white-porcelain.config.json",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
-    "verify:scene": "node scripts/verify-scene.mjs"
+    "verify:scene": "node scripts/verify-scene.mjs",
+    "verify:scene-stage": "node scripts/verify-scene-stage.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5"

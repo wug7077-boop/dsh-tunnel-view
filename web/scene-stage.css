@@ -1,4 +1,15 @@
-.stage-workspace { width: calc(100% - 48px); }
+.scene-stage-page { min-height: 100dvh; }
+.stage-workspace {
+  display: flex;
+  flex-direction: column;
+  width: calc(100% - 48px);
+  min-height: 100dvh;
+  box-sizing: border-box;
+  padding-block: var(--space-5);
+}
+.stage-workspace .stage-header { margin-block-end: var(--space-3); }
+.stage-workspace .stage-grid { flex: 1; }
+.stage-slot { display: flex; flex-direction: column; }
 .stage-workspace:fullscreen {
   overflow: auto;
   box-sizing: border-box;
@@ -24,7 +35,8 @@
   overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--color-surface-panel);
-  height: clamp(250px, 65vh, 720px);
+  flex: 1;
+  min-height: clamp(250px, 58dvh, 720px);
   margin-top: var(--space-3);
 }
 .stage-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
@@ -35,5 +47,5 @@
 @media (max-width: 640px) {
   .stage-workspace { width: calc(100% - 32px); }
   .stage-grid { grid-template-columns: minmax(0, 1fr); }
-  .stage-viewport { height: clamp(230px, 55vh, 420px); }
+  .stage-viewport { min-height: clamp(230px, 55dvh, 420px); }
 }
