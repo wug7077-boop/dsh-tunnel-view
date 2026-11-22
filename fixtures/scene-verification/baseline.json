@@ -1,0 +1,106 @@
+{
+  "version": "tunnel-arch-v1",
+  "container": {
+    "id": "verify-tunnel-arch",
+    "name": "田东隧道右线 · 拱圈验证"
+  },
+  "slot": {
+    "id": "verify-main",
+    "containerId": "verify-tunnel-arch"
+  },
+  "model": {
+    "id": "6428",
+    "name": "拱圈(10m)-YK8005",
+    "file": "arch-6428-570f4ac29d2b.glb",
+    "sha256": "570f4ac29d2b07cf47774af9438eac3b64b381450611439aba5f0b6592d2e891",
+    "position": [
+      -28.25,
+      105.2,
+      -1305
+    ],
+    "rotation": [
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ]
+  },
+  "camera": {
+    "position": [
+      -15.25,
+      118.525,
+      -1278.0
+    ],
+    "target": [
+      -28.25,
+      109.525,
+      -1305.0
+    ]
+  },
+  "source": {
+    "repositoryCommit": "febf821b4",
+    "layoutId": "layout-overview",
+    "layoutRevision": 1,
+    "slotId": "screen-a",
+    "containerId": "scene-s0",
+    "containerRevision": 30,
+    "containerTagRef": {
+      "role": "main",
+      "tagIds": [
+        2
+      ],
+      "recursive": true
+    },
+    "tagPath": [
+      6975,
+      6830,
+      6035,
+      2
+    ],
+    "modelId": 6428,
+    "versionId": 6431,
+    "versionName": "v1",
+    "modelTransform": null,
+    "positioning": {
+      "tagId": 6975,
+      "ok": true,
+      "source": "legacy-offset-v1",
+      "offsetX": -28.25,
+      "offsetY": 105.2,
+      "offsetZ": -1305,
+      "axis": "z",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "anchorPath": [
+        6975,
+        6830,
+        6035,
+        2
+      ],
+      "conflicts": []
+    },
+    "assetRead": "/twin/api/model-versions/6431/download",
+    "bytes": 15508,
+    "triangles": 256,
+    "localBoundsMeters": [
+      [
+        -8.25,
+        0,
+        -5
+      ],
+      [
+        8.25,
+        8.649999618530273,
+        5
+      ]
+    ],
+    "cameraBasis": "以几何包围盒的世界中心为目标，初始观察点相对中心偏移 [13, 9, 27] 米。"
+  }
+}

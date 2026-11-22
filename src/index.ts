@@ -2,11 +2,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { registerAdminPages } from './admin-pages.js'
 import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
+import { registerSceneVerification, type SceneVerificationConfig } from './scene-verification.js'
 
 export const name = 'dsh-tunnel-view'
 export const inject = ['webServer']
 
 export interface Config {
+  sceneVerification?: SceneVerificationConfig
   lineSnapshotFile?: string
   lineSnapshotFiles?: string[]
 }
@@ -29,5 +31,6 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'calibration'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'reference'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
+  registerSceneVerification(ctx, config?.sceneVerification)
   registerAdminPages(ctx)
 }

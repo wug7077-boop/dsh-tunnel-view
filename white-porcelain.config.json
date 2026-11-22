@@ -19,7 +19,10 @@
     "web/mileage-calibration.html",
     "web/mileage-calibration.js",
     "web/line-diagnostics.html",
-    "web/line-diagnostics.js"
+    "web/line-diagnostics.js",
+    "web/scene-verification.html",
+    "web/scene-verification.css",
+    "web/scene-verification.js"
   ],
   "style": {
     "source": "bundle",
@@ -102,6 +105,27 @@
       "actions": [
         {
           "focus": "#diagnostic-line"
+        }
+      ]
+    },
+    {
+      "name": "场景验证",
+      "route": "scene-verification",
+      "url": "http://127.0.0.1:4178/twin/scene-verification",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#scene-run:not([disabled])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#scene-mode"
+        },
+        {
+          "hover": "#scene-run"
         }
       ]
     }

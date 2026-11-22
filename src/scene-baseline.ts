@@ -1,0 +1,102 @@
+import { readFile, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+
+export class VerificationError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
+}
+
+type Vector3 = [number, number, number]
+
+export interface SceneBaseline {
+  version: string
+  container: { id: string; name: string }
+  slot: { id: string; containerId: string }
+  model: { id: string; name: string; file: string; sha256: string; position: Vector3; rotation: Vector3; scale: Vector3 }
+  camera: { position: Vector3; target: Vector3 }
+  source?: unknown
+}
+
+export function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : {}
+}
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && Boolean(value.trim()) && value.length <= 1024
+}
+
+function vector(value: unknown): value is Vector3 {
+  return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+}
+
+function within(root: string, path: string): boolean {
+  const rel = relative(root, path)
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+}
+
+function assetPath(root: string, file: string): string {
+  const path = resolve(root, file)
+  if (isAbsolute(file) || !within(root, path) || /[:\\\0]/.test(file) || !file.toLowerCase().endsWith('.glb')) {
+    throw new VerificationError(503, '验证模型文件必须是基线目录内的 GLB 相对路径。')
+  }
+  return path
+}
+
+export async function readBaseline(file: string): Promise<SceneBaseline> {
+  let value: unknown
+  try {
+    value = JSON.parse(await readFile(file, 'utf8'))
+  } catch {
+    throw new VerificationError(503, '无法读取验证基线，请检查配置的清单路径和 JSON 格式。')
+  }
+  const source = record(value)
+  const container = record(source.container)
+  const slot = record(source.slot)
+  const model = record(source.model)
+  const camera = record(source.camera)
+  if (!text(source.version) || !text(container.id) || !text(container.name) ||
+      !text(slot.id) || slot.containerId !== container.id || !text(model.id) || !text(model.name) ||
+      !text(model.file) || !text(model.sha256) || !/^[0-9a-f]{64}$/.test(model.sha256) ||
+      !vector(model.position) || !vector(model.rotation) || !vector(model.scale) || model.scale.includes(0) ||
+      !vector(camera.position) || !vector(camera.target)) {
+    throw new VerificationError(503, '验证基线不完整。请检查版本、容器与槽位关系、模型变换、校验值和镜头坐标。')
+  }
+  const target = camera.target
+  if (camera.position.every((v, i) => v === target[i])) {
+    throw new VerificationError(503, '验证基线的镜头位置与观察目标重合，请调整镜头配置。')
+  }
+  assetPath(dirname(resolve(file)), model.file)
+  return {
+    version: source.version,
+    container: { id: container.id, name: container.name },
+    slot: { id: slot.id, containerId: container.id },
+    model: {
+      id: model.id, name: model.name, file: model.file, sha256: model.sha256,
+      position: model.position, rotation: model.rotation, scale: model.scale,
+    },
+    camera: { position: camera.position, target },
+    source: source.source,
+  }
+}
+
+export async function readSceneModel(root: string, model: SceneBaseline['model'], missingFile?: string) {
+  try {
+    const path = await realpath(missingFile ?? assetPath(root, model.file))
+    if (missingFile || !within(await realpath(root), path)) {
+      throw new VerificationError(409, '模型文件与验证基线不符，请检查模型位置。')
+    }
+    const bytes = await readFile(path)
+    if (createHash('sha256').update(bytes).digest('hex') !== model.sha256) {
+      throw new VerificationError(409, '模型文件校验失败，请恢复清单指定版本后重新验证。')
+    }
+    return bytes
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new VerificationError(404, '找不到验证模型文件，请检查本轮模型和基线清单。')
+    }
+    throw error
+  }
+}

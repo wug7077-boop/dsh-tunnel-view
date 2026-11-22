@@ -12,16 +12,24 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["dist", "web", "cordis.patch.yml"],
+  "files": [
+    "dist",
+    "web",
+    "!web/scene-viewport.js",
+    "cordis.patch.yml"
+  ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js",
     "test": "npm run build && node --test",
     "check:porcelain": "node \"${CSS_STYLE_KIT_HOME:-$HOME/.zcode/workspace/default/css-style-kit}/scripts/check-integration.mjs\" --config white-porcelain.config.json",
     "prepack": "npm run build",
-    "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs"
+    "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
+    "verify:scene": "node scripts/verify-scene.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5"
@@ -29,6 +37,9 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "4.0.5",
     "@types/node": "24.19.1",
+    "esbuild": "0.25.12",
+    "playwright": "1.64.1",
+    "three": "0.184.0",
     "typescript": "5.9.3"
   }
 }

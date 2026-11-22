@@ -7,12 +7,15 @@ const pages = [
   { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看' },
   { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
+  { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
 ] as const
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
   ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js', 'application/javascript; charset=utf-8'],
+  ['/twin/scene-verification/scene-verification.js', 'scene-verification.js', 'application/javascript; charset=utf-8'],
+  ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
@@ -38,6 +41,11 @@ export function registerAdminPages(ctx: Context): void {
       contentType: 'text/html; charset=utf-8',
     })),
     ...assets.map(([path, file, contentType]) => ({ path, body: read(file), contentType })),
+    {
+      path: '/twin/admin-assets/scene-viewport.js',
+      body: readFileSync(new URL('./web/scene-viewport.js', import.meta.url), 'utf8'),
+      contentType: 'application/javascript; charset=utf-8',
+    },
   ]
   for (const path of ['/twin/admin', '/twin/admin/']) {
     ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {

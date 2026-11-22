@@ -1,0 +1,209 @@
+import {
+  Box3, Color, DirectionalLight, Group, HemisphereLight, LoadingManager,
+  MathUtils, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer,
+} from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+function disposeModel(root) {
+  if (!root) return
+  const textures = new Set()
+  const materials = new Set()
+  root.traverse(node => {
+    node.geometry?.dispose()
+    if (node.material) {
+      for (const material of [].concat(node.material)) materials.add(material)
+    }
+    node.skeleton?.dispose()
+  })
+  for (const material of materials) {
+    for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
+    material.dispose()
+  }
+  for (const texture of textures) {
+    texture.dispose()
+    texture.source?.data?.close?.()
+  }
+}
+
+function nextFrame(signal) {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const abort = () => {
+      cancelAnimationFrame(frame)
+      reject(signal.reason)
+    }
+    const frame = requestAnimationFrame(() => {
+      signal.removeEventListener('abort', abort)
+      resolve()
+    })
+    signal.addEventListener('abort', abort, { once: true })
+  })
+}
+
+function parseGlb(buffer, signal) {
+  const manager = new LoadingManager()
+  manager.setURLModifier(url => {
+    if (/^(blob:|data:)/.test(url)) return url
+    throw new Error('模型引用了外部文件，请将模型及贴图打包为独立 GLB。')
+  })
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const abort = () => { manager.abort(); reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    new GLTFLoader(manager).parseAsync(buffer, '').then(({ scene }) => {
+      if (signal.aborted) disposeModel(scene)
+      else resolve(scene)
+    }, () => reject(new Error('GLB 解析失败，请检查模型内容和所需解码器。')))
+      .finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+export function createSceneViewport(host, run, onContextLost) {
+  const { baseline } = run
+  if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
+  const lifetime = new AbortController()
+  const scene = new Scene()
+  scene.background = new Color(0x243746)
+  scene.add(new HemisphereLight(0xffffff, 0xa1aebd, 2.3))
+  const light = new DirectionalLight(0xfff3df, 2.7)
+  light.position.set(2, 4, 3)
+  scene.add(light)
+  let renderer
+  try { renderer = new WebGLRenderer({ antialias: true }) }
+  catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
+  const canvas = renderer.domElement
+  canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
+  host.replaceChildren(canvas)
+  host.dataset.runId = run.id
+  host.dataset.containerId = baseline.container.id
+  host.dataset.slotId = baseline.slot.id
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  const camera = new PerspectiveCamera(46, 1, 0.01, 1e6)
+  camera.position.fromArray(baseline.camera.position)
+  const controls = new OrbitControls(camera, canvas)
+  controls.target.fromArray(baseline.camera.target)
+  controls.update()
+  const placement = new Group()
+  placement.position.fromArray(baseline.model.position)
+  placement.rotation.set(...baseline.model.rotation)
+  placement.scale.fromArray(baseline.model.scale)
+  scene.add(placement)
+  const bounds = new Box3()
+  const sphere = new Sphere()
+  let model
+
+  function draw() {
+    if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
+    if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
+    renderer.render(scene, camera)
+    canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
+    canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
+    canvas.dataset.triangles = String(renderer.info.render.triangles)
+  }
+
+  function resize() {
+    const { clientWidth: width, clientHeight: height } = host
+    if (!width || !height) return
+    renderer.setSize(width, height, false)
+    camera.aspect = width / height
+    camera.updateProjectionMatrix()
+    draw()
+  }
+
+  function updateClipping(center, radius) {
+    const distance = camera.position.distanceTo(center)
+    camera.near = Math.max(0.001, (distance - radius) / 4)
+    camera.far = Math.max(distance + radius * 10, distance * 3, camera.near + 1)
+    camera.updateProjectionMatrix()
+  }
+
+  function contextLost(event) {
+    event.preventDefault()
+    lifetime.abort(new Error('3D 视口已中断，请重新验证。'))
+    onContextLost()
+  }
+  canvas.addEventListener('webglcontextlost', contextLost)
+  controls.addEventListener('change', draw)
+  const observer = new ResizeObserver(resize)
+  observer.observe(host)
+  resize()
+
+  return {
+    async mount() {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
+      const response = await fetch('/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id }), { signal })
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        const reason = result.message || result.error || ('HTTP ' + response.status)
+        throw new Error('模型「' + baseline.model.name + '」加载失败。' + reason)
+      }
+      const parsed = await parseGlb(await response.arrayBuffer(), signal)
+      if (signal.aborted) { disposeModel(parsed); signal.throwIfAborted() }
+      model = parsed
+      placement.add(model)
+      scene.updateMatrixWorld(true)
+      bounds.setFromObject(placement, true)
+      bounds.getBoundingSphere(sphere)
+      if (bounds.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) {
+        throw new Error('模型没有可定位的几何，请检查基线模型。')
+      }
+      await nextFrame(signal)
+      draw()
+      if (!renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+        throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
+      }
+      canvas.dataset.modelId = baseline.model.id
+      canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
+      canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
+      canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
+      return '「' + baseline.model.name + '」首帧已绘制 ' + renderer.info.render.triangles + ' 个三角面。'
+    },
+
+    async focus() {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
+      const { center, radius } = sphere
+      const direction = camera.position.clone().sub(controls.target).normalize()
+      if (!direction.lengthSq()) direction.set(1, 0.7, 1).normalize()
+      const halfY = MathUtils.degToRad(camera.fov / 2)
+      const halfFov = Math.min(halfY, Math.atan(Math.tan(halfY) * camera.aspect))
+      const distance = radius * 1.12 / Math.sin(halfFov)
+      controls.target.copy(center)
+      camera.position.copy(center).addScaledVector(direction, distance)
+      controls.update()
+      await nextFrame(signal)
+      draw()
+      // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
+      for (const x of [bounds.min.x, bounds.max.x]) {
+        for (const y of [bounds.min.y, bounds.max.y]) {
+          for (const z of [bounds.min.z, bounds.max.z]) {
+            const point = new Vector3(x, y, z).project(camera)
+            if (![point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)) {
+              throw new Error('聚焦后模型仍超出视口，请重新验证。')
+            }
+          }
+        }
+      }
+      if (controls.target.distanceTo(center) > Math.max(1e-6, radius * 1e-5)
+          || !renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+        throw new Error('镜头落位时未能核实目标模型，请重新验证。')
+      }
+      return '「' + baseline.model.name + '」已在目标视口完整入镜。'
+    },
+
+    dispose() {
+      lifetime.abort()
+      observer.disconnect()
+      canvas.removeEventListener('webglcontextlost', contextLost)
+      controls.removeEventListener('change', draw)
+      controls.dispose()
+      disposeModel(model)
+      renderer.dispose()
+      renderer.forceContextLoss()
+      canvas.remove()
+      delete host.dataset.runId
+      delete host.dataset.containerId
+      delete host.dataset.slotId
+    },
+  }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>场景验证</title>
+  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <link rel="stylesheet" href="/twin/scene-verification/scene-verification.css">
+  <script type="module" src="/twin/scene-verification/scene-verification.js"></script>
+</head>
+<body class="tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace" data-surface="layout">
+    <header class="page-heading">
+      <h1>场景验证</h1>
+      <p>从固定基线加载模型，聚焦后核对执行轨迹。</p>
+    </header>
+    <section class="base-card" data-surface="card" aria-labelledby="scene-heading">
+      <h2 id="scene-heading">验证场景</h2>
+      <div class="scene-controls">
+        <label class="query-field" for="scene-mode">验证条件
+          <select id="scene-mode" class="select" data-control-kind="input">
+            <option value="normal">正常模型</option>
+            <option value="missing-model">缺少模型文件</option>
+          </select>
+        </label>
+        <button id="scene-run" type="button" class="btn" data-control-kind="button" data-variant="primary" disabled>开始验证</button>
+        <button id="scene-focus" type="button" class="btn" data-control-kind="button" data-variant="secondary" disabled>聚焦模型</button>
+      </div>
+      <p id="scene-status" class="notice" role="status" aria-live="polite">正在读取验证环境…</p>
+      <p id="scene-view-owner" class="muted" hidden></p>
+      <div id="scene-viewport" aria-label="隧道模型视口"><p id="scene-placeholder">开始验证后显示模型</p></div>
+    </section>
+    <section class="base-card scene-trace" data-surface="card" aria-labelledby="trace-heading">
+      <h2 id="trace-heading">执行轨迹</h2>
+      <label class="query-field" for="scene-history">验证记录
+        <select id="scene-history" class="select" data-control-kind="input" disabled></select>
+      </label>
+      <p id="scene-summary" class="muted">暂无验证记录。</p>
+      <dl id="scene-identities" hidden></dl>
+      <ol id="scene-events" aria-label="执行步骤"></ol>
+    </section>
+  </main>
+</body>
+</html>

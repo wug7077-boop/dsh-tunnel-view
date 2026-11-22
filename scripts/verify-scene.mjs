@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { chromium } from 'playwright'
+
+const [address, outputDir] = process.argv.slice(2)
+if (!address) throw new Error('请提供专用 DSH 验证实例地址，可在第二个参数指定截图目录。')
+const base = new URL(address)
+if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || !/^https?:$/.test(base.protocol)) {
+  throw new Error('请使用独立验证实例的本机 HTTP 或 HTTPS 地址。')
+}
+const output = outputDir ? resolve(outputDir) : await mkdtemp(join(tmpdir(), 'dsh-scene-evidence-'))
+const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline.json', import.meta.url)))
+const { file: assetFilename, ...publicModel } = baseline.model
+await mkdir(output, { recursive: true })
+const browser = await chromium.launch({
+  headless: false,
+  executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--enable-unsafe-swiftshader'],
+})
+
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 1040 },
+    storageState: process.env.SCENE_STORAGE_STATE || undefined,
+  })
+  const pageErrors = []
+  const externalRequests = new Set()
+  page.on('pageerror', error => pageErrors.push(error.message))
+  page.on('request', request => {
+    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== base.origin) externalRequests.add(new URL(request.url()).origin)
+  })
+  page.setDefaultTimeout(20000)
+  const api = '/twin/api/scene-verification'
+  const canvas = page.locator('#scene-viewport canvas')
+  const focus = page.locator('#scene-focus')
+  const history = page.locator('#scene-history')
+  const snapshot = () => canvas.evaluate(el => ({
+    position: JSON.parse(el.dataset.cameraPosition), target: JSON.parse(el.dataset.cameraTarget),
+    triangles: Number(el.dataset.triangles), modelId: el.dataset.modelId,
+  }))
+  const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
+  const visibleStep = step => page.locator(`#scene-events li[data-step="${step}"]`).waitFor()
+  const readHistory = async () => {
+    const response = await page.request.get(new URL(`${api}/runs`, base).href)
+    assert.equal(response.status(), 200, '验证实例未能读取运行记录，请检查 profile 和登录状态')
+    return response.json()
+  }
+  async function start(mode) {
+    await page.selectOption('#scene-mode', mode)
+    const modelReply = page.waitForResponse(r => new URL(r.url()).pathname === `${api}/model`)
+    await page.click('#scene-run')
+    const response = await modelReply
+    const id = new URL(response.url()).searchParams.get('runId')
+    assert.ok(id)
+    await visibleStep(mode === 'normal' ? 'model-mounted' : 'failed')
+    const run = (await readHistory()).find(item => item.id === id)
+    assert.equal(run?.mode, mode)
+    assert.deepEqual(run.baseline, { ...baseline, model: publicModel }, `运行基线应匹配仓内锁定的 ${assetFilename}`)
+    if (mode === 'normal') {
+      assert.equal(response.status(), 200)
+      assert.equal(createHash('sha256').update(await response.body()).digest('hex'), run.baseline.model.sha256)
+      const rendered = await snapshot()
+      assert.equal(rendered.modelId, run.baseline.model.id)
+      assert.equal(rendered.triangles, baseline.source.triangles)
+      const slot = await page.locator('#scene-viewport').evaluate(el => [el.dataset.containerId, el.dataset.slotId, el.dataset.runId])
+      assert.deepEqual(slot, [baseline.container.id, baseline.slot.id, id])
+      const bounds = await canvas.evaluate(el => [JSON.parse(el.dataset.boundsMin), JSON.parse(el.dataset.boundsMax)])
+      for (const [index, corner] of baseline.source.localBoundsMeters.entries()) {
+        assert.ok(closeTo(bounds[index], corner.map((v, axis) => v + baseline.model.position[axis])), '拱圈的世界坐标须与旧摆放一致')
+      }
+      assert.ok(closeTo(rendered.position, run.baseline.camera.position))
+      assert.ok(closeTo(rendered.target, run.baseline.camera.target))
+    } else {
+      assert.equal(response.status(), 404)
+      assert.equal(run.status, 'failed')
+      assert.ok(await focus.isDisabled())
+    }
+    return run
+  }
+  async function orbit() {
+    await canvas.scrollIntoViewIfNeeded()
+    const box = await canvas.boundingBox()
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    const before = await snapshot()
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + box.width / 5, y + 15, { steps: 10 })
+    await page.mouse.up()
+    assert.ok(!closeTo((await snapshot()).position, before.position), '拖动视口后应观测到镜头移动')
+  }
+  async function land(run) {
+    await focus.click()
+    await visibleStep('focus-landed')
+    const stored = (await readHistory()).find(item => item.id === run.id)
+    assert.equal(stored.status, 'passed')
+    const steps = stored.events.map(e => e.step)
+    assert.deepEqual(steps.slice(-4), ['layout-ready', 'model-mounted', 'focus-requested', 'focus-landed'])
+    assert.ok(stored.events.at(-1).requestId)
+    assert.equal(stored.events.at(-1).requestId, stored.events.at(-2).requestId)
+    const current = await snapshot()
+    const center = await canvas.evaluate(el => JSON.parse(el.dataset.boundsCenter))
+    assert.ok(closeTo(current.target, center), '落位后的相机实际观察目标应为该模型的包围盒中心')
+    const image = await canvas.screenshot({ path: join(output, `${run.id}-落位.png`) })
+    const visibleFraction = await page.evaluate(async base64 => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + base64
+      await img.decode()
+      const sample = document.createElement('canvas')
+      sample.width = 128
+      sample.height = 64
+      const ctx = sample.getContext('2d')
+      ctx.drawImage(img, 0, 0, sample.width, sample.height)
+      const { data } = ctx.getImageData(0, 0, sample.width, sample.height)
+      const background = 4 * (sample.width + 2)
+      let visible = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if ([0, 1, 2].some(ch => Math.abs(data[i + ch] - data[background + ch]) > 20)) visible++
+      }
+      return visible / (sample.width * sample.height)
+    }, image.toString('base64'))
+    assert.ok(visibleFraction > 0.01, '实际截图中应能辨认出已聚焦的拱圈')
+  }
+
+  await page.goto(new URL('/twin/admin', base).href)
+  await page.getByRole('link', { name: '场景验证', exact: true }).click()
+  assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
+  const first = await start('normal')
+  await land(first)
+  await orbit()
+  const second = await start('normal')
+  assert.notEqual(first.id, second.id)
+  assert.deepEqual(first.baseline, second.baseline)
+  await land(second)
+  const missing = await start('missing-model')
+  await page.screenshot({ path: join(output, `${missing.id}-缺少模型.png`), fullPage: true })
+  const restored = await start('normal')
+  await land(restored)
+  await page.reload()
+  await history.selectOption(missing.id)
+  await visibleStep('failed')
+  await history.selectOption(first.id)
+  await visibleStep('focus-landed')
+  assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
+  assert.deepEqual(pageErrors, [])
+  console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
+} finally {
+  await browser.close()
+}
