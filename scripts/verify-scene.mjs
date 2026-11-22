@@ -183,7 +183,7 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 8)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 11)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
@@ -419,6 +419,65 @@ try {
   }, cloudImages.map(image => image.toString('base64')))
   assert.ok(cloudPixels.on > 500 && cloudPixels.recovered === 0, JSON.stringify(cloudPixels))
   console.log('体积云画面色通道差', cloudPixels)
+  const tintImages = []
+  const tintStates = ['off', 'on', 'sun-off', null, 'on']
+  const viewBeforeTint = await snapshot()
+  const tintCanvas = await canvas.elementHandle()
+  for (const [index, state] of tintStates.entries()) {
+    if (state) await page.selectOption('#scene-preset', 'verify-sun-tint-' + state)
+    await page.locator(state ? '#scene-apply-environment' : '#scene-detach-environment').click()
+    await page.locator('#scene-events li[data-step="environment"]').nth(index + 8).waitFor()
+    const frame = await snapshot()
+    assert.deepEqual(frame.position, viewBeforeTint.position)
+    assert.deepEqual(frame.target, viewBeforeTint.target)
+    assert.equal(frame.triangles, viewBeforeTint.triangles)
+    assert.equal(frame.sky, state !== null)
+    assert.equal(frame.fog.mode, state ? 'mountain' : 'off')
+    if (state === 'sun-off') assert.equal(frame.lighting.directional, null)
+    assert.ok(await canvas.evaluate((node, original) => node === original, tintCanvas))
+    tintImages.push(await host.screenshot({ path: join(output, `太阳染色-${index + 1}.png`) }))
+  }
+  await tintCanvas.dispose()
+  const tintPixels = await page.evaluate(async sources => {
+    const width = 250, height = 100
+    const [off, on, sunOff, detached, restored] = await Promise.all(sources.map(async src => {
+      const img = new Image()
+      img.src = 'data:image/png;base64,' + src
+      await img.decode()
+      const target = document.createElement('canvas')
+      target.width = width
+      target.height = height
+      const ctx = target.getContext('2d')
+      ctx.drawImage(img, 0, 0, width, height)
+      return ctx.getImageData(0, 0, width, height).data
+    }))
+    const counts = { sky: 0, model: 0, sunOffSky: 0, detachSky: 0, restored: 0 }
+    const difference = (first, second, index, threshold) =>
+      [0, 1, 2].some(channel => Math.abs(first[index + channel] - second[index + channel]) >= threshold)
+    for (let y = 2; y < height - 2; y++) {
+      const skySample = 4 * (y * width + 4)
+      for (let x = 6; x < width - 6; x++) {
+        const i = 4 * (y * width + x)
+        if (y < 14) {
+          if (difference(off, on, i, 8)) counts.sky++
+          if (difference(off, sunOff, i, 3)) counts.sunOffSky++
+          if (difference(on, detached, i, 8)) counts.detachSky++
+        }
+        if (y > 55 && x > 48 && x < width - 48 &&
+            [0, 1, 2].some(ch => Math.abs(off[i + ch] - off[skySample + ch]) >= 18) &&
+            difference(off, on, i, 5)) counts.model++
+        if (difference(on, restored, i, 3)) counts.restored++
+      }
+    }
+    return counts
+  }, tintImages.map(image => image.toString('base64')))
+  assert.ok(tintPixels.sky > 500 && tintPixels.model > 100, JSON.stringify(tintPixels))
+  assert.equal(tintPixels.sunOffSky, 0)
+  assert.ok(tintPixels.detachSky > 500 && tintPixels.restored === 0, JSON.stringify(tintPixels))
+  const tintReceipts = (await readHistory()).find(run => run.id === detailId).environmentReceipts.slice(-5)
+  assert.deepEqual(tintReceipts.map(receipt => receipt.fog?.sunTint.enabled), [false, true, true, undefined, true])
+  assert.equal(tintReceipts[2].lighting.directional.enabled, false)
+  console.log('太阳染色像素差', tintPixels)
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
   console.log('接收面阴影像素', pixelCounts)

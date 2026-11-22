@@ -170,7 +170,7 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 export const shadowComparisonId = 'verify-shadow-off'
 
 function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
-  ambienceComparison, cloudComparison }: EnvironmentConfig) {
+  ambienceComparison, cloudComparison, sunTintComparison }: EnvironmentConfig) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -229,6 +229,27 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         config: merge(config, { atmosphere: { cloud: { enabled: true, count: 8, altitude: 102 } } }),
       })
     }
+    if (sunTintComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      for (const [suffix, label, enabled, sunEnabled] of [
+        ['off', '关闭染色', false, true],
+        ['on', '开启染色', true, true],
+        ['sun-off', '关闭太阳', true, false],
+      ] as const) {
+        const id = 'verify-sun-tint-' + suffix
+        const zone = {
+          directional: { enabled: sunEnabled, color: '#ff8140', direction: { mode: 'angles', azimuth: 205, elevation: -16 } },
+          shadow: { canvasEnabled: false },
+        }
+        catalog.entries.set(id, {
+          identity: { id, name: '验收对照 · 山地雾' + label, revision: identity.revision },
+          config: merge(config, {
+            lighting: { zones: { overview: zone, detail: zone } },
+            atmosphere: { fog: { mountain: { start: 0, density: 0.012, sunTint: { enabled, strength: 0.85, power: 4 } } } },
+          }),
+        })
+      }
+    }
     return catalog
   }
   return {
@@ -276,6 +297,7 @@ interface EnvironmentConfig {
   ambienceAssetsDir?: string
   ambienceComparison?: boolean
   cloudComparison?: boolean
+  sunTintComparison?: boolean
 }
 
 export function apply(ctx: Context, config?: EnvironmentConfig) {
