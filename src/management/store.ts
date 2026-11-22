@@ -1,7 +1,9 @@
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { open, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { VerificationError } from '../scene-baseline.js'
 import { replaceSceneJson } from '../scene-config-write.js'
+import type { RemoteStorage } from './storage.js'
 
 export type Vector = [number, number, number]
 export type Anchor =
@@ -14,9 +16,11 @@ export interface Space { id: number; name: string; kind: SpaceKind; parentId: nu
 export interface Placement {
   id: number; name: string; modelId: number; metaModelId?: number; assetVersionId?: number
   spaceId: number | null; anchor: Anchor | null; revision: number
+  legacyTagId?: number; legacySpacePath?: number[]; legacyPositioning?: unknown
+  legacyModelId?: number
 }
 export interface Model {
-  id: number; name: string; enabled: boolean; ownerMetaId?: number; tagIds: number[]
+  id: number; name: string; enabled: boolean; ownerMetaId?: number; tagIds: number[]; legacyTagIds?: number[]
   createdAt: string; currentVersionId: number | null; revision: number
 }
 export interface Mesh {
@@ -25,7 +29,7 @@ export interface Mesh {
 }
 export interface Resource {
   id: number; modelId: number; version: string; notes: string | null; fileSize: number; sha256?: string
-  fileToken: string; uploadToken?: string; createdAt: string
+  fileToken: string; objectKey?: string; uploadToken?: string; createdAt: string
   transform: { upAxis: string; forwardAxis: string; scale: number; offset?: Vector }
   metadata?: { boundingBox: { min: Vector; max: Vector; center: number[]; size: number[] };
     nodeCount: number; meshCount: number; materialCount: number; namedNodeCount: number }
@@ -89,11 +93,11 @@ export function requireRevision(value: unknown, revision: number) {
   if (value !== revision) failure(409, '资料已更新，请刷新后重新编辑。')
 }
 
-export function openCatalog(directory: string | undefined) {
+export function openCatalog(directory: string | undefined, remote?: RemoteStorage) {
   let pending: Promise<unknown> = Promise.resolve()
   const root = () => directory ?? failure(503, '请在独立 DSH 配置中设置 management.dataDir。')
   const file = () => join(root(), 'catalog.json')
-  async function read(): Promise<State> {
+  async function readLocal(): Promise<State> {
     try {
       const saved = JSON.parse(await readFile(file(), 'utf8')) as State
       if (saved.schemaVersion !== 1 || !Number.isSafeInteger(saved.nextId) ||
@@ -106,7 +110,9 @@ export function openCatalog(directory: string | undefined) {
       return { schemaVersion: 1, nextId: 1_000_000, templates: [], models: [], resources: [], placements: [], spaces: [] }
     }
   }
+  const read = async () => await remote?.read() ?? await readLocal()
   function write<T>(change: (state: State) => T | Promise<T>): Promise<T> {
+    if (remote) return remote.write(readLocal, change)
     const operation = pending.then(async () => {
       const state = await read()
       const result = await change(state)
@@ -117,6 +123,18 @@ export function openCatalog(directory: string | undefined) {
     return operation
   }
   const asset = (token: string) => join(root(), 'assets', token + '.glb')
-  return { read, write, asset }
+  const keyOf = (resource: Resource) => resource.objectKey ?? 'managed/' + resource.fileToken + '.glb'
+  return {
+    read, write, asset,
+    async publishAsset(resource: Resource, temporary: string) {
+      if (remote) await remote.put(temporary, keyOf(resource))
+      else await rename(temporary, asset(resource.fileToken))
+    },
+    async openAsset(resource: Resource) {
+      if (remote) return remote.get(keyOf(resource))
+      const handle = await open(asset(resource.fileToken))
+      return createReadStream('', { fd: handle })
+    },
+  }
 }
 export type Catalog = ReturnType<typeof openCatalog>

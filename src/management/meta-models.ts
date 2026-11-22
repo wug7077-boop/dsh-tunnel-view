@@ -13,7 +13,8 @@ export function placementWire(state: State, placement: Placement) {
   }
   const model = modelOf(state, placement.modelId)
   const { id, name, enabled } = model
-  return { ...placement, tagId: placement.id, tag: { id: placement.id, name: placement.name, tagAncestors: ancestry,
+  const tagId = placement.legacyTagId ?? placement.id
+  return { ...placement, tagId, tag: { id: tagId, name: placement.name, tagAncestors: ancestry,
     referencePoint: null, models: [{ id, name, enabled }] } }
 }
 
@@ -176,7 +177,7 @@ export async function metaRequest(catalog: Catalog, route: string, method: strin
     }
     if (method === 'DELETE' && !tail) {
       draft.placements = draft.placements.filter(other => other.id !== row.id)
-      return { message: '实例已删除。', tagId: row.id }
+      return { message: '实例已删除。', tagId: row.legacyTagId ?? row.id }
     }
     return failure(405, '元模型实例不支持该操作。')
   })
@@ -200,15 +201,31 @@ export async function metaRequest(catalog: Catalog, route: string, method: strin
     }
     if (!sub && method === 'DELETE') {
       if (draft.placements.some(row => row.modelId === model.id)) failure(409, '请先解除或删除该元模型的摆放实例。')
+      const ownedIds = new Set(draft.models.filter(row => row.ownerMetaId === id).map(row => row.id))
+      if (draft.placements.some(row => ownedIds.has(row.modelId))) failure(409, '请先处理该元模型的摆放实例。')
       draft.templates = draft.templates.filter(row => row.id !== id)
-      draft.models = draft.models.filter(row => row.id !== model.id)
-      draft.resources = draft.resources.filter(row => row.modelId !== model.id)
+      draft.models = draft.models.filter(row => !ownedIds.has(row.id))
+      draft.resources = draft.resources.filter(row => !ownedIds.has(row.modelId))
       return { message: '元模型已删除。' }
     }
     if (sub === 'versions' && tail === 'presign-upload' && method === 'POST') return reserve(draft, model, input)
     if (sub === 'versions' && action === 'publish' && method === 'POST') {
-      publish(resourceOf(draft, positiveId(tail)), model)
-      return { message: '元模型版本已发布。', instanceCount: draft.placements.filter(row => row.metaModelId === id).length }
+      const version = resourceOf(draft, positiveId(tail))
+      publish(version, model)
+      const instances = draft.placements.filter(row => row.metaModelId === id)
+      const followerIds = new Set(instances.filter(row => !row.assetVersionId && row.modelId !== model.id).map(row => row.modelId))
+      for (const modelId of followerIds) {
+        const follower = modelOf(draft, modelId)
+        if (follower.ownerMetaId !== id) failure(409, '摆放实例的模型归属与元模型不一致。')
+        const known = draft.resources.find(asset => asset.modelId === modelId &&
+          asset.version === version.version && asset.sha256 === version.sha256)
+        if (known) { publish(known, follower); continue }
+        const copy = { ...version, id: newId(draft), modelId, createdAt: now(),
+          meshes: version.meshes?.map(mesh => ({ ...mesh, id: newId(draft) })) }
+        draft.resources.push(copy)
+        publish(copy, follower)
+      }
+      return { message: '元模型版本已发布。', instanceCount: instances.length }
     }
     if (sub === 'modules' && !tail && method === 'PUT') return replaceModules(draft, item, input)
     if (sub === 'instances' && !tail && method === 'POST') return createInstance(draft, item, label(input.tagName))

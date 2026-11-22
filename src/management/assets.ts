@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, open, rename, rm } from 'node:fs/promises'
+import { createWriteStream } from 'node:fs'
+import { mkdir, open, rm } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
 import { Transform } from 'node:stream'
@@ -36,8 +36,8 @@ export const downloadUrl = (id: number) => assetUrl + id
 
 export function versionWire(resource: Resource, model: Model) {
   return { id: resource.id, modelId: model.id, modelVersionId: resource.id, version: resource.version,
-    isCurrent: model.currentVersionId === resource.id, filePath: 'glb/' + resource.id, fileSize: resource.fileSize,
-    notes: resource.notes, createdAt: resource.createdAt, modelTransform: resource.transform,
+    isCurrent: model.currentVersionId === resource.id, filePath: resource.objectKey ?? 'glb/' + resource.id, fileSize: resource.fileSize,
+    available: Boolean(resource.sha256 && !resource.uploadToken), notes: resource.notes, createdAt: resource.createdAt, modelTransform: resource.transform,
     lodLevel: 0, chainageStart: null, chainageEnd: null, sha256: resource.sha256 ?? null }
 }
 
@@ -74,14 +74,14 @@ export async function acceptAsset(catalog: Catalog, id: number, token: string | 
       if (!row || row.uploadToken !== token || row.sha256) return failure(409, '该版本已上传或已失效。')
       geometry.meshes.forEach(mesh => { mesh.id = newId(draft) })
       Object.assign(row, geometry, { sha256: hash.digest('hex') })
-      return rename(temporary, destination)
+      return catalog.publishAsset(row, temporary)
     })
   } finally {
     await rm(temporary, { force: true })
   }
 }
 
-async function inspectGlb(file: string, size: number) {
+export async function inspectGlb(file: string, size: number) {
   const handle = await open(file)
   try {
     const header = Buffer.alloc(20)
@@ -154,19 +154,15 @@ async function inspectGlb(file: string, size: number) {
 }
 
 export async function sendAsset(catalog: Catalog, resource: Resource, req: IncomingMessage, res: ServerResponse) {
-  if (!resource.sha256 || resource.uploadToken) return failure(404, '该版本尚未确认上传。')
-  const file = await open(catalog.asset(resource.fileToken)).catch(error => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return failure(404, '模型文件缺失。')
+  if (!resource.sha256 || resource.uploadToken) return failure(404, resource.objectKey ? '旧对象库缺少该资源文件。' : '该版本尚未确认上传。')
+  const file = await catalog.openAsset(resource).catch(error => {
+    if (['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')) return failure(404, '模型文件缺失。')
     throw error
   })
-  try {
-    res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': resource.fileSize, 'cache-control': 'private, no-store',
-      etag: '"' + resource.sha256 + '"' })
-    if (req.method === 'HEAD') { res.end(); return }
-    await pipeline(createReadStream('', { fd: file, autoClose: false }), res)
-  } finally {
-    await file.close()
-  }
+  res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': resource.fileSize, 'cache-control': 'private, no-store',
+    etag: '"' + resource.sha256 + '"' })
+  if (req.method === 'HEAD') { file.destroy(); res.end(); return }
+  await pipeline(file, res)
 }
 
 export function confirm(resource: Resource) {

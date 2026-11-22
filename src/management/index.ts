@@ -2,19 +2,26 @@ import type { Context } from '@deepseek-ai/cordis'
 import { isAbsolute } from 'node:path'
 import { VerificationError } from '../scene-baseline.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
+import { openRemoteStorage, readStorageSettings } from './storage.js'
 import { acceptAsset, sendAsset } from './assets.js'
 import { spatialRequest, type TunnelSpaceSeed } from './spaces.js'
 import { modelRequest } from './models.js'
 import { metaRequest } from './meta-models.js'
 import { currentOf, failure, modelOf, openCatalog, positiveId, resourceOf } from './store.js'
 
-export interface ManagementConfig { dataDir: string; spaceSeed?: TunnelSpaceSeed }
+export interface ManagementConfig { dataDir: string; storageConfigFile?: string; spaceSeed?: TunnelSpaceSeed }
 
-export function registerManagement(ctx: Context, config?: ManagementConfig) {
+export async function registerManagement(ctx: Context, config?: ManagementConfig) {
   if (config && (typeof config.dataDir !== 'string' || !isAbsolute(config.dataDir))) {
     throw new Error('management.dataDir 必须是独立数据目录的绝对路径。')
   }
-  const catalog = openCatalog(config?.dataDir)
+  const remote = config?.storageConfigFile
+    ? openRemoteStorage(await readStorageSettings(config.storageConfigFile)) : undefined
+  if (remote) {
+    ctx.effect(() => () => { void remote.close() })
+    await remote.init()
+  }
+  const catalog = openCatalog(config?.dataDir, remote)
   for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces']) {
     const prefix = '/twin/api/' + group
     ctx.effect(() => registerProtectedHandler(ctx, prefix, async (req, res) => {

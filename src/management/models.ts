@@ -5,14 +5,15 @@ import { createModel, currentOf, failure, finite, label, modelOf, positiveId, re
 export function modelWire(state: State, model: Model, detail = false) {
   const current = currentOf(state, model)
   const versions = state.resources.filter(row => row.modelId === model.id)
-  const tags = state.spaces.filter(row => model.tagIds.includes(row.id)).map(tag => ({ tag }))
+  const tags = state.spaces.filter(row => model.tagIds.includes(row.id) || model.legacyTagIds?.includes(row.id)).map(tag => ({ tag }))
   return { id: model.id, name: model.name, enabled: model.enabled, createdAt: model.createdAt,
     versionCount: versions.length, currentVersion: current && versionWire(current, model), tags,
     isInstance: Boolean(model.ownerMetaId),
     _metaModelInfo: model.ownerMetaId ? {
       metaModelId: model.ownerMetaId, metaModelName: model.name, instanceTagName: '共享资产', version: current?.version ?? '',
     } : null,
-    tagAssignment: { mode: model.ownerMetaId ? 'instance-managed' : 'direct-v2', directTagIds: model.tagIds,
+    tagAssignment: { mode: model.ownerMetaId ? 'instance-managed' : model.legacyTagIds ? 'legacy-unknown' : 'direct-v2',
+      directTagIds: model.legacyTagIds && !model.ownerMetaId ? null : model.tagIds,
       revision: model.revision, treeRevision: spaceRevision(state) },
     ...(detail ? { versions: versions.map(row => versionWire(row, model)).reverse() } : {}) }
 }
@@ -36,7 +37,7 @@ export async function modelRequest(catalog: Catalog, group: string, route: strin
     const model = modelOf(state, row.modelId)
     if (sub === 'download' && method === 'GET') return redirect(id)
     if (sub === 'download-url' && method === 'GET') {
-      if (query.has('resourcePath') && query.get('resourcePath') !== 'glb/' + row.id) return failure(409, '资源路径与版本不匹配。')
+      if (query.has('resourcePath') && query.get('resourcePath') !== (row.objectKey ?? 'glb/' + row.id)) return failure(409, '资源路径与版本不匹配。')
       return { downloadUrl: downloadUrl(id), expiresIn: 0 }
     }
     if (sub === 'transform' && method === 'GET') {
@@ -99,7 +100,7 @@ export async function modelRequest(catalog: Catalog, group: string, route: strin
   if (head === 'versions' && !sub && method === 'GET') {
     const tagId = query.has('tagId') ? positiveId(query.get('tagId')) : undefined
     const models = state.models.filter(model => tagId === undefined || model.tagIds.includes(tagId) ||
-      state.placements.some(row => row.modelId === model.id && (row.id === tagId || row.spaceId === tagId)))
+      state.placements.some(row => row.modelId === model.id && (row.id === tagId || row.legacyTagId === tagId || row.spaceId === tagId)))
     return models.flatMap(model => state.resources.filter(row => row.modelId === model.id &&
       (query.get('isCurrent') !== 'true' || row.id === model.currentVersionId))
       .map(row => ({ ...versionWire(row, model), model: { id: model.id, name: model.name, enabled: model.enabled } })))

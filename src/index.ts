@@ -39,7 +39,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
   registerSceneVerification(ctx, config?.sceneVerification)
   registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
-  registerManagement(ctx, config?.management)
+  await registerManagement(ctx, config?.management)
   registerAdminPages(ctx)
   registerEnvironmentPresetAdmin(ctx)
 }
