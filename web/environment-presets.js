@@ -14,6 +14,17 @@ let presets = []
 let defaultId
 let selectedId
 let detailRequest
+let currentPreset
+let editable = false
+let draft
+let saving = false
+const editor = element('env-editor')
+const nameField = element('env-edit-name')
+const configField = element('env-edit-config')
+const editorStatus = element('env-editor-status')
+const enabledField = element('env-edit-enabled')
+const sunField = element('env-edit-sun')
+const fogField = element('env-edit-fog')
 
 async function read(params, signal) {
   const url = new URL('/twin/api/environment-presets', location.origin)
@@ -48,7 +59,9 @@ function renderList() {
     const meta = document.createElement('span')
     meta.textContent = preset.id === defaultId ? '默认 · 修订 ' + preset.revision : '修订 ' + preset.revision
     button.append(label, meta)
-    button.addEventListener('click', () => loadDetail(preset.id))
+    button.addEventListener('click', () => {
+      if (!saving && discardDraft()) loadDetail(preset.id)
+    })
     row.append(button)
     return row
   }))
@@ -56,6 +69,7 @@ function renderList() {
 }
 
 function renderDetail(preset) {
+  currentPreset = preset
   element('env-name').textContent = preset.name
   element('env-meta').textContent = [preset.isDefault ? '场景默认' : '', '修订 ' + preset.revision].filter(Boolean).join(' · ')
   const config = preset.resolved
@@ -89,8 +103,12 @@ function renderDetail(preset) {
     return [name, data]
   }))
   element('env-original').textContent = JSON.stringify(preset.original, null, 2)
-  preview.href = '/twin/scene-verification?' + new URLSearchParams({ presetId: preset.id, zone: zone.value, theme: theme.value })
+  preview.href = '/twin/scene-verification?' + new URLSearchParams({
+    presetId: preset.id, presetRevision: preset.revision, zone: zone.value, theme: theme.value,
+  })
   preview.hidden = false
+  element('env-edit').hidden = !editable
+  element('env-copy').hidden = !editable
   details.hidden = false
 }
 
@@ -106,6 +124,8 @@ async function loadDetail(id) {
   for (const [key, value] of Object.entries({ id, zone: zone.value, theme: theme.value })) address.searchParams.set(key, value)
   history.replaceState(null, '', address)
   preview.hidden = true
+  element('env-edit').hidden = true
+  element('env-copy').hidden = true
   status(detailStatus, '正在读取生效配置…')
   try {
     const preset = await read({ id, zone: zone.value, theme: theme.value }, controller.signal)
@@ -120,12 +140,139 @@ async function loadDetail(id) {
   }
 }
 
+function readConfig() {
+  let config
+  try { config = JSON.parse(configField.value) } catch { throw new Error('请先修正配置 JSON 格式。') }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('配置须为 JSON 对象。')
+  return config
+}
+
+function syncEditOptions() {
+  try {
+    const config = readConfig()
+    enabledField.checked = config.enabled === true
+    sunField.value = config.lighting?.zones?.overview?.directional?.intensity ?? ''
+    fogField.value = config.atmosphere?.fog?.mountain?.start ?? ''
+    for (const field of [enabledField, sunField, fogField]) field.disabled = false
+  } catch {
+    for (const field of [enabledField, sunField, fogField]) field.disabled = true
+  }
+}
+
+function beginDraft(id, revision, name, config) {
+  const formatted = JSON.stringify(config, null, 2)
+  draft = { id, revision, name, formatted }
+  nameField.value = name
+  configField.value = formatted
+  element('env-editor-title').textContent = id ? '编辑预设 · 修订 ' + revision : '新建预设草稿'
+  status(editorStatus, '')
+  editor.hidden = false
+  syncEditOptions()
+  nameField.focus()
+}
+
+function dirtyDraft() {
+  return draft && (draft.name !== nameField.value || draft.formatted !== configField.value)
+}
+
+function discardDraft() {
+  if (dirtyDraft() && !window.confirm('当前有未保存的预设改动。放弃改动并继续？')) return false
+  draft = undefined
+  editor.hidden = true
+  return true
+}
+
+async function savePreset(body) {
+  saving = true
+  element('env-save').disabled = true
+  nameField.readOnly = configField.readOnly = true
+  try {
+    const response = await fetch('/twin/api/environment-presets/save', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    })
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('请检查登录状态及预设服务。')
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || '无法保存预设。')
+    draft = undefined
+    editor.hidden = true
+    const index = presets.findIndex(item => item.id === result.id)
+    if (index < 0) presets.push(result)
+    else presets[index] = result
+    search.value = ''
+    renderList()
+    await loadDetail(result.id)
+    status(detailStatus, '已保存修订 ' + result.revision + '。')
+  } catch (error) {
+    status(body.action === 'copy' ? detailStatus : editorStatus, error.message, true)
+  } finally {
+    saving = false
+    element('env-save').disabled = false
+    nameField.readOnly = configField.readOnly = false
+    syncEditOptions()
+  }
+}
+
+configField.addEventListener('input', syncEditOptions)
+for (const field of [enabledField, sunField, fogField]) {
+  field.addEventListener('change', () => {
+    if (saving) return
+    try {
+      const config = readConfig()
+      if (field === enabledField) config.enabled = field.checked
+      if (field === sunField && field.value !== '') config.lighting.zones.overview.directional.intensity = field.valueAsNumber
+      if (field === fogField && field.value !== '') config.atmosphere.fog.mountain.start = field.valueAsNumber
+      configField.value = JSON.stringify(config, null, 2)
+      status(editorStatus, '')
+    } catch (error) {
+      status(editorStatus, error.message, true)
+    }
+  })
+}
+element('env-edit').addEventListener('click', () => {
+  if (!saving && currentPreset && discardDraft()) beginDraft(currentPreset.id, currentPreset.revision,
+    currentPreset.name, currentPreset.original)
+})
+element('env-new').addEventListener('click', async () => {
+  if (saving || !discardDraft()) return
+  saving = true
+  try {
+    const template = await read({ id: defaultId })
+    beginDraft(undefined, undefined, '', template.original)
+  } catch (error) {
+    status(detailStatus, error.message, true)
+  } finally {
+    saving = false
+  }
+})
+element('env-copy').addEventListener('click', () => {
+  if (saving || !currentPreset || !discardDraft()) return
+  savePreset({ action: 'copy', id: currentPreset.id, expectRevision: currentPreset.revision,
+    name: currentPreset.name.slice(0, 117) + ' 副本' })
+})
+element('env-cancel').addEventListener('click', () => { if (!saving) discardDraft() })
+window.addEventListener('beforeunload', event => {
+  if (!dirtyDraft()) return
+  event.preventDefault()
+  event.returnValue = ''
+})
+editor.addEventListener('submit', event => {
+  event.preventDefault()
+  if (saving || !draft) return
+  try {
+    savePreset({ action: draft.id ? 'update' : 'create', id: draft.id, expectRevision: draft.revision,
+      name: nameField.value, config: readConfig() })
+  } catch (error) {
+    status(editorStatus, error.message, true)
+  }
+})
 search.addEventListener('input', renderList)
 for (const select of [zone, theme]) select.addEventListener('change', () => loadDetail(selectedId))
 try {
   const catalogue = await read({})
   presets = catalogue.presets
   defaultId = catalogue.defaultId
+  editable = catalogue.editable
+  element('env-new').hidden = !editable
   const params = new URL(location.href).searchParams
   if (params.get('zone') === 'detail') zone.value = 'detail'
   if (params.get('theme') === 'dark') theme.value = 'dark'

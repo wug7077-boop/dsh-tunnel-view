@@ -18,7 +18,10 @@
     </header>
     <div class="result-grid env-workbench">
       <section class="base-card" data-surface="card" aria-labelledby="env-list-heading">
-        <h2 id="env-list-heading">预设列表</h2>
+        <div class="env-toolbar">
+          <h2 id="env-list-heading">预设列表</h2>
+          <button type="button" id="env-new" class="btn" data-control-kind="button" data-variant="secondary" hidden>新建</button>
+        </div>
         <label class="query-field" for="env-search">搜索预设
           <input id="env-search" class="input" type="search" autocomplete="off" data-control-kind="input" disabled>
         </label>
@@ -34,7 +37,11 @@
               <h3 id="env-name"></h3>
               <p id="env-meta" class="muted"></p>
             </div>
-            <a id="env-preview" class="btn" data-control-kind="button" data-variant="primary" href="/twin/scene-verification">在场景中预览</a>
+            <div class="env-toolbar">
+              <button type="button" id="env-edit" class="btn" data-control-kind="button" data-variant="secondary" hidden>编辑预设</button>
+              <button type="button" id="env-copy" class="btn" data-control-kind="button" data-variant="secondary" hidden>复制已保存预设</button>
+              <a id="env-preview" class="btn" data-control-kind="button" data-variant="primary" href="/twin/scene-verification">在场景中预览</a>
+            </div>
           </div>
           <div class="env-view-controls">
             <label class="query-field" for="env-zone">灯光区域
@@ -56,6 +63,32 @@
             <pre id="env-original"></pre>
           </details>
         </div>
+        <form id="env-editor" data-surface="group" hidden>
+          <h3 id="env-editor-title"></h3>
+          <label class="query-field" for="env-edit-name">预设名称
+            <input id="env-edit-name" class="input" data-control-kind="input" maxlength="120" required>
+          </label>
+          <div class="env-edit-options">
+            <label for="env-edit-enabled"><input id="env-edit-enabled" type="checkbox"> 环境总开关</label>
+            <label class="query-field" for="env-edit-sun">总览太阳光强度
+              <input id="env-edit-sun" type="number" class="input" data-control-kind="input" min="0" step="any">
+            </label>
+            <label class="query-field" for="env-edit-fog">山地雾起始距离（米）
+              <input id="env-edit-fog" type="number" class="input" data-control-kind="input" min="0" step="any">
+            </label>
+          </div>
+          <details class="env-original" data-surface="group">
+            <summary data-control-kind="flat">完整配置</summary>
+            <label class="query-field" for="env-edit-config">配置 JSON
+              <textarea id="env-edit-config" class="input" data-control-kind="input" spellcheck="false" rows="12" required></textarea>
+            </label>
+          </details>
+          <p id="env-editor-status" class="notice" role="status"></p>
+          <div class="env-toolbar">
+            <button id="env-save" class="btn" data-control-kind="button" data-variant="primary">保存预设</button>
+            <button type="button" id="env-cancel" class="btn" data-control-kind="button" data-variant="secondary">取消</button>
+          </div>
+        </form>
       </section>
     </div>
   </main>

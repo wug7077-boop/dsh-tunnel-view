@@ -8,6 +8,7 @@ const historySelect = element('scene-history')
 const host = element('scene-viewport')
 const notice = element('scene-status')
 const viewParams = new URL(location.href).searchParams
+let linkedRevision = Number(viewParams.get('presetRevision')) || undefined
 const records = new Map()
 const stepLabels = {
   'layout-ready': '布局槽位就绪',
@@ -185,7 +186,7 @@ async function start() {
     active = await read('runs', {
       mode: modeSelect.value,
       presetId: selected?.value,
-      presetRevision: selected ? Number(selected.dataset.revision) : undefined,
+      presetRevision: selected ? linkedRevision ?? Number(selected.dataset.revision) : undefined,
       zone: viewParams.get('zone') ?? undefined,
       theme: viewParams.get('theme') ?? undefined,
     })
@@ -275,6 +276,7 @@ async function changeEnvironment(detach) {
 }
 
 startButton.addEventListener('click', start)
+presetSelect.addEventListener('change', () => { linkedRevision = undefined })
 focusButton.addEventListener('click', focus)
 element('scene-apply-environment').addEventListener('click', () => changeEnvironment(false))
 element('scene-detach-environment').addEventListener('click', () => changeEnvironment(true))
@@ -291,7 +293,9 @@ try {
   }
   if (catalog.defaultId) {
     const requested = viewParams.get('presetId')
-    presetSelect.value = catalog.presets.some(preset => preset.id === requested) ? requested : catalog.defaultId
+    const linked = catalog.presets.find(preset => preset.id === requested)
+    presetSelect.value = linked?.id ?? catalog.defaultId
+    if (!linked) linkedRevision = undefined
     element('scene-preset-field').hidden = false
   }
   available = true

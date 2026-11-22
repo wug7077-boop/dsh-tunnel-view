@@ -1,10 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { IncomingMessage } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline, type ScenePreset } from './scene-baseline.js'
-import { registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
 
@@ -53,39 +52,6 @@ const fileError = (error: unknown, code: string) => (error as NodeJS.ErrnoExcept
 function runId(value: unknown): string {
   if (typeof value !== 'string' || !uuid.test(value)) throw new VerificationError(400, '请指定有效的验证运行编号。')
   return value
-}
-
-function allowOrigin(request: IncomingMessage) {
-  const origin = request.headers.origin
-  const site = request.headers['sec-fetch-site']
-  if (!origin && site !== 'cross-site' && site !== 'same-site') return
-  if (typeof origin === 'string' && URL.canParse(origin) && site !== 'cross-site' && site !== 'same-site') {
-    const url = new URL(origin)
-    if (['http:', 'https:'].includes(url.protocol) && url.host === request.headers.host) return
-  }
-  throw new VerificationError(403, '请从当前 DSH 页面提交验证操作。')
-}
-
-async function readInput(request: IncomingMessage) {
-  allowOrigin(request)
-  if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
-    throw new VerificationError(415, '请使用 JSON 格式提交验证请求。')
-  }
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length
-    if (size > 8192) {
-      request.resume()
-      throw new VerificationError(413, '验证请求内容过长，请精简事件说明。')
-    }
-    chunks.push(chunk)
-  }
-  try {
-    return record(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-  } catch {
-    throw new VerificationError(400, '验证请求的 JSON 格式错误。')
-  }
 }
 
 function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {

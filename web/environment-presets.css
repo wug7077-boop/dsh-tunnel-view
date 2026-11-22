@@ -17,6 +17,15 @@
 .env-original { border-top: 1px solid var(--color-border); padding-top: var(--space-3); }
 .env-original summary { cursor: pointer; padding-block: var(--space-2); }
 .env-original pre { max-height: 22rem; overflow: auto; font-size: var(--font-size-sm); color: var(--color-text-muted); }
+.env-toolbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.env-toolbar h2 { margin: 0; margin-inline-end: auto; }
+.env-workbench section > .env-toolbar { margin-bottom: var(--space-4); }
+#env-editor { border-top: 1px solid var(--color-border); margin-top: var(--space-5); padding-top: var(--space-4); }
+#env-editor h3 { margin: 0 0 var(--space-3); font-size: var(--font-size-md); }
+#env-editor textarea { box-sizing: border-box; width: 100%; resize: vertical; font: var(--font-size-sm)/1.5 monospace; }
+.env-edit-options { display: grid; gap: var(--space-3); margin-block: var(--space-4); grid-template-columns: 1fr 1fr; }
+.env-edit-options > label:first-child { grid-column: 1 / -1; }
 @media (max-width: 640px) {
   .env-workbench { grid-template-columns: minmax(0, 1fr); }
+  .env-edit-options { grid-template-columns: 1fr; }
 }

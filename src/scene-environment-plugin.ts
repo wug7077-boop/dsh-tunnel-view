@@ -1,5 +1,6 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { readBackground, readLighting, record, VerificationError, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
@@ -23,10 +24,22 @@ function hex(value: unknown) {
   return rgb?.every(n => n <= 255) ? '#' + rgb.map(n => n.toString(16).padStart(2, '0')).join('') : value
 }
 
-async function loadCatalog(file: string) {
+async function loadCatalog(file: string, editableFile?: string) {
+  let bytes
+  try {
+    if (editableFile) {
+      try { bytes = await readFile(editableFile, 'utf8') }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    }
+    bytes ??= await readFile(file, 'utf8')
+  } catch {
+    throw new VerificationError(503, '无法读取完整环境预设清单。')
+  }
   let raw: Record<string, unknown>
-  try { raw = record(JSON.parse(await readFile(file, 'utf8'))) }
-  catch { throw new VerificationError(503, '无法读取完整环境预设清单。') }
+  try { raw = record(JSON.parse(bytes)) }
+  catch { throw new VerificationError(503, '环境预设清单的 JSON 格式无效。') }
   const { defaultId, presets } = raw
   if (typeof defaultId !== 'string' || !Array.isArray(presets)) {
     throw new VerificationError(503, '完整环境预设清单格式无效。')
@@ -43,7 +56,7 @@ async function loadCatalog(file: string) {
     entries.set(id, { identity: { id, name, revision }, config })
   }
   if (!entries.has(defaultId)) throw new VerificationError(503, '缺少默认环境预设。')
-  return { defaultId, entries }
+  return { defaultId, entries, raw }
 }
 
 function readShadow(value: unknown): SceneShadow {
@@ -170,9 +183,62 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 export const shadowComparisonId = 'verify-shadow-off'
 
 function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
-  ambienceComparison, cloudComparison, sunTintComparison }: EnvironmentConfig) {
+  ambienceComparison, cloudComparison, sunTintComparison, editableCatalogFile }: EnvironmentConfig) {
+  const originals = () => loadCatalog(file, editableCatalogFile)
+  let writes: Promise<unknown> = Promise.resolve()
+
+  async function save(input: Record<string, unknown>) {
+    if (!editableCatalogFile) throw new VerificationError(503, '当前实例的环境预设目录为只读。')
+    const { action, id, expectRevision } = input
+    if (action !== 'create' && action !== 'update' && action !== 'copy') {
+      throw new VerificationError(400, '请选择新建、保存或复制预设。')
+    }
+    const { raw, entries } = await originals()
+    const existing = typeof id === 'string' ? entries.get(id) : undefined
+    if (action !== 'create') {
+      if (!existing) throw new VerificationError(404, '找不到该环境预设。')
+      if (existing.identity.revision !== expectRevision) {
+        throw new VerificationError(409, '预设修订已更新。草稿未保存，请核对最新修订。')
+      }
+    }
+    const name = typeof input.name === 'string' ? input.name.trim() : ''
+    if (!name || name.length > 120) throw new VerificationError(400, '预设名称须为 1 到 120 个字符。')
+    const config = action === 'copy' ? existing!.config : record(input.config)
+    const invalidKey = (value: unknown): boolean => value !== null && typeof value === 'object' &&
+      Object.entries(value).some(([key, child]) => ['__proto__', 'prototype', 'constructor'].includes(key) || invalidKey(child))
+    if (![1, 2].includes(config.schemaVersion as number) || invalidKey(config)) {
+      throw new VerificationError(400, '预设配置结构或版本无效。')
+    }
+    for (const zone of ['overview', 'detail'] as const) {
+      for (const theme of ['light', 'dark'] as const) {
+        try {
+          resolvePreset(config, { zone, theme }, {})
+        } catch (error) {
+          throw new VerificationError(400, error instanceof VerificationError ? error.message : '预设配置无法解析。')
+        }
+      }
+    }
+    const now = new Date().toISOString()
+    const rows = raw.presets as Record<string, unknown>[]
+    const previous = action === 'update' ? rows.find(row => row.id === id) : undefined
+    const saved = {
+      id: previous ? existing!.identity.id : randomUUID(),
+      name, revision: previous ? existing!.identity.revision + 1 : 1,
+    }
+    const replacement = { ...previous, ...saved, config, createdAt: previous?.createdAt ?? now, updatedAt: now }
+    const presets = previous ? rows.map(row => row === previous ? replacement : row) : [...rows, replacement]
+    await mkdir(dirname(editableCatalogFile), { recursive: true })
+    const temporary = editableCatalogFile + '.' + randomUUID() + '.tmp'
+    try {
+      await writeFile(temporary, JSON.stringify({ ...raw, presets }, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+      await rename(temporary, editableCatalogFile)
+    } finally {
+      await rm(temporary, { force: true })
+    }
+    return saved
+  }
   async function readCatalog() {
-    const catalog = await loadCatalog(file)
+    const catalog = await originals()
     if (shadowComparison) {
       const { identity, config } = catalog.entries.get(catalog.defaultId)!
       catalog.entries.set(shadowComparisonId, {
@@ -254,18 +320,23 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
   }
   return {
     async listOriginals() {
-      const { defaultId, entries } = await loadCatalog(file)
-      return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
+      const { defaultId, entries } = await originals()
+      return { defaultId, presets: [...entries.values()].map(entry => entry.identity), editable: Boolean(editableCatalogFile) }
     },
     async readOriginal(id: string, zone?: string, theme?: string) {
       if ((zone && zone !== 'overview' && zone !== 'detail') || (theme && theme !== 'light' && theme !== 'dark')) {
         throw new VerificationError(400, '环境验证的灯光区域或主题无效。')
       }
-      const { defaultId, entries } = await loadCatalog(file)
+      const { defaultId, entries } = await originals()
       const entry = entries.get(id)
       if (!entry) throw new VerificationError(404, '找不到该环境预设。')
       const view: SceneEnvironmentView = { zone: zone === 'detail' ? zone : 'overview', theme: theme === 'dark' ? theme : 'light' }
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
+    },
+    saveOriginal(input: Record<string, unknown>) {
+      const operation = writes.then(() => save(input))
+      writes = operation.catch(() => undefined)
+      return operation
     },
     async readAudio(biome: string | null) {
       if (biome !== 'temperate' && biome !== 'desert') throw new VerificationError(400, '环境声音素材编号无效。')
@@ -304,6 +375,7 @@ export type SceneEnvironmentService = ReturnType<typeof service>
 
 interface EnvironmentConfig {
   catalogFile: string
+  editableCatalogFile?: string
   shadowComparison?: boolean
   fogComparison?: boolean
   skyComparison?: boolean
@@ -316,5 +388,8 @@ interface EnvironmentConfig {
 
 export function apply(ctx: Context, config?: EnvironmentConfig) {
   if (!config?.catalogFile) throw new Error('请配置完整环境预设清单路径。')
+  if (config.editableCatalogFile && resolve(config.editableCatalogFile) === resolve(config.catalogFile)) {
+    throw new Error('可编辑目录须使用独立文件。')
+  }
   ctx.provide(environmentService, service(config.catalogFile, config))
 }

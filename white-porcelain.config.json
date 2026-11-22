@@ -150,6 +150,15 @@
         },
         {
           "hover": "#env-preview"
+        },
+        {
+          "click": "#env-edit"
+        },
+        {
+          "focus": "#env-edit-name"
+        },
+        {
+          "hover": "#env-save"
         }
       ]
     }
