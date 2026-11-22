@@ -63,6 +63,9 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
       const line = projectLinearSpans(snapshot)
       if (chainage === null) return reply(200, 'ok', line)
 
+      if (!line.ok) {
+        return reply(409, '线路布局存在冲突', { lineTagId, conflicts: line.conflicts })
+      }
       const { ready, data } = lookupChainage(line, chainage)
       if (!ready) return reply(422, '线路没有可用的段里程')
       if (data.hits.length === 0) return reply(404, '桩号未命中任何段', data)

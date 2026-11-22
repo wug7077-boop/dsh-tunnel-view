@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
+import type { ProjectLinearSpanInput } from './linear-span.js'
 import type { TunnelLineSnapshots } from './linear-span-query.js'
-import type { PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
+import type { PositioningConflict, PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
 import { normalizeCalibration, type MileageConfig } from './mileage.js'
 
 interface Segment {
@@ -18,6 +19,7 @@ interface StraightLineFile {
   lineTagId: number
   segments: Segment[]
   mileage: MileageConfig
+  layoutConflicts?: PositioningConflict[]
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -46,13 +48,30 @@ function segment(value: unknown): value is Segment {
   )
 }
 
+const layoutConflictCodes = [
+  'segment-unknown', 'segment-duplicate', 'segment-missing', 'segment-multi-owner',
+] as const
+
+function layoutConflict(value: unknown, lineTagId: unknown): value is PositioningConflict {
+  return record(value) &&
+    layoutConflictCodes.some(code => code === value.code) &&
+    typeof value.message === 'string' && value.message.trim() !== '' &&
+    (value.lineTagId === undefined || value.lineTagId === lineTagId) &&
+    (value.tagId === undefined || Number.isSafeInteger(value.tagId))
+}
+
 function straightLine(value: unknown): value is StraightLineFile {
   if (!record(value) || !record(value.mileage) || !record(value.mileage.thresholds)) return false
   const threshold = value.mileage.thresholds.mismatchMeters
+  const conflicts = value.layoutConflicts
+  if (conflicts !== undefined &&
+      (!Array.isArray(conflicts) || !conflicts.every(conflict => layoutConflict(conflict, value.lineTagId)))) {
+    return false
+  }
   return (
     value.schemaVersion === 1 &&
     Number.isSafeInteger(value.lineTagId) &&
-    Array.isArray(value.segments) && value.segments.length > 0 &&
+    Array.isArray(value.segments) && (value.segments.length > 0 || Boolean(conflicts?.length)) &&
     value.segments.every(segment) &&
     new Set(value.segments.map(entry => entry.tagId)).size === value.segments.length &&
     finite(threshold) && threshold >= 0 &&
@@ -60,19 +79,25 @@ function straightLine(value: unknown): value is StraightLineFile {
   )
 }
 
-export async function loadLineSnapshot(file: string): Promise<TunnelLineSnapshots> {
+async function readLineSnapshot(file: string): Promise<ProjectLinearSpanInput> {
   if (typeof file !== 'string' || !isAbsolute(file)) throw new Error('线路快照必须配置为绝对路径')
 
   const content = await readFile(file, 'utf8')
   const data: unknown = JSON.parse(content)
-  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、线段、标定和里程容差')
+  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、线段、布局冲突、标定和里程容差')
 
-  const { lineTagId, segments, mileage } = data
+  const { lineTagId, segments, mileage, layoutConflicts = [] } = data
   const order = segments.map(entry => entry.tagId)
-  const snapshot = {
+  return {
     lineTagId,
-    layout: 'active' as const,
-    membership: { lineTagId, ok: true, source: 'explicit' as const, segmentIds: order, conflicts: [] },
+    layout: 'active',
+    membership: {
+      lineTagId,
+      ok: layoutConflicts.length === 0,
+      source: 'explicit',
+      segmentIds: layoutConflicts.length === 0 ? order : [],
+      conflicts: layoutConflicts,
+    },
     knownSegmentIds: order,
     lengths: new Map(segments.map(entry => [entry.tagId, { length: entry.length, source: entry.lengthSource }])),
     positioning: new Map(segments.map(entry => [entry.tagId, entry.positioning])),
@@ -81,5 +106,15 @@ export async function loadLineSnapshot(file: string): Promise<TunnelLineSnapshot
     mileage: { ...mileage, names: new Map(segments.map(entry => [entry.tagId, entry.name])) },
     revision: createHash('sha256').update(content).digest('hex'),
   }
-  return { read: id => id === lineTagId ? snapshot : null }
+}
+
+export async function loadLineSnapshots(files: readonly string[]): Promise<TunnelLineSnapshots> {
+  const snapshots = new Map<number, ProjectLinearSpanInput>()
+  for (const snapshot of await Promise.all(files.map(readLineSnapshot))) {
+    if (snapshots.has(snapshot.lineTagId)) {
+      throw new Error(`线路快照重复配置线路 #${snapshot.lineTagId}`)
+    }
+    snapshots.set(snapshot.lineTagId, snapshot)
+  }
+  return { read: id => snapshots.get(id) ?? null }
 }

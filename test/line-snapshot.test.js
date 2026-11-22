@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { loadLineSnapshot } from '../dist/line-snapshot.js'
+import { loadLineSnapshots } from '../dist/line-snapshot.js'
 import { projectLinearSpans } from '../dist/linear-span.js'
 
 const segment = {
@@ -30,7 +30,7 @@ test('加载单条线路快照，保留输入段序、定位和标定', async t 
   const file = join(folder, 'line.json')
   await writeFile(file, JSON.stringify(data))
 
-  const source = await loadLineSnapshot(file)
+  const source = await loadLineSnapshots([file])
   const result = projectLinearSpans(source.read(9))
   assert.equal(source.read(8), null)
   assert.deepEqual(result.order, [2])
@@ -39,7 +39,7 @@ test('加载单条线路快照，保留输入段序、定位和标定', async t 
   assert.match(result.revision, /^[a-f0-9]{64}$/)
 
   await writeFile(file, JSON.stringify({ ...data, segments: [{ ...segment, length: 8 }] }))
-  const changed = await loadLineSnapshot(file)
+  const changed = await loadLineSnapshots([file])
   assert.notEqual(changed.read(9).revision, result.revision)
   assert.equal(source.read(9).revision, result.revision)
 })
@@ -54,6 +54,26 @@ test('拒绝重复段、定位身份不一致和无效标定的快照', async t 
     { ...data, mileage: { ...data.mileage, calibration: { axis: 'z' } } },
   ]) {
     await writeFile(file, JSON.stringify(invalid))
-    await assert.rejects(loadLineSnapshot(file), /线路快照格式无效/)
+    await assert.rejects(loadLineSnapshots([file]), /线路快照格式无效/)
   }
+})
+
+test('加载多条线路，拒绝重复线路并保留旧布局冲突', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'tunnel-lines-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const normal = join(folder, 'normal.json')
+  const conflicted = join(folder, 'conflicted.json')
+  const conflict = { code: 'segment-missing', tagId: 4, lineTagId: 8, message: '布局遗漏段' }
+  await writeFile(normal, JSON.stringify(data))
+  await writeFile(conflicted, JSON.stringify({
+    ...data, lineTagId: 8, segments: [], layoutConflicts: [conflict],
+  }))
+  const source = await loadLineSnapshots([normal, conflicted])
+  assert.equal(projectLinearSpans(source.read(9)).ok, true)
+  const projection = projectLinearSpans(source.read(8))
+  assert.equal(projection.ok, false)
+  assert.deepEqual(projection.conflicts, [conflict])
+  assert.deepEqual(projection.spans, [])
+  assert.equal(source.read(7), null)
+  await assert.rejects(loadLineSnapshots([normal, normal]), /重复配置线路 #9/)
 })
