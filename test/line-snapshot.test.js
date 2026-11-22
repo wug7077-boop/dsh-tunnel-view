@@ -28,11 +28,12 @@ test('加载单条线路快照，保留输入段序、定位和标定', async t 
   const folder = await mkdtemp(join(tmpdir(), 'tunnel-line-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
   const file = join(folder, 'line.json')
-  await writeFile(file, JSON.stringify(data))
+  await writeFile(file, JSON.stringify({ ...data, segments: [{ ...segment, referencePoint: null }] }))
 
   const source = await loadLineSnapshots([file])
   const result = projectLinearSpans(source.read(9))
   assert.equal(source.read(8), null)
+  assert.equal(source.readReferencePoint(9, segment.tagId), null)
   assert.deepEqual(result.order, [2])
   assert.equal(result.spans[0].mileage.mid, 6695)
   assert.deepEqual(result.spans[0].positioning, segment.positioning)
@@ -41,6 +42,7 @@ test('加载单条线路快照，保留输入段序、定位和标定', async t 
   await writeFile(file, JSON.stringify({ ...data, segments: [{ ...segment, length: 8 }] }))
   const changed = await loadLineSnapshots([file])
   assert.notEqual(changed.read(9).revision, result.revision)
+  assert.equal(changed.readReferencePoint(9, segment.tagId), undefined)
   assert.equal(source.read(9).revision, result.revision)
 })
 

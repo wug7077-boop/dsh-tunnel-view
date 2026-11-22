@@ -47,7 +47,7 @@ function confirmedGroups(preview, excluded, layout, tags) {
     })
 }
 
-async function captureLine(read, lineTagId, excluded) {
+async function captureLine(read, lineTagId, excluded, referenceIds) {
   const layoutPath = `segment-layout/get/${lineTagId}`
   const [layout, configs, calibration, tags] = await Promise.all([
     read(layoutPath), read('linear-bend/configs'), read('mileage-config'), read('tags'),
@@ -95,6 +95,16 @@ async function captureLine(read, lineTagId, excluded) {
     return { tagId, name: tag.name, length, lengthSource: preview.ok ? row.lengthSource : 'override', positioning }
   })
 
+  for (const tagId of referenceIds) {
+    const segment = segments.find(entry => entry.tagId === tagId)
+    if (!segment) throw new Error(`线路 #${lineTagId} 未找到段 #${tagId}`)
+    const detail = await read(`reference-points/${tagId}`)
+    if (!Object.hasOwn(detail, 'referencePoint') || !isDeepStrictEqual(detail.positioning, segment.positioning)) {
+      throw new Error(`段 #${tagId} 的参考点查询与批量定位结果不一致，请重试`)
+    }
+    segment.referencePoint = detail.referencePoint
+  }
+
   const [lastLayout, lastConfigs, lastCalibration] = await Promise.all([
     read(layoutPath), read('linear-bend/configs'), read('mileage-config'),
   ])
@@ -112,16 +122,20 @@ async function captureLine(read, lineTagId, excluded) {
 async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { 'exclude-group': { type: 'string', multiple: true } },
+    options: {
+      'exclude-group': { type: 'string', multiple: true },
+      'reference-point': { type: 'string', multiple: true },
+    },
   })
   if (positionals.length !== 3) {
-    throw new Error('用法 npm run snapshot:export -- <旧实例地址> <线路ID> <输出JSON> [--exclude-group <分组ID>]')
+    throw new Error('用法 npm run snapshot:export -- <旧实例地址> <线路ID> <输出JSON> [--exclude-group <分组ID>] [--reference-point <段ID>]')
   }
   const [baseUrl, line, output] = positionals
   const lineTagId = positiveId(line)
   const excluded = new Set((values['exclude-group'] ?? []).map(positiveId))
+  const referenceIds = new Set((values['reference-point'] ?? []).map(positiveId))
   const file = resolve(output)
-  const snapshot = await captureLine(legacyReader(baseUrl), lineTagId, excluded)
+  const snapshot = await captureLine(legacyReader(baseUrl), lineTagId, excluded, referenceIds)
   const temp = await mkdtemp(join(dirname(file), '.line-export-'))
   try {
     const staged = join(temp, 'snapshot.json')

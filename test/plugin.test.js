@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 19)
+    assert.equal(routes.size, 20)
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
       assert.equal(entry.status, 302)
@@ -49,8 +49,15 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
 
     const reads = []
     let calibrated = true
+    let captured = true
+    const rawReference = {
+      id: 11, tagId: 2, offsetX: 1, offsetY: 2, offsetZ: 3, axis: 'z', enabled: true,
+      rotation: [0, 0, 0], anchorType: null, anchorId: null, revision: 2,
+      createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    }
     const disposeSource = ctx.provide('tunnelLineSnapshots', {
       list: () => [{ lineTagId: 9, name: '右线', status: 'ready' }],
+      readReferencePoint: (_lineTagId, tagId) => captured ? (tagId === 2 ? rawReference : null) : undefined,
       async read(lineTagId) {
         reads.push(lineTagId)
         if (lineTagId !== 9) return null
@@ -150,6 +157,21 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal((await unnamed.json()).data.name, '段 #3')
     assert.equal((await getSegment('lineTagId=9&tagId=8')).status, 404)
     assert.equal((await getSegment('lineTagId=9&tagId=2&tagId=3')).status, 400)
+
+    const ref = routes.get('/twin/api/reference-point')
+    const getReference = params => ref(new Request(`http://localhost/twin/api/reference-point?${params}`))
+    const stored = await getReference('lineTagId=9&tagId=2')
+    assert.equal(stored.status, 200)
+    const storedData = (await stored.json()).data
+    assert.deepEqual(storedData.referencePoint, rawReference)
+    assert.equal(storedData.positioning.offsetZ, 5)
+    const absentRecord = await getReference('lineTagId=9&tagId=3')
+    assert.equal(absentRecord.status, 200)
+    assert.equal((await absentRecord.json()).data.referencePoint, null)
+    assert.equal((await getReference('lineTagId=9&tagId=123')).status, 404)
+    assert.equal((await getReference('lineTagId=9')).status, 400)
+    captured = false
+    assert.equal((await getReference('lineTagId=9&tagId=2')).status, 503)
 
     disposeSource()
     assert.equal((await send('?lineTagId=9')).status, 503)
