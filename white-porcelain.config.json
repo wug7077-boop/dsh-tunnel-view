@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "kind": "css",
+  "modes": ["ice"],
+  "defaultMode": "ice",
+  "depths": ["raised"],
+  "sourceRoots": ["web/line-query.html", "web/line-query.css", "web/line-query.js"],
+  "style": {
+    "source": "bundle",
+    "path": "web/vendor/porcelain/main.css",
+    "specifier": "/twin/line-query/vendor/porcelain/main.css"
+  },
+  "pages": [{
+    "name": "线路查询",
+    "route": "line-query",
+    "url": "http://127.0.0.1:4178/twin/line-query",
+    "scope": "html",
+    "selector": ".line-workspace .base-card",
+    "readySelector": "#line:not([disabled])",
+    "appearance": { "theme": "light", "depth": "raised", "cardBackground": "original" },
+    "actions": [{ "focus": "#chainage" }, { "hover": "#search" }]
+  }]
+}

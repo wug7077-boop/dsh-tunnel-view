@@ -12,13 +12,14 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["dist", "cordis.patch.yml"],
+  "files": ["dist", "web", "cordis.patch.yml"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --test",
+    "check:porcelain": "node \"${CSS_STYLE_KIT_HOME:-$HOME/.zcode/workspace/default/css-style-kit}/scripts/check-integration.mjs\" --config white-porcelain.config.json",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs"
   },

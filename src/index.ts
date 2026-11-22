@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { registerLineQueryPage } from './line-query-page.js'
 import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
 
@@ -25,4 +26,5 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'spans'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'chainage'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'segment'))
+  registerLineQueryPage(ctx)
 }

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>线路与桩号查询</title>
+  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <script type="module" src="/twin/line-query/line-query.js"></script>
+</head>
+<body>
+  <main class="line-workspace" data-surface="layout">
+    <header class="page-heading">
+      <h1>线路与桩号查询</h1>
+      <p>选择线路并输入工程桩号，查看对应的隧道段。</p>
+    </header>
+    <section class="base-card search-card" data-surface="card" aria-labelledby="search-heading">
+      <h2 id="search-heading">查询条件</h2>
+      <form id="search-form">
+        <div class="query-field">
+          <label for="line">线路</label>
+          <select id="line" class="select" data-control-kind="input" disabled></select>
+        </div>
+        <div class="query-field">
+          <label for="chainage">工程桩号</label>
+          <input id="chainage" class="input" data-control-kind="input" placeholder="例如 K8+005" required disabled>
+        </div>
+        <button id="search" class="btn" data-variant="primary" data-control-kind="button" disabled>查询</button>
+      </form>
+      <p id="notice" class="notice" role="status" aria-live="polite">正在加载线路…</p>
+    </section>
+    <div class="result-grid">
+      <section class="base-card" data-surface="card" aria-labelledby="hits-heading">
+        <h2 id="hits-heading">命中线段</h2>
+        <p id="empty-hits" class="muted">查询后在这里选择线段。</p>
+        <ul id="hits" class="hit-list"></ul>
+      </section>
+      <section class="base-card" data-surface="card" aria-labelledby="detail-heading">
+        <h2 id="detail-heading">线段详情</h2>
+        <p id="detail-status" class="muted" role="status" aria-live="polite">请选择命中的线段。</p>
+        <div id="detail" hidden>
+          <h3 id="segment-name"></h3>
+          <dl id="segment-fields"></dl>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
