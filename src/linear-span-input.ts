@@ -77,3 +77,9 @@ export interface LayoutMembershipResult {
   segmentIds: number[]
   conflicts: PositioningConflict[]
 }
+
+export interface LinearBendConfig {
+  mode: string
+  params: Record<string, unknown>
+  enabled: boolean
+}

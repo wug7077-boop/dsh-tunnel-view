@@ -56,7 +56,6 @@ async function captureLine(read, lineTagId, excluded, referenceIds) {
   if (layout.lineTagId !== lineTagId || layout.layout !== 'active' || layout.segmentIds.length === 0) {
     throw new Error('线路须有启用的显式段序')
   }
-  if (config?.enabled) throw new Error('版本 1 快照要求该线路的弯曲配置停用')
 
   const lookupTag = new Map(tags.map(tag => [tag.id, tag]))
   const name = lookupTag.get(lineTagId)?.name?.trim()
@@ -105,6 +104,26 @@ async function captureLine(read, lineTagId, excluded, referenceIds) {
     segment.referencePoint = detail.referencePoint
   }
 
+  const bend = {
+    config: config ? { mode: config.mode, params: config.params, enabled: config.enabled } : null,
+    centerline: null,
+    diagnostics: [],
+  }
+  if (config?.enabled) {
+    const face = await read(`linear-spans?lineTagId=${lineTagId}`)
+    if (!face.ok || face.lineTagId !== lineTagId || !isDeepStrictEqual(face.order, layout.segmentIds) ||
+        face.spans.length !== segments.length || segments.some((segment, index) => {
+          const span = face.spans[index]
+          const length = face.lengths[segment.tagId]
+          return span.tagId !== segment.tagId || length?.length !== segment.length ||
+            length?.source !== segment.lengthSource || !isDeepStrictEqual(span.positioning, segment.positioning)
+        })) {
+      throw new Error('生效中心线与采集的段序、段长或定位不一致，请核对旧实例')
+    }
+    bend.centerline = face.centerline
+    bend.diagnostics = face.diagnostics.filter(item => item.code.startsWith('bend-'))
+  }
+
   const [lastLayout, lastConfigs, lastCalibration] = await Promise.all([
     read(layoutPath), read('linear-bend/configs'), read('mileage-config'),
   ])
@@ -114,7 +133,7 @@ async function captureLine(read, lineTagId, excluded, referenceIds) {
     throw new Error('采集期间布局、弯曲配置或里程标定发生变化，请重试')
   }
   return {
-    schemaVersion: 1, lineTagId, name, segments,
+    schemaVersion: 1, lineTagId, name, segments, bend,
     mileage: { calibration: calibration.calibration, thresholds: calibration.thresholds },
   }
 }

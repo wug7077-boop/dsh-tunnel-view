@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 20)
+    assert.equal(routes.size, 21)
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
       assert.equal(entry.status, 302)

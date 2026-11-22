@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { hasUsableMileage } from './chainage.js'
-import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
+import { projectLinearSpans, type LinearSpanCenterlineDto, type LinearSpanDiagnostic, type ProjectLinearSpanInput } from './linear-span.js'
 import type { LineDirectoryEntry, TunnelLineSnapshots } from './linear-span-query.js'
-import type { PositioningConflict, PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
+import type { LinearBendConfig, PositioningConflict, PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
 import { normalizeCalibration, type MileageConfig } from './mileage.js'
 import type { ReferencePointRecord } from './reference-point.js'
 
@@ -17,13 +17,18 @@ interface Segment {
   referencePoint?: ReferencePointRecord | null
 }
 
-interface StraightLineFile {
+interface LineSnapshotFile {
   schemaVersion: 1
   lineTagId: number
   name?: string
   segments: Segment[]
   mileage: MileageConfig
   layoutConflicts?: PositioningConflict[]
+  bend?: {
+    config: LinearBendConfig | null
+    centerline: LinearSpanCenterlineDto | null
+    diagnostics: LinearSpanDiagnostic[]
+  }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -76,7 +81,41 @@ function layoutConflict(value: unknown, lineTagId: unknown): value is Positionin
     (value.tagId === undefined || Number.isSafeInteger(value.tagId))
 }
 
-function straightLine(value: unknown): value is StraightLineFile {
+function validBasis(value: unknown, lineTagId: unknown, firstTagId: unknown): boolean {
+  if (value === null) return true
+  if (!record(value)) return false
+  const tagId = value.origin === 'line' ? lineTagId : value.origin === 'first-segment' ? firstTagId : undefined
+  return tagId !== undefined && value.tagId === tagId && value.identity === `tag:${tagId}` &&
+    finite(value.offsetX) && finite(value.offsetY) && finite(value.offsetZ) &&
+    typeof value.axis === 'string' && (value.source === 'explicit' || value.source === 'legacy-offset-v1') &&
+    Array.isArray(value.rotation) && value.rotation.length === 3 && value.rotation.every(finite)
+}
+
+function validBend(value: unknown, lineTagId: unknown, firstTagId: unknown): boolean {
+  if (value === undefined) return true
+  if (!record(value) || !Array.isArray(value.diagnostics)) return false
+  const { config, centerline, diagnostics } = value
+  if (config !== null &&
+      (!record(config) || typeof config.enabled !== 'boolean' ||
+        typeof config.mode !== 'string' || !config.mode.trim() || !record(config.params))) {
+    return false
+  }
+  if (!config?.enabled) return centerline === null && diagnostics.length === 0
+
+  if (centerline !== null &&
+      (!record(centerline) || centerline.source !== 'bend-curve' ||
+        !Array.isArray(centerline.points) || centerline.points.length === 0 ||
+        centerline.sampleCount !== centerline.points.length ||
+        !centerline.points.every(point => record(point) && finite(point.x) && finite(point.y) && finite(point.z)) ||
+        !validBasis(centerline.offsetBasis, lineTagId, firstTagId))) {
+    return false
+  }
+  return diagnostics.every(item => record(item) && typeof item.code === 'string' &&
+    ['bend-params-unrecognized', 'bend-partial-coverage', 'bend-degenerate'].includes(item.code) &&
+    typeof item.message === 'string' && item.message.trim() !== '' && item.tagId === lineTagId)
+}
+
+function isLineSnapshotFile(value: unknown): value is LineSnapshotFile {
   if (!record(value) || !record(value.mileage) || !record(value.mileage.thresholds)) return false
   const threshold = value.mileage.thresholds.mismatchMeters
   const conflicts = value.layoutConflicts
@@ -90,6 +129,7 @@ function straightLine(value: unknown): value is StraightLineFile {
     (value.name === undefined || (typeof value.name === 'string' && value.name.trim() !== '')) &&
     Array.isArray(value.segments) && (value.segments.length > 0 || Boolean(conflicts?.length)) &&
     value.segments.every(segment) &&
+    validBend(value.bend, value.lineTagId, value.segments[0]?.tagId) &&
     new Set(value.segments.map(entry => entry.tagId)).size === value.segments.length &&
     finite(threshold) && threshold >= 0 &&
     (value.mileage.calibration == null || normalizeCalibration(value.mileage.calibration) !== null)
@@ -100,6 +140,7 @@ interface NamedLineSnapshot {
   name: string
   projectionInput: ProjectLinearSpanInput
   referencePoints: ReadonlyMap<number, ReferencePointRecord | null>
+  bendConfig?: LinearBendConfig | null
 }
 
 async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
@@ -107,9 +148,9 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
 
   const content = await readFile(file, 'utf8')
   const data: unknown = JSON.parse(content)
-  if (!straightLine(data)) throw new Error('线路快照格式无效，请核对版本、线段、参考点、布局冲突和里程标定')
+  if (!isLineSnapshotFile(data)) throw new Error('线路快照格式无效，请核对版本、线段、参考点、布局冲突、弯曲和里程标定')
 
-  const { lineTagId, segments, mileage, layoutConflicts = [] } = data
+  const { lineTagId, segments, mileage, layoutConflicts = [], bend } = data
   const order = segments.map(entry => entry.tagId)
   const segmentNames = new Map(segments.map(entry => [entry.tagId, entry.name]))
   const projectionInput: ProjectLinearSpanInput = {
@@ -127,7 +168,9 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
     lengths: new Map(segments.map(entry => [entry.tagId, { length: entry.length, source: entry.lengthSource }])),
     positioning: new Map(segments.map(entry => [entry.tagId, entry.positioning])),
     curves: new Map(),
-    bendEnabled: false,
+    bendEnabled: bend?.config?.enabled ?? false,
+    bendConfig: bend?.config,
+    capturedBend: bend?.config?.enabled ? { centerline: bend.centerline, diagnostics: bend.diagnostics } : undefined,
     mileage: { ...mileage, names: segmentNames },
     revision: createHash('sha256').update(content).digest('hex'),
   }
@@ -135,7 +178,7 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
   for (const segment of segments) {
     if (segment.referencePoint !== undefined) referencePoints.set(segment.tagId, segment.referencePoint)
   }
-  return { name: data.name?.trim() ?? `线路 #${lineTagId}`, projectionInput, referencePoints }
+  return { name: data.name?.trim() ?? `线路 #${lineTagId}`, projectionInput, referencePoints, bendConfig: bend?.config }
 }
 
 export async function loadLineSnapshots(files: readonly string[]): Promise<TunnelLineSnapshots> {
@@ -149,6 +192,7 @@ export async function loadLineSnapshots(files: readonly string[]): Promise<Tunne
   }
   return {
     read: id => snapshots.get(id)?.projectionInput ?? null,
+    readBendConfig: id => snapshots.get(id)?.bendConfig,
     readReferencePoint: (lineTagId, tagId) => snapshots.get(lineTagId)?.referencePoints.get(tagId),
     list: () => Array.from(snapshots, ([lineTagId, { name, projectionInput }]): LineDirectoryEntry => {
       const line = projectLinearSpans(projectionInput)

@@ -89,3 +89,41 @@ test('加载多条线路，拒绝重复线路并保留旧布局冲突', async t 
   ])
   await assert.rejects(loadLineSnapshots([normal, normal]), /重复配置线路 #9/)
 })
+
+test('回读采集的弯曲中心线和诊断，并保留早期快照兼容', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'tunnel-bend-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const file = join(folder, 'bend.json')
+  const bend = {
+    config: { mode: 'radius', params: { radiusMeters: 20 }, enabled: true },
+    centerline: {
+      source: 'bend-curve', sampleCount: 2,
+      points: [{ x: 0, y: 0, z: 0 }, { x: 0.5, y: 0, z: 2 }],
+      offsetBasis: {
+        origin: 'first-segment', tagId: 2, identity: 'tag:2', offsetX: 0, offsetY: 0, offsetZ: 5,
+        axis: 'z', rotation: [0, 0, 0], source: 'explicit',
+      },
+    },
+    diagnostics: [{ code: 'bend-partial-coverage', tagId: 9, message: '中心线采样覆盖不足' }],
+  }
+
+  await writeFile(file, JSON.stringify({ ...data, bend }))
+  const source = await loadLineSnapshots([file])
+  assert.deepEqual(source.readBendConfig(9), bend.config)
+  const projection = projectLinearSpans(source.read(9))
+  assert.deepEqual(projection.centerline, bend.centerline)
+  assert.deepEqual(projection.diagnostics, bend.diagnostics)
+
+  for (const invalid of [
+    { ...bend, centerline: { ...bend.centerline, sampleCount: 3 } },
+    { ...bend, centerline: { ...bend.centerline, offsetBasis: { ...bend.centerline.offsetBasis, tagId: 7 } } },
+    { ...bend, config: { ...bend.config, enabled: false } },
+  ]) {
+    await writeFile(file, JSON.stringify({ ...data, bend: invalid }))
+    await assert.rejects(loadLineSnapshots([file]), /线路快照格式无效/)
+  }
+  await writeFile(file, JSON.stringify(data))
+  const legacy = await loadLineSnapshots([file])
+  assert.equal(legacy.readBendConfig(9), undefined)
+  assert.equal(projectLinearSpans(legacy.read(9)).centerline, null)
+})

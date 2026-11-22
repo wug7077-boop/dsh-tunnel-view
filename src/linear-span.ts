@@ -99,6 +99,7 @@ export interface ProjectLinearSpanInput {
   positioning: Map<number, PositioningResolution>
   /** 持有自身定位声明或参考点记录的标签。 */
   ownBasis?: ReadonlySet<number>
+  capturedBend?: { centerline: LinearSpanCenterlineDto | null; diagnostics: LinearSpanDiagnostic[] }
   bendConfig?: { mode: string; params: Record<string, unknown> } | null
   /** 显式关闭时跳过弯曲诊断，缺省时按有无弯曲配置判断。 */
   bendEnabled?: boolean
@@ -460,7 +461,7 @@ export function projectLinearSpans(input: ProjectLinearSpanInput): LinearSpanPay
     orderSource: membership ? membership.source : 'none',
     spans,
     lengths,
-    centerline: points.length
+    centerline: input.capturedBend ? input.capturedBend.centerline : points.length
       ? {
           source: 'bend-curve',
           points,
@@ -470,7 +471,7 @@ export function projectLinearSpans(input: ProjectLinearSpanInput): LinearSpanPay
       : null,
     conflicts: [],
     diagnostics: [
-      ...activeDiagnostics(input, order, points),
+      ...(input.capturedBend?.diagnostics ?? activeDiagnostics(input, order, points)),
       ...(legacy ? [legacy] : []),
       ...mileage.diagnostics,
     ],

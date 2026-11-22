@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 import { lookupChainage, parseChainageExpression } from './chainage.js'
 import { normalizeCalibration } from './mileage.js'
+import type { LinearBendConfig } from './linear-span-input.js'
 import type { ReferencePointRecord } from './reference-point.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
 
@@ -15,6 +16,7 @@ export interface TunnelLineSnapshots {
   list?(): readonly LineDirectoryEntry[] | Promise<readonly LineDirectoryEntry[]>
   readReferencePoint?(lineTagId: number, tagId: number): ReferencePointRecord | null | undefined |
     Promise<ReferencePointRecord | null | undefined>
+  readBendConfig?(lineTagId: number): LinearBendConfig | null | undefined | Promise<LinearBendConfig | null | undefined>
   read(lineTagId: number): ProjectLinearSpanInput | null | Promise<ProjectLinearSpanInput | null>
 }
 
@@ -31,6 +33,7 @@ const queryPaths = {
   segment: '/twin/api/segment-detail',
   calibration: '/twin/api/mileage-calibration',
   reference: '/twin/api/reference-point',
+  bendConfig: '/twin/api/linear-bend-config',
 }
 
 function reply(status: number, message: string, data: unknown = null): Response {
@@ -76,6 +79,12 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
     if (!source) return reply(503, '线路数据源尚未接入')
     const snapshot = await source.read(lineTagId)
     if (!snapshot) return reply(404, `未找到线路 #${lineTagId}`)
+
+    if (kind === 'bendConfig') {
+      const config = await source.readBendConfig?.(lineTagId)
+      if (config === undefined) return reply(503, '线路的弯曲配置尚未采集')
+      return reply(200, 'ok', { lineTagId, config })
+    }
 
     if (kind === 'calibration') {
       return reply(200, 'ok', {
