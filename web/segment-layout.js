@@ -1,11 +1,15 @@
 import { interval, lengthSources, lineHref, loadLineSelect, query } from '/twin/admin-assets/query.js'
 
+import { layoutCsv } from '/twin/admin-assets/layout-csv.js'
+
+const exportButton = document.getElementById('export-layout')
 const select = document.getElementById('layout-line')
 const notice = document.getElementById('layout-status')
 const conflicts = document.getElementById('layout-conflicts')
 const section = document.getElementById('layout-segments')
 const list = document.getElementById('ordered-segments')
 let request
+let exportLayout
 
 function feedback(message, tone = '') {
   notice.textContent = message
@@ -41,6 +45,8 @@ async function showLayout() {
   request?.abort()
   request = new AbortController()
   const { signal } = request
+  exportLayout = null
+  exportButton.disabled = true
   section.hidden = conflicts.hidden = true
   list.replaceChildren()
   conflicts.replaceChildren()
@@ -60,10 +66,26 @@ async function showLayout() {
       return
     }
     renderRows(result.data)
+    if (result.data.order.length > 0) {
+      exportLayout = result.data
+      exportButton.disabled = false
+    }
   } catch (error) {
     if (!signal.aborted) feedback(error.message || '线路布局读取失败。', 'danger')
   }
 }
+
+exportButton.addEventListener('click', () => {
+  if (!exportLayout) return
+  const csv = layoutCsv(exportLayout)
+  if (csv === null) return
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  const download = document.createElement('a')
+  download.href = url
+  download.download = `line-${exportLayout.lineTagId}-layout.csv`
+  download.click()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+})
 
 try {
   if (!await loadLineSelect(select, showLayout)) {

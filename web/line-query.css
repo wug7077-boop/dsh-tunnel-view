@@ -130,3 +130,5 @@ body {
 @media (pointer: coarse) {
   .layout-segment-link { min-height: 44px; }
 }
+.layout-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); }
+.layout-controls .layout-line { flex: 1 1 200px; }

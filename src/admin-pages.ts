@@ -13,6 +13,7 @@ const assets = [
   ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
   ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js', 'application/javascript; charset=utf-8'],
+  ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
   ['/twin/line-query/vendor/porcelain/main.css', 'vendor/porcelain/main.css', 'text/css; charset=utf-8'],

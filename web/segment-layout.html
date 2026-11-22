@@ -17,9 +17,12 @@
     </header>
     <section class="base-card" data-surface="card" aria-labelledby="layout-heading">
       <h2 id="layout-heading">线路布局</h2>
-      <div class="query-field layout-line">
-        <label for="layout-line">线路</label>
-        <select id="layout-line" class="select" data-control-kind="input" disabled></select>
+      <div class="layout-controls">
+        <div class="query-field layout-line">
+          <label for="layout-line">线路</label>
+          <select id="layout-line" class="select" data-control-kind="input" disabled></select>
+        </div>
+        <button id="export-layout" class="btn" type="button" data-variant="secondary" data-control-kind="button" disabled>导出 CSV</button>
       </div>
       <p id="layout-status" class="notice" role="status" aria-live="polite">正在加载线路…</p>
       <ul id="layout-conflicts" class="layout-conflicts" hidden></ul>

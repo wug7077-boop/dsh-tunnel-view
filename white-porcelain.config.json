@@ -15,6 +15,7 @@
     "web/admin-query.js",
     "web/segment-layout.html",
     "web/segment-layout.js",
+    "web/layout-csv.js",
     "web/mileage-calibration.html",
     "web/mileage-calibration.js",
     "web/line-diagnostics.html",
@@ -62,6 +63,9 @@
       "actions": [
         {
           "focus": "#layout-line"
+        },
+        {
+          "hover": "#export-layout"
         }
       ]
     },
