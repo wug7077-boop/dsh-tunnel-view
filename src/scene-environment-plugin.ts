@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { readBackground, readLighting, record, VerificationError, type SceneFog, type SceneShadow,
+import { readBackground, readLighting, record, VerificationError, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
 
 export const name = 'dsh-tunnel-view-environment'
@@ -144,12 +145,21 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView)
   const sky = config.enabled === true && atmosphere.enabled === true && record(atmosphere.sky).enabled === true
     ? (desert ? { zenith: '#7a9cc4', horizon: '#dcc6a0' } : { zenith: '#3f6ea8', horizon: '#c6dcec' })
     : undefined
-  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky, vignette: readVignette(bg, bgEnabled) }
+  const audio = record(atmosphere.ambience)
+  let ambience: SceneBaseline['ambience']
+  if (config.enabled === true && atmosphere.enabled === true && audio.enabled === true) {
+    if (typeof audio.volume !== 'number' || !(audio.volume >= 0 && audio.volume <= 1)) {
+      throw new VerificationError(503, '环境预设音量应在 0 到 1 之间。')
+    }
+    ambience = { biome: desert ? 'desert' : 'temperate', volume: audio.volume }
+  }
+  return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky,
+    vignette: readVignette(bg, bgEnabled), ambience }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison }: EnvironmentConfig) {
+function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir, ambienceComparison }: EnvironmentConfig) {
   async function readCatalog() {
     const catalog = await loadCatalog(file)
     if (shadowComparison) {
@@ -190,9 +200,28 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         }),
       })
     }
+    if (ambienceComparison && ambienceAssetsDir) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      for (const [biome, label, volume] of [['temperate', '温带', 0.6], ['desert', '沙漠', 0.3]] as const) {
+        const id = 'verify-ambience-' + biome
+        catalog.entries.set(id, {
+          identity: { id, name: '验收对照 · ' + label + '环境声', revision: identity.revision },
+          config: merge(config, { atmosphere: { ambience: { enabled: true, biome, volume } } }),
+        })
+      }
+    }
     return catalog
   }
   return {
+    async readAudio(biome: string | null) {
+      if (biome !== 'temperate' && biome !== 'desert') throw new VerificationError(400, '环境声音素材编号无效。')
+      if (!ambienceAssetsDir) throw new VerificationError(503, '环境声素材目录未配置。')
+      try {
+        return await readFile(join(ambienceAssetsDir, `wind_${biome}.wav`))
+      } catch {
+        throw new VerificationError(404, '未找到所选环境声素材。')
+      }
+    },
     async list() {
       const { defaultId, entries } = await readCatalog()
       return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
@@ -209,7 +238,9 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         throw new VerificationError(409, '环境预设修订已变更，请刷新列表。')
       }
       const view = { zone, theme } as SceneEnvironmentView
-      return { ...resolvePreset(entry.config, view), identity: entry.identity, view }
+      const preset = resolvePreset(entry.config, view)
+      if (preset.ambience && !ambienceAssetsDir) throw new VerificationError(503, '当前环境启用了音效，请配置环境声素材目录。')
+      return { ...preset, identity: entry.identity, view }
     },
   }
 }
@@ -222,6 +253,8 @@ interface EnvironmentConfig {
   fogComparison?: boolean
   skyComparison?: boolean
   appearanceComparison?: boolean
+  ambienceAssetsDir?: string
+  ambienceComparison?: boolean
 }
 
 export function apply(ctx: Context, config?: EnvironmentConfig) {

@@ -40,6 +40,7 @@ interface EnvironmentReceipt {
   fog?: SceneBaseline['fog']
   sky?: SceneBaseline['sky']
   vignette?: SceneBaseline['vignette']
+  ambience?: SceneBaseline['ambience']
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -114,6 +115,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
     baseline.fog = chosen.fog
     baseline.sky = chosen.sky
     baseline.vignette = chosen.vignette
+    baseline.ambience = chosen.ambience
     if (chosen.view.zone !== 'overview' || chosen.view.theme !== 'light') baseline.environmentView = chosen.view
   } else {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
@@ -238,6 +240,7 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
       lighting: resolved?.lighting, background: resolved?.background, shadow: resolved?.shadow, fog: resolved?.fog,
       sky: resolved?.sky,
       vignette: resolved?.vignette,
+      ambience: resolved?.ambience,
     }
     if (await publishEvent(dir, 'environment-' + receipts.length + '.json', receipt)) {
       return publicRun(run, events, [...receipts, receipt])
@@ -292,6 +295,17 @@ function errorResponse(error: unknown) {
 export function registerSceneVerification(ctx: Context, config?: SceneVerificationConfig) {
   const prefix = '/twin/api/scene-verification/'
   const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
+  ctx.effect(() => registerProtectedResource(ctx, prefix + 'ambient-audio', async request => {
+    try {
+      requireConfig(config)
+      const environment = provider()
+      if (!environment) throw new VerificationError(503, '环境插件未启用。')
+      const bytes = await environment.readAudio(new URL(request.url).searchParams.get('biome'))
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'audio/wav', 'cache-control': 'no-store' } })
+    } catch (error) {
+      return errorResponse(error)
+    }
+  }))
   ctx.effect(() => registerProtectedResource(ctx, prefix + 'presets', async request => {
     try {
       const settings = requireConfig(config)

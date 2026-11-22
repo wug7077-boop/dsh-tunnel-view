@@ -182,7 +182,7 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 5)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 7)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
@@ -341,9 +341,12 @@ try {
   await page.goto(new URL('/twin/scene-verification?theme=dark&zone=detail', base).href)
   await page.locator('#scene-preset:not([disabled])').waitFor()
   await page.selectOption('#scene-preset', alternative.id)
+  const detailReply = page.waitForResponse(response => new URL(response.url()).pathname === `${api}/runs` &&
+    response.request().method() === 'POST')
   await page.locator('#scene-run').click()
+  const { id: detailId } = await (await detailReply).json()
+  await page.locator(`#scene-viewport[data-run-id="${detailId}"] canvas[data-model-id]`).waitFor()
   await visibleStep('model-mounted')
-  const detailId = await host.getAttribute('data-run-id')
   const detail = (await readHistory()).find(run => run.id === detailId)
   assert.deepEqual(detail.baseline.environmentView, { zone: 'detail', theme: 'dark' })
   assert.equal(detail.baseline.background.color, '#16222c')
@@ -358,6 +361,33 @@ try {
   await page.locator('#scene-detach-environment').click()
   await page.locator('#scene-events li[data-step="environment"]').nth(1).waitFor()
   assert.equal(await host.locator('[data-sky-vignette]').count(), 0)
+  const audio = host.locator('audio[data-biome]')
+  let previousAudio
+  for (const biome of ['temperate', 'desert']) {
+    await page.selectOption('#scene-preset', 'verify-ambience-' + biome)
+    await page.locator('#scene-apply-environment').click()
+    await page.waitForFunction(value => {
+      const element = document.querySelector('#scene-viewport audio[data-biome="' + value + '"]')
+      return element && !element.paused && element.currentTime > 0.05
+    }, biome)
+    assert.equal(await audio.count(), 1)
+    const media = await audio.evaluate(element => ({ volume: element.volume, loop: element.loop, error: element.error }))
+    assert.deepEqual(media, { volume: biome === 'desert' ? 0.3 : 0.6, loop: true, error: null })
+    if (previousAudio) {
+      assert.ok(await previousAudio.evaluate(el => el.paused && !el.hasAttribute('src') && !el.isConnected))
+      await previousAudio.dispose()
+    }
+    previousAudio = await audio.elementHandle()
+  }
+  await page.locator('#scene-detach-environment:not([disabled])').click()
+  await audio.waitFor({ state: 'detached' })
+  assert.ok(await previousAudio.evaluate(el => el.paused && !el.hasAttribute('src') && !el.isConnected))
+  await previousAudio.dispose()
+  await page.locator('#scene-events li[data-step="environment"]').nth(4).waitFor()
+  const audioReceipts = (await readHistory()).find(run => run.id === detailId).environmentReceipts
+  assert.deepEqual(audioReceipts.slice(-3).map(event => event.ambience), [
+    { biome: 'temperate', volume: 0.6 }, { biome: 'desert', volume: 0.3 }, undefined,
+  ])
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
   console.log('接收面阴影像素', pixelCounts)

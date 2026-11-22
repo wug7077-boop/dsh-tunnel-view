@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createSceneShadows } from './scene-shadows.js'
 import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
+import { createSceneAmbience } from './scene-ambience.js'
 
 function translucentColor(hex, opacity) {
   const color = Number.parseInt(hex.slice(1), 16)
@@ -129,6 +130,7 @@ export function createSceneViewport(host, run, onContextLost) {
   const scene = new Scene()
   const fog = createSceneFog(scene)
   const sky = createSceneSky(scene, fog.uniforms)
+  const ambience = createSceneAmbience(host)
   let lighting
   let shadow
   let vignette
@@ -238,6 +240,7 @@ export function createSceneViewport(host, run, onContextLost) {
     async setEnvironment(environment) {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
       await nextFrame(signal)
+      await ambience.configure(environment?.ambience, signal)
       installEnvironment(environment)
       shadows.configure(shadow, lighting.castsShadow, bounds)
       draw()
@@ -272,6 +275,7 @@ export function createSceneViewport(host, run, onContextLost) {
       if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
         throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
       }
+      await ambience.configure(baseline.ambience, signal)
       canvas.dataset.modelId = baseline.model.id
       canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
       canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
@@ -322,6 +326,7 @@ export function createSceneViewport(host, run, onContextLost) {
       shadows.dispose()
       fog.configure()
       sky.dispose()
+      ambience.dispose()
       vignette?.remove()
       lighting.dispose()
       renderer.dispose()

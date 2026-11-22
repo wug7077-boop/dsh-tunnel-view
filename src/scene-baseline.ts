@@ -80,6 +80,7 @@ export interface SceneBaseline {
   sky?: { zenith: string; horizon: string }
   vignette?: SceneVignette
   environmentView?: SceneEnvironmentView
+  ambience?: { biome: 'temperate' | 'desert'; volume: number }
   environmentPreset?: ScenePreset
   source?: unknown
 }
