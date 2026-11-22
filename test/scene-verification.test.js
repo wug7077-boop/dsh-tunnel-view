@@ -157,6 +157,52 @@ test('环境插件可安装和卸载，回执跨提供方生命周期保留', as
   assert.equal((await request('model?runId=' + id)).status, 200)
 })
 
+test('按旧契约应用容器覆盖，切换时复用本轮冻结的覆盖层', async t => {
+  const { config } = await setup(t)
+  const ctx = new Context()
+  const catalogFile = new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url).pathname
+  const fiber = ctx.plugin(environmentPlugin, { catalogFile })
+  await fiber.await()
+  t.after(() => fiber.dispose())
+  const provider = () => ctx.get(environmentPlugin.environmentService)
+  config.environmentOverride = {
+    appearance: { mode: 'follow-ui', dark: { background: { color: '#554433' } } },
+    background: { mode: 'color', color: '#332211' },
+    lighting: { zones: { detail: { directional: { intensity: 0 }, ambient: { enabled: false } } } },
+  }
+  const request = await openServer(t, config, provider)
+  const runResponse = await request('runs', {
+    mode: 'normal', theme: 'dark', zone: 'detail',
+    environmentOverride: { background: { color: '#ffffff' } },
+  })
+  assert.equal(runResponse.status, 201)
+  const run = await runResponse.json()
+  assert.deepEqual(run.baseline.background, { mode: 'color', color: '#332211' })
+  assert.equal(run.baseline.lighting.directional.intensity, 0)
+  assert.equal(run.baseline.lighting.ambient.enabled, false)
+  assert.equal(run.environmentOverride, undefined)
+  for (const step of ['layout-ready', 'model-mounted']) {
+    assert.equal((await request('events', { runId: run.id, step })).status, 200)
+  }
+  config.environmentOverride.background.color = '#112233'
+  const catalog = await (await request('presets')).json()
+  const next = catalog.presets.find(preset => preset.id !== catalog.defaultId)
+  const query = new URLSearchParams({ runId: run.id, presetId: next.id, presetRevision: next.revision })
+  const preview = await (await request('presets?' + query)).json()
+  assert.deepEqual(preview.background, { mode: 'color', color: '#332211' })
+  const receipt = await request('environment', {
+    runId: run.id, receiptId: randomUUID(), presetId: next.id, presetRevision: next.revision,
+  })
+  assert.equal(receipt.status, 200)
+  const { environmentReceipts } = await receipt.json()
+  assert.deepEqual(environmentReceipts[0].background, preview.background)
+  assert.equal(environmentReceipts[0].lighting.directional.intensity, 0)
+  const rerun = await start(request, 'normal')
+  assert.equal(rerun.baseline.background.color, '#112233')
+  config.environmentOverride.lighting.zones.detail.schemaVersion = 99
+  assert.equal((await request('runs', { mode: 'normal' })).status, 503)
+})
+
 test('回执按执行顺序落盘，重复投递只记一次，并发与迟到都维持终态', async t => {
   const { request, config } = await setup(t)
   const { id } = await start(request, 'normal')

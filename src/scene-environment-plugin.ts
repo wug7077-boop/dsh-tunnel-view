@@ -107,11 +107,11 @@ function readVignette(background: Record<string, unknown>, enabled: boolean): Sc
   return { color, topOpacity, bottomOpacity, topReach, bottomReach }
 }
 
-function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView) {
-  const appearance = record(raw.appearance)
+function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView, override: Record<string, unknown>) {
+  const appearance = merge(record(raw.appearance), record(override.appearance))
   const mode = appearance.mode === 'follow-ui' ? view.theme : appearance.mode
   const variant = mode === 'dark' || mode === 'light' ? appearance[mode] : undefined
-  const config = merge(raw, record(variant))
+  const config = merge(merge(raw, record(variant)), override)
   const bg = record(config.background)
   const zone = record(record(record(config.lighting).zones)[view.zone])
   const ambient = record(zone.ambient)
@@ -226,7 +226,8 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
       const { defaultId, entries } = await readCatalog()
       return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
     },
-    async resolve(id?: unknown, revision?: unknown, zone: unknown = 'overview', theme: unknown = 'light') {
+    async resolve(id?: unknown, revision?: unknown, zone: unknown = 'overview', theme: unknown = 'light',
+      override: Record<string, unknown> = {}) {
       if ((zone !== 'overview' && zone !== 'detail') || (theme !== 'light' && theme !== 'dark')) {
         throw new VerificationError(400, '环境验证的灯光区域或主题无效。')
       }
@@ -238,7 +239,7 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         throw new VerificationError(409, '环境预设修订已变更，请刷新列表。')
       }
       const view = { zone, theme } as SceneEnvironmentView
-      const preset = resolvePreset(entry.config, view)
+      const preset = resolvePreset(entry.config, view, override)
       if (preset.ambience && !ambienceAssetsDir) throw new VerificationError(503, '当前环境启用了音效，请配置环境声素材目录。')
       return { ...preset, identity: entry.identity, view }
     },

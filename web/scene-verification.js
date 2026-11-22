@@ -254,9 +254,8 @@ async function changeEnvironment(detach) {
   updateControls()
   let applied = false
   try {
-    const { zone, theme } = active.baseline.environmentView ?? { zone: 'overview', theme: 'light' }
     const preset = detach ? null : await read('presets?' + new URLSearchParams({
-      presetId: option.value, presetRevision: option.dataset.revision, zone, theme,
+      presetId: option.value, presetRevision: option.dataset.revision, runId: active.id,
     }))
     await viewport.setEnvironment(preset)
     currentPreset = preset?.identity ?? null

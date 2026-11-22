@@ -12,6 +12,7 @@ export interface SceneVerificationConfig {
   baselineFile: string
   runsDir: string
   presetCatalogFile?: string
+  environmentOverride?: Record<string, unknown>
 }
 
 const steps = ['layout-ready', 'model-mounted', 'focus-requested', 'focus-landed'] as const
@@ -29,6 +30,7 @@ interface SavedRun {
   mode: Mode
   baseline: SceneBaseline
   assetRoot: string
+  environmentOverride?: Record<string, unknown>
 }
 interface EnvironmentReceipt {
   id: string
@@ -103,11 +105,25 @@ function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   return { step, requestId, detail }
 }
 
+function snapshotEnvironmentOverride(override?: Record<string, unknown>) {
+  if (override === undefined) return undefined
+  const allowed = new Set(['enabled', 'appearance', 'background', 'lighting', 'atmosphere'])
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype', 'schemaVersion', 'byContainerId', 'migration', 'level', 'containerId', 'slotId'])
+  const hasForbidden = (value: unknown): boolean => value !== null && typeof value === 'object' &&
+    Object.entries(value).some(([key, child]) => forbidden.has(key) || hasForbidden(child))
+  if (override === null || typeof override !== 'object' || Array.isArray(override) ||
+      Object.keys(override).some(key => !allowed.has(key)) || hasForbidden(override)) {
+    throw new VerificationError(503, '容器环境覆盖只能修改环境、主题、背景、灯光及氛围配置。')
+  }
+  return structuredClone(override)
+}
+
 async function createRun(config: SceneVerificationConfig, { mode, presetId, presetRevision, zone, theme }: Record<string, unknown>, provider?: SceneEnvironmentService) {
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const baseline = await readBaseline(config.baselineFile)
+  const environmentOverride = provider ? snapshotEnvironmentOverride(config.environmentOverride) : undefined
   if (provider) {
-    const chosen = await provider.resolve(presetId, presetRevision, zone, theme)
+    const chosen = await provider.resolve(presetId, presetRevision, zone, theme, environmentOverride)
     baseline.environmentPreset = chosen.identity
     baseline.lighting = chosen.lighting
     baseline.background = chosen.background
@@ -134,6 +150,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
   const id = randomUUID()
   const run: SavedRun = {
     id, mode, createdAt: new Date().toISOString(), baseline, assetRoot: dirname(resolve(config.baselineFile)),
+    environmentOverride,
   }
   await mkdir(config.runsDir, { recursive: true, mode: 0o700 })
   const pending = join(config.runsDir, '.pending-' + id)
@@ -234,7 +251,8 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
     }
     if (intent !== null && !provider) throw new VerificationError(503, '环境插件未启用。')
     const view = run.baseline.environmentView
-    const resolved = intent === null ? null : await provider!.resolve(intent, input.presetRevision, view?.zone, view?.theme)
+    const resolved = intent === null ? null : await provider!.resolve(intent, input.presetRevision,
+      view?.zone, view?.theme, run.environmentOverride)
     const receipt = {
       id: receiptId, at: new Date().toISOString(), preset: resolved?.identity ?? null,
       lighting: resolved?.lighting, background: resolved?.background, shadow: resolved?.shadow, fog: resolved?.fog,
@@ -313,6 +331,12 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
       const params = new URL(request.url).searchParams
       if (params.has('presetId')) {
         if (!environment) throw new VerificationError(503, '环境插件未启用。')
+        if (params.has('runId')) {
+          const run = await readRun(settings.runsDir, runId(params.get('runId')))
+          const view = run.baseline.environmentView
+          return json(await environment.resolve(params.get('presetId'), Number(params.get('presetRevision')),
+            view?.zone, view?.theme, run.environmentOverride))
+        }
         return json(await environment.resolve(params.get('presetId'), Number(params.get('presetRevision')),
           params.get('zone') ?? undefined, params.get('theme') ?? undefined))
       }
