@@ -1,4 +1,4 @@
-import { query, statusLabels } from '/twin/admin-assets/query.js'
+import { lineHref, loadLineSelect, query } from '/twin/admin-assets/query.js'
 
 const select = document.getElementById('diagnostic-line')
 const notice = document.getElementById('diagnostic-status')
@@ -29,7 +29,7 @@ function feedback(message, tone = '') {
   notice.dataset.tone = tone
 }
 
-function renderIssues(panel, list, issues) {
+function renderIssues(panel, list, issues, destination) {
   list.replaceChildren(...issues.map(issue => {
     const item = document.createElement('li')
     const label = document.createElement('strong')
@@ -37,10 +37,22 @@ function renderIssues(panel, list, issues) {
     label.textContent = labels.get(issue.code) ?? '线路诊断'
     detail.textContent = issue.message
     item.append(label, detail)
+    const target = destination(issue.code)
+    if (target) {
+      const link = document.createElement('a')
+      link.className = 'diagnostic-link'
+      link.dataset.controlKind = 'flat'
+      link.href = lineHref(target.path, select.value)
+      link.textContent = target.label
+      item.append(link)
+    }
     return item
   }))
   panel.hidden = issues.length === 0
 }
+
+const layoutPage = { path: '/twin/segment-layout', label: '查看段布局' }
+const calibrationPage = { path: '/twin/mileage-calibration', label: '查看里程标定' }
 
 async function showDiagnostics() {
   request?.abort()
@@ -53,8 +65,12 @@ async function showDiagnostics() {
     if (signal.aborted) return
     if (result.code !== 0) throw new Error(result.message)
     const { conflicts, diagnostics } = result.data
-    renderIssues(conflictPanel, conflictList, conflicts)
-    renderIssues(warningPanel, warningList, diagnostics)
+    renderIssues(conflictPanel, conflictList, conflicts, () => layoutPage)
+    renderIssues(warningPanel, warningList, diagnostics, code => {
+      if (code.startsWith('layout-')) return layoutPage
+      if (code.startsWith('mileage-')) return calibrationPage
+      return null
+    })
     if (conflicts.length || diagnostics.length) {
       feedback(`发现 ${conflicts.length} 项布局冲突，${diagnostics.length} 项线路告警。`, conflicts.length ? 'danger' : 'warning')
     } else {
@@ -65,17 +81,8 @@ async function showDiagnostics() {
   }
 }
 
-select.addEventListener('change', showDiagnostics)
 try {
-  const result = await query('lines')
-  if (result.code !== 0) throw new Error(result.message)
-  select.replaceChildren(...result.data.map(line =>
-    new Option(`${line.name} · ${statusLabels[line.status] ?? '状态未知'}`, String(line.lineTagId)),
-  ))
-  if (select.options.length) {
-    select.disabled = false
-    await showDiagnostics()
-  } else {
+  if (!await loadLineSelect(select, showDiagnostics)) {
     feedback('没有已接入的线路。', 'warning')
   }
 } catch (error) {

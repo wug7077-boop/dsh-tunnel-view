@@ -1,4 +1,4 @@
-import { interval, lengthSources, query, statusLabels } from '/twin/admin-assets/query.js'
+import { interval, lengthSources, loadLineSelect, query } from '/twin/admin-assets/query.js'
 
 const select = document.getElementById('layout-line')
 const notice = document.getElementById('layout-status')
@@ -59,17 +59,8 @@ async function showLayout() {
   }
 }
 
-select.addEventListener('change', showLayout)
 try {
-  const result = await query('lines')
-  if (result.code !== 0) throw new Error(result.message)
-  select.replaceChildren(...result.data.map(line =>
-    new Option(`${line.name} · ${statusLabels[line.status] ?? '状态未知'}`, String(line.lineTagId)),
-  ))
-  if (select.options.length) {
-    select.disabled = false
-    await showLayout()
-  } else {
+  if (!await loadLineSelect(select, showLayout)) {
     feedback('没有已接入的线路。', 'warning')
   }
 } catch (error) {

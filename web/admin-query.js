@@ -1,4 +1,4 @@
-export const statusLabels = {
+const statusLabels = {
   ready: '可查桩号',
   'mileage-unavailable': '缺少可用里程',
   'layout-conflict': '布局冲突',
@@ -24,4 +24,41 @@ export function station(value) {
 
 export function interval(range) {
   return range ? `${station(range.start)} 至 ${station(range.end)}` : '暂无里程'
+}
+
+export function lineHref(path, lineTagId) {
+  const url = new URL(path, location.origin)
+  url.searchParams.set('lineTagId', lineTagId)
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
+export async function loadLineSelect(select, onChange, { preferReady = false } = {}) {
+  const result = await query('lines')
+  if (result.code !== 0) throw new Error(result.message)
+  const lines = result.data
+  if (lines.length === 0) return false
+
+  select.replaceChildren(...lines.map(line => {
+    const option = new Option(`${line.name} · ${statusLabels[line.status] ?? '状态未知'}`, String(line.lineTagId))
+    option.dataset.status = line.status
+    option.dataset.name = line.name
+    return option
+  }))
+  const requested = new URL(location.href).searchParams.get('lineTagId')
+  const selected = lines.find(line => String(line.lineTagId) === requested)
+    ?? (preferReady ? lines.find(line => line.status === 'ready') : undefined)
+    ?? lines[0]
+  select.value = String(selected.lineTagId)
+  select.disabled = false
+
+  const syncLine = () => {
+    history.replaceState(history.state, '', lineHref(location.href, select.value))
+    for (const link of document.querySelectorAll('.admin-menu-link')) {
+      link.href = lineHref(link.href, select.value)
+    }
+    return onChange()
+  }
+  select.addEventListener('change', syncLine)
+  await syncLine()
+  return true
 }

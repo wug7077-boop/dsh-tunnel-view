@@ -1,4 +1,4 @@
-import { query, station, statusLabels } from '/twin/admin-assets/query.js'
+import { loadLineSelect, query, station } from '/twin/admin-assets/query.js'
 
 const select = document.getElementById('calibration-line')
 const notice = document.getElementById('calibration-status')
@@ -56,19 +56,8 @@ async function showCalibration() {
   }
 }
 
-select.addEventListener('change', showCalibration)
 try {
-  const result = await query('lines')
-  if (result.code !== 0) throw new Error(result.message)
-  select.replaceChildren(...result.data.map(line => {
-    const option = new Option(`${line.name} · ${statusLabels[line.status] ?? '状态未知'}`, String(line.lineTagId))
-    option.dataset.status = line.status
-    return option
-  }))
-  if (select.options.length) {
-    select.disabled = false
-    await showCalibration()
-  } else {
+  if (!await loadLineSelect(select, showCalibration)) {
     feedback('没有已接入的线路。', 'warning')
   }
 } catch (error) {

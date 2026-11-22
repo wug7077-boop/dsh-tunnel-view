@@ -1,4 +1,4 @@
-import { interval, lengthSources, query, statusLabels } from '/twin/admin-assets/query.js'
+import { interval, lengthSources, loadLineSelect, query } from '/twin/admin-assets/query.js'
 
 const byId = id => document.getElementById(id)
 const lineSelect = byId('line')
@@ -10,7 +10,6 @@ const emptyHits = byId('empty-hits')
 const detail = byId('detail')
 const detailStatus = byId('detail-status')
 const fields = byId('segment-fields')
-let lines = []
 let searchRequest
 let detailRequest
 
@@ -35,7 +34,7 @@ function updateLine() {
   searchRequest?.abort()
   searchButton.removeAttribute('data-pending')
   clearResults()
-  const line = lines.find(entry => String(entry.lineTagId) === lineSelect.value)
+  const line = lineSelect.selectedOptions[0]?.dataset
   const ready = line?.status === 'ready'
   chainageInput.disabled = searchButton.disabled = !ready
   if (line?.status === 'layout-conflict') {
@@ -101,7 +100,6 @@ function showHits(lineTagId, hits) {
   }
 }
 
-lineSelect.addEventListener('change', updateLine)
 byId('search-form').addEventListener('submit', async event => {
   event.preventDefault()
   if (searchButton.disabled) return
@@ -134,18 +132,8 @@ byId('search-form').addEventListener('submit', async event => {
 })
 
 try {
-  const result = await query('lines')
-  if (result.code !== 0) throw new Error(result.message)
-  lines = result.data
-  if (lines.length === 0) {
+  if (!await loadLineSelect(lineSelect, updateLine, { preferReady: true })) {
     feedback('没有已接入的线路。', 'warning')
-  } else {
-    lineSelect.replaceChildren(...lines.map(entry =>
-      new Option(`${entry.name} · ${statusLabels[entry.status] ?? '状态未知'}`, String(entry.lineTagId)),
-    ))
-    lineSelect.disabled = false
-    lineSelect.value = String((lines.find(entry => entry.status === 'ready') ?? lines[0]).lineTagId)
-    updateLine()
   }
 } catch (error) {
   feedback(error.message || '线路目录加载失败。', 'danger')
