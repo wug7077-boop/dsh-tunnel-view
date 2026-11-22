@@ -62,7 +62,7 @@
       },
       "actions": [
         {
-          "focus": "#layout-line"
+          "focus": "#segment-id-filter"
         },
         {
           "hover": "#export-layout"

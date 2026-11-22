@@ -1,5 +1,4 @@
 import { interval, lengthSources, lineHref, loadLineSelect, query } from '/twin/admin-assets/query.js'
-
 import { layoutCsv } from '/twin/admin-assets/layout-csv.js'
 
 const exportButton = document.getElementById('export-layout')
@@ -8,6 +7,9 @@ const notice = document.getElementById('layout-status')
 const conflicts = document.getElementById('layout-conflicts')
 const section = document.getElementById('layout-segments')
 const list = document.getElementById('ordered-segments')
+const segmentFilter = document.getElementById('segment-id-filter')
+const statusFilter = document.getElementById('segment-status-filter')
+const filterSummary = document.getElementById('segment-filter-summary')
 let request
 let exportLayout
 
@@ -32,20 +34,46 @@ function renderRows(data) {
     link.href = lineHref(`/twin/line-query?tagId=${tagId}`, data.lineTagId)
     link.textContent = `段 #${tagId}`
     title.append(link)
-    mileage.textContent = interval(spans.get(tagId)?.mileage)
+    const range = spans.get(tagId)?.mileage
+    row.dataset.tagId = String(tagId)
+    row.toggleAttribute('data-missing-length', info == null)
+    row.toggleAttribute('data-missing-mileage', range == null)
+    mileage.textContent = interval(range)
     length.textContent = info ? `${info.length} m · ${lengthSources[info.source] ?? '来源未记录'}` : '暂无段长'
     row.append(title, mileage, length)
     list.append(row)
   }
   section.hidden = orderedIds.length === 0
+  applyFilters()
   feedback(data.order.length ? `共 ${data.order.length} 个段，按生效段序排列。` : '暂无生效段序。', data.order.length ? '' : 'warning')
 }
+
+function applyFilters() {
+  const id = segmentFilter.value.trim()
+  const status = statusFilter.value
+  let count = 0
+  for (const row of list.children) {
+    const matchesId = row.dataset.tagId.includes(id)
+    const matchesStatus = status === 'all' || row.hasAttribute(`data-${status}`)
+    row.hidden = !matchesId || !matchesStatus
+    if (!row.hidden) count++
+  }
+  filterSummary.textContent = count === 0
+    ? '没有符合筛选条件的线段。'
+    : `显示 ${count} / ${list.children.length} 个段。`
+}
+
+segmentFilter.addEventListener('input', applyFilters)
+statusFilter.addEventListener('change', applyFilters)
 
 async function showLayout() {
   request?.abort()
   request = new AbortController()
   const { signal } = request
   exportLayout = null
+  segmentFilter.value = ''
+  statusFilter.value = 'all'
+  filterSummary.textContent = ''
   exportButton.disabled = true
   section.hidden = conflicts.hidden = true
   list.replaceChildren()

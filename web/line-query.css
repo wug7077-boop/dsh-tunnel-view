@@ -132,3 +132,9 @@ body {
 }
 .layout-controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); }
 .layout-controls .layout-line { flex: 1 1 200px; }
+.layout-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.layout-filters .query-field { flex: 0 1 200px; }
+.ordered-segments li[hidden] { display: none; }
+@media (max-width: 480px) {
+  .layout-filters .query-field { flex: 1 1 140px; }
+}

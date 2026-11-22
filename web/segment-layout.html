@@ -29,6 +29,21 @@
     </section>
     <section id="layout-segments" class="base-card layout-segments" data-surface="card" aria-labelledby="segments-heading" hidden>
       <h2 id="segments-heading">线段顺序</h2>
+      <div class="layout-filters" data-surface="group">
+        <div class="query-field">
+          <label for="segment-id-filter">段 ID</label>
+          <input id="segment-id-filter" class="input" data-control-kind="input" type="search" inputmode="numeric" placeholder="例如 6830">
+        </div>
+        <div class="query-field">
+          <label for="segment-status-filter">数据状态</label>
+          <select id="segment-status-filter" class="select" data-control-kind="input">
+            <option value="all">全部</option>
+            <option value="missing-length">缺段长</option>
+            <option value="missing-mileage">缺桩号</option>
+          </select>
+        </div>
+      </div>
+      <p id="segment-filter-summary" class="notice" role="status" aria-live="polite"></p>
       <ol id="ordered-segments" class="ordered-segments"></ol>
     </section>
   </main>
