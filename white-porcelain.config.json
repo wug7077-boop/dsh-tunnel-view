@@ -1,23 +1,65 @@
 {
   "version": 1,
   "kind": "css",
-  "modes": ["ice"],
+  "modes": [
+    "ice"
+  ],
   "defaultMode": "ice",
-  "depths": ["raised"],
-  "sourceRoots": ["web/line-query.html", "web/line-query.css", "web/line-query.js"],
+  "depths": [
+    "raised"
+  ],
+  "sourceRoots": [
+    "web/line-query.html",
+    "web/line-query.css",
+    "web/line-query.js",
+    "web/admin-query.js",
+    "web/segment-layout.html",
+    "web/segment-layout.js"
+  ],
   "style": {
     "source": "bundle",
     "path": "web/vendor/porcelain/main.css",
     "specifier": "/twin/line-query/vendor/porcelain/main.css"
   },
-  "pages": [{
-    "name": "线路查询",
-    "route": "line-query",
-    "url": "http://127.0.0.1:4178/twin/admin",
-    "scope": "html",
-    "selector": ".line-workspace .base-card",
-    "readySelector": "#line:not([disabled])",
-    "appearance": { "theme": "light", "depth": "raised", "cardBackground": "original" },
-    "actions": [{ "focus": "#chainage" }, { "hover": "#search" }]
-  }]
+  "pages": [
+    {
+      "name": "线路查询",
+      "route": "line-query",
+      "url": "http://127.0.0.1:4178/twin/admin",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#line:not([disabled])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#chainage"
+        },
+        {
+          "hover": "#search"
+        }
+      ]
+    },
+    {
+      "name": "段布局查看",
+      "route": "segment-layout",
+      "url": "http://127.0.0.1:4178/twin/segment-layout",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#layout-segments:not([hidden])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#layout-line"
+        }
+      ]
+    }
+  ]
 }

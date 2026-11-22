@@ -1,0 +1,48 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { readFileSync } from 'node:fs'
+import { registerProtectedResource } from './web-resource.js'
+
+const pages = [
+  { path: '/twin/line-query', file: 'line-query.html', title: '线路与桩号查询' },
+  { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看' },
+] as const
+const assets = [
+  ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
+  ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
+  ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
+  ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
+  ['/twin/line-query/vendor/porcelain/main.css', 'vendor/porcelain/main.css', 'text/css; charset=utf-8'],
+] as const
+
+function adminMenu(current: string): string {
+  const links = pages.map(({ path, title }) =>
+    `<a class="admin-menu-link" href="${path}"${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${title}</a>`,
+  ).join('\n')
+  return `<aside class="admin-sidebar" data-surface="group">
+    <a class="admin-brand" href="/twin/admin">隧道管理</a>
+    <nav aria-label="管理菜单">${links}</nav>
+  </aside>`
+}
+
+export function registerAdminPages(ctx: Context): void {
+  const read = (file: string) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8')
+  const loaded = [
+    ...pages.map(({ path, file }) => ({
+      path,
+      body: read(file).replace('{{admin-menu}}', adminMenu(path)),
+      contentType: 'text/html; charset=utf-8',
+    })),
+    ...assets.map(([path, file, contentType]) => ({ path, body: read(file), contentType })),
+  ]
+  for (const path of ['/twin/admin', '/twin/admin/']) {
+    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
+      status: 302,
+      headers: { location: pages[0].path, 'cache-control': 'no-store' },
+    })))
+  }
+  for (const { path, body, contentType } of loaded) {
+    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
+      headers: { 'content-type': contentType, 'cache-control': 'no-store' },
+    })))
+  }
+}
