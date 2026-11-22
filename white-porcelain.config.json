@@ -16,7 +16,9 @@
     "web/segment-layout.html",
     "web/segment-layout.js",
     "web/mileage-calibration.html",
-    "web/mileage-calibration.js"
+    "web/mileage-calibration.js",
+    "web/line-diagnostics.html",
+    "web/line-diagnostics.js"
   ],
   "style": {
     "source": "bundle",
@@ -78,6 +80,24 @@
       "actions": [
         {
           "focus": "#calibration-line"
+        }
+      ]
+    },
+    {
+      "name": "线路诊断",
+      "route": "line-diagnostics",
+      "url": "http://127.0.0.1:4178/twin/line-diagnostics",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#diagnostic-line:not([disabled])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#diagnostic-line"
         }
       ]
     }

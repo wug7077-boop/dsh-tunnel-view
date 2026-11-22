@@ -19,7 +19,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(plugin.name, 'dsh-tunnel-view')
     const fiber = ctx.plugin(plugin)
     await fiber.await()
-    assert.equal(routes.size, 16)
+    assert.equal(routes.size, 18)
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
       assert.equal(entry.status, 302)
@@ -30,6 +30,8 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.match(await page.text(), /href="\/twin\/line-query" aria-current="page"/)
     const layout = await routes.get('/twin/segment-layout')(new Request('http://localhost/twin/segment-layout'))
     assert.match(await layout.text(), /href="\/twin\/segment-layout" aria-current="page"/)
+    const diagnostics = await routes.get('/twin/line-diagnostics')(new Request('http://localhost/twin/line-diagnostics'))
+    assert.match(await diagnostics.text(), /href="\/twin\/line-diagnostics" aria-current="page"/)
     const query = routes.get('/twin/api/linear-spans')
     assert.equal(typeof query, 'function')
     const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
