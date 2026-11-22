@@ -253,6 +253,20 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
     return catalog
   }
   return {
+    async listOriginals() {
+      const { defaultId, entries } = await loadCatalog(file)
+      return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
+    },
+    async readOriginal(id: string, zone?: string, theme?: string) {
+      if ((zone && zone !== 'overview' && zone !== 'detail') || (theme && theme !== 'light' && theme !== 'dark')) {
+        throw new VerificationError(400, '环境验证的灯光区域或主题无效。')
+      }
+      const { defaultId, entries } = await loadCatalog(file)
+      const entry = entries.get(id)
+      if (!entry) throw new VerificationError(404, '找不到该环境预设。')
+      const view: SceneEnvironmentView = { zone: zone === 'detail' ? zone : 'overview', theme: theme === 'dark' ? theme : 'light' }
+      return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
+    },
     async readAudio(biome: string | null) {
       if (biome !== 'temperate' && biome !== 'desert') throw new VerificationError(400, '环境声音素材编号无效。')
       if (!ambienceAssetsDir) throw new VerificationError(503, '环境声素材目录未配置。')

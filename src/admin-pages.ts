@@ -8,6 +8,7 @@ const pages = [
   { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
   { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
+  { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
 ] as const
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
@@ -16,6 +17,8 @@ const assets = [
   ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-verification/scene-verification.js', 'scene-verification.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
+  ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
+  ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],

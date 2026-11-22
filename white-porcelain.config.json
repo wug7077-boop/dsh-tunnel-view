@@ -22,7 +22,10 @@
     "web/line-diagnostics.js",
     "web/scene-verification.html",
     "web/scene-verification.css",
-    "web/scene-verification.js"
+    "web/scene-verification.js",
+    "web/environment-presets.html",
+    "web/environment-presets.css",
+    "web/environment-presets.js"
   ],
   "style": {
     "source": "bundle",
@@ -126,6 +129,27 @@
         },
         {
           "hover": "#scene-run"
+        }
+      ]
+    },
+    {
+      "name": "环境预设",
+      "route": "environment-presets",
+      "url": "http://127.0.0.1:4178/twin/environment-presets",
+      "scope": "html",
+      "selector": ".line-workspace .base-card",
+      "readySelector": "#env-detail:not([hidden])",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      },
+      "actions": [
+        {
+          "focus": "#env-search"
+        },
+        {
+          "hover": "#env-preview"
         }
       ]
     }

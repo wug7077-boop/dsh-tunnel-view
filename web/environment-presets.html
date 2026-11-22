@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>环境预设</title>
+  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <link rel="stylesheet" href="/twin/environment-presets/environment-presets.css">
+  <script type="module" src="/twin/environment-presets/environment-presets.js"></script>
+</head>
+<body class="tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace" data-surface="layout">
+    <header class="page-heading">
+      <h1>环境预设</h1>
+      <p>查看预设在不同区域和主题下的生效配置，并在验证场景中预览。</p>
+    </header>
+    <div class="result-grid env-workbench">
+      <section class="base-card" data-surface="card" aria-labelledby="env-list-heading">
+        <h2 id="env-list-heading">预设列表</h2>
+        <label class="query-field" for="env-search">搜索预设
+          <input id="env-search" class="input" type="search" autocomplete="off" data-control-kind="input" disabled>
+        </label>
+        <p id="env-list-status" class="notice" role="status">正在加载预设…</p>
+        <ul id="env-list" class="hit-list env-list"></ul>
+      </section>
+      <section class="base-card" data-surface="card" aria-labelledby="env-heading">
+        <h2 id="env-heading">预设详情</h2>
+        <p id="env-detail-status" class="notice" role="status">请选择预设。</p>
+        <div id="env-detail" hidden>
+          <div class="env-detail-header">
+            <div>
+              <h3 id="env-name"></h3>
+              <p id="env-meta" class="muted"></p>
+            </div>
+            <a id="env-preview" class="btn" data-control-kind="button" data-variant="primary" href="/twin/scene-verification">在场景中预览</a>
+          </div>
+          <div class="env-view-controls">
+            <label class="query-field" for="env-zone">灯光区域
+              <select id="env-zone" class="select" data-control-kind="input">
+                <option value="overview">总览</option>
+                <option value="detail">详情</option>
+              </select>
+            </label>
+            <label class="query-field" for="env-theme">预览主题
+              <select id="env-theme" class="select" data-control-kind="input">
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+          </div>
+          <dl class="calibration-fields env-fields" id="env-fields"></dl>
+          <details class="env-original" data-surface="group">
+            <summary data-control-kind="flat">原始配置</summary>
+            <pre id="env-original"></pre>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

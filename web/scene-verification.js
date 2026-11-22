@@ -290,7 +290,8 @@ try {
     presetSelect.add(option)
   }
   if (catalog.defaultId) {
-    presetSelect.value = catalog.defaultId
+    const requested = viewParams.get('presetId')
+    presetSelect.value = catalog.presets.some(preset => preset.id === requested) ? requested : catalog.defaultId
     element('scene-preset-field').hidden = false
   }
   available = true

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view'
+import * as environmentPlugin from 'dsh-tunnel-view/environment'
 
 test('Cordis 加载包入口，卸载时释放只读路由', async () => {
   const ctx = new Context()
@@ -35,6 +36,30 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     const scene = await routes.get('/twin/scene-verification')(new Request('http://localhost/twin/scene-verification'))
     assert.match(await scene.text(), /href="\/twin\/scene-verification" aria-current="page"/)
     assert.equal(typeof routes.get('/twin/api/scene-verification/runs'), 'function')
+    const presetsPath = '/twin/api/environment-presets'
+    const presetRequest = (suffix = '') => routes.get(presetsPath)(new Request('http://localhost' + presetsPath + suffix))
+    assert.equal((await presetRequest()).status, 503)
+    const environment = ctx.plugin(environmentPlugin, {
+      catalogFile: new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url).pathname,
+      skyComparison: true,
+    })
+    await environment.await()
+    try {
+      const page = await routes.get('/twin/environment-presets')(new Request('http://localhost/twin/environment-presets'))
+      assert.match(await page.text(), /href="\/twin\/environment-presets" aria-current="page"/)
+      const list = await (await presetRequest()).json()
+      assert.equal(list.presets.length, 5)
+      assert.equal(list.presets.find(item => item.id === list.defaultId).revision, 138)
+      const preset = list.presets.find(item => item.name.includes('单体'))
+      const detail = await (await presetRequest('?id=' + preset.id + '&zone=detail&theme=dark')).json()
+      assert.equal(detail.resolved.background.color, '#16222c')
+      assert.equal(detail.original.background.color, '#16222c')
+      assert.equal(detail.original.appearance.light.background.color, '#e9f1f3')
+      assert.equal((await presetRequest('?id=verify-sky-off')).status, 404)
+      assert.equal((await presetRequest('?id=' + preset.id + '&theme=unknown')).status, 400)
+    } finally {
+      environment.dispose()
+    }
     const query = routes.get('/twin/api/linear-spans')
     assert.equal(typeof query, 'function')
     const send = suffix => query(new Request(`http://localhost/twin/api/linear-spans${suffix}`))
