@@ -20,6 +20,7 @@
     "dist",
     "web",
     "!web/scene-viewport.js",
+    "!web/scene-shadows.js",
     "cordis.patch.yml"
   ],
   "dsh": {

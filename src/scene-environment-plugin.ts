@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import { readBackground, readLighting, record, VerificationError } from './scene-baseline.js'
+import { readBackground, readLighting, record, VerificationError, type SceneShadow } from './scene-baseline.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export const environmentService = 'tunnelSceneEnvironment'
@@ -44,6 +44,26 @@ async function loadCatalog(file: string) {
   return { defaultId, entries }
 }
 
+function readShadow(value: unknown): SceneShadow {
+  const fields = record(value)
+  const { canvasEnabled, castEnabled, modelReceiveShadow } = fields
+  const number = (key: string) => {
+    const n = fields[key]
+    if (typeof n === 'number' && Number.isFinite(n)) return n
+    throw new VerificationError(503, `环境预设阴影参数无效：${key}。`)
+  }
+  const near = number('near'), far = number('far')
+  const left = number('left'), right = number('right'), bottom = number('bottom'), top = number('top')
+  const mapSize = number('mapSize'), radius = number('radius'), modelShadowStrength = number('modelShadowStrength')
+  if (typeof canvasEnabled !== 'boolean' || typeof castEnabled !== 'boolean' ||
+      typeof modelReceiveShadow !== 'boolean' || near <= 0 || far <= near || left >= right || bottom >= top ||
+      ![256, 512, 1024, 2048, 4096].includes(mapSize) || radius < 0 || modelShadowStrength < 0 || modelShadowStrength > 1) {
+    throw new VerificationError(503, '环境预设阴影开关、投影范围或强度无效。')
+  }
+  return { canvasEnabled, castEnabled, modelReceiveShadow, modelShadowStrength, mapSize, near, far,
+    left, right, bottom, top, radius, bias: number('bias'), normalBias: number('normalBias') }
+}
+
 function resolvePreset(raw: Record<string, unknown>) {
   const appearance = record(raw.appearance)
   const variant = appearance.mode === 'dark' ? appearance.dark
@@ -71,17 +91,30 @@ function resolvePreset(raw: Record<string, unknown>) {
   const background = readBackground(!config.enabled || !bg.enabled ? { mode: 'transparent' }
     : bg.mode === 'gradient' ? { ...record(record(bg.gradient).radial), mode: 'gradient' }
       : { mode: bg.mode, color: hex(bg.color) })
-  return { lighting, background }
+  return { lighting, background, shadow: readShadow(zone.shadow) }
 }
 
-function service(file: string) {
+export const shadowComparisonId = 'verify-shadow-off'
+
+function service(file: string, shadowComparison: boolean) {
+  async function readCatalog() {
+    const catalog = await loadCatalog(file)
+    if (shadowComparison) {
+      const { identity, config } = catalog.entries.get(catalog.defaultId)!
+      catalog.entries.set(shadowComparisonId, {
+        identity: { id: shadowComparisonId, name: '验收对照 · 关闭太阳阴影', revision: identity.revision },
+        config: merge(config, { lighting: { zones: { overview: { shadow: { canvasEnabled: false } } } } }),
+      })
+    }
+    return catalog
+  }
   return {
     async list() {
-      const { defaultId, entries } = await loadCatalog(file)
+      const { defaultId, entries } = await readCatalog()
       return { defaultId, presets: [...entries.values()].map(entry => entry.identity) }
     },
     async resolve(id?: unknown, revision?: unknown) {
-      const { defaultId, entries } = await loadCatalog(file)
+      const { defaultId, entries } = await readCatalog()
       const selected = id ?? defaultId
       const entry = typeof selected === 'string' ? entries.get(selected) : undefined
       if (!entry) throw new VerificationError(400, '找不到所选环境预设，请刷新列表。')
@@ -95,7 +128,7 @@ function service(file: string) {
 
 export type SceneEnvironmentService = ReturnType<typeof service>
 
-export function apply(ctx: Context, config?: { catalogFile: string }) {
+export function apply(ctx: Context, config?: { catalogFile: string; shadowComparison?: boolean }) {
   if (!config?.catalogFile) throw new Error('请配置完整环境预设清单路径。')
-  ctx.provide(environmentService, service(config.catalogFile))
+  ctx.provide(environmentService, service(config.catalogFile, config.shadowComparison === true))
 }

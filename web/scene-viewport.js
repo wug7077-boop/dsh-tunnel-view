@@ -4,6 +4,7 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { createSceneShadows } from './scene-shadows.js'
 
 const fallbackLighting = {
   enabled: true,
@@ -12,22 +13,39 @@ const fallbackLighting = {
   directional: { enabled: true, color: '#fff3df', intensity: 2.7, direction: [2, 4, 3], followGaze: false },
 }
 
-function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }) {
+function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, shadow) {
   const fill = enabled && ambient.enabled ? new AmbientLight(ambient.color, ambient.intensity) : null
   const sky = enabled && hemisphere.enabled
     ? new HemisphereLight(hemisphere.skyColor, hemisphere.groundColor, hemisphere.intensity) : null
   const sun = enabled && directional.enabled && directional.intensity > 0
     ? new DirectionalLight(directional.color, directional.intensity) : null
   const offset = sun ? new Vector3().fromArray(directional.direction) : null
+  if (sun && shadow?.canvasEnabled && shadow.castEnabled) {
+    sun.castShadow = true
+    sun.shadow.autoUpdate = false
+    sun.shadow.needsUpdate = true
+    sun.shadow.mapSize.set(shadow.mapSize, shadow.mapSize)
+    Object.assign(sun.shadow.camera, {
+      near: shadow.near, far: shadow.far, left: shadow.left, right: shadow.right, bottom: shadow.bottom, top: shadow.top,
+    })
+    sun.shadow.camera.updateProjectionMatrix()
+    Object.assign(sun.shadow, { bias: shadow.bias, normalBias: shadow.normalBias, radius: shadow.radius })
+    offset.multiplyScalar(Math.max(shadow.far * 0.8, 1))
+  }
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
+    get castsShadow() { return sun?.castShadow === true },
+    invalidateShadow() { if (sun?.castShadow) sun.shadow.needsUpdate = true },
     dispose() {
       for (const light of [fill, sky, sun, sun?.target]) if (light) scene.remove(light)
       sun?.dispose()
     },
     update(gaze) {
       if (!sun) return
-      if (directional.followGaze) sun.target.position.copy(gaze)
+      if (directional.followGaze && !sun.target.position.equals(gaze)) {
+        sun.target.position.copy(gaze)
+        if (sun.castShadow) sun.shadow.needsUpdate = true
+      }
       sun.position.copy(sun.target.position).add(offset)
     },
     evidence() {
@@ -103,6 +121,7 @@ export function createSceneViewport(host, run, onContextLost) {
   const lifetime = new AbortController()
   const scene = new Scene()
   let lighting
+  let shadow
   function installEnvironment(environment) {
     lighting?.dispose()
     const background = environment?.background
@@ -112,7 +131,8 @@ export function createSceneViewport(host, run, onContextLost) {
       const { centerX, centerY, centerColor, midColor, midOffset, edgeColor } = background
       host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${centerColor} 0%, ${midColor} ${midOffset}%, ${edgeColor} 100%)`
     }
-    lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting)
+    shadow = environment?.shadow
+    lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
   }
   let renderer
   try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
@@ -120,7 +140,6 @@ export function createSceneViewport(host, run, onContextLost) {
   const canvas = renderer.domElement
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
   host.replaceChildren(canvas)
-  installEnvironment(baseline)
   host.dataset.runId = run.id
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
@@ -138,15 +157,21 @@ export function createSceneViewport(host, run, onContextLost) {
   const bounds = new Box3()
   const sphere = new Sphere()
   let model
+  const shadows = createSceneShadows(renderer, scene)
+  installEnvironment(baseline)
+  shadows.configure(shadow, lighting.castsShadow, bounds)
 
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
     if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
     lighting.update(controls.target)
+    shadows.beforeDraw()
     renderer.render(scene, camera)
+    const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
-    canvas.dataset.triangles = String(renderer.info.render.triangles)
+    canvas.dataset.triangles = String(renderer.info.render.triangles - (shadowFrame.receiverDrawn ? 2 : 0))
+    canvas.dataset.shadow = JSON.stringify(shadowFrame)
     canvas.dataset.lighting = JSON.stringify(lighting.evidence())
     canvas.dataset.lightCount = String(scene.children.filter(node => node.isLight).length)
   }
@@ -183,8 +208,9 @@ export function createSceneViewport(host, run, onContextLost) {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
       await nextFrame(signal)
       installEnvironment(environment)
+      shadows.configure(shadow, lighting.castsShadow, bounds)
       draw()
-      if (!renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+      if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
         throw new Error('环境切换后视口未绘制模型。')
       }
     },
@@ -206,9 +232,12 @@ export function createSceneViewport(host, run, onContextLost) {
       if (bounds.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) {
         throw new Error('模型没有可定位的几何，请检查基线模型。')
       }
+      shadows.registerModel(model)
+      lighting.invalidateShadow()
+      shadows.configure(shadow, lighting.castsShadow, bounds)
       await nextFrame(signal)
       draw()
-      if (!renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+      if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
         throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
       }
       canvas.dataset.modelId = baseline.model.id
@@ -217,7 +246,7 @@ export function createSceneViewport(host, run, onContextLost) {
       canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
       const source = baseline.environmentPreset ?? baseline.source?.lightingPreset
       const description = source ? ' 灯光使用旧预设「' + source.name + '」修订 ' + source.revision + '。' : ''
-      return '「' + baseline.model.name + '」首帧已绘制 ' + renderer.info.render.triangles + ' 个三角面。' + description
+      return '「' + baseline.model.name + '」首帧已绘制 ' + canvas.dataset.triangles + ' 个三角面。' + description
     },
 
     async focus() {
@@ -258,6 +287,7 @@ export function createSceneViewport(host, run, onContextLost) {
       controls.removeEventListener('change', draw)
       controls.dispose()
       disposeModel(model)
+      shadows.dispose()
       lighting.dispose()
       renderer.dispose()
       renderer.forceContextLoss()

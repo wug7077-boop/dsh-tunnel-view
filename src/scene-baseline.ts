@@ -23,6 +23,23 @@ export type SceneBackground =
   | { mode: 'color'; color: string }
   | { mode: 'gradient'; centerColor: string; midColor: string; edgeColor: string; centerX: number; centerY: number; midOffset: number }
 
+export interface SceneShadow {
+  canvasEnabled: boolean
+  castEnabled: boolean
+  modelReceiveShadow: boolean
+  modelShadowStrength: number
+  mapSize: number
+  near: number
+  far: number
+  left: number
+  right: number
+  bottom: number
+  top: number
+  bias: number
+  normalBias: number
+  radius: number
+}
+
 export interface ScenePreset {
   id: string
   name: string
@@ -37,6 +54,7 @@ export interface SceneBaseline {
   camera: { position: Vector3; target: Vector3 }
   lighting?: SceneLighting
   background?: SceneBackground
+  shadow?: SceneShadow
   environmentPreset?: ScenePreset
   source?: unknown
 }

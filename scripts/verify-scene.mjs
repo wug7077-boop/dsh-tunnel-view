@@ -14,6 +14,7 @@ if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || !/^https?:$/
 const output = outputDir ? resolve(outputDir) : await mkdtemp(join(tmpdir(), 'dsh-scene-evidence-'))
 const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
 const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/presets.json', import.meta.url)))
+const original = JSON.parse(await readFile(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url)))
 const { file: assetFilename, ...publicModel } = baseline.model
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({
@@ -44,6 +45,7 @@ try {
     triangles: Number(el.dataset.triangles), modelId: el.dataset.modelId,
     lighting: JSON.parse(el.dataset.lighting),
     lightCount: Number(el.dataset.lightCount),
+    shadow: JSON.parse(el.dataset.shadow),
   }))
   const closeTo = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.0001)
   function checkLighting(frame) {
@@ -78,6 +80,7 @@ try {
       ...baseline, model: publicModel,
       lighting: { ...lighting, directional: { ...lighting.directional, direction: run.baseline.lighting.directional.direction } },
       background, environmentPreset: identity,
+      shadow: original.presets.find(preset => preset.id === presetId).config.lighting.zones.overview.shadow,
     }, `运行基线应匹配仓内锁定的 ${assetFilename} 和所选预设`)
     if (mode === 'normal') {
       assert.equal(response.status(), 200)
@@ -173,13 +176,18 @@ try {
   assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
   await page.locator('#scene-preset:not([disabled])').waitFor()
   assert.equal(await page.locator('#scene-preset').inputValue(), catalog.defaultId)
-  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length)
+  assert.equal(await page.locator('#scene-preset option').count(), catalog.presets.length + 1)
   const first = await start('normal')
   await land(first)
   const sameCanvas = await canvas.elementHandle()
   const initial = await snapshot()
+  assert.deepEqual(initial.shadow, { enabled: true, receiverDrawn: true, modelStrength: 1 })
+  const onImage = await host.screenshot({ path: join(output, '阴影开启.png') })
   const alternative = catalog.presets.find(preset => preset.background.mode === 'color')
-  for (const [index, preset] of [alternative, null, catalog.presets.find(preset => preset.id === catalog.defaultId)].entries()) {
+  const defaultPreset = catalog.presets.find(preset => preset.id === catalog.defaultId)
+  const shadowOff = { id: 'verify-shadow-off', background: defaultPreset.background }
+  let offImage, restoredImage
+  for (const [index, preset] of [shadowOff, null, defaultPreset].entries()) {
     if (preset) await page.selectOption('#scene-preset', preset.id)
     await page.locator(preset ? '#scene-apply-environment' : '#scene-detach-environment').click()
     await page.locator('#scene-events li[data-step="environment"]').nth(index).waitFor()
@@ -190,12 +198,45 @@ try {
     assert.equal(frame.modelId, initial.modelId)
     assert.equal(frame.triangles, initial.triangles)
     assert.equal(frame.lightCount, 2)
+    const shadowEnabled = preset === defaultPreset
+    assert.deepEqual(frame.shadow, { enabled: shadowEnabled, receiverDrawn: shadowEnabled, modelStrength: shadowEnabled ? 1 : 0 })
     const gradient = await host.evaluate(el => getComputedStyle(el).backgroundImage)
     assert.equal(gradient.startsWith('radial-gradient('), preset?.background.mode === 'gradient')
     assert.equal(frame.lighting.directional.intensity, preset ? 4 : 2.7)
+    if (preset === shadowOff) offImage = await host.screenshot({ path: join(output, '阴影关闭.png') })
+    if (!preset) await host.screenshot({ path: join(output, '环境解绑.png') })
+    if (shadowEnabled) restoredImage = await host.screenshot({ path: join(output, '重新挂载阴影.png') })
   }
+  const backdrop = await host.screenshot({ style: '#scene-viewport canvas { visibility: hidden }' })
+  const pixelCounts = await page.evaluate(async images => {
+    async function decode(src) {
+      const image = new Image()
+      image.src = 'data:image/png;base64,' + src
+      await image.decode()
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width
+      canvas.height = image.height
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      return ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    }
+    const [on, off, restored, base] = await Promise.all(images.map(decode))
+    let darkened = 0, recovered = 0
+    for (let i = 0; i < on.length; i += 4) {
+      const channels = [0, 1, 2]
+      if (channels.every(ch => Math.abs(off[i + ch] - base[i + ch]) <= 2 && off[i + ch] - on[i + ch] >= 16)) {
+        darkened++
+        if (channels.every(ch => Math.abs(restored[i + ch] - on[i + ch]) <= 2)) recovered++
+      }
+    }
+    return { darkened, recovered }
+  }, [onImage, offImage, restoredImage, backdrop].map(image => image.toString('base64')))
+  assert.ok(pixelCounts.darkened > 100, JSON.stringify(pixelCounts))
+  assert.ok(pixelCounts.recovered >= pixelCounts.darkened * 0.98, JSON.stringify(pixelCounts))
   const receipts = (await readHistory()).find(run => run.id === first.id).environmentReceipts
-  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [alternative.id, null, catalog.defaultId])
+  assert.deepEqual(receipts.map(item => item.preset?.id ?? null), [shadowOff.id, null, catalog.defaultId])
+  assert.equal(receipts[0].shadow.canvasEnabled, false)
+  assert.equal(receipts[2].shadow.canvasEnabled, true)
   await sameCanvas.dispose()
   await orbit()
   const second = await start('normal')
@@ -206,7 +247,7 @@ try {
   await page.screenshot({ path: join(output, `${missing.id}-缺少模型.png`), fullPage: true })
   const restored = await start('normal')
   await land(restored)
-  const alternate = await start('normal', catalog.presets.find(preset => preset.background.mode === 'color').id)
+  const alternate = await start('normal', alternative.id)
   await land(alternate)
   await page.reload()
   await history.selectOption(missing.id)
@@ -218,6 +259,7 @@ try {
   assert.deepEqual([...externalRequests], [], '验证过程产生了目标实例之外的 HTTP 请求')
   assert.deepEqual(pageErrors, [])
   console.log(`正常、重跑、缺模型和恢复均已核对，刷新后可回看轨迹。截图目录 ${output}`)
+  console.log('接收面阴影像素', pixelCounts)
 } finally {
   await browser.close()
 }
