@@ -72,10 +72,6 @@
             </div>
             <p id="env-binding-status" class="notice" role="status"></p>
           </div>
-          <details class="env-original" data-surface="group">
-            <summary data-control-kind="flat">原始配置</summary>
-            <pre id="env-original"></pre>
-          </details>
         </div>
         <form id="env-editor" data-surface="group" hidden>
           <h3 id="env-editor-title"></h3>
@@ -84,12 +80,6 @@
           </label>
           <div id="env-settings"></div>
           <p class="muted env-saved-only">风场、远卡山影和高级渲染效果可随预设保存，当前场景暂不执行这些设置。</p>
-          <details class="env-original" data-surface="group">
-            <summary data-control-kind="flat">完整配置</summary>
-            <label class="query-field" for="env-edit-config">配置 JSON
-              <textarea id="env-edit-config" class="input" data-control-kind="input" spellcheck="false" rows="12" required></textarea>
-            </label>
-          </details>
           <p id="env-editor-status" class="notice" role="status"></p>
           <div class="env-toolbar">
             <button id="env-save" class="btn" data-control-kind="button" data-variant="primary">保存预设</button>

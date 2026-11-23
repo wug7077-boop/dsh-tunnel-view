@@ -30,6 +30,7 @@ import {
   type SeedthreeEnvironmentSection,
 } from './settings'
 import { biomeLabel, type SeedthreeTier } from './settings'
+import { AppearanceOverrides, GradientColors } from './AppearanceOverrides'
 import { findVisibleSeedthreeAnchor, focusSeedthreeAnchor } from './seedthreePanelFocus'
 
 /**
@@ -654,7 +655,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
               />
             </div>
           </div>
-          {(['dark', 'light'] as const).map((theme, index) => (
+          {(['dark', 'light'] as const).map(theme => (
             <div
               className="st3-env-row"
               data-st3-field={`env.appearance.${theme}.background.color`}
@@ -663,9 +664,14 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
               <span className="st3-field-label">{theme === 'dark' ? '深色' : '浅色'}背景覆盖</span>
               <div className="st3-env-row-controls">
                 <ColorPicker
-                  value={
-                    env.appearance[theme].background?.color ?? (index === 0 ? '#16222c' : '#e9f1f3')
-                  }
+                  value={env.appearance[theme].background?.color ?? env.background.color}
+                  disabledAlpha
+                  aria-label={theme === 'dark' ? '深色背景覆盖' : '浅色背景覆盖'}
+                  allowClear={env.appearance[theme].background?.color !== undefined}
+                  onClear={() => {
+                    const { color: _, ...background } = env.appearance[theme].background ?? {}
+                    onPatch({ appearance: { ...env.appearance, [theme]: { ...env.appearance[theme], background } } })
+                  }}
                   onChange={(_, color) =>
                     onPatch({
                       appearance: {
@@ -681,6 +687,8 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
               </div>
             </div>
           ))}
+          <AppearanceOverrides config={env} zone={lightingZone} onZoneChange={setLightingZone}
+            onChange={appearance => onPatch({ appearance })} />
         </EnvCard>
         {/* 背景（Canvas 颜色与 DOM 渐变/暗角同源；mode 是唯一选择器） */}
         <EnvCard
@@ -763,6 +771,11 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
                 key={key}
                 name={label}
                 value={env.background.gradient.radial[key] ?? null}
+                allowClear={key === 'midColor'}
+                onClear={key === 'midColor' ? () => {
+                  const { midColor: _, ...radial } = env.background.gradient.radial
+                  patchBackground({ gradient: { ...env.background.gradient, radial } })
+                } : undefined}
                 disabled={bgDisabled || bgMode !== 'gradient'}
                 fieldPath={`env.background.gradient.radial.${key}`}
                 onChange={v =>
@@ -795,6 +808,11 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
               />
             ),
           )}
+          <div className="st3-env-row" data-st3-field="env.background.gradient.colors">
+            <span className="st3-field-label">渐变色列表</span>
+            <GradientColors colors={env.background.gradient.colors ?? []} disabled={bgDisabled || bgMode !== 'gradient'}
+              onChange={colors => patchBackground({ gradient: { ...env.background.gradient, colors } })} />
+          </div>
           <EnvNumberRow
             name="渐变叠加不透明度（0-1）"
             min={0}

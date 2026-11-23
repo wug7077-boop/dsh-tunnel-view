@@ -20,7 +20,6 @@ let draft
 let saving = false
 const editor = element('env-editor')
 const nameField = element('env-edit-name')
-const configField = element('env-edit-config')
 const editorStatus = element('env-editor-status')
 const settingsHost = element('env-settings')
 let settingsEditor
@@ -87,7 +86,7 @@ function renderDetail(preset) {
   const shadow = config.shadow
   const rows = [
     ['环境总开关', onOff(preset.original.enabled)],
-    ['外观模式', appearanceNames[preset.original.appearance?.mode] ?? '原始配置'],
+    ['外观模式', appearanceNames[preset.original.appearance?.mode] ?? '自定义'],
     ['背景', background + (config.background?.color ? ' · ' + config.background.color : '')],
     ['暗角', onOff(config.vignette)],
     ['灯光', config.lighting.enabled
@@ -119,7 +118,6 @@ function renderDetail(preset) {
     data.textContent = value
     return [name, data]
   }))
-  element('env-original').textContent = JSON.stringify(preset.original, null, 2)
   preview.href = '/twin/scene-verification?' + new URLSearchParams({
     presetId: preset.id, presetRevision: preset.revision, zone: zone.value, theme: theme.value,
   })
@@ -240,14 +238,7 @@ containerSelect.addEventListener('change', () => { status(bindingStatus, ''); up
 bindButton.addEventListener('click', () => saveBinding(false))
 unbindButton.addEventListener('click', () => saveBinding(true))
 
-function readConfig() {
-  let config
-  try { config = JSON.parse(configField.value) } catch { throw new Error('请先修正配置 JSON 格式。') }
-  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('配置须为 JSON 对象。')
-  return config
-}
-
-async function refreshSettings() {
+async function loadSettings() {
   const active = draft
   if (!active) return
   try {
@@ -255,30 +246,31 @@ async function refreshSettings() {
     if (draft !== active) return
     settingsEditor ??= mountEnvironmentEditor(settingsHost, patch => {
       if (!draft || saving) return
-      configField.value = JSON.stringify({ ...readConfig(), ...patch }, null, 2)
-      settingsEditor.render(readConfig(), editorKey, draft.zone)
+      draft.config = { ...draft.config, ...patch }
+      settingsEditor.render(draft.config, editorKey, draft.zone)
     })
-    settingsEditor.render(readConfig(), editorKey, draft.zone)
+    settingsEditor.render(active.config, editorKey, active.zone)
+    active.ready = true
+    element('env-save').disabled = false
   } catch (error) {
     if (draft === active) status(editorStatus, error.message, true)
   }
 }
 
 function beginDraft(id, revision, name, config) {
-  const formatted = JSON.stringify(config, null, 2)
-  draft = { id, revision, name, formatted, zone: zone.value }
+  draft = { id, revision, name, config, initial: JSON.stringify(config), zone: zone.value, ready: false }
   editorKey++
   nameField.value = name
-  configField.value = formatted
+  element('env-save').disabled = true
   element('env-editor-title').textContent = id ? '编辑预设 · 修订 ' + revision : '新建预设草稿'
   status(editorStatus, '')
   editor.hidden = false
-  refreshSettings()
+  loadSettings()
   nameField.focus()
 }
 
 function dirtyDraft() {
-  return draft && (draft.name !== nameField.value || draft.formatted !== configField.value)
+  return draft && (draft.name !== nameField.value || draft.initial !== JSON.stringify(draft.config))
 }
 
 function discardDraft() {
@@ -302,7 +294,7 @@ async function savePreset(body) {
   saving = true
   updateBindingControls()
   element('env-save').disabled = true
-  nameField.readOnly = configField.readOnly = true
+  nameField.readOnly = true
   settingsHost.inert = true
   try {
     const result = await write(body)
@@ -320,15 +312,13 @@ async function savePreset(body) {
     status(body.action === 'copy' || body.action === 'delete' ? detailStatus : editorStatus, error.message, true)
   } finally {
     saving = false
-    element('env-save').disabled = false
-    nameField.readOnly = configField.readOnly = false
+    element('env-save').disabled = !draft?.ready
+    nameField.readOnly = false
     settingsHost.inert = false
     updateBindingControls()
-    refreshSettings()
   }
 }
 
-configField.addEventListener('change', refreshSettings)
 element('env-edit').addEventListener('click', () => {
   if (!saving && currentPreset && discardDraft()) beginDraft(currentPreset.id, currentPreset.revision,
     currentPreset.name, currentPreset.original)
@@ -362,13 +352,9 @@ window.addEventListener('beforeunload', event => {
 })
 editor.addEventListener('submit', event => {
   event.preventDefault()
-  if (saving || !draft) return
-  try {
-    savePreset({ action: draft.id ? 'update' : 'create', id: draft.id, expectRevision: draft.revision,
-      name: nameField.value, config: readConfig() })
-  } catch (error) {
-    status(editorStatus, error.message, true)
-  }
+  if (saving || !draft?.ready) return
+  void savePreset({ action: draft.id ? 'update' : 'create', id: draft.id, expectRevision: draft.revision,
+    name: nameField.value, config: draft.config })
 })
 search.addEventListener('input', renderList)
 for (const select of [zone, theme]) select.addEventListener('change', () => loadDetail(selectedId))

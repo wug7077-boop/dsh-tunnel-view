@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import type { SceneEnvironmentConfig, SeedthreeLightingZone } from '@shared/types/scene-environment'
+import { DEFAULT_SCENE_ENVIRONMENT_CONFIG, type SceneEnvironmentConfig } from '@shared/types/scene-environment'
+import type { SeedthreeLightingZone } from '@shared/types/seedthree-config'
 import { porcelainAntdToken } from '../../theme/porcelainAntd'
 import EnvPanel from './EnvPanel'
 import type { SeedthreeEnvironmentSection } from './settings'
@@ -14,7 +15,7 @@ function Settings({ config, onPatch, zone }: {
 }) {
   const [section, setSection] = useState<SeedthreeEnvironmentSection>('light')
   return <ConfigProvider locale={zhCN} theme={{ token: porcelainAntdToken }}>
-    <EnvPanel draft={config} onPatch={onPatch} tier="narrow" initialZone={zone}
+    <EnvPanel draft={{ ...config, appearance: config.appearance ?? DEFAULT_SCENE_ENVIRONMENT_CONFIG.appearance }} onPatch={onPatch} tier="narrow" initialZone={zone}
       biomes={['temperate', 'desert']} activeSection={section} onSectionChange={setSection} />
   </ConfigProvider>
 }
