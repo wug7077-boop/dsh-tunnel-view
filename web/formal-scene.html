@@ -14,8 +14,8 @@
   {{admin-menu}}
   <main class="formal-shell" data-surface="layout" id="formal-shell">
     <header class="page-head formal-toolbar">
-      <div class="crumb">{{admin-route}}</div>
       <h1>{{admin-title}}</h1>
+      <div class="formal-camera-controls" id="formal-camera-controls" hidden></div>
       <nav aria-label="大屏入口">
         <a class="btn formal-page-link" data-control-kind="button" data-variant="secondary" href="/twin/scene-overview">全线大屏</a>
         <a class="btn formal-page-link" data-control-kind="button" data-variant="secondary" href="/twin/scene-triple">作业三屏</a>
@@ -29,17 +29,9 @@
   <template id="formal-slot">
     <div class="formal-part">
       <section class="panel base-card formal-card" data-surface="card">
-        <div class="formal-slot-bar">
-          <h2></h2>
-          <div class="formal-actions">
-            <a class="btn formal-environment" data-control-kind="button" data-variant="secondary"
-              href="/twin/environment-presets" hidden>环境参数</a>
-            <select class="select" data-control-kind="input" aria-label="取景预设" hidden></select>
-            <button class="btn" data-control-kind="button" data-variant="secondary" type="button" disabled>聚焦</button>
-          </div>
-        </div>
+        <h2 class="formal-slot-title" hidden></h2>
+        <p class="notice formal-error" role="status" data-tone="danger" hidden></p>
         <div class="formal-viewport"></div>
-        <p class="notice formal-message" role="status">正在读取模型…</p>
         <details hidden>
           <summary>资产问题</summary>
           <ul></ul>

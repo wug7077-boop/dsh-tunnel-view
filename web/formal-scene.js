@@ -7,6 +7,7 @@ const board = document.getElementById('formal-board')
 const status = document.getElementById('formal-status')
 const fullscreen = document.getElementById('formal-fullscreen')
 const template = document.getElementById('formal-slot')
+const cameraControls = document.getElementById('formal-camera-controls')
 const pageLifetime = new AbortController()
 const instances = []
 const buffers = new Map()
@@ -51,26 +52,47 @@ function loadBuffer(assets, key) {
   return buffers.get(key)
 }
 
+function addCameraSelect(spec, slotId) {
+  if (!spec.cameras.length) return
+  const label = document.createElement('label')
+  label.className = 'formal-camera-field'
+  label.textContent = layout === 'layout-overview' ? '视角' : spec.name + '视角'
+  const select = document.createElement('select')
+  select.className = 'select'
+  select.dataset.controlKind = 'input'
+  select.dataset.slot = slotId
+  if (layout === 'layout-overview') select.setAttribute('aria-label', '取景预设')
+  select.disabled = true
+  for (const [index, camera] of spec.cameras.entries()) select.add(new Option(camera.name, String(index)))
+  select.value = String(Math.max(0, spec.cameras.findIndex(camera => camera.name === spec.baseline.camera.name)))
+  label.append(select)
+  cameraControls.append(label)
+  cameraControls.hidden = false
+  return select
+}
+
 async function mountSlot(spec, assets) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
-  const note = part.querySelector('.formal-message')
-  const focus = part.querySelector('button')
-  const cameras = part.querySelector('select')
+  const note = part.querySelector('.formal-error')
   const issues = part.querySelector('details')
-  const { container, slot, environmentPreset, environmentView } = spec.baseline
-  const environment = part.querySelector('.formal-environment')
-  if (environmentPreset) {
-    environment.href += '?' + new URLSearchParams({ id: environmentPreset.id,
-      zone: environmentView.zone, theme: environmentView.theme, edit: '1' })
-    environment.hidden = false
+  const { container, slot } = spec.baseline
+  const cameras = addCameraSelect(spec, slot.id)
+  function showError(message) {
+    part.dataset.state = 'error'
+    if (cameras) cameras.disabled = true
+    note.textContent = message
+    note.hidden = false
   }
   part.dataset.slot = slot.id
   part.dataset.container = container.id
   part.dataset.state = 'loading'
   if (spec.subject) part.dataset.subject = spec.subject.id
   const title = part.querySelector('h2')
-  title.textContent = spec.name === '整屏' ? container.name : spec.name
+  if (layout !== 'layout-overview') {
+    title.textContent = spec.name
+    title.hidden = false
+  }
   const { x, y, w, h } = spec.rect
   for (const [property, value] of Object.entries({ left: x, top: y, width: w, height: h })) {
     part.style.setProperty('--slot-' + property, value * 100 + '%')
@@ -98,35 +120,18 @@ async function mountSlot(spec, assets) {
         part.dataset.pickedModel = String(hit.modelId)
         part.dataset.pickedVersion = String(hit.versionId)
         part.dataset.pickedPlacement = String(hit.placementId ?? '')
-        note.textContent = [hit.name, hit.meshName].filter(Boolean).join(' · ')
       },
-    }, () => {
-      part.dataset.state = 'error'
-      focus.disabled = true
-      note.textContent = '当前格的 3D 视口已中断。'
-    })
+    }, () => showError('当前格的 3D 视口已中断。'))
     instances.push(instance)
     const mounted = await instance.mount()
-    part.dataset.state = 'ready'
-    note.textContent = '已加载 ' + mounted.count + ' 个摆放' +
-      (spec.baseline.environmentPreset?.name ? ' · ' + spec.baseline.environmentPreset.name : '')
     report(mounted.failures)
-    focus.disabled = false
-    focus.addEventListener('click', async () => {
-      focus.disabled = true
-      try { note.textContent = await instance.focus() }
-      catch (error) { note.textContent = error.message }
-      finally { focus.disabled = false }
-    })
-    for (const [index, camera] of spec.cameras.entries()) cameras.add(new Option(camera.name, String(index)))
-    if (cameras.options.length) {
-      cameras.value = String(Math.max(0, spec.cameras.findIndex(camera => camera.name === spec.baseline.camera.name)))
-      cameras.hidden = false
+    if (cameras) {
       cameras.addEventListener('change', () => instance.setCamera(spec.cameras[Number(cameras.value)]))
+      cameras.disabled = false
     }
+    part.dataset.state = 'ready'
   } catch (error) {
-    part.dataset.state = 'error'
-    note.textContent = error.message
+    showError(error.message)
   }
 }
 

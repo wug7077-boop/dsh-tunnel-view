@@ -59,7 +59,7 @@ const exitFullscreen = async () => {
 const shadowFrames = async suffix => {
   await enterFullscreen()
   const frames = {}
-  const view = part('a').getByRole('combobox', { name: '取景预设' })
+  const view = page.getByRole('combobox', { name: '取景预设' })
   for (const name of ['总览', '恩上大桥']) {
     await view.selectOption({ label: name })
     frames[name] = {
@@ -88,24 +88,13 @@ const darkenedPixels = (on, off) => page.evaluate(async frames => {
   }
   return count
 }, [on, off].map(image => image.toString('base64')))
-const assertPresetPanel = async (spec, { checkShadow = false } = {}) => {
-  const { environmentPreset: preset, environmentView: view, slot, shadow } = spec.baseline
-  await page.locator(`[data-slot="${slot.id}"]`).getByRole('link', { name: '环境参数' }).click()
-  await page.getByRole('heading', { name: preset.name, exact: true }).waitFor()
-  assert.equal(new URL(page.url()).searchParams.get('id'), preset.id)
-  assert.equal(await page.locator('#env-zone').inputValue(), view.zone)
-  assert.equal(await page.locator('#env-theme').inputValue(), view.theme)
-  assert.equal(await page.locator('#env-edit-name').inputValue(), preset.name)
-  await page.getByRole('button', { name: '阴影与山影' }).click()
-  const field = name => page.locator(`[data-st3-field="env.lighting.zones.${view.zone}.shadow.${name}"]`)
-  for (const name of ['canvasEnabled', 'castEnabled', 'modelReceiveShadow']) {
-    assert.equal(await field(name).getByRole('switch').getAttribute('aria-checked'), String(shadow[name]))
+const assertDisplayChrome = async () => {
+  const display = page.locator('#formal-shell')
+  for (const label of ['环境参数', '聚焦']) {
+    assert.equal(await display.getByText(label, { exact: true }).count(), 0)
   }
-  for (const name of ['near', 'far', 'left', 'right', 'bottom', 'top', 'modelShadowStrength', 'bias', 'normalBias', 'radius']) {
-    assert.equal(Number(await field(name).getByRole('spinbutton').inputValue()), shadow[name], name)
-  }
-  assert.equal(await field('mapSize').locator('input:checked').locator('..').innerText(), String(shadow.mapSize))
-  if (checkShadow) await page.locator('#env-editor').screenshot({ path: resolve(directory, '全线-阴影参数.png') })
+  assert.equal(await display.getByText('/twin/scene-overview', { exact: true }).count(), 0)
+  assert.equal(await display.getByText(/已加载 .* 个摆放/).count(), 0)
 }
 
 try {
@@ -117,7 +106,11 @@ try {
   assert.equal(scene.terrainBend, 'true')
   await fit('a', 1, 1)
   await page.screenshot({ path: resolve(directory, '全线大屏-1920.png') })
-  const view = part('a').getByRole('combobox', { name: '取景预设' })
+  await assertDisplayChrome()
+  assert.equal(await page.getByRole('heading', { name: '全线纵览', exact: true }).count(), 0)
+  const view = page.getByRole('combobox', { name: '取景预设' })
+  const [control, viewport] = await Promise.all([view.boundingBox(), canvas('a').boundingBox()])
+  assert.ok(control && viewport && control.width >= 250 && control.y + control.height <= viewport.y)
   await view.selectOption({ label: '恩上大桥' })
   assert.equal(await canvas('a').getAttribute('data-terrain-bend'), 'false')
   await view.selectOption({ label: '总览' })
@@ -145,9 +138,9 @@ try {
     assert.ok(count > 30, name + '没有绘出可见阴影（像素数 ' + count + '）。')
     console.log(name + '全屏阴影变暗像素数 ' + count)
   }
-  await assertPresetPanel(overviewData.slots[0], { checkShadow: true })
   await page.goto(new URL('/twin/scene-triple', base).href)
   await Promise.all(['a', 'b', 'c'].map(ready))
+  await assertDisplayChrome()
   const triple = await (await page.request.get(new URL('/twin/api/formal-scene?layout=layout-work', base).href)).json()
   for (const [index, id] of ['a', 'b', 'c'].entries()) {
     await rendered(id, 'scene-s' + (index + 1), triple.slots[index].geometries.length)
@@ -165,8 +158,6 @@ try {
     await fit('c', 1 / 3, 1 / 2, 2 / 3, 1 / 2)
     if (width === 2560) await page.screenshot({ path: resolve(directory, '作业三屏-2560.png') })
   }
-  await part('c').getByRole('button', { name: '聚焦' }).click()
-  await part('c').getByText(/完整入镜/).waitFor()
   const bounds = await canvas('c').boundingBox()
   for (const y of [0.5, 0.45, 0.55, 0.4, 0.6]) {
     if (await part('c').getAttribute('data-picked-model')) break
@@ -177,11 +168,9 @@ try {
   await enterFullscreen()
   await fit('a', 2 / 3, 1)
   await exitFullscreen()
-  for (const { baseline: { slot, environmentPreset, environmentView } } of triple.slots) {
-    const link = page.locator(`[data-slot="${slot.id}"]`).getByRole('link', { name: '环境参数' })
-    const params = new URL(await link.getAttribute('href'), base).searchParams
-    assert.equal(params.get('id'), environmentPreset.id)
-    assert.equal(params.get('zone'), environmentView.zone)
+  for (const { baseline: { slot }, cameras } of triple.slots) {
+    const select = page.locator(`#formal-camera-controls select[data-slot="${slot.id}"]`)
+    assert.equal(await select.count(), Number(cameras.length > 0))
   }
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForFunction(() => innerWidth === 390)
@@ -189,9 +178,8 @@ try {
   assert.ok(mobile.every(box => box && box.width > 350 && box.x + box.width <= 390))
   assert.ok(mobile[0].y + mobile[0].height <= mobile[1].y && mobile[1].y + mobile[1].height <= mobile[2].y)
   await page.screenshot({ path: resolve(directory, '作业三屏-390.png'), fullPage: true })
-  await assertPresetPanel(triple.slots[1])
   assert.deepEqual(diagnostics, [])
-  console.log('全线和三屏绘制、原尺寸比例、三种窗口宽度、地形弯曲切换、聚焦拾取及全屏验证通过。')
+  console.log('全线和三屏绘制、原尺寸比例、顶部视角、三种窗口宽度、地形弯曲切换、拾取及全屏验证通过。')
 } catch (error) {
   console.error('页面', page.url(), (await page.locator('main').innerText().catch(() => '')).slice(0, 2000))
   console.error(diagnostics.slice(0, 6).map(item => item.slice(0, 1500)))

@@ -151,7 +151,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 `/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。保留「总览」和「恩上大桥」取景。地形按原 `Wutong_Terrain` 网格范围识别，保留原高度阈值、弯曲半径和径向淡出。
 
-`/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。大屏和三屏每格的「环境参数」打开该容器实际绑定的预设，并选中当前灯光档位。
+`/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。有已配置取景的容器在页面顶部显示视角选择。环境配置从管理菜单的「环境预设」进入。
 
 [原布局与容器快照](fixtures/formal-scene/catalog.json)保存旧配置。摆放、模型及实际资源版本以新库为准，GLB 从 MinIO 读取。页面共享相同资源的下载，重复几何在各格内部合批。槽位使用原归一化矩形，每格按实际画布尺寸更新镜头宽高比。原拱圈验证和容器管理仍从既有入口访问。
 
