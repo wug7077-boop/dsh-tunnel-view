@@ -9,7 +9,9 @@ npm ci
 npm test
 ```
 
-`npm test` 会先编译 TypeScript，再用 Cordis 加载和卸载插件。单独构建请运行 `npm run build`。
+`npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。单独构建请运行 `npm run build`。
+
+当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/plugins.md)。
 
 ## 文件布局
 

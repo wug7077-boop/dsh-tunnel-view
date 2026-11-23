@@ -4,10 +4,11 @@ import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { readBackground, readLighting, record, VerificationError, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
+import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
 
 export const name = 'dsh-tunnel-view-environment'
-export const environmentService = 'tunnelSceneEnvironment'
+export { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 
 function merge(base: Record<string, unknown>, override: Record<string, unknown>): Record<string, unknown> {
   const replacements = Object.entries(override).map(([key, value]) => [
@@ -187,7 +188,7 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 export const shadowComparisonId = 'verify-shadow-off'
 
 function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
-  ambienceComparison, cloudComparison, sunTintComparison, editableCatalogFile }: EnvironmentConfig) {
+  ambienceComparison, cloudComparison, sunTintComparison, editableCatalogFile }: EnvironmentConfig): SceneEnvironmentService {
   const originals = () => loadCatalog(file, editableCatalogFile)
 
   async function save(input: Record<string, unknown>) {
@@ -380,8 +381,6 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
     },
   }
 }
-
-export type SceneEnvironmentService = ReturnType<typeof service>
 
 interface EnvironmentConfig {
   catalogFile: string

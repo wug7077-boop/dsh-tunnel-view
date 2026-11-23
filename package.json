@@ -11,6 +11,10 @@
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
+    "./environment-contract": {
+      "types": "./dist/scene-environment-contract.d.ts",
+      "default": "./dist/scene-environment-contract.js"
+    },
     "./environment": {
       "types": "./dist/scene-environment-plugin.d.ts",
       "default": "./dist/scene-environment-plugin.js"
@@ -38,7 +42,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
-    "test": "npm run build && node --test",
+    "check:architecture": "node scripts/check-architecture.mjs",
+    "test": "npm run check:architecture && npm run build && node --test",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",

@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, snapshotEnvironmentOverride, VerificationError, type SceneBaseline, type ScenePreset } from './scene-baseline.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
-import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
+import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { stageCatalogService, stageSelection, type SceneStageCatalogReader } from './scene-stage.js'
 
 export interface SceneVerificationConfig {

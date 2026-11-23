@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, snapshotEnvironmentOverride, VerificationError, type SceneBaseline } from './scene-baseline.js'
-import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
+import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
 

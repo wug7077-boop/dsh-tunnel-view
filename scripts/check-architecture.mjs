@@ -1,0 +1,66 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, posix, relative, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
+
+const main = 'src/index.ts'
+const environment = 'src/scene-environment-plugin.ts'
+const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
+const boundaries = [
+  { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
+    rejects: target => target === environment },
+  { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',
+    rejects: target => /^src\/(index\.ts|admin-pages\.ts|environment-preset-admin\.ts|formal-scene\.ts|scene-(stage|verification)\.ts|linear-span-query\.ts|web-resource\.ts|management\/)/.test(target) },
+  { from: lineRules, rule: '线路领域规则接收显式输入，文件、存储与宿主调用由外层处理。',
+    rejects: target => !lineRules.includes(target) },
+]
+
+function moduleId(from, specifier) {
+  if (specifier === 'dsh-tunnel-view/environment') return environment
+  if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'
+  if (specifier === 'dsh-tunnel-view') return main
+  if (!specifier.startsWith('.')) return specifier
+  return posix.join(posix.dirname(from), specifier).replace(/\.js$/, '.ts')
+}
+
+export function checkArchitecture(root) {
+  const sourceRoot = join(root, 'src')
+  const files = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
+  const dependencies = new Map(files.map(entry => {
+    const path = join(entry.parentPath, entry.name)
+    const module = relative(root, path).split('\\').join('/')
+    const code = readFileSync(path, 'utf8')
+    const edges = ts.preProcessFile(code, true, true).importedFiles.map(item => ({
+      target: moduleId(module, item.fileName), line: code.slice(0, item.pos).split('\n').length,
+    }))
+    return [module, edges]
+  }))
+  const violations = []
+  for (const { from, rule, rejects } of boundaries) {
+    for (const root of from) {
+      const visited = new Set([root])
+      const queue = [{ chain: [root], line: 0 }]
+      for (const { chain, line } of queue) {
+        for (const edge of dependencies.get(chain.at(-1)) ?? []) {
+          if (visited.has(edge.target)) continue
+          visited.add(edge.target)
+          const next = { chain: [...chain, edge.target], line: line || edge.line }
+          if (rejects(edge.target)) violations.push({ ...next, rule })
+          else queue.push(next)
+        }
+      }
+    }
+  }
+  return { modules: dependencies.size, violations }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const { modules, violations } = checkArchitecture(root)
+  for (const { chain: [from, ...path], line, rule } of violations) {
+    console.error(`${from}:${line} → ${path.join(' → ')}\n  ${rule}`)
+  }
+  if (violations.length) process.exitCode = 1
+  else console.log(`架构检查通过，已检查 ${modules} 个服务端源码模块。`)
+}

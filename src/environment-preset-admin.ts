@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { VerificationError } from './scene-baseline.js'
-import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
+import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import type { FormalEnvironmentBindings } from './scene-environment-bindings.js'
 import { serializeSceneWrite } from './scene-config-write.js'
 import { stageCatalogService, type SceneStageCatalogReader } from './scene-stage.js'
