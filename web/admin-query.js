@@ -1,3 +1,5 @@
+export const formalSpaceChannel = 'tunnel-formal-space-bindings'
+
 const statusLabels = {
   ready: '可查桩号',
   'mileage-unavailable': '缺少可用里程',

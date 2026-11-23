@@ -1,4 +1,5 @@
 import { createSceneContainerInstance } from '/twin/admin-assets/scene-viewport.js'
+import { formalSpaceChannel } from '/twin/admin-assets/query.js'
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
@@ -11,6 +12,16 @@ const cameraControls = document.getElementById('formal-camera-controls')
 const pageLifetime = new AbortController()
 const instances = []
 const buffers = new Map()
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
+let loading = Promise.resolve()
+
+function requestScene() {
+  loading = loading.then(loadScene)
+}
+
+channel?.addEventListener('message', ({ data: containerId }) => {
+  if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
+})
 
 document.querySelector('nav a[href="' + location.pathname + '"]')?.setAttribute('aria-current', 'page')
 fullscreen.addEventListener('click', async () => {
@@ -34,6 +45,7 @@ sizing.observe(board)
 addEventListener('pagehide', event => {
   if (event.persisted) return
   pageLifetime.abort()
+  channel?.close()
   sizing.disconnect()
   instances.forEach(instance => instance.dispose())
   buffers.clear()
@@ -135,15 +147,26 @@ async function mountSlot(spec, assets) {
   }
 }
 
-try {
-  const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal: pageLifetime.signal })
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error)
-  board.dataset.layout = data.id
-  status.hidden = true
-  await Promise.all(data.slots.map(slot => mountSlot(slot, data.assets)))
-  buffers.clear()
-} catch (error) {
-  status.hidden = false
-  status.textContent = error.message || '无法读取场景。'
+async function loadScene() {
+  if (pageLifetime.signal.aborted) return
+  try {
+    const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal: pageLifetime.signal })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error)
+    instances.splice(0).forEach(instance => instance.dispose())
+    board.replaceChildren()
+    cameraControls.replaceChildren()
+    cameraControls.hidden = true
+    board.dataset.layout = data.id
+    status.hidden = true
+    await Promise.all(data.slots.map(slot => mountSlot(slot, data.assets)))
+  } catch (error) {
+    if (pageLifetime.signal.aborted) return
+    status.hidden = false
+    status.textContent = error.message || '无法读取场景。'
+  } finally {
+    buffers.clear()
+  }
 }
+
+requestScene()

@@ -43,7 +43,11 @@
             <small id="space-help">所选节点及其下级空间中的摆放实例会进入场景。</small>
             <p id="container-space-current" class="muted"></p>
           </fieldset>
-          <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
+          <div class="container-actions">
+            <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
+            <a id="formal-container-open" class="btn" data-control-kind="button" data-variant="secondary"
+              target="_blank" rel="noopener">查看正式场景</a>
+          </div>
         </form>
         <form id="container-form" class="container-form" hidden>
           <p class="muted">此容器使用独立验证基线。</p>
@@ -78,7 +82,7 @@
         <div class="container-form" id="container-layout-slots"></div>
         <div class="container-actions">
           <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
-          <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage" target="_blank" rel="noopener">查看大屏</a>
+          <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage" target="_blank" rel="noopener">查看验证大屏</a>
         </div>
       </form>
     </section>

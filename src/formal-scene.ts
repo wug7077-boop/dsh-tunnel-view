@@ -86,8 +86,11 @@ async function assemble(slot: Slot, state: State, assets: Record<string, Asset>,
     add(models.get(place.modelId), { tagId: place.legacyTagId ?? place.id, modelId: place.modelId,
       position: positioning.position, rotation: positioning.rotation }, place)
   }
+  const terrainModels = new Set(definition.assetRefs.meshRefs?.map(ref => ref.modelId))
   for (const item of fixture.legacyAssets) {
-    if (originalSources.includes(item.tagId) && !slot.initial.subject) add(models.get(item.modelId), item)
+    if (!originalSources.includes(item.tagId) || slot.initial.subject) continue
+    if (selectedSpaces && !terrainModels.has(item.modelId)) continue
+    add(models.get(item.modelId), item)
   }
   if (!geometries.length) issues.push({ message: '当前容器没有可装配的真实模型。' })
   const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'

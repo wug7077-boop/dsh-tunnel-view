@@ -1,3 +1,5 @@
+import { formalSpaceChannel } from '/twin/admin-assets/query.js'
+
 const get = id => document.getElementById(id)
 const state = get('container-status')
 const list = get('container-list')
@@ -92,6 +94,7 @@ function formalFields(row) {
     else spaceChoice.add(new Option('保留当前绑定', 'current', false, true))
   }
   get('formal-container-name').textContent = row.name
+  get('formal-container-open').href = row.href
   get('formal-container-preset').textContent = presets.find(preset => preset.id === row.presetId)?.name
     ?? (row.presetId ? '已绑定预设' : '无预设')
   get('container-space-current').textContent = current.length ? current.join('；') : '原场景未配置可选空间节点。'
@@ -212,7 +215,12 @@ formalForm.addEventListener('submit', event => {
     const row = formal.containers.find(item => item.id === id)
     row.spaceIds = spaceIds ?? row.defaultSpaceIds
     row.usesOriginal = spaceIds === null
-  }, '已保存空间绑定。重新打开场景后生效。')
+    if (typeof BroadcastChannel === 'function') {
+      const channel = new BroadcastChannel(formalSpaceChannel)
+      channel.postMessage(id)
+      channel.close()
+    }
+  }, '已保存空间绑定。可打开对应正式场景查看。')
 })
 containerForm.addEventListener('submit', event => {
   event.preventDefault()

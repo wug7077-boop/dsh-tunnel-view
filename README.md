@@ -132,7 +132,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 从 Admin 菜单打开「场景容器」，列表区分正式容器与验证容器。选中正式容器后，可选择一个隧道、线路或线段。场景读取所选节点及其下级空间中的摆放实例，管理页只展示空间节点。选择「沿用原场景范围」可恢复原布局的模型范围与固定对象。验证容器使用独立基线，支持编辑名称、启停、环境预设、灯光区域及初始镜头。下方可为验证大屏布局设置各槽位的默认容器。
 
-正式空间绑定保存在 `sceneStage.editableCatalogFile` 同路径后缀 `.spaces.json` 的文件中，重新打开正式场景时读取。正式容器的原地形等环境资产仍按旧配置加载。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
+正式空间绑定保存在 `sceneStage.editableCatalogFile` 同路径后缀 `.spaces.json` 的文件中，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，沿用原地形，其他模型随空间摆放加载。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
 
 部署时将 [场景目录](fixtures/scene-stage/catalog.json) 复制到独立 profile 的数据目录，并将 `sceneStage.catalogFile` 配置为该文件的绝对路径。设置 `sceneStage.editableCatalogFile` 开启管理页保存，首次保存生成独立可写副本，此后大屏与管理页共用该副本。模型默认复用 `sceneVerification.baselineFile`，也可单独配置 `sceneStage.baselineFile`。当前目录提供同一个真实拱圈 GLB 的三个容器视角。
 

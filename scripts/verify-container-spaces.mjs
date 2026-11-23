@@ -36,8 +36,17 @@ try {
     const pending = page.waitForResponse(response => response.url() === binding && response.request().method() === 'POST')
     await page.getByRole('button', { name: '保存空间绑定' }).click()
     assert.ok((await pending).ok())
-    await page.getByText('已保存空间绑定。重新打开场景后生效。').waitFor()
+    await page.getByText('已保存空间绑定。可打开对应正式场景查看。').waitFor()
   }
+  const pendingDisplay = page.waitForEvent('popup')
+  await page.getByRole('link', { name: '查看正式场景' }).click()
+  const display = await pendingDisplay
+  await display.waitForURL(route('/twin/scene-triple'))
+  const canvas = display.locator('[data-container="scene-s2"][data-state="ready"] canvas')
+  await canvas.waitFor({ timeout: 90000 })
+  const beforeCount = Number(await canvas.getAttribute('data-mounted-count'))
+  assert.equal(beforeCount, original.geometries.length)
+  await page.bringToFront()
   await save('6830')
   await page.reload()
   await nodes.waitFor()
@@ -48,15 +57,26 @@ try {
   assert.notDeepEqual(changed.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
   const stale = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: null, expectRevision: savedBefore.revision } })
   assert.equal(stale.status(), 409)
-  await page.goto(route('/twin/scene-triple'))
-  const canvas = page.locator('[data-container="scene-s2"][data-state="ready"] canvas')
-  await canvas.waitFor({ timeout: 90000 })
-  assert.equal(Number(await canvas.getAttribute('data-mounted-count')), changed.geometries.length)
+  await display.waitForFunction(count => {
+    const canvas = document.querySelector('[data-container="scene-s2"][data-state="ready"] canvas')
+    return Number(canvas?.dataset.mountedCount) === count
+  }, changed.geometries.length, { timeout: 90000 })
+  await display.close()
   await page.goto(setting)
   await save('')
   const restored = selectedSlot(await get(scene))
   assert.deepEqual(restored.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
-  console.log('容器列表、空间节点选择、持久化、冲突校验、实际三屏渲染和恢复原范围通过。')
+  const configuration = await get(binding)
+  const updated = await page.request.post(binding, {
+    data: { id: 'scene-s0', spaceIds: [4983], expectRevision: configuration.revision },
+  })
+  assert.ok(updated.ok())
+  const overview = await get(route('/twin/api/formal-scene?layout=layout-overview'))
+  const fixed = overview.slots[0].geometries.filter(item => item.placementId === undefined)
+  assert.ok(fixed.length > 0 && fixed.every(item => item.terrainPattern))
+  const revision = (await updated.json()).revision
+  assert.ok((await page.request.post(binding, { data: { id: 'scene-s0', spaceIds: null, expectRevision: revision } })).ok())
+  console.log('空间绑定、正式场景快捷入口、已打开的三屏同步及左线范围过滤通过。')
 } finally {
   await browser.close()
 }
