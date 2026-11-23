@@ -4,9 +4,8 @@ import { registerAdminPages } from './admin-pages.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
-import { registerSceneVerification, type SceneVerificationConfig } from './scene-verification.js'
-import { registerSceneStage, type SceneStageConfig } from './scene-stage.js'
-
+import * as legacyVerification from './scene-verification-plugin.js'
+import type { SceneStageConfig } from './scene-stage-catalog.js'
 import { registerManagement, type ManagementConfig } from './management/index.js'
 
 export const name = 'dsh-tunnel-view'
@@ -14,8 +13,13 @@ export const inject = ['webServer']
 
 export interface Config {
   management?: ManagementConfig
-  sceneStage?: SceneStageConfig
-  sceneVerification?: SceneVerificationConfig
+  sceneStage?: legacyVerification.Config['sceneStage']
+  sceneVerification?: legacyVerification.Config['sceneVerification']
+  formalScene?: {
+    environmentBindingsFile?: string
+    spaceBindingsFile?: string
+    verificationPresetReferences?: SceneStageConfig
+  }
   lineSnapshotFile?: string
   lineSnapshotFiles?: string[]
 }
@@ -38,12 +42,16 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'calibration'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'reference'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
-  registerSceneVerification(ctx, config?.sceneVerification)
-  registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
   const management = await registerManagement(ctx, config?.management)
   const stageFile = config?.sceneStage?.editableCatalogFile
-  const formal = registerFormalScene(ctx, management, stageFile ? stageFile + '.environment.json' : undefined,
-    stageFile ? stageFile + '.spaces.json' : undefined)
-  registerAdminPages(ctx)
-  registerEnvironmentPresetAdmin(ctx, formal)
+  const formal = registerFormalScene(ctx, management,
+    config?.formalScene?.environmentBindingsFile ?? (stageFile && stageFile + '.environment.json'),
+    config?.formalScene?.spaceBindingsFile ?? (stageFile && stageFile + '.spaces.json'))
+  registerAdminPages(ctx, 'main')
+  registerEnvironmentPresetAdmin(ctx, formal, config?.formalScene?.verificationPresetReferences ?? config?.sceneStage)
+  if (config?.sceneVerification || config?.sceneStage) {
+    await ctx.plugin(legacyVerification, {
+      sceneVerification: config.sceneVerification, sceneStage: config.sceneStage,
+    }).await()
+  }
 }

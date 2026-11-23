@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { readFileSync } from 'node:fs'
+import { stageCatalogService } from './scene-stage-catalog.js'
 import { registerProtectedResource } from './web-resource.js'
 
 const pages = [
@@ -17,6 +18,8 @@ const pages = [
   { path: '/twin/models', file: 'management.html', title: '模型管理' },
   { path: '/twin/tags', file: 'management.html', title: '空间与对象' },
 ] as const
+const verificationPaths = new Set<string>(['/twin/scene-verification', '/twin/scene-stage'])
+const mainAdminService = 'tunnelMainAdmin'
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
@@ -47,57 +50,80 @@ const menuGroups = [
   { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
 ]
 
-function adminMenu(current: string): string {
+function adminMenu(current: string, main: boolean, verification: boolean): string {
+  const home = main ? '/twin/admin' : '/twin/scene-verification'
+  const menuScript = verificationPaths.has(current)
+    ? '/twin/scene-verification/assets/workspace-menu.js' : '/twin/admin-assets/workspace-menu.js'
   const groups = menuGroups.map(({ title, routes, newTab }) => {
     const target = newTab ? ' target="_blank" rel="noopener"' : ''
-    const links = routes.map(path => {
+    const visible = routes.filter(path => verificationPaths.has(path) ? verification : main)
+    if (!visible.length) return ''
+    const links = visible.map(path => {
       const name = pages.find(page => page.path === path)?.title ?? '网格目录'
       return `<a class="admin-menu-link" href="${path}"${target}${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
     }).join('')
     return `<section data-surface="group"><h2>${title}</h2>${links}</section>`
   }).join('')
   return `<header class="top admin-topbar" data-surface="layout">
-      <a class="brand admin-brand" href="/twin/admin"><b class="mark" aria-hidden="true">D</b><span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span></a>
+      <a class="brand admin-brand" href="${home}"><b class="mark" aria-hidden="true">D</b><span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span></a>
       <button id="admin-menu-toggle" type="button" class="btn" data-control-kind="button" data-variant="secondary"
         aria-controls="admin-menu" aria-expanded="false">页面导航</button>
     </header>
     <aside class="admin-sidebar" data-surface="group">
       <nav id="admin-menu" aria-label="管理菜单">${groups}</nav>
     </aside>
-    <script type="module" src="/twin/admin-assets/workspace-menu.js"></script>`
+    <script type="module" src="${menuScript}"></script>`
 }
 
-export function registerAdminPages(ctx: Context): void {
-  const read = (file: string) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8')
-  const loaded = [
-    ...pages.map(page => ({
-      path: page.path,
-      body: read(page.file).replace('{{admin-menu}}', adminMenu(page.path))
-        .replaceAll('{{admin-title}}', page.title)
-        .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path),
-      contentType: 'text/html; charset=utf-8',
-    })),
-    ...['management.js', 'management.css', 'environment-editor.js'].map(file => ({
-      path: '/twin/admin-assets/' + file,
-      body: readFileSync(new URL('./web/' + file, import.meta.url), 'utf8'),
-      contentType: file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8',
-    })),
-    ...assets.map(([path, file, contentType]) => ({ path, body: read(file), contentType })),
-    {
-      path: '/twin/admin-assets/scene-viewport.js',
-      body: readFileSync(new URL('./web/scene-viewport.js', import.meta.url), 'utf8'),
-      contentType: 'application/javascript; charset=utf-8',
-    },
-  ]
-  for (const path of ['/twin/admin', '/twin/admin/']) {
-    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
-      status: 302,
-      headers: { location: pages[0].path, 'cache-control': 'no-store' },
-    })))
+const sharedPaths = new Set([
+  '/twin/admin-assets/workspace-menu.js', '/twin/admin-assets/open-design.css', '/twin/line-query/line-query.css',
+])
+const read = (file: string) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8')
+const readBuilt = (file: string) => readFileSync(new URL('./web/' + file, import.meta.url), 'utf8')
+
+function textRoute(ctx: Context, path: string, contentType: string, body: () => string) {
+  return registerProtectedResource(ctx, path, async () => new Response(body(), {
+    headers: { 'content-type': contentType, 'cache-control': 'no-store' },
+  }))
+}
+
+export function registerAdminPages(ctx: Context, scope: 'main' | 'verification'): void {
+  const main = scope === 'main'
+  const sharedPrefix = main ? '/twin/admin-assets/' : '/twin/scene-verification/assets/'
+  const viewport = readBuilt('scene-viewport.js')
+  ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
+  if (main) {
+    ctx.provide(mainAdminService, true)
+    for (const path of ['/twin/admin', '/twin/admin/']) {
+      ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
+        status: 302,
+        headers: { location: pages[0].path, 'cache-control': 'no-store' },
+      })))
+    }
+    for (const file of ['management.js', 'management.css', 'environment-editor.js']) {
+      const body = readBuilt(file)
+      const type = file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8'
+      ctx.effect(() => textRoute(ctx, '/twin/admin-assets/' + file, type, () => body))
+    }
   }
-  for (const { path, body, contentType } of loaded) {
-    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
-      headers: { 'content-type': contentType, 'cache-control': 'no-store' },
-    })))
+  for (const page of pages) {
+    if (verificationPaths.has(page.path) === main) continue
+    const template = read(page.file).replaceAll('{{admin-title}}', page.title)
+      .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path)
+    ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => {
+      const hasMain = main || Boolean(ctx.get(mainAdminService))
+      const hasVerification = !main || Boolean(ctx.get(stageCatalogService))
+      return template.replace('{{admin-menu}}', adminMenu(page.path, hasMain, hasVerification))
+        .replaceAll('{{admin-home}}', hasMain ? '/twin/admin' : '/twin/scene-verification')
+        .replaceAll('{{verification-enabled}}', String(hasVerification))
+    }))
+  }
+  for (const [path, file, type] of assets) {
+    const shared = sharedPaths.has(path)
+    const verificationAsset = [...verificationPaths].some(prefix => path.startsWith(prefix + '/'))
+    if (!shared && verificationAsset === main) continue
+    const route = shared && !main ? sharedPrefix + file : path
+    const body = read(file)
+    ctx.effect(() => textRoute(ctx, route, type, () => body))
   }
 }

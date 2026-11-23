@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import * as main from 'dsh-tunnel-view'
 import * as environment from 'dsh-tunnel-view/environment'
 
 test('预设编辑保持源快照，连续保存和复制按修订约束', async t => {
@@ -49,4 +51,55 @@ test('预设编辑保持源快照，连续保存和复制按修订约束', async
   assert.equal(directional.distance, 50)
   await assert.rejects(restarted.resolve(item.id, 1), { status: 409 })
   assert.equal(await readFile(catalogFile, 'utf8'), original)
+})
+
+test('停用验证插件后，离线容器引用仍阻止删除预设', async t => {
+  const fixture = path => fileURLToPath(new URL('../fixtures/' + path, import.meta.url))
+  const root = await mkdtemp(join(tmpdir(), 'environment-offline-references-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const catalogFile = fixture('scene-verification/environment-presets.json')
+  const stageFile = fixture('scene-stage/catalog.json')
+  const savedStage = join(root, 'stage.json')
+  const routes = new Map()
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('webServer', {
+    register(route) {
+      routes.set(route.path, route)
+      return () => routes.delete(route.path)
+    },
+  })
+  await ctx.plugin(environment, { catalogFile, editableCatalogFile: join(root, 'presets.json') }).await()
+  await ctx.plugin(main, { formalScene: {
+    verificationPresetReferences: { catalogFile: stageFile, editableCatalogFile: savedStage },
+  } }).await()
+  assert.equal(routes.has('/twin/api/scene-stage'), false)
+  const service = ctx.get(environment.environmentService)
+  const { defaultId } = await service.listOriginals()
+  const { revision } = await service.readOriginal(defaultId)
+  const copy = await service.saveOriginal({ action: 'copy', id: defaultId, expectRevision: revision, name: '离线引用' })
+  const stage = JSON.parse(await readFile(stageFile, 'utf8'))
+  stage.containers[0].presetId = copy.id
+  stage.containers[0].enabled = false
+  await writeFile(savedStage, JSON.stringify(stage))
+
+  const request = query => routes.get('/twin/api/environment-presets').resource(new Request(
+    'http://localhost/twin/api/environment-presets?' + query,
+  ))
+  const { references } = await (await request('id=' + copy.id + '&references=1')).json()
+  assert.deepEqual(references.map(({ id, editable, enabled }) => ({ id, editable, enabled })),
+    [{ id: stage.containers[0].id, editable: false, enabled: false }])
+  const server = createServer(routes.get('/twin/api/environment-presets/save').handler)
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const remove = () => fetch('http://127.0.0.1:' + server.address().port, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'delete', id: copy.id, expectRevision: copy.revision }),
+  })
+  const blocked = await remove()
+  assert.equal(blocked.status, 409)
+  assert.match((await blocked.json()).error, /预设仍被场景容器引用/)
+  stage.containers[0].presetId = null
+  await writeFile(savedStage, JSON.stringify(stage))
+  assert.equal((await remove()).status, 200)
 })

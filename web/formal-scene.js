@@ -127,6 +127,7 @@ async function mountSlot(spec, assets) {
   try {
     const instance = createSceneContainerInstance(host, {
       ...spec,
+      ambientAudioUrl: '/twin/api/environment-presets/ambient-audio',
       assetBuffer: key => loadBuffer(assets, key),
       onPick(hit) {
         part.dataset.pickedModel = String(hit.modelId)

@@ -6,7 +6,7 @@ import { readBaseline, readSceneModel, record, snapshotEnvironmentOverride, Veri
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { readScenePresets } from './scene-presets.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
-import { stageCatalogService, stageSelection, type SceneStageCatalogReader } from './scene-stage.js'
+import { stageCatalogService, stageSelection, type SceneStageCatalogReader } from './scene-stage-catalog.js'
 
 export interface SceneVerificationConfig {
   baselineFile: string

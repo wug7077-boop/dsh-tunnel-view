@@ -64,7 +64,26 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene -- \
 
 **基线与隔离。** 仓内的[当前验证基线](fixtures/scene-verification/baseline-v2.json)固定旧模型版本 6431、模型 6428、原摆放、验证镜头和全线纵览的总览灯光。部署时将清单复制到只读资产目录，GLB 与清单同目录并使用 `model.file` 指定的文件名。可从既有副本恢复，也可从旧实例读取清单内的 `source.assetRead`。每次读取 GLB 都核对 SHA-256。本机使用 `~/dsh-tunnel-view-data/scene-verification/`，其中也保留第一版清单。
 
-在独立 profile 的插件 `config` 下配置 `sceneVerification.baselineFile` 为部署清单的绝对路径，`sceneVerification.runsDir` 为单独可写的记录目录，本机使用 `~/dsh-tunnel-view-data/scene-verification-host/runs/`。每次重跑都新建记录，缺模型反例只引用本轮缺失文件。新增验证数据时，应使用新的基线版本和模型文件名，保留历史运行引用的资产。
+在独立 profile 的 `dsh-tunnel-view/scene-verification` 条目下配置 `sceneVerification.baselineFile` 为部署清单的绝对路径，`sceneVerification.runsDir` 为单独可写的记录目录，本机使用 `~/dsh-tunnel-view-data/scene-verification-host/runs/`。每次重跑都新建记录，缺模型反例只引用本轮缺失文件。新增验证数据时，应使用新的基线版本和模型文件名，保留历史运行引用的资产。
+
+场景验证插件只需 DSH WebServer 即可启动。要同时提供验证大屏，在同一条目下加入场景目录。
+
+```yaml
+- insert:
+    - id: tunnel-scene-verification
+      name: dsh-tunnel-view/scene-verification
+      config:
+        sceneVerification:
+          baselineFile: /path/to/baseline.json
+          runsDir: /path/to/verification/runs
+        sceneStage:
+          catalogFile: /path/to/stage/catalog.json
+          editableCatalogFile: /path/to/verification/catalog.json
+```
+
+已有组合 profile 可将原主插件的 `sceneVerification` 和 `sceneStage` 两段移到上述条目，沿用原验证目录。主插件的 `formalScene.environmentBindingsFile` 和 `formalScene.spaceBindingsFile` 分别填入原 `sceneStage.editableCatalogFile` 加上 `.environment.json` 和 `.spaces.json` 的完整路径，继续使用已保存的绑定。主插件仍兼容旧配置，并按旧配置挂载验证子插件。切到独立条目时应移走主插件里的两段旧配置，避免重复挂载。
+
+正式和验证容器共用可写预设目录时，主插件增加 `formalScene.verificationPresetReferences`，填入验证场景的 `catalogFile` 和 `editableCatalogFile`。验证停用期间该目录只读，用于阻止删除仍被验证容器引用的预设。跨实例维护各自的可写目录。
 
 环境由可选的 DSH 插件入口 `dsh-tunnel-view/environment` 提供。在独立 profile 中加入以下条目，`catalogFile` 指向[完整环境预设快照](fixtures/scene-verification/environment-presets.json)的部署绝对路径。停用时从 profile 去掉该条目并重启专用实例。
 
@@ -130,11 +149,13 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 ## 独立场景大屏与容器管理
 
+本批解耦规则是由验证插件持有验证页面、目录和回执，由主插件持有正式绑定。两边复用公共视口代码，各自装配和释放自己的静态资源路由。按独立验证和正式运行两种装配分别验收。
+
 从 Admin 菜单点击「场景大屏」，或直接打开 `/twin/scene-stage`。大屏使用独立页面，顶部提供返回管理、全屏和布局选择。单格、双格、三格可用 `?layout=single`、`?layout=dual`、`?layout=triple` 直接打开。每格独立加载容器实例，可以临时切换容器、聚焦模型或重试。点击该格「验证」进入场景验证，为该容器新建验证实例并记录操作回执。用「使用专用验证容器」可切回独立基线。临时切换无需保存目录。
 
 从 Admin 菜单打开「场景容器」，列表区分正式容器与验证容器。选中正式容器后，可选择一个隧道、线路或线段。场景读取所选节点及其下级空间中的摆放实例，管理页只展示空间节点。选择「沿用原场景范围」可恢复原布局的模型范围与固定对象。验证容器使用独立基线，支持编辑名称、启停、环境预设、灯光区域及初始镜头。下方可为验证大屏布局设置各槽位的默认容器。
 
-正式空间绑定保存在 `sceneStage.editableCatalogFile` 同路径后缀 `.spaces.json` 的文件中，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，沿用原地形，其他模型随空间摆放加载。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
+正式空间绑定保存在主插件 `formalScene.spaceBindingsFile` 指定的文件中，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，沿用原地形，其他模型随空间摆放加载。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
 
 部署时将 [场景目录](fixtures/scene-stage/catalog.json) 复制到独立 profile 的数据目录，并将 `sceneStage.catalogFile` 配置为该文件的绝对路径。设置 `sceneStage.editableCatalogFile` 开启管理页保存，首次保存生成独立可写副本，此后大屏与管理页共用该副本。模型默认复用 `sceneVerification.baselineFile`，也可单独配置 `sceneStage.baselineFile`。当前目录提供同一个真实拱圈 GLB 的三个容器视角。
 
@@ -149,7 +170,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 打开管理菜单中的「环境预设」。编辑页复用旧页面的参数面板，按天空与灯光、阴影与山影、雾与云、风与音效、渲染效果分组，灯光和阴影分总览、详情两档。使用「场景明暗外观 → 深浅主题参数」分别维护两个主题的背景、暗角、雾效及总览／详情灯光覆盖，每项可恢复继承基础配置。详情会列出当前档位的阴影开关、贴图尺寸、强度、视锥、偏移及柔和半径。远卡山影、植被风场和 AO／MSAA／SPOM 当前保存参数，场景运行支持情况在编辑页注明。
 
-选中已保存的预设后，在详情的「绑定场景容器」选择正式或验证容器。替换现有预设时会显示原绑定供确认。解绑后该容器改用基础环境。容器引用会阻止删除预设。正式场景绑定持久化在 `sceneStage.editableCatalogFile` 同路径后缀 `.environment.json` 的独立文件，验证容器沿用场景目录。正式和验证入口重新打开时读取最新绑定。
+选中已保存的预设后，在详情的「绑定场景容器」选择正式或验证容器。替换现有预设时会显示原绑定供确认。解绑后该容器改用基础环境。容器引用会阻止删除预设。正式场景绑定持久化在主插件 `formalScene.environmentBindingsFile` 指定的文件，验证容器沿用场景目录。正式和验证入口重新打开时读取最新绑定。
 
 ## 全线大屏与作业三屏
 
@@ -283,6 +304,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | 40 全线大屏、作业三屏与尺寸适配 | 已完成 | 迁入旧布局和四个容器，复用新库真实摆放和模型资源。独立页面保留原三格比例、取景、全屏与地形弯曲。 | 真实浏览器核对 3,669 / 3,664 / 16 / 1 个摆放、三种窗口尺寸、全屏、聚焦与车道指示器拾取。 |
 | 41 环境参数与全线阴影对齐 | 已完成 | 对比旧库 5 条完整预设，沿用原参数和容器绑定。大屏和三屏就地进入绑定预设的总览或详情档。高空总览修正阴影相机落位，地形弯曲同时用于画面和阴影深度。 | 浏览器全屏对照验证总览和恩上大桥都能绘出阴影，并核对大屏与三屏配置页的阴影开关和数值。 |
 | 42 环境预设表单 | 已完成 | 移除原始配置和文本编辑入口。沿用旧参数面板，补全深浅主题覆盖、逐项继承和渐变色列表。 | 浏览器核对旧版本预设可打开、两个主题与两个灯光档分别保存、继承与取消、保存后回读和场景生效。 |
+| 插件解耦 01 · 场景验证 | 已完成 | 验证大屏、容器目录和执行回执独立装配。正式容器的空间及环境绑定使用显式路径，沿用原有数据。 | 隔离 DSH 验证单独装配、组合装配和旧配置。浏览器核对无环境插件时两次真实模型运行、验证大屏、正式绑定及正式两种大屏。 |
 
 ### 批次 02 交付范围
 

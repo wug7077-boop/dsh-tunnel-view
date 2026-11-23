@@ -118,7 +118,7 @@ async function openSlot(layout, slotId, containerId, part) {
   try {
     const query = new URLSearchParams({ layoutId: layout.id, slotId, containerId })
     const [spec, { createSceneContainerInstance }] = await Promise.all([
-      read('/instance?' + query, signal), import('/twin/admin-assets/scene-viewport.js'),
+      read('/instance?' + query, signal), import('/twin/scene-verification/assets/scene-viewport.js'),
     ])
     signal.throwIfAborted()
     part.instance = createSceneContainerInstance(part.host, spec, () => fail('当前视口已中断。'))

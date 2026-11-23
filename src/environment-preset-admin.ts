@@ -3,23 +3,39 @@ import { VerificationError } from './scene-baseline.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import type { FormalEnvironmentBindings } from './scene-environment-bindings.js'
 import { serializeSceneWrite } from './scene-config-write.js'
-import { stageCatalogService, type SceneStageCatalogReader } from './scene-stage.js'
+import { loadStageCatalog, stageCatalogService, type SceneStageCatalogReader, type SceneStageConfig } from './scene-stage-catalog.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
-export function registerEnvironmentPresetAdmin(ctx: Context, formal: FormalEnvironmentBindings) {
+export function registerEnvironmentPresetAdmin(ctx: Context, formal: FormalEnvironmentBindings, offlineStage?: SceneStageConfig) {
   const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
   const stage = () => ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined
-  const bindings = async () => {
+  const bindings = async (includeOffline = false) => {
     const validation = stage()
-    const [production, sample] = await Promise.all([formal.read(), validation?.configured ? validation() : undefined])
+    const active = Boolean(validation?.configured)
+    const [production, sample] = await Promise.all([
+      formal.read(),
+      active ? validation?.() : includeOffline && offlineStage
+        ? loadStageCatalog(offlineStage.catalogFile, offlineStage.editableCatalogFile) : undefined,
+    ])
     return [
       ...production.containers.map(row => ({ ...row, kind: 'formal', revision: production.revision, editable: production.editable })),
       ...(sample?.containers ?? []).map(({ id, name, enabled, presetId }) => ({
-        id, name, enabled, presetId, kind: 'stage', revision: sample!.revision, editable: validation!.editable,
+        id, name, enabled, presetId, kind: 'stage', revision: sample!.revision, editable: active && Boolean(validation?.editable),
       })),
     ]
   }
-  const refs = async (id: string) => (await bindings()).filter(row => row.presetId === id)
+  const refs = async (id: string) => (await bindings(true)).filter(row => row.presetId === id)
+  ctx.effect(() => registerProtectedResource(ctx, '/twin/api/environment-presets/ambient-audio', async request => {
+    try {
+      const service = provider()
+      if (!service) throw new VerificationError(503, '环境插件未启用。')
+      const bytes = await service.readAudio(new URL(request.url).searchParams.get('biome'))
+      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'audio/wav', 'cache-control': 'no-store' } })
+    } catch (error) {
+      const known = error instanceof VerificationError
+      return Response.json({ error: known ? error.message : '无法读取环境声。' }, { status: known ? error.status : 500 })
+    }
+  }))
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/environment-presets', async request => {
     const headers = { 'cache-control': 'no-store' }
     try {

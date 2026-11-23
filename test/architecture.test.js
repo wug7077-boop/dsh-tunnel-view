@@ -13,6 +13,8 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
     'scene-reader.ts': 'export { environmentService } from "dsh-tunnel-view/environment"',
     'scene-environment-plugin.ts': 'export { registrar } from "./env-helpers.js"',
     'env-helpers.ts': 'export { registrar } from "./management/index.js"',
+    'scene-verification-plugin.ts': 'import "./formal-scene.js"',
+    'formal-scene.ts': 'import "dsh-tunnel-view/scene-verification"',
     'chainage.ts': 'import "./mileage.js"',
     'mileage.ts': 'import { readFile } from "node:fs/promises"',
   })) {
@@ -25,5 +27,7 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
     chain.join(' ') === 'src/index.ts src/scene-reader.ts src/scene-environment-plugin.ts'))
   assert.ok(violations.some(({ chain }) =>
     chain.join(' ') === 'src/scene-environment-plugin.ts src/env-helpers.ts src/management/index.ts'))
+  assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/scene-verification-plugin.ts src/formal-scene.ts'))
+  assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/formal-scene.ts src/scene-verification-plugin.ts'))
   assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/chainage.ts src/mileage.ts node:fs/promises'))
 })

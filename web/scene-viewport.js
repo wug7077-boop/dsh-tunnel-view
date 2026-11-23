@@ -141,7 +141,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   const scene = new Scene()
   const fog = createSceneFog(scene)
   const sky = createSceneSky(scene, fog.uniforms)
-  const ambience = createSceneAmbience(host)
+  const ambience = createSceneAmbience(host, run.ambientAudioUrl)
   const clouds = createSceneClouds(scene)
   let lighting
   let shadow

@@ -209,7 +209,7 @@ async function start() {
     owner.hidden = false
     clearViewport('正在打开验证场景…')
     feedback('正在打开「' + active.baseline.container.name + '」…')
-    const { createSceneContainerInstance } = await import('/twin/admin-assets/scene-viewport.js')
+    const { createSceneContainerInstance } = await import('/twin/scene-verification/assets/scene-viewport.js')
     viewport = createSceneContainerInstance(host, active, () => {
       if (busy || active?.id !== id) return
       if (active.status === 'passed') {

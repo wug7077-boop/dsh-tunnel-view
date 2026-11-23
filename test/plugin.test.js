@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view'
+import * as verificationPlugin from 'dsh-tunnel-view/scene-verification'
 import * as environmentPlugin from 'dsh-tunnel-view/environment'
 
 test('Cordis 加载包入口，卸载时释放只读路由', async () => {
@@ -34,9 +35,19 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.match(await layout.text(), /href="\/twin\/segment-layout" aria-current="page"/)
     const diagnostics = await routes.get('/twin/line-diagnostics')(new Request('http://localhost/twin/line-diagnostics'))
     assert.match(await diagnostics.text(), /href="\/twin\/line-diagnostics" aria-current="page"/)
+    assert.equal(routes.has('/twin/scene-verification'), false)
+    const verification = ctx.plugin(verificationPlugin)
+    await verification.await()
     const scene = await routes.get('/twin/scene-verification')(new Request('http://localhost/twin/scene-verification'))
     assert.match(await scene.text(), /href="\/twin\/scene-verification" aria-current="page"/)
     assert.equal(typeof routes.get('/twin/api/scene-verification/runs'), 'function')
+    assert.match(await (await routes.get('/twin/line-query')()).text(), /href="\/twin\/scene-verification"/)
+    await verification.dispose()
+    assert.equal(routes.has('/twin/scene-verification'), false)
+    assert.equal(routes.has('/twin/api/scene-stage'), false)
+    assert.equal(routes.has('/twin/admin-assets/scene-viewport.js'), true)
+    assert.equal(routes.has('/twin/scene-verification/assets/scene-viewport.js'), false)
+    assert.doesNotMatch(await (await routes.get('/twin/line-query')()).text(), /href="\/twin\/scene-verification"/)
     const presetsPath = '/twin/api/environment-presets'
     const presetRequest = (suffix = '') => routes.get(presetsPath)(new Request('http://localhost' + presetsPath + suffix))
     assert.equal((await presetRequest()).status, 503)
@@ -210,4 +221,40 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
   } finally {
     await ctx.fiber.dispose()
   }
+})
+
+
+test('验证插件先挂载时独立提供页面，主插件挂载和卸载后仍可访问共享资源', async () => {
+  const ctx = new Context()
+  const routes = new Map()
+  ctx.provide('webServer', {
+    register(route) {
+      assert.ok(!routes.has(route.path), `路由重复注册 ${route.path}`)
+      routes.set(route.path, route.resource ?? route.handler)
+      return () => routes.delete(route.path)
+    },
+  })
+
+  try {
+    let validation = ctx.plugin(verificationPlugin)
+    await validation.await()
+    const page = () => routes.get('/twin/scene-stage')()
+    assert.match(await (await page()).text(), /href="\/twin\/scene-verification"[^>]+>返回管理/)
+    assert.equal(routes.has('/twin/api/formal-scene'), false)
+    const main = ctx.plugin(plugin)
+    await main.await()
+    assert.match(await (await page()).text(), /href="\/twin\/admin"[^>]+>返回管理/)
+    await main.dispose()
+    assert.equal(routes.has('/twin/api/formal-scene'), false)
+    assert.equal((await routes.get('/twin/scene-verification/assets/scene-viewport.js')()).status, 200)
+    assert.equal(routes.has('/twin/admin-assets/scene-viewport.js'), false)
+    await validation.dispose()
+    assert.equal(routes.size, 0)
+    validation = ctx.plugin(verificationPlugin)
+    await validation.await()
+    assert.equal((await page()).status, 200)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+  assert.equal(routes.size, 0)
 })

@@ -1,4 +1,4 @@
-export function createSceneAmbience(host) {
+export function createSceneAmbience(host, source = '/twin/api/scene-verification/ambient-audio') {
   let current
   let pending
 
@@ -23,7 +23,7 @@ export function createSceneAmbience(host) {
         current.volume = config.volume
         return
       }
-      const response = await fetch('/twin/api/scene-verification/ambient-audio?' + new URLSearchParams({ biome: config.biome }), { signal })
+      const response = await fetch(source + '?' + new URLSearchParams({ biome: config.biome }), { signal })
       if (!response.ok) throw new Error('无法读取环境声素材。')
       const blob = await response.blob()
       signal.throwIfAborted()

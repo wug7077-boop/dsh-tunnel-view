@@ -125,7 +125,7 @@ function renderDetail(preset) {
   preview.href = '/twin/scene-verification?' + new URLSearchParams({
     presetId: preset.id, presetRevision: preset.revision, zone: zone.value, theme: theme.value,
   })
-  preview.hidden = false
+  preview.hidden = document.body.dataset.verificationEnabled !== 'true'
   element('env-edit').hidden = !editable
   element('env-copy').hidden = !editable
   deleteButton.hidden = !editable

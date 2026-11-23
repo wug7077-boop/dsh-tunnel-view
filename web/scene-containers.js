@@ -243,7 +243,9 @@ layoutForm.addEventListener('submit', event => {
 })
 
 const [formalResult, stageResult, envResult] = await Promise.allSettled([
-  request(formalRoute), request('scene-stage'), request('environment-presets'),
+  request(formalRoute),
+  document.body.dataset.verificationEnabled === 'true' ? request('scene-stage') : undefined,
+  request('environment-presets'),
 ])
 if (formalResult.status === 'fulfilled') formal = formalResult.value
 if (stageResult.status === 'fulfilled') catalog = stageResult.value
