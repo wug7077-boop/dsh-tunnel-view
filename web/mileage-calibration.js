@@ -22,12 +22,15 @@ function renderCalibration(calibration, thresholds) {
     ['标定版本', calibration.revision],
     ['偏差容差', thresholds ? `${thresholds.mismatchMeters} m` : '未记录'],
   ]
-  fields.replaceChildren(...cells.flatMap(([label, value]) => {
+  fields.replaceChildren(...cells.map(([label, value]) => {
+    const cell = document.createElement('div')
+    cell.dataset.surface = 'group'
     const key = document.createElement('dt')
     const text = document.createElement('dd')
     key.textContent = label
     text.textContent = value
-    return [key, text]
+    cell.append(key, text)
+    return cell
   }))
   fields.hidden = false
 }

@@ -9,9 +9,11 @@
     "raised"
   ],
   "sourceRoots": [
+    "src/admin-pages.ts",
     "web/line-query.html",
     "web/line-query.css",
     "web/line-query.js",
+    "web/workspace-menu.js",
     "web/admin-query.js",
     "web/segment-layout.html",
     "web/segment-layout.js",
@@ -250,6 +252,19 @@
       "scope": "html",
       "selector": "#management-root .base-card",
       "readySelector": ".space-management h1",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
+    },
+    {
+      "name": "网格目录",
+      "route": "mesh-manager",
+      "url": "http://127.0.0.1:4178/twin/models#/mesh-manager",
+      "scope": "html",
+      "selector": ".mesh-browser.base-card",
+      "readySelector": "#mesh-model-select",
       "appearance": {
         "theme": "light",
         "depth": "raised",

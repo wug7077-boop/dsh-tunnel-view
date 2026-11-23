@@ -1,5 +1,14 @@
 .management-workspace { width: min(100% - 32px, 1560px); min-width: 0; }
 #management-root { min-width: 0; }
+.mesh-browser h1 { margin: 0 0 var(--space-4); font-size: clamp(1.625rem, 3vw, 2rem); }
+.mesh-browser .query-field { max-width: 32rem; }
+.mesh-browser .ant-select { height: 44px; }
+.mesh-browser .ant-alert { margin-block-start: var(--space-4); }
+#management-root :is(.ant-table-title, .ant-table-footer) {
+  background: var(--color-surface-panel);
+}
+#management-root .ant-table-cell { overflow-wrap: anywhere; }
+#management-root .ant-pagination { flex-wrap: wrap; }
 #management-root .ant-table-wrapper { overflow-x: auto; }
 @media (max-width: 640px) {
   #management-root > .base-card { padding: var(--space-3); }

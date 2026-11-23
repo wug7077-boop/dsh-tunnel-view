@@ -17,6 +17,12 @@ const api = async (path, method = 'GET', data) => {
   assert.equal(body.code, 0, response.status() + ' ' + body.message)
   return body.data
 }
+async function revealRow(row) {
+  const nextPage = page.locator('.ant-pagination-next:not(.ant-pagination-disabled)')
+  await row.or(nextPage).first().waitFor()
+  while (!await row.isVisible() && await nextPage.count()) await nextPage.click()
+  await row.waitFor()
+}
 try {
   await page.goto(new URL('/twin/meta-models', base).href)
   await page.getByRole('button', { name: '新建元模型' }).click()
@@ -25,7 +31,9 @@ try {
   await create.getByPlaceholder('如：摄像机', { exact: true }).fill(prefix)
   await create.locator('input[type=file]').setInputFiles(modelFile)
   await create.getByRole('button', { name: /确\s*定/ }).click()
+  await create.waitFor({ state: 'hidden' })
   const link = page.getByRole('link', { name: templateName, exact: true })
+  await revealRow(link)
   await link.click()
   await page.getByRole('tab', { name: '实例管理' }).click()
   await page.getByRole('button', { name: /批量添加/ }).click()
@@ -69,7 +77,10 @@ try {
     assert.ok(model)
     await page.goto(new URL('/twin/models#/models/' + model.id, base).href)
     await page.getByRole('button', { name: '发布', exact: true }).click()
+    const publishing = page.waitForResponse(response => response.url().endsWith('/publish') && response.request().method() === 'PUT')
     await page.getByRole('button', { name: /确\s*认/, exact: true }).click()
+    const publication = await publishing
+    assert.ok(publication.ok(), '发布失败，HTTP ' + publication.status())
     await page.getByRole('button', { name: /下\s*载/, exact: true }).waitFor()
     const published = await api('models/' + model.id)
     const version = published.currentVersion
@@ -90,6 +101,13 @@ try {
     await page.getByRole('columnheader', { name: '模型内路径' }).waitFor()
     const resource = await api('model-versions/' + version.id + '/download-url')
     assert.ok((await page.request.get(new URL(resource.downloadUrl, base).href)).ok())
+    await page.getByRole('navigation', { name: '管理菜单' }).getByRole('link', { name: '网格目录' }).click()
+    const directoryModel = page.locator('#mesh-model-select')
+    await directoryModel.fill(name)
+    await page.getByRole('option', { name, exact: true }).waitFor({ state: 'attached' })
+    await directoryModel.press('Enter')
+    await page.getByRole('columnheader', { name: '模型内路径' }).waitFor()
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('modelId'), String(model.id))
     console.log('普通模型上传、版本发布、坐标变换、网格目录和资源下载已通过浏览器验证')
     if (scope === 'spaces') {
       await page.goto(new URL('/twin/tags', base).href)
@@ -127,7 +145,8 @@ try {
       assert.equal(deleteSegment.status(), 409)
 
       await page.goto(new URL('/twin/tags#/tags?space=6830&view=placements', base).href)
-      await page.getByRole('cell', { name: prefix + '-1', exact: true }).waitFor()
+      const firstPlacement = page.getByRole('cell', { name: prefix + '-1', exact: true })
+      await revealRow(firstPlacement)
       await page.getByRole('cell', { name: prefix + '-2', exact: true }).waitFor()
       const aRow = page.getByRole('row').filter({ hasText: prefix + '-1' })
       await aRow.getByRole('button', { name: '调整归属与定位' }).click()
@@ -140,6 +159,7 @@ try {
       assert.equal(updated.positioning.segmentId, 6830)
       assert.ok(updated.positioning.candidateSegmentIds.length > 1)
       await page.reload()
+      await revealRow(firstPlacement)
       await aRow.getByRole('link', { name: /个网格/ }).click()
       await page.getByRole('button', { name: '核对实例定位' }).first().click()
       await page.getByText('已匹配实例资源版本', { exact: true }).waitFor()

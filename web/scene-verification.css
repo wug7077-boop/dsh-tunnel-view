@@ -19,7 +19,18 @@
 }
 #scene-viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 #scene-placeholder { color: var(--color-text-muted); text-align: center; padding-inline: var(--space-3); }
-.scene-trace { margin-top: var(--space-5); }
+.verification-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(270px, 1fr);
+  align-content: start;
+  align-items: start;
+  gap: var(--space-4);
+}
+.verification-workspace .page-heading { grid-column: 1 / -1; margin-block-end: var(--space-1); }
+.verification-workspace > section { min-width: 0; }
+@media (max-width: 1023px) {
+  .verification-workspace { grid-template-columns: minmax(0, 1fr); }
+}
 .scene-trace .query-field { max-width: 34rem; }
 #scene-identities {
   display: grid;

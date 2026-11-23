@@ -2,6 +2,7 @@ import { createSceneContainerInstance } from '/twin/admin-assets/scene-viewport.
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
+shell.dataset.layout = layout
 const board = document.getElementById('formal-board')
 const status = document.getElementById('formal-status')
 const fullscreen = document.getElementById('formal-fullscreen')
@@ -71,7 +72,9 @@ async function mountSlot(spec, assets) {
   const title = part.querySelector('h2')
   title.textContent = spec.name === '整屏' ? container.name : spec.name
   const { x, y, w, h } = spec.rect
-  Object.assign(part.style, { left: x * 100 + '%', top: y * 100 + '%', width: w * 100 + '%', height: h * 100 + '%' })
+  for (const [property, value] of Object.entries({ left: x, top: y, width: w, height: h })) {
+    part.style.setProperty('--slot-' + property, value * 100 + '%')
+  }
   board.append(part)
 
   function report(diagnostics) {

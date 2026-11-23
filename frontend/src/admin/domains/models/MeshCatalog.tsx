@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Descriptions, Table } from 'antd'
+import { Alert, Button, Descriptions, Select, Table } from 'antd'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '@shared/api/client'
@@ -13,11 +13,12 @@ function numberId(input: string | null) {
 }
 
 export default function MeshCatalog() {
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const id = numberId(params.get('modelId'))
   const placementId = numberId(params.get('placementId'))
   const pinnedVersion = numberId(params.get('versionId'))
   const [path, setPath] = useState<string | null>(null)
+  const models = useQuery({ queryKey: ['models-list'], queryFn: modelApi.list, enabled: id === null })
   const model = useQuery({ queryKey: ['model', id], queryFn: () => modelApi.get(id!), enabled: id !== null })
   const placement = useQuery({ queryKey: ['placement', placementId], queryFn: () => spaceApi.placement(placementId!), enabled: placementId !== null })
   const saved = placement.data?.data
@@ -27,7 +28,26 @@ export default function MeshCatalog() {
     queryFn: () => apiClient.get<{ data: MeshRow[] }>('/model-versions/' + version + '/meshes') })
   const resolve = useMutation({ mutationFn: (meshPath: string) => spaceApi.locate(placementId!, version!, meshPath) })
   const resolution = resolve.data?.data
-  const invalid = id === null || model.isError || meshes.isError || placement.isError || Boolean(saved && saved.modelId !== id)
+  if (id === null) {
+    const options = models.data?.data.filter(item => item.currentVersion)
+      .map(item => ({ label: item.name, value: item.id })) ?? []
+    return <section className="base-card mesh-browser" data-surface="card" aria-labelledby="mesh-browser-heading">
+      <h1 id="mesh-browser-heading">网格目录</h1>
+      <label className="query-field" htmlFor="mesh-model-select">
+        模型
+        <Select id="mesh-model-select" showSearch optionFilterProp="label"
+          placeholder="选择已发布版本的模型" loading={models.isPending}
+          options={options} notFoundContent="没有可选模型"
+          onChange={modelId => {
+            setPath(null)
+            resolve.reset()
+            setParams({ modelId: String(modelId) })
+          }} />
+      </label>
+      {models.isError && <Alert type="error" message="无法读取模型列表。" />}
+    </section>
+  }
+  const invalid = model.isError || meshes.isError || placement.isError || Boolean(saved && saved.modelId !== id)
   return (
     <div>
       <Link to={id ? '/models/' + id : '/models'}>返回模型</Link>

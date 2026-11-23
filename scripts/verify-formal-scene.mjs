@@ -183,6 +183,12 @@ try {
     assert.equal(params.get('id'), environmentPreset.id)
     assert.equal(params.get('zone'), environmentView.zone)
   }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => innerWidth === 390)
+  const mobile = await Promise.all(['a', 'b', 'c'].map(id => part(id).boundingBox()))
+  assert.ok(mobile.every(box => box && box.width > 350 && box.x + box.width <= 390))
+  assert.ok(mobile[0].y + mobile[0].height <= mobile[1].y && mobile[1].y + mobile[1].height <= mobile[2].y)
+  await page.screenshot({ path: resolve(directory, '作业三屏-390.png'), fullPage: true })
   await assertPresetPanel(triple.slots[1])
   assert.deepEqual(diagnostics, [])
   console.log('全线和三屏绘制、原尺寸比例、三种窗口宽度、地形弯曲切换、聚焦拾取及全屏验证通过。')

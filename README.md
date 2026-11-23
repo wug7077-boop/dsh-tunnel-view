@@ -162,6 +162,12 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 浏览器回归在相同全屏镜头下比较太阳投射开启与关闭的像素，并检查大屏和分屏参数表单的选中档位及阴影值。无桌面环境时可在命令前使用 `xvfb-run -a -s '-screen 0 2700x1200x24'`，以覆盖超宽窗口和全屏。
 
+## 工作台导航与窄屏布局
+
+管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。场景验证在宽窗口并排显示视口与执行轨迹。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
+
+视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。插件沿用白瓷样式入口、真实数据、已有操作与 3D 渲染。
+
 ## 线路目录
 
 `GET /twin/api/lines` 返回已加载线路，按 `lineTagId` 从小到大排列。每条记录包含线路 ID、`name` 和 `status`。可用状态为 `ready`（可查桩号）、`mileage-unavailable`（缺少可用段里程）和 `layout-conflict`（布局冲突）。目录数据源未接入时返回 503。

@@ -33,20 +33,37 @@ const assets = [
   ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
+  ['/twin/admin-assets/workspace-menu.js', 'workspace-menu.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/management-shell.css', 'management-shell.css', 'text/css; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
   ['/twin/line-query/vendor/porcelain/main.css', 'vendor/porcelain/main.css', 'text/css; charset=utf-8'],
 ] as const
 
+const menuGroups = [
+  { title: '线路工程', routes: ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'] },
+  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/scene-containers'] },
+  { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager'] },
+  { title: '可视化大屏', routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
+]
+
 function adminMenu(current: string): string {
-  const links = pages.map(({ path, title }) =>
-    `<a class="admin-menu-link" href="${path}"${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${title}</a>`,
-  ).join('\n')
-  return `<aside class="admin-sidebar" data-surface="group">
-    <a class="admin-brand" href="/twin/admin">隧道管理</a>
-    <nav aria-label="管理菜单">${links}</nav>
-  </aside>`
+  const groups = menuGroups.map(({ title, routes }) => {
+    const links = routes.map(path => {
+      const name = pages.find(page => page.path === path)?.title ?? '网格目录'
+      return `<a class="admin-menu-link" href="${path}"${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
+    }).join('')
+    return `<section data-surface="group"><h2>${title}</h2>${links}</section>`
+  }).join('')
+  return `<header class="admin-topbar" data-surface="layout">
+      <a class="admin-brand" href="/twin/admin"><span aria-hidden="true">DSH</span> 隧道孪生</a>
+      <button id="admin-menu-toggle" type="button" class="btn" data-control-kind="button" data-variant="secondary"
+        aria-controls="admin-menu" aria-expanded="false">页面导航</button>
+    </header>
+    <aside class="admin-sidebar" data-surface="group">
+      <nav id="admin-menu" aria-label="管理菜单">${groups}</nav>
+    </aside>
+    <script type="module" src="/twin/admin-assets/workspace-menu.js"></script>`
 }
 
 export function registerAdminPages(ctx: Context): void {

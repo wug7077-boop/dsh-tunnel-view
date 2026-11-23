@@ -27,7 +27,10 @@ function renderRows(data) {
     const mileage = document.createElement('span')
     const length = document.createElement('span')
     const info = data.lengths[tagId]
-    title.append(`${index + 1}. `)
+    const sequence = document.createElement('span')
+    sequence.className = 'layout-sequence'
+    sequence.textContent = String(index + 1)
+    title.append(sequence)
     const link = document.createElement('a')
     link.className = 'layout-segment-link'
     link.dataset.controlKind = 'flat'

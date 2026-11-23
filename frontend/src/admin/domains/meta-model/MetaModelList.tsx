@@ -175,6 +175,7 @@ export default function MetaModelList() {
         columns={columns}
         rowKey="id"
         loading={isLoading}
+        scroll={{ x: 720 }}
         pagination={{
           defaultPageSize: 20,
           pageSizeOptions: [10, 20, 50, 100],
