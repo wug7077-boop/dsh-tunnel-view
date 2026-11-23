@@ -2,3 +2,38 @@
 .container-form[hidden] { display: none; }
 .container-form .btn { width: fit-content; }
 .container-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+
+/* Open Design 的 scene-container-space 原型布局。 */
+.dsh .container-space { max-width: 1440px; margin-inline: auto; }
+.dsh .container-space .settings { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.container-space .settings > section { min-width: 0; }
+.dsh .container-space tr:has(input:checked) td { background: var(--bluewash); }
+.container-space .table { overflow-wrap: anywhere; }
+.container-space .choose-container {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  cursor: pointer;
+}
+.container-space .choose-container input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.container-space .space-field {
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.container-space .space-field legend { padding-inline: var(--s2); font-weight: 650; }
+.container-space .space-field small { margin-top: var(--s2); }
+.container-space .display-layout { margin-top: var(--s4); }
+@media (max-width: 900px) {
+  .dsh .container-space .settings { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .container-space .choose-container { min-width: 44px; min-height: 44px; }
+}

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { TunnelLineSnapshots } from './linear-span-query.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
-import { registerProtectedResource } from './web-resource.js'
+import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { sceneSpaceBindings } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { VerificationError } from './scene-baseline.js'
 import { locateAnchor, spaceAncestors } from './management/spaces.js'
@@ -37,15 +38,23 @@ type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
 async function assemble(slot: Slot, state: State, assets: Record<string, Asset>, provider: SceneEnvironmentService | undefined,
-  environmentBindings: Map<string, string | null>, lines?: TunnelLineSnapshots) {
+  environmentBindings: Map<string, string | null>, spaceOverrides: Record<string, number[]>, lines?: TunnelLineSnapshots) {
   const container = fixture.containers.find(row => row.id === slot.initial.templateId)
   if (!container) throw new VerificationError(503, '布局引用的原场景容器不存在。')
   const { definition } = container
-  const subject = slot.initial.subject
-  const sources = new Set(definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds))
+  const selectedSpaces = spaceOverrides[container.id]
+  const subject = selectedSpaces ? null : slot.initial.subject
+  const originalSources = definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
+  const sources = new Set(selectedSpaces ?? originalSources)
   const models = new Map(state.models.map(row => [row.id, row]))
   const versions = new Map(state.resources.map(row => [row.id, row]))
   const issues: { modelId?: number; placementId?: number; message: string }[] = []
+  if (selectedSpaces) {
+    const existing = new Set(state.spaces.map(space => space.id))
+    for (const id of selectedSpaces) {
+      if (!existing.has(id)) issues.push({ message: '已绑定的空间节点 #' + id + ' 不存在，请重新选择。' })
+    }
+  }
   const geometries: Geometry[] = []
   const add = (model: Model | undefined, input: PlacementInput, place?: Placement) => {
     const diagnostic = { modelId: input.modelId, placementId: place?.id }
@@ -78,7 +87,7 @@ async function assemble(slot: Slot, state: State, assets: Record<string, Asset>,
       position: positioning.position, rotation: positioning.rotation }, place)
   }
   for (const item of fixture.legacyAssets) {
-    if (sources.has(item.tagId) && !subject) add(models.get(item.modelId), item)
+    if (originalSources.includes(item.tagId) && !slot.initial.subject) add(models.get(item.modelId), item)
   }
   if (!geometries.length) issues.push({ message: '当前容器没有可装配的真实模型。' })
   const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'
@@ -105,18 +114,50 @@ async function assemble(slot: Slot, state: State, assets: Record<string, Asset>,
   }
 }
 
-export function registerFormalScene(ctx: Context, catalog: Catalog, bindingFile?: string) {
+export function registerFormalScene(ctx: Context, catalog: Catalog, bindingFile?: string, spaceFile?: string) {
   const bindings = formalEnvironmentBindings(environmentContainers, bindingFile)
+  const spaces = sceneSpaceBindings(environmentContainers.map(row => row.id), spaceFile)
+  ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', async (req, res) => {
+    res.setHeader('content-type', 'application/json; charset=utf-8')
+    res.setHeader('cache-control', 'no-store')
+    try {
+      if (req.method === 'POST') {
+        const input = await readInput(req, 16 * 1024)
+        const saved = await spaces.save(input.id, input.spaceIds, input.expectRevision, async () =>
+          new Set((await catalog.read()).spaces.map(space => space.id)))
+        res.end(JSON.stringify({ revision: saved.revision }))
+        return
+      }
+      if (req.method !== 'GET') throw new VerificationError(405, '此接口只支持读取或保存空间绑定。')
+      const [state, environment, spaceSettings] = await Promise.all([catalog.read(), bindings.read(), spaces.read()])
+      const availableIds = new Set(state.spaces.map(space => space.id))
+      const containers = environment.containers.map(row => {
+        const definition = fixture.containers.find(container => container.id === row.id)!.definition
+        const subject = fixture.layouts.flatMap(layout => layout.config.slots)
+          .find(slot => slot.initial.templateId === row.id)?.initial.subject
+        const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
+          definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
+        const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
+        return { ...row, defaultSpaceIds, spaceIds: spaceSettings.byContainer[row.id] ?? defaultSpaceIds,
+          usesOriginal: !Object.hasOwn(spaceSettings.byContainer, row.id) }
+      })
+      res.end(JSON.stringify({ revision: spaceSettings.revision, editable: spaces.editable, containers,
+        spaces: state.spaces.map(({ id, name, parentId }) => ({ id, name, parentId })) }))
+    } catch (error) {
+      res.statusCode = error instanceof VerificationError ? error.status : 500
+      res.end(JSON.stringify({ error: error instanceof VerificationError ? error.message : '读取或保存空间绑定失败。' }))
+    }
+  }))
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene', async request => {
     try {
       const id = new URL(request.url).searchParams.get('layout')
       const layout = fixture.layouts.find(entry => entry.id === id)
       if (!layout) throw new VerificationError(404, '找不到原场景布局。')
-      const [state, environment] = await Promise.all([catalog.read(), bindings.read()])
+      const [state, environment, spaceSettings] = await Promise.all([catalog.read(), bindings.read(), spaces.read()])
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
-      const slots = await Promise.all(layout.config.slots.map(slot => assemble(slot, state, assets, provider, byId, ctx.get('tunnelLineSnapshots'))))
+      const slots = await Promise.all(layout.config.slots.map(slot => assemble(slot, state, assets, provider, byId, spaceSettings.byContainer, ctx.get('tunnelLineSnapshots'))))
       return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {

@@ -11,19 +11,42 @@
 </head>
 <body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
-  <main class="line-workspace" data-surface="layout">
+  <main class="line-workspace container-space" data-surface="layout">
     <header class="page-head page-heading">
       <div class="crumb">{{admin-route}}</div>
       <h1>场景容器</h1>
     </header>
     <p id="container-status" class="notice" role="status">正在读取场景配置…</p>
-    <div class="result-grid">
-      <section class="panel base-card" data-surface="card">
-        <h2>容器配置</h2>
-        <label class="query-field" for="container-select">容器
-          <select class="select" data-control-kind="input" id="container-select" disabled></select>
-        </label>
+    <div class="split settings">
+      <section class="panel base-card" aria-labelledby="directory-title">
+        <h2 id="directory-title">容器列表</h2>
+        <div class="table-scroll">
+          <table class="table" aria-label="容器列表">
+            <thead><tr><th scope="col">容器名称</th><th scope="col">类型</th><th scope="col">状态</th><th scope="col">选择</th></tr></thead>
+            <tbody id="container-list"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="panel base-card config" aria-labelledby="config-title">
+        <h2 id="config-title">容器配置</h2>
+        <p id="container-empty">请从列表选择容器。</p>
+        <form id="formal-container-form" class="container-form" hidden>
+          <dl class="kv" id="formal-container-info">
+            <dt>容器名称</dt><dd id="formal-container-name"></dd>
+            <dt>环境预设</dt><dd id="formal-container-preset"></dd>
+          </dl>
+          <fieldset class="space-field">
+            <legend>空间绑定</legend>
+            <label class="query-field" for="container-space">空间节点
+              <select id="container-space" class="select" data-control-kind="input" aria-describedby="space-help"></select>
+            </label>
+            <small id="space-help">所选节点及其下级空间中的摆放实例会进入场景。</small>
+            <p id="container-space-current" class="muted"></p>
+          </fieldset>
+          <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
+        </form>
         <form id="container-form" class="container-form" hidden>
+          <p class="muted">此容器使用独立验证基线。</p>
           <label class="query-field" for="container-name">容器名称
             <input id="container-name" class="input" data-control-kind="input" required maxlength="120">
           </label>
@@ -45,20 +68,20 @@
           <button class="btn" data-control-kind="button" data-variant="primary" id="container-save">保存容器</button>
         </form>
       </section>
-      <section class="panel base-card" data-surface="card">
-        <h2>显示布局</h2>
-        <label class="query-field" for="container-layout">布局
-          <select id="container-layout" class="select" data-control-kind="input" disabled></select>
-        </label>
-        <form class="container-form" id="container-layout-form" hidden>
-          <div class="container-form" id="container-layout-slots"></div>
-          <div class="container-actions">
-            <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
-            <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage">查看大屏</a>
-          </div>
-        </form>
-      </section>
     </div>
+    <section class="panel base-card display-layout" aria-labelledby="layout-title">
+      <h2 id="layout-title">显示布局</h2>
+      <label class="query-field" for="container-layout">布局
+        <select id="container-layout" class="select" data-control-kind="input" disabled></select>
+      </label>
+      <form class="container-form" id="container-layout-form" hidden>
+        <div class="container-form" id="container-layout-slots"></div>
+        <div class="container-actions">
+          <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
+          <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage" target="_blank" rel="noopener">查看大屏</a>
+        </div>
+      </form>
+    </section>
   </main>
 </body>
 </html>

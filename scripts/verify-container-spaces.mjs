@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright'
+
+const [address] = process.argv.slice(2)
+assert.ok(address, '请提供隔离 DSH 实例地址。此脚本会保存测试空间绑定。')
+const base = new URL(address)
+assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
+const route = path => new URL(path, base).href
+const binding = route('/twin/api/formal-scene/containers')
+const scene = route('/twin/api/formal-scene?layout=layout-work')
+const browser = await chromium.launch({ headless: false, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+  args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding'] })
+try {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const setting = route('/twin/scene-containers?container=scene-s2')
+  const get = async url => {
+    const response = await page.request.get(url)
+    assert.ok(response.ok(), await response.text())
+    return response.json()
+  }
+  const selectedSlot = spec => spec.slots.find(slot => slot.baseline.container.id === 'scene-s2')
+  const savedBefore = await get(binding)
+  assert.equal(savedBefore.containers.find(item => item.id === 'scene-s2').usesOriginal, true)
+  const original = selectedSlot(await get(scene))
+  const segment = (await get(route('/twin/api/spaces/6830'))).data
+  const placementIds = new Set(segment.placements.map(item => item.id))
+  await page.goto(setting)
+  await page.getByRole('table', { name: '容器列表' }).getByRole('row', { name: /正式/ }).first().waitFor()
+  await page.getByRole('row', { name: /验证/ }).first().waitFor()
+  const nodes = page.getByLabel('空间节点')
+  assert.match(await nodes.locator('option[value="6830"]').innerText(), /田东隧道.+右线/)
+  const invalid = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: [2147483647], expectRevision: savedBefore.revision } })
+  assert.equal(invalid.status(), 400)
+  const save = async value => {
+    await nodes.selectOption(value)
+    const pending = page.waitForResponse(response => response.url() === binding && response.request().method() === 'POST')
+    await page.getByRole('button', { name: '保存空间绑定' }).click()
+    assert.ok((await pending).ok())
+    await page.getByText('已保存空间绑定。重新打开场景后生效。').waitFor()
+  }
+  await save('6830')
+  await page.reload()
+  await nodes.waitFor()
+  assert.equal(await nodes.inputValue(), '6830')
+  const changed = selectedSlot(await get(scene))
+  assert.ok(changed.geometries.length > 0)
+  assert.ok(changed.geometries.every(item => placementIds.has(item.placementId)))
+  assert.notDeepEqual(changed.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
+  const stale = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: null, expectRevision: savedBefore.revision } })
+  assert.equal(stale.status(), 409)
+  await page.goto(route('/twin/scene-triple'))
+  const canvas = page.locator('[data-container="scene-s2"][data-state="ready"] canvas')
+  await canvas.waitFor({ timeout: 90000 })
+  assert.equal(Number(await canvas.getAttribute('data-mounted-count')), changed.geometries.length)
+  await page.goto(setting)
+  await save('')
+  const restored = selectedSlot(await get(scene))
+  assert.deepEqual(restored.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
+  console.log('容器列表、空间节点选择、持久化、冲突校验、实际三屏渲染和恢复原范围通过。')
+} finally {
+  await browser.close()
+}

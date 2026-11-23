@@ -49,7 +49,7 @@ try {
     ['line-diagnostics', '#diagnostic-line:not([disabled])'],
     ['scene-verification', '#scene-run:not([disabled])'],
     ['environment-presets', '#env-detail:not([hidden])'],
-    ['scene-containers', '#container-select:not([disabled])'],
+    ['scene-containers', '#container-list input[type="radio"]'],
     ['meta-models', '#management-root .ant-table'],
     ['models', '#model-filters-heading'],
     ['tags', '#management-root .ant-table, #management-root h1'],

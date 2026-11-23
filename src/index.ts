@@ -42,7 +42,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
   const management = await registerManagement(ctx, config?.management)
   const stageFile = config?.sceneStage?.editableCatalogFile
-  const formal = registerFormalScene(ctx, management, stageFile ? stageFile + '.environment.json' : undefined)
+  const formal = registerFormalScene(ctx, management, stageFile ? stageFile + '.environment.json' : undefined,
+    stageFile ? stageFile + '.spaces.json' : undefined)
   registerAdminPages(ctx)
   registerEnvironmentPresetAdmin(ctx, formal)
 }
