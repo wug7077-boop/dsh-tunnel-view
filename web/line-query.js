@@ -1,4 +1,4 @@
-import { interval, lengthSources, loadLineSelect, query } from '/twin/admin-assets/query.js'
+import { interval, lengthSources, loadLineSelect, query, station } from '/twin/admin-assets/query.js'
 
 const byId = id => document.getElementById(id)
 const lineSelect = byId('line')
@@ -6,6 +6,8 @@ const chainageInput = byId('chainage')
 const searchButton = byId('search')
 const notice = byId('notice')
 const hitsList = byId('hits')
+const diagram = byId('hits-diagram')
+const table = byId('hits-table')
 const emptyHits = byId('empty-hits')
 const detail = byId('detail')
 const detailStatus = byId('detail-status')
@@ -35,6 +37,8 @@ function clearDetail() {
 
 function clearResults() {
   hitsList.replaceChildren()
+  diagram.replaceChildren()
+  diagram.hidden = table.hidden = true
   emptyHits.hidden = false
   clearDetail()
 }
@@ -58,7 +62,10 @@ function updateLine() {
 async function showDetail(lineTagId, tagId, selected) {
   clearDetail()
   for (const button of hitsList.querySelectorAll('button')) {
-    button.setAttribute('aria-pressed', String(button === selected))
+    const active = button === selected
+    button.setAttribute('aria-pressed', String(active))
+    button.closest('tr').classList.toggle('selected', active)
+    diagram.children[button.closest('tr').sectionRowIndex]?.classList.toggle('selected', active)
   }
   const controller = new AbortController()
   detailRequest = controller
@@ -96,18 +103,35 @@ async function showDetail(lineTagId, tagId, selected) {
 
 function showHits(lineTagId, hits) {
   emptyHits.hidden = hits.length > 0
+  table.hidden = diagram.hidden = !hits.length
   for (const hit of hits) {
-    const item = document.createElement('li')
+    const row = hitsList.insertRow()
+    const id = row.insertCell()
+    id.dataset.label = '段编号'
+    id.textContent = '段 #' + hit.tagId
+    const range = row.insertCell()
+    range.dataset.label = '桩号区间'
+    range.textContent = interval(hit.mileage)
+    const segment = document.createElement('div')
+    const name = document.createElement('small')
+    name.textContent = id.textContent
+    const bar = document.createElement('span')
+    const start = document.createElement('small')
+    start.textContent = hit.mileage ? station(hit.mileage.start) : '缺少桩号'
+    segment.append(name, bar, start)
+    diagram.append(segment)
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'btn'
     button.dataset.variant = 'secondary'
     button.dataset.controlKind = 'button'
     button.setAttribute('aria-pressed', 'false')
-    button.textContent = `段 #${hit.tagId} · ${interval(hit.mileage)}`
+    button.textContent = '查看'
+    button.setAttribute('aria-label', '查看段 #' + hit.tagId)
     button.addEventListener('click', () => showDetail(lineTagId, hit.tagId, button))
-    item.append(button)
-    hitsList.append(item)
+    const action = row.insertCell()
+    action.dataset.label = '操作'
+    action.append(button)
   }
 }
 

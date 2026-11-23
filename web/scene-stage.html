@@ -1,17 +1,19 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>场景大屏</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/scene-stage/scene-stage.css">
   <script type="module" src="/twin/scene-stage/scene-stage.js"></script>
 </head>
-<body class="scene-stage-page" data-surface="layout">
+<body class="dsh tunnel-admin scene-stage-page" data-surface="layout">
+  {{admin-menu}}
   <main class="line-workspace stage-workspace" data-surface="layout" id="stage-workspace">
-    <header class="page-heading stage-header">
+    <header class="page-head page-heading stage-header">
+      <div class="crumb">{{admin-route}}</div>
       <h1>场景大屏</h1>
       <div class="stage-actions">
         <label class="query-field" for="stage-layout">显示布局

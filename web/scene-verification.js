@@ -85,6 +85,7 @@ function addField(list, title, value) {
 function showSelected() {
   const record = records.get(historySelect.value)
   const identities = element('scene-identities')
+  element('scene-baseline-empty').hidden = Boolean(record)
   const events = element('scene-events')
   identities.hidden = !record
   identities.replaceChildren()

@@ -1,18 +1,19 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{admin-title}}</title>
   <link rel="stylesheet" href="/twin/admin-assets/management.css">
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/admin-assets/management-shell.css">
   <script type="module" src="/twin/admin-assets/management.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace management-workspace" data-surface="layout">
+    <header class="page-head"><div class="crumb">{{admin-route}}</div></header>
     <div data-surface="group" id="management-root" aria-label="{{admin-title}}"></div>
   </main>
 </body>

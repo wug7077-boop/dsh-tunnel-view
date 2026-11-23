@@ -8,9 +8,9 @@ const pages = [
   { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
   { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
-  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', standalone: true },
-  { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏', standalone: true },
-  { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏', standalone: true },
+  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏' },
+  { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏' },
+  { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏' },
   { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
   { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
@@ -37,26 +37,27 @@ const assets = [
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/management-shell.css', 'management-shell.css', 'text/css; charset=utf-8'],
   ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
-  ['/twin/line-query/vendor/porcelain/main.css', 'vendor/porcelain/main.css', 'text/css; charset=utf-8'],
+  ['/twin/admin-assets/open-design.css', 'open-design.css', 'text/css; charset=utf-8'],
 ] as const
 
 const menuGroups = [
   { title: '线路工程', routes: ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'] },
   { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/scene-containers'] },
   { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager'] },
-  { title: '可视化大屏', routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
+  { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
 ]
 
 function adminMenu(current: string): string {
-  const groups = menuGroups.map(({ title, routes }) => {
+  const groups = menuGroups.map(({ title, routes, newTab }) => {
+    const target = newTab ? ' target="_blank" rel="noopener"' : ''
     const links = routes.map(path => {
       const name = pages.find(page => page.path === path)?.title ?? '网格目录'
-      return `<a class="admin-menu-link" href="${path}"${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
+      return `<a class="admin-menu-link" href="${path}"${target}${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
     }).join('')
     return `<section data-surface="group"><h2>${title}</h2>${links}</section>`
   }).join('')
-  return `<header class="admin-topbar" data-surface="layout">
-      <a class="admin-brand" href="/twin/admin"><span aria-hidden="true">DSH</span> 隧道孪生</a>
+  return `<header class="top admin-topbar" data-surface="layout">
+      <a class="brand admin-brand" href="/twin/admin"><b class="mark" aria-hidden="true">D</b><span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span></a>
       <button id="admin-menu-toggle" type="button" class="btn" data-control-kind="button" data-variant="secondary"
         aria-controls="admin-menu" aria-expanded="false">页面导航</button>
     </header>
@@ -71,8 +72,9 @@ export function registerAdminPages(ctx: Context): void {
   const loaded = [
     ...pages.map(page => ({
       path: page.path,
-      body: read(page.file).replace('{{admin-menu}}', 'standalone' in page ? '' : adminMenu(page.path))
-        .replaceAll('{{admin-title}}', page.title),
+      body: read(page.file).replace('{{admin-menu}}', adminMenu(page.path))
+        .replaceAll('{{admin-title}}', page.title)
+        .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path),
       contentType: 'text/html; charset=utf-8',
     })),
     ...['management.js', 'management.css', 'environment-editor.js'].map(file => ({

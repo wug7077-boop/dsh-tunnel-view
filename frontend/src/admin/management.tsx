@@ -4,7 +4,7 @@ import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App, ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import { porcelainAntdToken } from './theme/porcelainAntd'
+import { openDesignAntdToken } from './theme/openDesignAntd'
 import 'antd/dist/reset.css'
 
 const MetaModelList = lazy(() => import('./domains/meta-model/MetaModelList'))
@@ -28,7 +28,7 @@ const initialRoute = location.pathname.slice('/twin'.length)
 const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 createRoot(mount).render(
   <QueryClientProvider client={queries}>
-    <ConfigProvider locale={zhCN} theme={{ token: porcelainAntdToken }}>
+    <ConfigProvider locale={zhCN} theme={{ token: openDesignAntdToken }}>
       <App>
         <HashRouter>
           <Suspense fallback={<p role="status">正在载入管理页面…</p>}>

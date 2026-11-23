@@ -13,3 +13,6 @@
 @media (max-width: 640px) {
   #management-root > .base-card { padding: var(--space-3); }
 }
+
+.model-directory-filters h2 { margin-bottom: var(--space-3); }
+.model-directory-metrics > summary { margin-bottom: var(--space-2); }

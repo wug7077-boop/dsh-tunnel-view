@@ -18,7 +18,7 @@ export function PivotPreviewSvg({ preview }: { preview: ReturnType<typeof buildP
           y={4}
           width={BOX - 8}
           height={BOX - 8}
-          fill="var(--porcelain-hi)"
+          fill="var(--color-surface-raised)"
           stroke="var(--line)"
         />
         <line x1={4} y1={half} x2={BOX - 4} y2={half} stroke="var(--line)" />

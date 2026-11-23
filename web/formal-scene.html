@@ -1,23 +1,25 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{admin-title}}</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/formal-scene/formal-scene.css">
   <script type="module" src="/twin/formal-scene/formal-scene.js"></script>
 </head>
-<body>
+<body class="dsh tunnel-admin">
+  {{admin-menu}}
   <main class="formal-shell" data-surface="layout" id="formal-shell">
-    <header class="formal-toolbar">
+    <header class="page-head formal-toolbar">
+      <div class="crumb">{{admin-route}}</div>
       <h1>{{admin-title}}</h1>
       <nav aria-label="大屏入口">
-        <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-overview">全线大屏</a>
-        <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-triple">作业三屏</a>
-        <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/admin">返回管理</a>
+        <a class="btn formal-page-link" data-control-kind="button" data-variant="secondary" href="/twin/scene-overview">全线大屏</a>
+        <a class="btn formal-page-link" data-control-kind="button" data-variant="secondary" href="/twin/scene-triple">作业三屏</a>
+        <a class="btn formal-page-link" data-control-kind="button" data-variant="secondary" href="/twin/admin">返回管理</a>
         <button type="button" class="btn" data-control-kind="button" data-variant="primary" id="formal-fullscreen">全屏</button>
       </nav>
     </header>
@@ -26,7 +28,7 @@
   </main>
   <template id="formal-slot">
     <div class="formal-part">
-      <section class="base-card formal-card" data-surface="card">
+      <section class="panel base-card formal-card" data-surface="card">
         <div class="formal-slot-bar">
           <h2></h2>
           <div class="formal-actions">

@@ -289,7 +289,7 @@ export default function ModelList() {
   return (
     <AdminPageShell
       title="模型管理"
-      description="浏览模型资产、版本与空间引用。统一列表和详情布局，保留现有业务能力。"
+      description="浏览模型资产、版本与空间引用。"
       actions={
         <>
           <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={refreshAll}>
@@ -315,34 +315,97 @@ export default function ModelList() {
         </>
       }
     >
-      <PageMetrics
-        items={[
-          {
-            label: '模型总数',
-            value: modelsFailed || isLoading ? '—' : models.length,
-            icon: <IconCube />,
-            tone: 'info',
-          },
-          {
-            label: '已发布',
-            value: modelsFailed || isLoading ? '—' : publishedCount,
-            icon: <IconCheck />,
-            tone: 'success',
-          },
-          {
-            label: '草稿',
-            value: modelsFailed || isLoading ? '—' : models.length - publishedCount,
-            icon: <IconFlask />,
-            tone: 'warning',
-          },
-          {
-            label: '已建立场景引用',
-            value: modelsFailed || refsUnavailable || isLoading ? '—' : referencedCount,
-            icon: <IconLayers />,
-            tone: 'data',
-          },
-        ]}
-      />
+      <section className="panel model-directory-filters" aria-labelledby="model-filters-heading">
+        <h2 id="model-filters-heading">目录筛选</h2>
+        <div className="fields">
+          <label>
+            <span>搜索模型</span>
+            <input data-control-kind="input"
+              value={keyword}
+              onChange={e => setKeyword(e.target.value)}
+              placeholder="搜索模型名称"
+              aria-label="搜索模型"
+            />
+          </label>
+          <select data-control-kind="input"
+            aria-label="筛选发布状态"
+            value={statusFilter}
+            onChange={e => setStatusFilter(e.target.value as 'all' | 'published' | 'draft')}
+          >
+            <option value="all">全部状态</option>
+            <option value="published">已发布</option>
+            <option value="draft">草稿</option>
+          </select>
+          <select data-control-kind="input"
+            aria-label="筛选模型类型"
+            value={typeFilter}
+            onChange={e => setTypeFilter(e.target.value as 'all' | 'instance' | 'normal')}
+          >
+            <option value="all">全部模型</option>
+            <option value="instance">实例模型</option>
+            <option value="normal">普通模型</option>
+          </select>
+          <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={resetFilters}>
+            重置
+          </button>
+          <span
+            style={{
+              marginLeft: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            {selectedIds.length > 0 && (
+              <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                已选 {selectedIds.length} 项
+              </span>
+            )}
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              disabled={selectedIds.length === 0}
+              loading={batchDeleting}
+              onClick={confirmBatchDelete}
+            >
+              批量删除
+            </Button>
+          </span>
+        </div>
+      </section>
+
+      <details className="model-directory-metrics">
+        <summary>模型统计</summary>
+        <PageMetrics
+          items={[
+            {
+              label: '模型总数',
+              value: modelsFailed || isLoading ? '—' : models.length,
+              icon: <IconCube />,
+              tone: 'info',
+            },
+            {
+              label: '已发布',
+              value: modelsFailed || isLoading ? '—' : publishedCount,
+              icon: <IconCheck />,
+              tone: 'success',
+            },
+            {
+              label: '草稿',
+              value: modelsFailed || isLoading ? '—' : models.length - publishedCount,
+              icon: <IconFlask />,
+              tone: 'warning',
+            },
+            {
+              label: '已建立场景引用',
+              value: modelsFailed || refsUnavailable || isLoading ? '—' : referencedCount,
+              icon: <IconLayers />,
+              tone: 'data',
+            },
+          ]}
+        />
+      </details>
 
       {modelsFailed && (
         <NoticeBar tone="warning">
@@ -359,64 +422,6 @@ export default function ModelList() {
         list={
           <ListPanel
             label="模型列表"
-            toolbar={
-              <>
-                <label className="page-shell-search-field">
-                  <IconSearch />
-                  <input
-                    value={keyword}
-                    onChange={e => setKeyword(e.target.value)}
-                    placeholder="搜索模型名称"
-                    aria-label="搜索模型"
-                  />
-                </label>
-                <select
-                  aria-label="筛选发布状态"
-                  value={statusFilter}
-                  onChange={e => setStatusFilter(e.target.value as 'all' | 'published' | 'draft')}
-                >
-                  <option value="all">全部状态</option>
-                  <option value="published">已发布</option>
-                  <option value="draft">草稿</option>
-                </select>
-                <select
-                  aria-label="筛选模型类型"
-                  value={typeFilter}
-                  onChange={e => setTypeFilter(e.target.value as 'all' | 'instance' | 'normal')}
-                >
-                  <option value="all">全部模型</option>
-                  <option value="instance">实例模型</option>
-                  <option value="normal">普通模型</option>
-                </select>
-                <button type="button" className="btn" data-control-kind="button" data-variant="secondary" onClick={resetFilters}>
-                  重置
-                </button>
-                <span
-                  style={{
-                    marginLeft: 'auto',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  {selectedIds.length > 0 && (
-                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-                      已选 {selectedIds.length} 项
-                    </span>
-                  )}
-                  <Button
-                    danger
-                    icon={<DeleteOutlined />}
-                    disabled={selectedIds.length === 0}
-                    loading={batchDeleting}
-                    onClick={confirmBatchDelete}
-                  >
-                    批量删除
-                  </Button>
-                </span>
-              </>
-            }
             footer={
               <>
                 <span>

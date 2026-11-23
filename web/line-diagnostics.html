@@ -1,21 +1,22 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>线路诊断</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <script type="module" src="/twin/line-diagnostics/line-diagnostics.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace" data-surface="layout">
-    <header class="page-heading">
+    <header class="page-head page-heading">
+      <div class="crumb">{{admin-route}}</div>
       <h1>线路诊断</h1>
       <p>查看布局冲突和里程告警。</p>
     </header>
-    <section class="base-card" data-surface="card" aria-labelledby="diagnostic-heading">
+    <section class="panel base-card" data-surface="card" aria-labelledby="diagnostic-heading">
       <h2 id="diagnostic-heading">线路检查</h2>
       <div class="query-field layout-line">
         <label for="diagnostic-line">线路</label>
@@ -24,11 +25,11 @@
       <p id="diagnostic-status" class="notice" role="status" aria-live="polite">正在加载线路…</p>
     </section>
     <div class="result-grid">
-      <section id="conflict-panel" class="base-card" data-surface="card" data-tone="danger" aria-labelledby="conflict-heading" hidden>
+      <section id="conflict-panel" class="panel base-card" data-surface="card" data-tone="danger" aria-labelledby="conflict-heading" hidden>
         <h2 id="conflict-heading">布局冲突</h2>
         <ul id="diagnostic-conflicts" class="diagnostic-list"></ul>
       </section>
-      <section id="warning-panel" class="base-card" data-surface="card" data-tone="warning" aria-labelledby="warning-heading" hidden>
+      <section id="warning-panel" class="panel base-card" data-surface="card" data-tone="warning" aria-labelledby="warning-heading" hidden>
         <h2 id="warning-heading">线路告警</h2>
         <ul id="diagnostic-warnings" class="diagnostic-list"></ul>
       </section>

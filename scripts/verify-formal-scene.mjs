@@ -111,7 +111,8 @@ const assertPresetPanel = async (spec, { checkShadow = false } = {}) => {
 try {
   await page.goto(overview)
   await ready('a')
-  const scene = await rendered('a', 'scene-s0', 3669)
+  const overviewData = await (await page.request.get(overviewSpec)).json()
+  const scene = await rendered('a', 'scene-s0', overviewData.slots[0].geometries.length)
   assert.ok(Number(scene.terrainMeshes) > 0)
   assert.equal(scene.terrainBend, 'true')
   await fit('a', 1, 1)
@@ -122,7 +123,6 @@ try {
   await view.selectOption({ label: '总览' })
   assert.equal(await canvas('a').getAttribute('data-terrain-bend'), 'true')
 
-  const overviewData = await (await page.request.get(overviewSpec)).json()
   const onFrames = await shadowFrames('开启阴影')
   await page.route(overviewSpec, async route => {
     const response = await route.fetch()
@@ -148,9 +148,10 @@ try {
   await assertPresetPanel(overviewData.slots[0], { checkShadow: true })
   await page.goto(new URL('/twin/scene-triple', base).href)
   await Promise.all(['a', 'b', 'c'].map(ready))
-  await rendered('a', 'scene-s1', 3664)
-  await rendered('b', 'scene-s2', 16)
-  await rendered('c', 'scene-s3', 1)
+  const triple = await (await page.request.get(new URL('/twin/api/formal-scene?layout=layout-work', base).href)).json()
+  for (const [index, id] of ['a', 'b', 'c'].entries()) {
+    await rendered(id, 'scene-s' + (index + 1), triple.slots[index].geometries.length)
+  }
   assert.equal(await part('b').getAttribute('data-subject'), '5117')
   assert.equal(await part('c').getAttribute('data-subject'), '8034')
   for (const [width, height] of [[1920, 1080], [2560, 1080], [1024, 768]]) {
@@ -176,7 +177,6 @@ try {
   await enterFullscreen()
   await fit('a', 2 / 3, 1)
   await exitFullscreen()
-  const triple = await (await page.request.get(new URL('/twin/api/formal-scene?layout=layout-work', base).href)).json()
   for (const { baseline: { slot, environmentPreset, environmentView } } of triple.slots) {
     const link = page.locator(`[data-slot="${slot.id}"]`).getByRole('link', { name: '环境参数' })
     const params = new URL(await link.getAttribute('href'), base).searchParams

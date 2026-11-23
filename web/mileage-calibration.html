@@ -1,21 +1,22 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>里程标定查看</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <script type="module" src="/twin/mileage-calibration/mileage-calibration.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace" data-surface="layout">
-    <header class="page-heading">
+    <header class="page-head page-heading">
+      <div class="crumb">{{admin-route}}</div>
       <h1>里程标定查看</h1>
       <p>查看线路坐标与工程桩号的对应关系。</p>
     </header>
-    <section class="base-card" data-surface="card" aria-labelledby="calibration-heading">
+    <section class="panel base-card" data-surface="card" aria-labelledby="calibration-heading">
       <h2 id="calibration-heading">线路标定</h2>
       <div class="query-field layout-line">
         <label for="calibration-line">线路</label>

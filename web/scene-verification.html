@@ -1,22 +1,28 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>场景验证</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/scene-verification/scene-verification.css">
   <script type="module" src="/twin/scene-verification/scene-verification.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace verification-workspace" data-surface="layout">
-    <header class="page-heading">
+    <header class="page-head page-heading">
+      <div class="crumb">{{admin-route}}</div>
       <h1>场景验证</h1>
       <p>启动容器实例后，可检查模型、环境和镜头的执行轨迹。</p>
     </header>
-    <section class="base-card" data-surface="card" aria-labelledby="scene-heading">
+    <section class="panel base-card" data-surface="card" aria-labelledby="scene-baseline-heading">
+      <h2 id="scene-baseline-heading">场景基线</h2>
+      <p id="scene-baseline-empty" class="muted">启动验证或选择历史记录后查看基线。</p>
+      <dl id="scene-identities" class="kv" hidden></dl>
+    </section>
+    <section class="panel base-card" data-surface="card" aria-labelledby="scene-heading">
       <div class="scene-source">
         <h2 id="scene-heading">验证场景</h2>
         <a href="/twin/scene-verification" id="scene-use-dedicated" class="btn" data-control-kind="button" data-variant="secondary" hidden>使用专用验证容器</a>
@@ -42,13 +48,12 @@
       <p id="scene-view-owner" class="muted" hidden></p>
       <div id="scene-viewport" aria-label="隧道模型视口"><p id="scene-placeholder">开始验证后显示模型</p></div>
     </section>
-    <section class="base-card scene-trace" data-surface="card" aria-labelledby="trace-heading">
+    <section class="panel base-card scene-trace" data-surface="card" aria-labelledby="trace-heading">
       <h2 id="trace-heading">执行轨迹</h2>
       <label class="query-field" for="scene-history">验证记录
         <select id="scene-history" class="select" data-control-kind="input" disabled></select>
       </label>
       <p id="scene-summary" class="muted">暂无验证记录。</p>
-      <dl id="scene-identities" hidden></dl>
       <ol id="scene-events" aria-label="执行步骤"></ol>
     </section>
   </main>

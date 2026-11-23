@@ -3,14 +3,13 @@
   display: flex;
   flex-direction: column;
   width: calc(100% - 48px);
-  min-height: 100dvh;
+  min-height: calc(100dvh - 72px);
   box-sizing: border-box;
   padding-block: var(--space-5);
 }
 .stage-workspace .stage-header {
   margin-block-end: var(--space-3);
   padding-block-end: var(--space-3);
-  border-bottom: 1px solid var(--color-border);
 }
 .stage-workspace .stage-grid { flex: 1; }
 .stage-slot { display: flex; flex-direction: column; min-width: 0; }
@@ -52,3 +51,5 @@
   .stage-grid { grid-template-columns: minmax(0, 1fr); }
   .stage-viewport { min-height: clamp(230px, 55dvh, 420px); }
 }
+
+.stage-header .crumb { flex-basis: 100%; margin-bottom: 0; }

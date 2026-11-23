@@ -4,7 +4,7 @@
    视觉权威 = docs/common/design/previews/admin-shell-home-redesign.html
    （数值照抄其自定义 CSS：布局槽位 / 指标卡 / 业务双栏 / 详情卡 / 空态 /
    提示条 / 骨架）。类名统一 `page-shell-` 前缀，避免与域页样式冲突；
-   颜色/材质/圆角/阴影一律 var(--*) 取自 vendor/porcelain（css-style-kit），
+   颜色/材质/圆角/阴影一律 var(--*) 取自 Open Design 样式，
    禁止裸 hex。卡片材质复用 kit `.base-card`，按钮/徽标复用 kit `.btn`/
    `.badge`——本文件不改写任何全局类，只做 `page-shell-*` 作用域内的布局。
    消费方：模型管理页 / 场景容器页（admin-shell-home-01 方案 §五 §六）与
@@ -570,7 +570,7 @@
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: var(--gradient-card-ice);
+  background: var(--color-surface-raised);
   box-shadow: var(--shadow-control-inset);
 }
 
@@ -659,7 +659,7 @@
   place-items: center;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-sm);
-  background: var(--gradient-card-ice);
+  background: var(--color-surface-raised);
   font-size: 10px;
   color: var(--color-text-muted);
 }

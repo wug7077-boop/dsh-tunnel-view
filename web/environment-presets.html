@@ -1,34 +1,43 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>环境预设</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/environment-presets/environment-presets.css">
   <script type="module" src="/twin/environment-presets/environment-presets.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace" data-surface="layout">
-    <header class="page-heading">
+    <header class="page-head page-heading">
+      <div class="crumb">{{admin-route}}</div>
       <h1>环境预设</h1>
       <p>查看预设在不同区域和主题下的生效配置，并在验证场景中预览。</p>
     </header>
-    <div class="result-grid env-workbench">
-      <section class="base-card" data-surface="card" aria-labelledby="env-list-heading">
-        <div class="env-toolbar">
-          <h2 id="env-list-heading">预设列表</h2>
-          <button type="button" id="env-new" class="btn" data-control-kind="button" data-variant="secondary" hidden>新建</button>
-        </div>
+    <section class="panel base-card" aria-labelledby="env-filter-heading">
+      <h2 id="env-filter-heading">目录筛选</h2>
         <label class="query-field" for="env-search">搜索预设
           <input id="env-search" class="input" type="search" autocomplete="off" data-control-kind="input" disabled>
         </label>
         <p id="env-list-status" class="notice" role="status">正在加载预设…</p>
-        <ul id="env-list" class="hit-list env-list"></ul>
+    </section>
+    <div class="result-grid split env-workbench">
+      <section class="panel base-card" data-surface="card" aria-labelledby="env-list-heading">
+        <div class="env-toolbar">
+          <h2 id="env-list-heading">预设目录</h2>
+          <button type="button" id="env-new" class="btn" data-control-kind="button" data-variant="secondary" hidden>新建</button>
+        </div>
+        <div class="table-scroll">
+          <table class="table directory-table">
+            <thead><tr><th scope="col">名称</th><th scope="col">修订</th><th scope="col">用途</th></tr></thead>
+            <tbody id="env-list" class="env-list"></tbody>
+          </table>
+        </div>
       </section>
-      <section class="base-card" data-surface="card" aria-labelledby="env-heading">
+      <section class="panel base-card" data-surface="card" aria-labelledby="env-heading">
         <h2 id="env-heading">预设详情</h2>
         <p id="env-detail-status" class="notice" role="status">请选择预设。</p>
         <div id="env-detail" hidden>

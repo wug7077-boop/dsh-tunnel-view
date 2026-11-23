@@ -1,21 +1,24 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="light" data-depth="raised" data-card-background="original">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>场景容器</title>
-  <link rel="stylesheet" href="/twin/line-query/vendor/porcelain/main.css">
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
   <link rel="stylesheet" href="/twin/line-query/line-query.css">
   <link rel="stylesheet" href="/twin/scene-containers/scene-containers.css">
   <script type="module" src="/twin/scene-containers/scene-containers.js"></script>
 </head>
-<body class="tunnel-admin" data-surface="layout">
+<body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace" data-surface="layout">
-    <header class="page-heading"><h1>场景容器</h1></header>
+    <header class="page-head page-heading">
+      <div class="crumb">{{admin-route}}</div>
+      <h1>场景容器</h1>
+    </header>
     <p id="container-status" class="notice" role="status">正在读取场景配置…</p>
     <div class="result-grid">
-      <section class="base-card" data-surface="card">
+      <section class="panel base-card" data-surface="card">
         <h2>容器配置</h2>
         <label class="query-field" for="container-select">容器
           <select class="select" data-control-kind="input" id="container-select" disabled></select>
@@ -42,7 +45,7 @@
           <button class="btn" data-control-kind="button" data-variant="primary" id="container-save">保存容器</button>
         </form>
       </section>
-      <section class="base-card" data-surface="card">
+      <section class="panel base-card" data-surface="card">
         <h2>显示布局</h2>
         <label class="query-field" for="container-layout">布局
           <select id="container-layout" class="select" data-control-kind="input" disabled></select>

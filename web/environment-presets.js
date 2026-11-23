@@ -54,7 +54,7 @@ function renderList() {
   const term = search.value.trim().toLocaleLowerCase()
   const visible = presets.filter(preset => preset.name.toLocaleLowerCase().includes(term))
   list.replaceChildren(...visible.map(preset => {
-    const row = document.createElement('li')
+    const row = document.createElement('tr')
     const button = document.createElement('button')
     button.className = 'btn'
     button.type = 'button'
@@ -62,15 +62,19 @@ function renderList() {
     button.dataset.variant = 'secondary'
     button.dataset.presetId = preset.id
     button.setAttribute('aria-pressed', String(preset.id === selectedId))
-    const label = document.createElement('span')
-    label.textContent = preset.name
-    const meta = document.createElement('span')
-    meta.textContent = preset.id === defaultId ? '默认 · 修订 ' + preset.revision : '修订 ' + preset.revision
-    button.append(label, meta)
+    button.textContent = preset.name
+    const name = row.insertCell()
+    name.dataset.label = '名称'
+    name.append(button)
+    const revision = row.insertCell()
+    revision.dataset.label = '修订'
+    revision.textContent = 'r' + preset.revision
+    const usage = row.insertCell()
+    usage.dataset.label = '用途'
+    usage.textContent = preset.id === defaultId ? '场景默认' : '可绑定'
     button.addEventListener('click', () => {
       if (!saving && discardDraft()) loadDetail(preset.id)
     })
-    row.append(button)
     return row
   }))
   status(listStatus, visible.length ? '' : '没有匹配的预设。')

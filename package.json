@@ -39,7 +39,6 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
     "test": "npm run build && node --test",
-    "check:porcelain": "node \"${CSS_STYLE_KIT_HOME:-$HOME/.zcode/workspace/default/css-style-kit}/scripts/check-integration.mjs\" --config white-porcelain.config.json",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",

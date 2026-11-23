@@ -27,7 +27,7 @@ npm test
 
 加载插件并配置线路快照后，打开当前 DSH 实例的 `/twin/admin`，默认进入菜单中的「线路与桩号查询」。页面也可以通过 `/twin/line-query` 直接访问。选择线路、输入工程桩号，点击命中的段可查看段名、里程区间、段长和定位。交界处会列出全部候选。页面根据目录提示缺里程或布局冲突。
 
-新 Admin 采用 DSH 插件形式。Admin 入口、菜单和静态资源随 `dsh-tunnel-view` 打包，由插件注册和卸载。白瓷门禁使用 `CSS_STYLE_KIT_HOME` 指向同版 css-style-kit，按审计配置启动独立 DSH 环境后执行 `npm run check:porcelain`。如使用本机 Chrome，可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定可执行文件。
+新 Admin 采用 DSH 插件形式。Admin 入口、菜单和静态资源随 `dsh-tunnel-view` 打包，由插件注册和卸载。前端设计与验收遵循 [AGENTS.md](AGENTS.md)。浏览器回归可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定本机 Chrome。
 
 ## Admin 段布局查看
 
@@ -164,9 +164,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 ## 工作台导航与窄屏布局
 
-管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。场景验证在宽窗口并排显示视口与执行轨迹。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
+管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
 
-视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。插件沿用白瓷样式入口、真实数据、已有操作与 3D 渲染。
+视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
 ## 线路目录
 
@@ -312,7 +312,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ### 批次 10 迁移规则
 
-按新 Admin 的查询流程独立设计页面。页面调用线路目录、桩号查询和段详情接口，交界判定与段归属继续由服务端负责。白瓷完整 CSS 同版引入。浏览器验收使用仓库外的具名双线快照以及布局冲突和缺里程快照。迁入代码已检查过期注释。
+按新 Admin 的查询流程独立设计页面。页面调用线路目录、桩号查询和段详情接口，交界判定与段归属继续由服务端负责。浏览器验收使用仓库外的具名双线快照以及布局冲突和缺里程快照。迁入代码已检查过期注释。
 
 ### 批次 11 迁移规则
 
