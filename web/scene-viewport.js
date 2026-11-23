@@ -1,6 +1,6 @@
 import {
   AmbientLight, Box3, Color, DirectionalLight, Group, HemisphereLight, LoadingManager,
-  MathUtils, PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer,
+  MathUtils, PerspectiveCamera, Raycaster, Scene, Sphere, Vector2, Vector3, WebGLRenderer,
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -9,6 +9,8 @@ import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
 import { createSceneAmbience } from './scene-ambience.js'
 import { createSceneClouds } from './scene-clouds.js'
+import { loadFormalModels } from './formal-scene-models.js'
+import { createFormalTerrain } from './formal-scene-terrain.js'
 
 function translucentColor(hex, opacity) {
   const color = Number.parseInt(hex.slice(1), 16)
@@ -74,13 +76,16 @@ function disposeModel(root) {
   if (!root) return
   const textures = new Set()
   const materials = new Set()
+  const geometries = new Set()
   root.traverse(node => {
-    node.geometry?.dispose()
+    if (node.geometry) geometries.add(node.geometry)
+    if (node.isInstancedMesh) node.dispose()
     if (node.material) {
       for (const material of [].concat(node.material)) materials.add(material)
     }
     node.skeleton?.dispose()
   })
+  for (const geometry of geometries) geometry.dispose()
   for (const material of materials) {
     for (const value of Object.values(material)) if (value?.isTexture) textures.add(value)
     material.dispose()
@@ -126,6 +131,7 @@ function parseGlb(buffer, signal) {
 
 export function createSceneContainerInstance(host, run, onContextLost) {
   const { baseline } = run
+  const formal = Array.isArray(run.geometries)
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
   const scene = new Scene()
@@ -169,7 +175,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     cloudConfig = environment?.cloud
   }
   let renderer
-  try { renderer = new WebGLRenderer({ antialias: true, alpha: true }) }
+  try { renderer = new WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer: formal }) }
   catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
   const canvas = renderer.domElement
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
@@ -192,6 +198,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   const bounds = new Box3()
   const sphere = new Sphere()
   let model
+  let terrain
+  let pointerStart
+  let keepInFrame = formal && run.autoFrame
   const shadows = createSceneShadows(renderer, scene)
   installEnvironment(baseline)
   shadows.configure(shadow, lighting.castsShadow, bounds)
@@ -203,6 +212,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     shadows.beforeDraw()
     sky.beforeDraw()
     clouds.beforeDraw()
+    if (terrain) canvas.dataset.terrainBend = String(terrain(camera.position.y))
     renderer.render(scene, camera)
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
@@ -222,14 +232,16 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     if (!width || !height) return
     renderer.setSize(width, height, false)
     camera.aspect = width / height
+    canvas.dataset.aspect = String(camera.aspect)
     camera.updateProjectionMatrix()
+    if (keepInFrame && sphere.radius > 0) frameBounds()
     draw()
   }
 
   function updateClipping(center, radius) {
     const distance = camera.position.distanceTo(center)
     camera.near = Math.max(0.001, (distance - radius) / 4)
-    camera.far = Math.max(distance + radius * 10, distance * 3, camera.near + 1)
+    camera.far = Math.max(distance + radius * 10, distance * 3, camera.near + 1, run.terrain ? 45000 : 0)
     if (cloudConfig?.count) {
       const { x, y, z } = camera.position
       camera.far = Math.max(camera.far, Math.hypot(x - center.x, y - cloudConfig.altitude, z - center.z) + 240)
@@ -242,11 +254,68 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     lifetime.abort(new Error('3D 视口已中断，请重新验证。'))
     onContextLost()
   }
+  function startPick(event) {
+    pointerStart = event.button === 0 ? [event.clientX, event.clientY] : undefined
+  }
+
+  function selectPick(event) {
+    const start = pointerStart
+    pointerStart = undefined
+    if (!start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4 || !model) return
+    const rect = canvas.getBoundingClientRect()
+    const ray = new Raycaster()
+    ray.setFromCamera(new Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
+      1 - (event.clientY - rect.top) / rect.height * 2), camera)
+    const hit = ray.intersectObject(model).find(row => row.object.userData.placements &&
+      !(canvas.dataset.terrainBend === 'true' && row.object.userData.formalTerrain))
+    if (!hit) return
+    const place = hit.object.userData.placements[hit.instanceId ?? 0]
+    if (place) run.onPick({ name: place.name, placementId: place.placementId, modelId: place.modelId,
+      versionId: place.versionId, meshName: hit.object.name })
+  }
+
+  if (formal && run.onPick) {
+    canvas.addEventListener('pointerdown', startPick)
+    canvas.addEventListener('pointerup', selectPick)
+  }
   canvas.addEventListener('webglcontextlost', contextLost)
+  const stopAutoFrame = () => { keepInFrame = false }
+  controls.addEventListener('start', stopAutoFrame)
   controls.addEventListener('change', draw)
   const observer = new ResizeObserver(resize)
   observer.observe(host)
   resize()
+
+  function corners() {
+    const { min, max } = bounds
+    return [min.x, max.x].flatMap(x => [min.y, max.y].flatMap(y =>
+      [min.z, max.z].map(z => new Vector3(x, y, z))))
+  }
+
+  function frameBounds() {
+    const { center, radius } = sphere
+    const direction = camera.position.clone().sub(controls.target).normalize()
+    if (!direction.lengthSq()) direction.set(1, 0.7, 1).normalize()
+    const halfY = MathUtils.degToRad(camera.fov / 2)
+    const halfFov = Math.min(halfY, Math.atan(Math.tan(halfY) * camera.aspect))
+    let distance = radius * 1.12 / Math.sin(halfFov)
+    if (formal) {
+      const right = new Vector3().crossVectors(camera.up, direction).normalize()
+      if (right.lengthSq() > 0.01) {
+        const up = new Vector3().crossVectors(direction, right)
+        const tanY = Math.tan(halfY)
+        const tanX = tanY * camera.aspect
+        distance = Math.max(radius * .1, ...corners().map(point => {
+          const delta = point.sub(center)
+          const margin = Math.max(Math.abs(delta.dot(right)) / tanX, Math.abs(delta.dot(up)) / tanY)
+          return delta.dot(direction) + margin * 1.18
+        }))
+      }
+    }
+    controls.target.copy(center)
+    camera.position.copy(center).addScaledVector(direction, distance)
+    controls.update()
+  }
 
   return {
     async setEnvironment(environment) {
@@ -262,26 +331,46 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       }
     },
     async mount() {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
-      const modelUrl = run.modelUrl ?? '/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id })
-      const response = await fetch(modelUrl, { signal })
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({}))
-        const reason = result.message || result.error || ('HTTP ' + response.status)
-        throw new Error('模型「' + baseline.model.name + '」加载失败。' + reason)
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(formal ? 90000 : 30000)])
+      let report
+      if (formal) {
+        model = new Group()
+        placement.add(model)
+        report = await loadFormalModels(model, run.geometries, async (key, current) => {
+          return parseGlb(await run.assetBuffer(key, current), current)
+        }, signal, disposeModel)
+        if (!report.count) throw new Error('没有可绘制的模型。' + (report.failures[0]?.message ?? '请检查场景资产。'))
+        const limit = report.focusBounds
+        if (limit.isEmpty()) bounds.setFromObject(model)
+        else bounds.copy(limit)
+        canvas.dataset.mountedCount = String(report.count)
+        canvas.dataset.terrainMeshes = String(report.terrainMeshes)
+      } else {
+        const modelUrl = run.modelUrl ?? '/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id })
+        const response = await fetch(modelUrl, { signal })
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}))
+          const reason = result.message || result.error || ('HTTP ' + response.status)
+          throw new Error('模型「' + baseline.model.name + '」加载失败。' + reason)
+        }
+        const parsed = await parseGlb(await response.arrayBuffer(), signal)
+        if (signal.aborted) { disposeModel(parsed); signal.throwIfAborted() }
+        model = parsed
+        placement.add(model)
+        scene.updateMatrixWorld(true)
+        bounds.setFromObject(placement, true)
       }
-      const parsed = await parseGlb(await response.arrayBuffer(), signal)
-      if (signal.aborted) { disposeModel(parsed); signal.throwIfAborted() }
-      model = parsed
-      placement.add(model)
-      scene.updateMatrixWorld(true)
-      bounds.setFromObject(placement, true)
       bounds.getBoundingSphere(sphere)
       if (bounds.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) {
         throw new Error('模型没有可定位的几何，请检查基线模型。')
       }
       shadows.registerModel(model)
       fog.registerModel(model)
+      if (run.terrain && report?.terrainMeshes) {
+        const center = new Box3().setFromObject(model).getCenter(new Vector3())
+        terrain = createFormalTerrain(model, run.terrain, center)
+      }
+      if (run.autoFrame) frameBounds()
       clouds.configure(cloudConfig, sphere.center)
       lighting.invalidateShadow()
       shadows.configure(shadow, lighting.castsShadow, bounds)
@@ -295,33 +384,32 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
       canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
       canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
+      if (formal) return report
       const source = baseline.environmentPreset ?? baseline.source?.lightingPreset
       const description = source ? ' 灯光使用旧预设「' + source.name + '」修订 ' + source.revision + '。' : ''
       return '「' + baseline.model.name + '」首帧已绘制 ' + canvas.dataset.triangles + ' 个三角面。' + description
     },
 
+    setCamera(preset) {
+      keepInFrame = false
+      camera.position.fromArray(preset.position)
+      controls.target.fromArray(preset.target)
+      controls.update()
+      draw()
+    },
+
     async focus() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
       const { center, radius } = sphere
-      const direction = camera.position.clone().sub(controls.target).normalize()
-      if (!direction.lengthSq()) direction.set(1, 0.7, 1).normalize()
-      const halfY = MathUtils.degToRad(camera.fov / 2)
-      const halfFov = Math.min(halfY, Math.atan(Math.tan(halfY) * camera.aspect))
-      const distance = radius * 1.12 / Math.sin(halfFov)
-      controls.target.copy(center)
-      camera.position.copy(center).addScaledVector(direction, distance)
-      controls.update()
+      keepInFrame = formal
+      frameBounds()
       await nextFrame(signal)
       draw()
       // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
-      for (const x of [bounds.min.x, bounds.max.x]) {
-        for (const y of [bounds.min.y, bounds.max.y]) {
-          for (const z of [bounds.min.z, bounds.max.z]) {
-            const point = new Vector3(x, y, z).project(camera)
-            if (![point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)) {
-              throw new Error('聚焦后模型仍超出视口，请重新验证。')
-            }
-          }
+      for (const corner of corners()) {
+        const point = corner.project(camera)
+        if (![point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)) {
+          throw new Error('聚焦后模型仍超出视口，请重新验证。')
         }
       }
       if (controls.target.distanceTo(center) > Math.max(1e-6, radius * 1e-5)
@@ -335,7 +423,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       lifetime.abort()
       observer.disconnect()
       canvas.removeEventListener('webglcontextlost', contextLost)
+      canvas.removeEventListener('pointerdown', startPick)
+      canvas.removeEventListener('pointerup', selectPick)
       controls.removeEventListener('change', draw)
+      controls.removeEventListener('start', stopAutoFrame)
       controls.dispose()
       disposeModel(model)
       shadows.dispose()

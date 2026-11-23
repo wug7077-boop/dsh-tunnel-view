@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { registerFormalScene } from './formal-scene.js'
 import { registerAdminPages } from './admin-pages.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import { loadLineSnapshots } from './line-snapshot.js'
@@ -39,7 +40,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
   registerSceneVerification(ctx, config?.sceneVerification)
   registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
-  await registerManagement(ctx, config?.management)
+  const management = await registerManagement(ctx, config?.management)
+  registerFormalScene(ctx, management)
   registerAdminPages(ctx)
   registerEnvironmentPresetAdmin(ctx)
 }

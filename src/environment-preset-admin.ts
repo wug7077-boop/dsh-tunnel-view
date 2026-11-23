@@ -1,12 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { VerificationError } from './scene-baseline.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
+import { formalPresetReferences } from './formal-scene.js'
 import { stageCatalogService, stagePresetReferences, type SceneStageCatalogReader } from './scene-stage.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
 export function registerEnvironmentPresetAdmin(ctx: Context) {
   const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
-  const refs = (id: string) => stagePresetReferences(ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined, id)
+  const refs = async (id: string) => [...formalPresetReferences(id),
+    ...await stagePresetReferences(ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined, id)]
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/environment-presets', async request => {
     const headers = { 'cache-control': 'no-store' }
     try {

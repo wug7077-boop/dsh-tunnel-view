@@ -98,7 +98,7 @@ function anchorInput(input: unknown): Anchor | null {
   return failure(400, '请选择隧道坐标或线路桩号。')
 }
 
-async function locateAnchor(source: TunnelLineSnapshots | undefined, place: Placement, path: Space[]) {
+export async function locateAnchor(source: TunnelLineSnapshots | undefined, place: Placement, path: Space[]) {
   const anchor = place.anchor
   if (!anchor) return { status: 'unplaced' as const, message: '尚未设置定位锚点。' }
   if (anchor.kind === 'world') return { status: 'resolved' as const, source: 'world', position: anchor.position, rotation: anchor.rotation }

@@ -2,7 +2,7 @@
   "name": "dsh-tunnel-view",
   "version": "0.1.0",
   "private": true,
-  "description": "DSH 隧道业务插件",
+  "description": "DSH \u96a7\u9053\u4e1a\u52a1\u63d2\u4ef6",
   "type": "module",
   "exports": {
     ".": {
@@ -26,7 +26,10 @@
     "!web/scene-ambience.js",
     "!web/scene-clouds.js",
     "licenses",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "fixtures/formal-scene/catalog.json",
+    "!web/formal-scene-models.js",
+    "!web/formal-scene-terrain.js"
   ],
   "dsh": {
     "bundle": {

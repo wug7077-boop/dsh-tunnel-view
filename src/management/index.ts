@@ -79,4 +79,5 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
       }
     }, 'prefix'))
   }
+  return catalog
 }

@@ -34,7 +34,10 @@
     "web/scene-containers.js",
     "web/management.html",
     "web/management-shell.css",
-    "frontend/src/admin/management.tsx"
+    "frontend/src/admin/management.tsx",
+    "web/formal-scene.html",
+    "web/formal-scene.js",
+    "web/formal-scene.css"
   ],
   "style": {
     "source": "bundle",
@@ -246,6 +249,32 @@
       "scope": "html",
       "selector": "#management-root .base-card",
       "readySelector": ".space-management h1",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
+    },
+    {
+      "name": "全线大屏",
+      "route": "scene-overview",
+      "url": "http://127.0.0.1:4178/twin/scene-overview",
+      "scope": "html",
+      "selector": ".formal-card",
+      "readySelector": ".formal-part",
+      "appearance": {
+        "theme": "light",
+        "depth": "raised",
+        "cardBackground": "original"
+      }
+    },
+    {
+      "name": "作业三屏",
+      "route": "scene-triple",
+      "url": "http://127.0.0.1:4178/twin/scene-triple",
+      "scope": "html",
+      "selector": ".formal-card",
+      "readySelector": ".formal-part",
       "appearance": {
         "theme": "light",
         "depth": "raised",

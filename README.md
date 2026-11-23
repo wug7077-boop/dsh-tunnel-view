@@ -141,6 +141,21 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
   http://127.0.0.1:4186 /tmp/dsh-tunnel-view-stage-evidence
 ```
 
+## 全线大屏与作业三屏
+
+`/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。保留「总览」和「恩上大桥」取景。地形按原 `Wutong_Terrain` 网格范围识别，保留原高度阈值、弯曲半径和径向淡出。
+
+`/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。
+
+[原布局与容器快照](fixtures/formal-scene/catalog.json)保存旧配置。摆放、模型及实际资源版本以新库为准，GLB 从 MinIO 读取。页面共享相同资源的下载，重复几何在各格内部合批。槽位使用原归一化矩形，每格按实际画布尺寸更新镜头宽高比。原拱圈验证和容器管理仍从既有入口访问。
+
+```sh
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal-scene.mjs \
+  http://127.0.0.1:4178 /tmp/dsh-formal-scene-evidence
+```
+
+无桌面环境时可在命令前使用 `xvfb-run -a -s '-screen 0 2700x1200x24'`，以覆盖超宽窗口和全屏。
+
 ## 线路目录
 
 `GET /twin/api/lines` 返回已加载线路，按 `lineTagId` 从小到大排列。每条记录包含线路 ID、`name` 和 `status`。可用状态为 `ready`（可查桩号）、`mileage-unavailable`（缺少可用段里程）和 `layout-conflict`（布局冲突）。目录数据源未接入时返回 503。
@@ -249,6 +264,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | 37 元模型管理 | 核心流程已验收 | 复用旧项目元模型列表、详情、版本上传发布、模块定义与实例管理页面。模板与共享模型具有独立身份，实例可以分别定位。 | 独立 DSH 浏览器通过真实 GLB 上传并发布、模块绑定网格、批量创建两个实例和刷新回读。外部动画规则入口另随动画域接入。 |
 | 38 模型管理 | 核心流程已验收 | 复用旧模型列表、详情、上传和发布流程。模型与资源版本分开，保留转换配置、基础元数据和版本网格目录。 | 独立 DSH 浏览器通过真实 GLB 上传、发布、坐标变换、网格路径查看和资源下载。装配聚合另随聚合域接入。 |
 | 39 空间与对象 · 空间管理 | 核心流程已验收 | 保留旧空间树，空间详情将原成员明细明确为摆放实例。空间归属、坐标锚点和模型资源分别管理。按旧段布局导入一个单体隧道、两条线、362 段。 | 独立 DSH 浏览器核对双线同桩号位置、同段两个实例、交界候选、空间参考点、删除保护和 Mesh 版本失效。旧数据库和现存对象已独立恢复，实例位姿、对象缺失与未确认的模块网格见存储迁移报告。 |
+| 40 全线大屏、作业三屏与尺寸适配 | 已完成 | 迁入旧布局和四个容器，复用新库真实摆放和模型资源。独立页面保留原三格比例、取景、全屏与地形弯曲。 | 真实浏览器核对 3,669 / 3,664 / 16 / 1 个摆放、三种窗口尺寸、全屏、聚焦与车道指示器拾取。 |
 
 ### 批次 02 交付范围
 

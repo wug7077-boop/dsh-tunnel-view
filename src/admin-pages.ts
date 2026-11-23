@@ -9,6 +9,8 @@ const pages = [
   { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
   { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
   { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', standalone: true },
+  { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏', standalone: true },
+  { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏', standalone: true },
   { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
   { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
@@ -24,6 +26,8 @@ const assets = [
   ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
   ['/twin/scene-stage/scene-stage.js', 'scene-stage.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-stage/scene-stage.css', 'scene-stage.css', 'text/css; charset=utf-8'],
+  ['/twin/formal-scene/formal-scene.js', 'formal-scene.js', 'application/javascript; charset=utf-8'],
+  ['/twin/formal-scene/formal-scene.css', 'formal-scene.css', 'text/css; charset=utf-8'],
   ['/twin/scene-containers/scene-containers.js', 'scene-containers.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-containers/scene-containers.css', 'scene-containers.css', 'text/css; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
@@ -50,7 +54,8 @@ export function registerAdminPages(ctx: Context): void {
   const loaded = [
     ...pages.map(page => ({
       path: page.path,
-      body: 'standalone' in page ? read(page.file) : read(page.file).replace('{{admin-menu}}', adminMenu(page.path)).replaceAll('{{admin-title}}', page.title),
+      body: read(page.file).replace('{{admin-menu}}', 'standalone' in page ? '' : adminMenu(page.path))
+        .replaceAll('{{admin-title}}', page.title),
       contentType: 'text/html; charset=utf-8',
     })),
     ...['management.js', 'management.css'].map(file => ({

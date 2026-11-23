@@ -1,0 +1,381 @@
+{
+  "schemaVersion": 1,
+  "containers": [
+    {
+      "id": "scene-s0",
+      "name": "全线纵览",
+      "revision": 30,
+      "definition": {
+        "views": [],
+        "features": {
+          "environment": {
+            "presetId": "1241277b-8577-4da4-a5af-b59a824601e9"
+          },
+          "terrainBend": {
+            "presetId": "1"
+          }
+        },
+        "assetRefs": {
+          "tagRefs": [
+            {
+              "role": "main",
+              "tagIds": [
+                1
+              ],
+              "recursive": true
+            },
+            {
+              "role": "main",
+              "tagIds": [
+                2
+              ],
+              "recursive": true
+            },
+            {
+              "role": "main",
+              "tagIds": [
+                8582
+              ],
+              "recursive": true
+            },
+            {
+              "role": "main",
+              "tagIds": [
+                10863
+              ],
+              "recursive": true
+            },
+            {
+              "tagIds": [
+                14259
+              ]
+            }
+          ],
+          "meshRefs": [
+            {
+              "role": "terrain",
+              "scope": "pattern",
+              "modelId": 1,
+              "meshPattern": "Wutong_Terrain"
+            }
+          ],
+          "modelRefs": []
+        },
+        "templateKind": "full-line"
+      }
+    },
+    {
+      "id": "scene-s1",
+      "name": "单体场景",
+      "revision": 8,
+      "definition": {
+        "views": [],
+        "features": {
+          "environment": {
+            "presetId": "e8191a5b-ef82-44dd-b3dc-15ef92d4ba30"
+          }
+        },
+        "assetRefs": {
+          "tagRefs": [
+            {
+              "role": "main",
+              "tagIds": [
+                2
+              ],
+              "recursive": true
+            }
+          ],
+          "modelRefs": []
+        },
+        "templateKind": "single"
+      }
+    },
+    {
+      "id": "scene-s2",
+      "name": "分段场景",
+      "revision": 4,
+      "definition": {
+        "views": [],
+        "features": {
+          "environment": {
+            "presetId": "9db78329-ee91-4199-b72d-9e7ffbbc9321"
+          }
+        },
+        "assetRefs": {
+          "tagRefs": [
+            {
+              "role": "main",
+              "tagIds": [
+                4983,
+                6035
+              ],
+              "recursive": true
+            }
+          ],
+          "modelRefs": []
+        },
+        "templateKind": "segment"
+      }
+    },
+    {
+      "id": "scene-s3",
+      "name": "构件|设备场景",
+      "revision": 5,
+      "definition": {
+        "views": [],
+        "features": {
+          "environment": {
+            "presetId": "85cebf76-9f24-4ea4-898d-03536b01b6d9"
+          }
+        },
+        "assetRefs": {
+          "tagRefs": [
+            {
+              "role": "main",
+              "tagIds": [
+                4983,
+                6035
+              ],
+              "recursive": true
+            }
+          ],
+          "modelRefs": []
+        },
+        "templateKind": "component"
+      }
+    }
+  ],
+  "layouts": [
+    {
+      "id": "layout-overview",
+      "name": "全线纵览",
+      "revision": 1,
+      "config": {
+        "slots": [
+          {
+            "id": "screen-a",
+            "name": "整屏",
+            "rect": {
+              "h": 1,
+              "w": 1,
+              "x": 0,
+              "y": 0
+            },
+            "initial": {
+              "slotId": "screen-a",
+              "viewId": "",
+              "subject": null,
+              "templateId": "scene-s0"
+            },
+            "sortOrder": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "layout-work",
+      "name": "作业三格",
+      "revision": 1,
+      "config": {
+        "slots": [
+          {
+            "id": "screen-a",
+            "name": "单体",
+            "rect": {
+              "h": 1,
+              "w": 0.6666666666666666,
+              "x": 0,
+              "y": 0
+            },
+            "initial": {
+              "slotId": "screen-a",
+              "viewId": "",
+              "subject": null,
+              "templateId": "scene-s1"
+            },
+            "sortOrder": 0
+          },
+          {
+            "id": "screen-b",
+            "name": "分段",
+            "rect": {
+              "h": 0.5,
+              "w": 0.3333333333333333,
+              "x": 0.6666666666666666,
+              "y": 0
+            },
+            "initial": {
+              "slotId": "screen-b",
+              "viewId": "",
+              "subject": {
+                "id": "5117",
+                "kind": "segment",
+                "parentIds": []
+              },
+              "templateId": "scene-s2"
+            },
+            "sortOrder": 1
+          },
+          {
+            "id": "screen-c",
+            "name": "构件·设备",
+            "rect": {
+              "h": 0.5,
+              "w": 0.3333333333333333,
+              "x": 0.6666666666666666,
+              "y": 0.5
+            },
+            "initial": {
+              "slotId": "screen-c",
+              "viewId": "",
+              "subject": {
+                "id": "8034",
+                "kind": "component",
+                "parentIds": []
+              },
+              "templateId": "scene-s3"
+            },
+            "sortOrder": 2
+          }
+        ]
+      }
+    }
+  ],
+  "legacyAssets": [
+    {
+      "tagId": 1,
+      "modelId": 1,
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "tagId": 8582,
+      "modelId": 9758,
+      "position": [
+        60,
+        105.2,
+        40
+      ],
+      "rotation": [
+        0,
+        -1.570796326794897,
+        0
+      ]
+    },
+    {
+      "tagId": 10863,
+      "modelId": 9757,
+      "position": [
+        0,
+        105.2,
+        70
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "tagId": 14259,
+      "modelId": 9770,
+      "position": [
+        0,
+        105,
+        120
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "tagId": 14259,
+      "modelId": 9773,
+      "position": [
+        0,
+        105,
+        120
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "cameraRules": [
+    {
+      "id": "cp-1789457979445",
+      "name": "主线初始化视点",
+      "owner": {
+        "subject": null,
+        "templateId": "scene-s0"
+      },
+      "params": {
+        "presets": [
+          {
+            "name": "恩上大桥",
+            "target": [
+              94,
+              82,
+              300
+            ],
+            "position": [
+              -240,
+              283,
+              620
+            ],
+            "rotationAngle": 0
+          },
+          {
+            "name": "总览",
+            "target": [
+              506,
+              -228,
+              -73
+            ],
+            "position": [
+              -3342,
+              1687,
+              719
+            ],
+            "rotationAngle": 0
+          }
+        ]
+      },
+      "enabled": true
+    }
+  ],
+  "terrainRules": [
+    {
+      "id": "tb-scene-s0",
+      "name": "迁移自容器 scene-s0",
+      "owner": {
+        "subject": null,
+        "templateId": "scene-s0"
+      },
+      "params": {
+        "mode": "altitude",
+        "radius": 80000,
+        "enabled": true,
+        "fadeEnd": 9900,
+        "altitude": {
+          "exitHeight": 1200,
+          "enterHeight": 1500
+        },
+        "fadeStart": 4500
+      },
+      "enabled": true
+    }
+  ]
+}
