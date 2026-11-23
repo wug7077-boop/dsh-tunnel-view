@@ -141,6 +141,12 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
   http://127.0.0.1:4186 /tmp/dsh-tunnel-view-stage-evidence
 ```
 
+### 环境预设设置与容器绑定
+
+打开管理菜单中的「环境预设」。编辑页复用旧页面的参数面板，按天空与灯光、阴影与山影、雾与云、风与音效、渲染效果分组，灯光和阴影分总览、详情两档。完整配置可以查阅和修订。远卡山影、植被风场和 AO／MSAA／SPOM 当前保存参数，场景运行支持情况在编辑页注明。
+
+选中已保存的预设后，在详情的「绑定场景容器」选择正式或验证容器。替换现有预设时会显示原绑定供确认。解绑后该容器改用基础环境。容器引用会阻止删除预设。正式场景绑定持久化在 `sceneStage.editableCatalogFile` 同路径后缀 `.environment.json` 的独立文件，验证容器沿用场景目录。正式和验证入口重新打开时读取最新绑定。
+
 ## 全线大屏与作业三屏
 
 `/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。保留「总览」和「恩上大桥」取景。地形按原 `Wutong_Terrain` 网格范围识别，保留原高度阈值、弯曲半径和径向淡出。

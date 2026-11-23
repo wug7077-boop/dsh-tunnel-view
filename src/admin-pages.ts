@@ -58,7 +58,7 @@ export function registerAdminPages(ctx: Context): void {
         .replaceAll('{{admin-title}}', page.title),
       contentType: 'text/html; charset=utf-8',
     })),
-    ...['management.js', 'management.css'].map(file => ({
+    ...['management.js', 'management.css', 'environment-editor.js'].map(file => ({
       path: '/twin/admin-assets/' + file,
       body: readFileSync(new URL('./web/' + file, import.meta.url), 'utf8'),
       contentType: file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8',

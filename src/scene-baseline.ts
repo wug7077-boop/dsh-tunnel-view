@@ -21,7 +21,7 @@ export interface SceneLighting {
 export type SceneBackground =
   | { mode: 'transparent' }
   | { mode: 'color'; color: string }
-  | { mode: 'gradient'; centerColor: string; midColor?: string; edgeColor: string; centerX: number; centerY: number; midOffset: number; opacity?: number }
+  | { mode: 'gradient'; centerColor: string; midColor?: string; edgeColor: string; centerX: number; centerY: number; midOffset: number; opacity?: number; gradientType?: 'linear'; radius?: number }
 
 export interface SceneVignette {
   color: string
@@ -135,14 +135,17 @@ export function readLighting(value: unknown): SceneLighting | undefined {
 }
 
 export function readBackground(value: unknown): SceneBackground {
-  const { mode, color: base, centerColor, midColor, edgeColor, centerX, centerY, midOffset, opacity } = record(value)
+  const { mode, color: base, centerColor, midColor, edgeColor, centerX, centerY, midOffset, opacity, gradientType, radius } = record(value)
   const percent = (n: unknown): n is number => typeof n === 'number' && n >= 0 && n <= 100
   if (mode === 'transparent') return { mode }
   if (mode === 'color' && color(base)) return { mode, color: base }
   if (mode === 'gradient' && color(centerColor) && (midColor === undefined || color(midColor)) && color(edgeColor) &&
       percent(centerX) && percent(centerY) && percent(midOffset) &&
-      (opacity === undefined || (typeof opacity === 'number' && opacity >= 0 && opacity <= 1))) {
-    return { mode, centerColor, midColor, edgeColor, centerX, centerY, midOffset, opacity }
+      (opacity === undefined || (typeof opacity === 'number' && opacity >= 0 && opacity <= 1)) &&
+      (gradientType === undefined || gradientType === 'linear') &&
+      (radius === undefined || (typeof radius === 'number' && radius >= 1 && radius <= 200))) {
+    return { mode, centerColor, midColor, edgeColor, centerX, centerY, midOffset, opacity,
+      ...(gradientType ? { gradientType } : {}), ...(radius ? { radius } : {}) }
   }
   throw new VerificationError(503, '验证预设背景无效，请检查背景模式、颜色和渐变位置。')
 }

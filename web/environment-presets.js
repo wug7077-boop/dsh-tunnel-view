@@ -22,9 +22,16 @@ const editor = element('env-editor')
 const nameField = element('env-edit-name')
 const configField = element('env-edit-config')
 const editorStatus = element('env-editor-status')
-const enabledField = element('env-edit-enabled')
-const sunField = element('env-edit-sun')
-const fogField = element('env-edit-fog')
+const settingsHost = element('env-settings')
+let settingsEditor
+let editorKey = 0
+const binding = element('env-binding')
+const containerSelect = element('env-container')
+const bindButton = element('env-bind')
+const unbindButton = element('env-unbind')
+const openContainer = element('env-open-container')
+const bindingStatus = element('env-binding-status')
+let containers = []
 const deleteButton = element('env-delete')
 const referencesStatus = element('env-references')
 
@@ -75,7 +82,7 @@ function renderDetail(preset) {
   element('env-name').textContent = preset.name
   element('env-meta').textContent = [preset.isDefault ? '场景默认' : '', '修订 ' + preset.revision].filter(Boolean).join(' · ')
   const config = preset.resolved
-  const background = backgroundNames[config.background?.mode] ?? '未配置'
+  const background = config.background?.gradientType === 'linear' ? '线性渐变' : backgroundNames[config.background?.mode] ?? '未配置'
   const fog = config.fog
   const rows = [
     ['环境总开关', onOff(preset.original.enabled)],
@@ -130,12 +137,14 @@ async function loadDetail(id) {
   element('env-edit').hidden = true
   element('env-copy').hidden = true
   deleteButton.disabled = true
+  binding.hidden = true
   status(referencesStatus, '正在读取引用…')
   status(detailStatus, '正在读取生效配置…')
   try {
     const preset = await read({ id, zone: zone.value, theme: theme.value }, controller.signal)
     if (detailRequest !== controller) return
     renderDetail(preset)
+    status(bindingStatus, '')
     status(detailStatus, '')
     void loadReferences(preset, controller.signal)
   } catch (error) {
@@ -146,18 +155,80 @@ async function loadDetail(id) {
   }
 }
 
+function bindingKey(row) { return row.kind + ':' + row.id }
+const selectedContainer = () => containers.find(row => bindingKey(row) === containerSelect.value)
+
+function updateBindingControls() {
+  const row = selectedContainer()
+  bindButton.disabled = saving || !row?.editable || row.presetId === currentPreset?.id
+  unbindButton.disabled = saving || !row?.editable || row.presetId !== currentPreset?.id
+  openContainer.hidden = !row?.href
+  if (row?.href) openContainer.href = row.href
+}
+
 async function loadReferences(preset, signal) {
   try {
-    const { references } = await read({ id: preset.id, references: 1 }, signal)
+    const { containers: rows } = await read({ bindings: 1 }, signal)
     if (signal.aborted) return
+    containers = rows
+    const references = rows.filter(row => row.presetId === preset.id)
     status(referencesStatus, references.length
       ? references.map(ref => ref.name + (ref.enabled ? '' : '（已停用）')).join('、')
       : '无容器引用')
     deleteButton.disabled = preset.isDefault || references.length > 0
+    const previous = containerSelect.value
+    containerSelect.replaceChildren(new Option('请选择场景容器', ''))
+    for (const [kind, name] of [['formal', '正式大屏与三屏'], ['stage', '验证场景']]) {
+      const group = document.createElement('optgroup')
+      group.label = name
+      for (const row of rows.filter(item => item.kind === kind)) {
+        const bound = presets.find(item => item.id === row.presetId)
+        group.append(new Option(row.name + (row.enabled ? '' : '（已停用）') +
+          ' · ' + (bound?.name ?? '未绑定') + (row.editable ? '' : '（只读）'), bindingKey(row)))
+      }
+      if (group.children.length) containerSelect.append(group)
+    }
+    containerSelect.value = rows.some(row => bindingKey(row) === previous) ? previous : ''
+    binding.hidden = !rows.length
+    updateBindingControls()
   } catch {
-    if (!signal.aborted) status(referencesStatus, '无法读取引用，当前不能删除。', true)
+    if (!signal.aborted) {
+      binding.hidden = true
+      status(referencesStatus, '无法读取容器绑定。', true)
+    }
   }
 }
+
+async function saveBinding(unbind) {
+  const row = selectedContainer()
+  const preset = currentPreset
+  if (saving || !row?.editable || !preset || (unbind && row.presetId !== preset.id)) return
+  const existing = presets.find(item => item.id === row.presetId)
+  if (!unbind && existing && existing.id !== preset.id &&
+      !window.confirm('将「' + row.name + '」的环境从「' + existing.name + '」改为「' + preset.name + '」？')) return
+  saving = true
+  updateBindingControls()
+  try {
+    await write({ action: 'bind', kind: row.kind, containerId: row.id,
+      presetId: unbind ? null : preset.id, expectRevision: row.revision })
+    if (currentPreset === preset) {
+      await loadReferences(preset, detailRequest.signal)
+      status(bindingStatus, unbind ? '已解除容器绑定。' : '已绑定到「' + row.name + '」。')
+    }
+  } catch (error) {
+    if (currentPreset === preset) {
+      await loadReferences(preset, detailRequest.signal)
+      status(bindingStatus, error.message, true)
+    }
+  } finally {
+    saving = false
+    updateBindingControls()
+  }
+}
+
+containerSelect.addEventListener('change', () => { status(bindingStatus, ''); updateBindingControls() })
+bindButton.addEventListener('click', () => saveBinding(false))
+unbindButton.addEventListener('click', () => saveBinding(true))
 
 function readConfig() {
   let config
@@ -166,27 +237,33 @@ function readConfig() {
   return config
 }
 
-function syncEditOptions() {
+async function refreshSettings() {
+  const active = draft
+  if (!active) return
   try {
-    const config = readConfig()
-    enabledField.checked = config.enabled === true
-    sunField.value = config.lighting?.zones?.overview?.directional?.intensity ?? ''
-    fogField.value = config.atmosphere?.fog?.mountain?.start ?? ''
-    for (const field of [enabledField, sunField, fogField]) field.disabled = false
-  } catch {
-    for (const field of [enabledField, sunField, fogField]) field.disabled = true
+    const { mountEnvironmentEditor } = await import('/twin/admin-assets/environment-editor.js')
+    if (draft !== active) return
+    settingsEditor ??= mountEnvironmentEditor(settingsHost, patch => {
+      if (!draft || saving) return
+      configField.value = JSON.stringify({ ...readConfig(), ...patch }, null, 2)
+      settingsEditor.render(readConfig(), editorKey)
+    })
+    settingsEditor.render(readConfig(), editorKey)
+  } catch (error) {
+    if (draft === active) status(editorStatus, error.message, true)
   }
 }
 
 function beginDraft(id, revision, name, config) {
   const formatted = JSON.stringify(config, null, 2)
   draft = { id, revision, name, formatted }
+  editorKey++
   nameField.value = name
   configField.value = formatted
   element('env-editor-title').textContent = id ? '编辑预设 · 修订 ' + revision : '新建预设草稿'
   status(editorStatus, '')
   editor.hidden = false
-  syncEditOptions()
+  refreshSettings()
   nameField.focus()
 }
 
@@ -201,17 +278,24 @@ function discardDraft() {
   return true
 }
 
+async function write(body) {
+  const response = await fetch('/twin/api/environment-presets/save', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+  if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('请检查登录状态及预设服务。')
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || '无法保存环境预设。')
+  return result
+}
+
 async function savePreset(body) {
   saving = true
+  updateBindingControls()
   element('env-save').disabled = true
   nameField.readOnly = configField.readOnly = true
+  settingsHost.inert = true
   try {
-    const response = await fetch('/twin/api/environment-presets/save', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-    })
-    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('请检查登录状态及预设服务。')
-    const result = await response.json()
-    if (!response.ok) throw new Error(result.error || '无法保存预设。')
+    const result = await write(body)
     draft = undefined
     editor.hidden = true
     const index = presets.findIndex(item => item.id === result.id)
@@ -228,26 +312,13 @@ async function savePreset(body) {
     saving = false
     element('env-save').disabled = false
     nameField.readOnly = configField.readOnly = false
-    syncEditOptions()
+    settingsHost.inert = false
+    updateBindingControls()
+    refreshSettings()
   }
 }
 
-configField.addEventListener('input', syncEditOptions)
-for (const field of [enabledField, sunField, fogField]) {
-  field.addEventListener('change', () => {
-    if (saving) return
-    try {
-      const config = readConfig()
-      if (field === enabledField) config.enabled = field.checked
-      if (field === sunField && field.value !== '') config.lighting.zones.overview.directional.intensity = field.valueAsNumber
-      if (field === fogField && field.value !== '') config.atmosphere.fog.mountain.start = field.valueAsNumber
-      configField.value = JSON.stringify(config, null, 2)
-      status(editorStatus, '')
-    } catch (error) {
-      status(editorStatus, error.message, true)
-    }
-  })
-}
+configField.addEventListener('change', refreshSettings)
 element('env-edit').addEventListener('click', () => {
   if (!saving && currentPreset && discardDraft()) beginDraft(currentPreset.id, currentPreset.revision,
     currentPreset.name, currentPreset.original)

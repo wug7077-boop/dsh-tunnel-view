@@ -61,6 +61,17 @@
           <dl class="calibration-fields env-fields" id="env-fields"></dl>
           <h3 class="env-reference-heading">引用此预设的场景</h3>
           <p id="env-references" class="notice" role="status"></p>
+          <div class="env-binding" id="env-binding" data-surface="group" hidden>
+            <label class="query-field" for="env-container">绑定场景容器
+              <select id="env-container" class="select" data-control-kind="input"></select>
+            </label>
+            <div class="env-toolbar">
+              <button id="env-bind" type="button" class="btn" data-control-kind="button" data-variant="primary" disabled>绑定此预设</button>
+              <button id="env-unbind" type="button" class="btn" data-control-kind="button" data-variant="secondary" disabled>解除此绑定</button>
+              <a id="env-open-container" class="btn" data-control-kind="button" data-variant="secondary" hidden>打开场景</a>
+            </div>
+            <p id="env-binding-status" class="notice" role="status"></p>
+          </div>
           <details class="env-original" data-surface="group">
             <summary data-control-kind="flat">原始配置</summary>
             <pre id="env-original"></pre>
@@ -71,15 +82,8 @@
           <label class="query-field" for="env-edit-name">预设名称
             <input id="env-edit-name" class="input" data-control-kind="input" maxlength="120" required>
           </label>
-          <div class="env-edit-options">
-            <label for="env-edit-enabled"><input id="env-edit-enabled" type="checkbox"> 环境总开关</label>
-            <label class="query-field" for="env-edit-sun">总览太阳光强度
-              <input id="env-edit-sun" type="number" class="input" data-control-kind="input" min="0" step="any">
-            </label>
-            <label class="query-field" for="env-edit-fog">山地雾起始距离（米）
-              <input id="env-edit-fog" type="number" class="input" data-control-kind="input" min="0" step="any">
-            </label>
-          </div>
+          <div id="env-settings"></div>
+          <p class="muted env-saved-only">风场、远卡山影和高级渲染效果可随预设保存，当前场景暂不执行这些设置。</p>
           <details class="env-original" data-surface="group">
             <summary data-control-kind="flat">完整配置</summary>
             <label class="query-field" for="env-edit-config">配置 JSON

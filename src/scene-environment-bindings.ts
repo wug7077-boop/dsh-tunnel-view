@@ -1,0 +1,48 @@
+import { readFile } from 'node:fs/promises'
+import { record, VerificationError } from './scene-baseline.js'
+import { replaceSceneJson } from './scene-config-write.js'
+
+export interface EnvironmentContainer {
+  id: string
+  name: string
+  presetId: string | null
+  enabled: boolean
+  href?: string
+}
+
+export function formalEnvironmentBindings(defaults: readonly EnvironmentContainer[], file?: string) {
+  const ids = new Set(defaults.map(row => row.id))
+  async function read() {
+    let revision = 1
+    let overrides: Record<string, string | null> = {}
+    if (file) try {
+      const saved = record(JSON.parse(await readFile(file, 'utf8')))
+      const settings = record(saved.overrides)
+      if (typeof saved.revision !== 'number' || !Number.isSafeInteger(saved.revision) || saved.revision < 1 ||
+          !saved.overrides || typeof saved.overrides !== 'object' || Array.isArray(saved.overrides) || Object.entries(settings).some(([id, preset]) => !ids.has(id) ||
+            (preset !== null && (typeof preset !== 'string' || !preset)))) {
+        throw new Error('绑定配置无效')
+      }
+      revision = saved.revision
+      overrides = settings as Record<string, string | null>
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw new VerificationError(503, '无法读取正式场景的环境绑定。')
+      }
+    }
+    const containers = defaults.map(row => ({ ...row,
+      presetId: Object.hasOwn(overrides, row.id) ? overrides[row.id] : row.presetId }))
+    return { revision, editable: Boolean(file), containers, overrides }
+  }
+  return {
+    read,
+    async save(id: string, presetId: string | null, expectRevision: unknown) {
+      if (!file) throw new VerificationError(503, '正式场景的环境绑定为只读。')
+      if (!ids.has(id)) throw new VerificationError(404, '找不到正式场景容器。')
+      const current = await read()
+      if (expectRevision !== current.revision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
+      await replaceSceneJson(file, { revision: current.revision + 1, overrides: { ...current.overrides, [id]: presetId } })
+    },
+  }
+}
+export type FormalEnvironmentBindings = ReturnType<typeof formalEnvironmentBindings>

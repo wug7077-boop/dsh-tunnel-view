@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import type { TunnelLineSnapshots } from './linear-span-query.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-plugin.js'
 import { registerProtectedResource } from './web-resource.js'
+import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { VerificationError } from './scene-baseline.js'
 import { locateAnchor, spaceAncestors } from './management/spaces.js'
 import type { Catalog, Model, Placement, Resource, State, Vector } from './management/store.js'
@@ -24,18 +25,19 @@ type Fixture = { containers: Container[]; layouts: { id: string; name: string; r
   legacyAssets: PlacementInput[]; cameraRules: LegacyRule<{ presets: Camera[] }>[]; terrainRules: LegacyRule<Terrain>[] }
 const fixture: Fixture = JSON.parse(readFileSync(new URL('../fixtures/formal-scene/catalog.json', import.meta.url), 'utf8'))
 
-export function formalPresetReferences(id: string) {
-  return fixture.containers.filter(container => container.definition.features.environment.presetId === id)
-    .map(container => ({ id: container.id, name: container.name, enabled: true }))
-}
+const environmentContainers = fixture.containers.map(container => ({
+  id: container.id, name: container.name.replace('|', '与'), enabled: true,
+  presetId: container.definition.features.environment.presetId,
+  href: container.id === 'scene-s0' ? '/twin/scene-overview' : '/twin/scene-triple',
+}))
 
 type Geometry = { placementId?: number; tagId?: number; modelId: number; versionId: number; assetKey: string; name: string;
   position: Vector; rotation: Vector; transform: Resource['transform']; terrainPattern?: string }
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
-async function assemble(slot: Slot, state: State, assets: Record<string, Asset>, provider?: SceneEnvironmentService,
-  lines?: TunnelLineSnapshots) {
+async function assemble(slot: Slot, state: State, assets: Record<string, Asset>, provider: SceneEnvironmentService | undefined,
+  environmentBindings: Map<string, string | null>, lines?: TunnelLineSnapshots) {
   const container = fixture.containers.find(row => row.id === slot.initial.templateId)
   if (!container) throw new VerificationError(503, '布局引用的原场景容器不存在。')
   const { definition } = container
@@ -80,8 +82,14 @@ async function assemble(slot: Slot, state: State, assets: Record<string, Asset>,
   }
   if (!geometries.length) issues.push({ message: '当前容器没有可装配的真实模型。' })
   const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'
-  const selected = provider ? await provider.resolve(definition.features.environment.presetId, undefined, zone) : undefined
-  if (!selected) issues.push({ message: '环境预设插件未启用。' })
+  const boundPreset = environmentBindings.get(container.id)
+  let selected
+  if (provider && boundPreset) {
+    try { selected = await provider.resolve(boundPreset, undefined, zone) }
+    catch (error) {
+      issues.push({ message: error instanceof VerificationError ? error.message : '无法应用绑定的环境预设。' })
+    }
+  } else if (boundPreset) issues.push({ message: '环境预设插件未启用。' })
   const cameras = fixture.cameraRules.find(rule => rule.enabled && rule.owner.templateId === container.id)?.params.presets ?? []
   const terrain = fixture.terrainRules.find(rule => rule.enabled && rule.owner.templateId === container.id)?.params
   const modelName = container.name.replace('|', '与')
@@ -97,16 +105,18 @@ async function assemble(slot: Slot, state: State, assets: Record<string, Asset>,
   }
 }
 
-export function registerFormalScene(ctx: Context, catalog: Catalog) {
+export function registerFormalScene(ctx: Context, catalog: Catalog, bindingFile?: string) {
+  const bindings = formalEnvironmentBindings(environmentContainers, bindingFile)
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene', async request => {
     try {
       const id = new URL(request.url).searchParams.get('layout')
       const layout = fixture.layouts.find(entry => entry.id === id)
       if (!layout) throw new VerificationError(404, '找不到原场景布局。')
-      const state = await catalog.read()
+      const [state, environment] = await Promise.all([catalog.read(), bindings.read()])
+      const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
-      const slots = await Promise.all(layout.config.slots.map(slot => assemble(slot, state, assets, provider, ctx.get('tunnelLineSnapshots'))))
+      const slots = await Promise.all(layout.config.slots.map(slot => assemble(slot, state, assets, provider, byId, ctx.get('tunnelLineSnapshots'))))
       return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {
@@ -114,4 +124,5 @@ export function registerFormalScene(ctx: Context, catalog: Catalog) {
         { status: error instanceof VerificationError ? error.status : 500 })
     }
   }))
+  return bindings
 }

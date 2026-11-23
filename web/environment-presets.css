@@ -25,9 +25,23 @@
 #env-editor { border-top: 1px solid var(--color-border); margin-top: var(--space-5); padding-top: var(--space-4); }
 #env-editor h3 { margin: 0 0 var(--space-3); font-size: var(--font-size-md); }
 #env-editor textarea { box-sizing: border-box; width: 100%; resize: vertical; font: var(--font-size-sm)/1.5 monospace; }
-.env-edit-options { display: grid; gap: var(--space-3); margin-block: var(--space-4); grid-template-columns: 1fr 1fr; }
-.env-edit-options > label:first-child { grid-column: 1 / -1; }
 @media (max-width: 640px) {
   .env-workbench { grid-template-columns: minmax(0, 1fr); }
-  .env-edit-options { grid-template-columns: 1fr; }
 }
+
+.env-binding { display: grid; gap: var(--space-2); margin-bottom: var(--space-4); }
+#env-settings { margin-block: var(--space-4); }
+.env-saved-only { margin-block: var(--space-3); }
+.st3-env-panel, .st3-env-card { min-width: 0; }
+.st3-env-grid { display: grid; gap: var(--space-3); }
+.st3-env-card { border: 1px solid var(--color-border); border-radius: var(--radius-lg); margin-bottom: var(--space-2); }
+.st3-env-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border); font-weight: 600; }
+.st3-env-card-body { padding: var(--space-3); }
+.st3-env-row { margin-bottom: var(--space-2); }
+.st3-env-row-controls, .st3-env-switch, .st3-env-inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.st3-env-slider { flex: 1; min-width: 70px; }
+.st3-env-number { width: 90px; }
+.st3-env-hint, .st3-env-effect-label { color: var(--color-text-muted); }
+.st3-env-effect { display: flex; align-items: center; justify-content: space-between; padding-block: var(--space-1); }
+.st3-env-select { max-width: 100%; }
+.st3-env-panel [aria-label="环境分类"] { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-bottom: var(--space-3); }

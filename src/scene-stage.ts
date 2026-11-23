@@ -36,12 +36,11 @@ interface StageCatalog {
 }
 
 export const stageCatalogService = 'tunnelSceneStageCatalog'
-export type SceneStageCatalogReader = (() => Promise<StageCatalog>) & { baselineFile?: string }
-
-export async function stagePresetReferences(stage: SceneStageCatalogReader | undefined, presetId: string) {
-  if (!stage) throw new VerificationError(503, '当前实例无法查询场景容器引用。')
-  return (await stage()).containers.filter(item => item.presetId === presetId)
-    .map(({ id, name, enabled }) => ({ id, name, enabled }))
+export type SceneStageCatalogReader = (() => Promise<StageCatalog>) & {
+  baselineFile?: string
+  configured: boolean
+  editable: boolean
+  saveEnvironment(id: string, presetId: string | null, expectRevision: unknown): Promise<void>
 }
 
 export function stageSelection(catalog: StageCatalog, layoutId: unknown, slotId: unknown, requested?: string | null) {
@@ -111,7 +110,19 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
     if (!config?.catalogFile) throw new VerificationError(503, '当前实例未配置场景目录。')
     return loadCatalog(config.catalogFile, config.editableCatalogFile)
   }
-  ctx.provide(stageCatalogService, Object.assign(readStage, { baselineFile }))
+  const stage: SceneStageCatalogReader = Object.assign(readStage, {
+    baselineFile, configured: Boolean(config?.catalogFile), editable: Boolean(config?.editableCatalogFile),
+    async saveEnvironment(id: string, presetId: string | null, expectRevision: unknown) {
+      if (!config?.editableCatalogFile) throw new VerificationError(503, '验证场景的容器绑定为只读。')
+      const current = await readStage()
+      if (current.revision !== expectRevision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
+      if (!current.containers.some(row => row.id === id)) throw new VerificationError(404, '找不到验证场景容器。')
+      const value = { ...current, revision: current.revision + 1,
+        containers: current.containers.map(row => row.id === id ? { ...row, presetId } : row) }
+      await replaceSceneJson(config.editableCatalogFile, checkedCatalog(value))
+    },
+  })
+  ctx.provide(stageCatalogService, stage)
   const resource = (suffix: string, handler: (query: URLSearchParams, catalog: StageCatalog, file: string) => Promise<unknown>) => {
     ctx.effect(() => registerProtectedResource(ctx, prefix + suffix, async request => {
       try {

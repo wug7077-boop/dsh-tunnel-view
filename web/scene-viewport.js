@@ -149,10 +149,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     scene.background = !background || background.mode === 'color' ? new Color(background?.color ?? '#243746') : null
     host.style.removeProperty('background-image')
     if (background?.mode === 'gradient') {
-      const { centerX, centerY, centerColor, midColor, midOffset, edgeColor, opacity = 1 } = background
+      const { centerX, centerY, centerColor, midColor, midOffset, edgeColor, opacity = 1, gradientType, radius = 100 } = background
       const stop = (color, position) => `${opacity < 1 ? translucentColor(color, opacity) : color} ${position}%`
-      const stops = [stop(centerColor, 0), ...(midColor ? [stop(midColor, midOffset)] : []), stop(edgeColor, 100)]
-      host.style.backgroundImage = `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${stops.join(', ')})`
+      const scale = gradientType === 'linear' ? 1 : radius / 100
+      const stops = [stop(centerColor, 0), ...(midColor ? [stop(midColor, midOffset * scale)] : []), stop(edgeColor, 100 * scale)]
+      host.style.backgroundImage = gradientType === 'linear' ? `linear-gradient(180deg, ${stops.join(', ')})`
+        : `radial-gradient(ellipse at ${centerX}% ${centerY}%, ${stops.join(', ')})`
     }
     vignette?.remove()
     vignette = undefined

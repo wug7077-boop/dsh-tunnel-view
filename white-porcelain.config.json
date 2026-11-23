@@ -37,7 +37,8 @@
     "frontend/src/admin/management.tsx",
     "web/formal-scene.html",
     "web/formal-scene.js",
-    "web/formal-scene.css"
+    "web/formal-scene.css",
+    "frontend/src/admin/domains/environment-presets"
   ],
   "style": {
     "source": "bundle",

@@ -139,11 +139,12 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
     ? [Math.cos(elevation) * Math.sin(azimuth), Math.sin(elevation), Math.cos(elevation) * Math.cos(azimuth)]
     : direction.mode === 'offset' && Array.isArray(offset) && offset.length === 3
       ? offset.map(value => Number(value) / Math.hypot(...offset)) : undefined
+  const desert = record(record(config.atmosphere).ambience).biome === 'desert'
   const lighting = readLighting({
     enabled: config.enabled,
     ambient: { ...ambient, color: hex(ambient.color) },
     hemisphere: { ...hemisphere, skyColor: hex(hemisphere.skyColor), groundColor: hex(hemisphere.groundColor) },
-    directional: { ...directional, color: hex(directional.color), direction: unit },
+    directional: { ...directional, color: hex(directional.color ?? (desert ? '#ffe6b8' : '#fff4e6')), direction: unit },
   })!
   const bgEnabled = config.enabled === true && bg.enabled === true
   const gradient = record(bg.gradient)
@@ -151,11 +152,12 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
   const background = readBackground(!bgEnabled ? { mode: 'transparent' }
     : bg.mode === 'gradient' ? {
       ...radial, mode: 'gradient', midColor: radial.midColor ?? undefined,
+      gradientType: gradient.type === 'linear' ? 'linear' : undefined,
+      radius: gradient.type === 'linear' || radial.radius === 100 ? undefined : radial.radius,
       midOffset: radial.midOffset ?? 65, opacity: gradient.overlayOpacity === 1 ? undefined : gradient.overlayOpacity,
     }
       : { mode: bg.mode, color: hex(bg.color) })
   const atmosphere = record(config.atmosphere)
-  const desert = record(atmosphere.ambience).biome === 'desert'
   const sky = config.enabled === true && atmosphere.enabled === true && record(atmosphere.sky).enabled === true
     ? (desert ? { zenith: '#7a9cc4', horizon: '#dcc6a0' } : { zenith: '#3f6ea8', horizon: '#c6dcec' })
     : undefined
