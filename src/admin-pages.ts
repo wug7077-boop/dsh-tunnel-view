@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { readFileSync } from 'node:fs'
-import { stageCatalogService } from './scene-stage-catalog.js'
 import { registerProtectedResource } from './web-resource.js'
 
 const pages = [
@@ -19,7 +18,18 @@ const pages = [
   { path: '/twin/tags', file: 'management.html', title: '空间与对象' },
 ] as const
 const verificationPaths = new Set<string>(['/twin/scene-verification', '/twin/scene-stage'])
-const mainAdminService = 'tunnelMainAdmin'
+const managementPaths = new Set<string>(['/twin/meta-models', '/twin/models', '/twin/tags'])
+const adminScopes = {
+  main: { service: 'tunnelMainAdmin', home: '/twin/admin', shared: '/twin/admin-assets/' },
+  verification: { service: 'tunnelVerificationAdmin', home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/' },
+  assets: { service: 'tunnelAssetsAdmin', home: '/twin/meta-models', shared: '/twin/assets/static/' },
+} as const
+type Scope = keyof typeof adminScopes
+
+function pageScope(path: string): Scope {
+  if (verificationPaths.has(path)) return 'verification'
+  return managementPaths.has(path.split('#')[0]) ? 'assets' : 'main'
+}
 const assets = [
   ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
   ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
@@ -50,13 +60,11 @@ const menuGroups = [
   { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
 ]
 
-function adminMenu(current: string, main: boolean, verification: boolean): string {
-  const home = main ? '/twin/admin' : '/twin/scene-verification'
-  const menuScript = verificationPaths.has(current)
-    ? '/twin/scene-verification/assets/workspace-menu.js' : '/twin/admin-assets/workspace-menu.js'
+function adminMenu(current: string, scopes: Set<Scope>, home: string): string {
+  const menuScript = adminScopes[pageScope(current)].shared + 'workspace-menu.js'
   const groups = menuGroups.map(({ title, routes, newTab }) => {
     const target = newTab ? ' target="_blank" rel="noopener"' : ''
-    const visible = routes.filter(path => verificationPaths.has(path) ? verification : main)
+    const visible = routes.filter(path => scopes.has(pageScope(path)))
     if (!visible.length) return ''
     const links = visible.map(path => {
       const name = pages.find(page => page.path === path)?.title ?? '网格目录'
@@ -87,41 +95,46 @@ function textRoute(ctx: Context, path: string, contentType: string, body: () => 
   }))
 }
 
-export function registerAdminPages(ctx: Context, scope: 'main' | 'verification'): void {
+export function registerAdminPages(ctx: Context, scope: Scope): void {
   const main = scope === 'main'
-  const sharedPrefix = main ? '/twin/admin-assets/' : '/twin/scene-verification/assets/'
-  const viewport = readBuilt('scene-viewport.js')
-  ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
+  const sharedPrefix = adminScopes[scope].shared
+  ctx.provide(adminScopes[scope].service, true)
+  if (scope !== 'assets') {
+    const viewport = readBuilt('scene-viewport.js')
+    ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
+  }
   if (main) {
-    ctx.provide(mainAdminService, true)
     for (const path of ['/twin/admin', '/twin/admin/']) {
       ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
         status: 302,
         headers: { location: pages[0].path, 'cache-control': 'no-store' },
       })))
     }
-    for (const file of ['management.js', 'management.css', 'environment-editor.js']) {
-      const body = readBuilt(file)
-      const type = file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8'
-      ctx.effect(() => textRoute(ctx, '/twin/admin-assets/' + file, type, () => body))
-    }
+  }
+  const bundles = main ? ['environment-editor.js'] : scope === 'assets' ? ['management.js', 'management.css'] : []
+  for (const file of bundles) {
+    const body = readBuilt(file)
+    const type = file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8'
+    ctx.effect(() => textRoute(ctx, '/twin/admin-assets/' + file, type, () => body))
   }
   for (const page of pages) {
-    if (verificationPaths.has(page.path) === main) continue
+    if (pageScope(page.path) !== scope) continue
     const template = read(page.file).replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path)
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => {
-      const hasMain = main || Boolean(ctx.get(mainAdminService))
-      const hasVerification = !main || Boolean(ctx.get(stageCatalogService))
-      return template.replace('{{admin-menu}}', adminMenu(page.path, hasMain, hasVerification))
-        .replaceAll('{{admin-home}}', hasMain ? '/twin/admin' : '/twin/scene-verification')
-        .replaceAll('{{verification-enabled}}', String(hasVerification))
+      const scopes = new Set((Object.keys(adminScopes) as Scope[]).filter(key =>
+        key === scope || Boolean(ctx.get(adminScopes[key].service))))
+      const home = adminScopes[scopes.has('main') ? 'main' : scope].home
+      return template.replace('{{admin-menu}}', adminMenu(page.path, scopes, home))
+        .replaceAll('{{admin-home}}', home)
+        .replaceAll('{{verification-enabled}}', String(scopes.has('verification')))
     }))
   }
   for (const [path, file, type] of assets) {
     const shared = sharedPaths.has(path)
-    const verificationAsset = [...verificationPaths].some(prefix => path.startsWith(prefix + '/'))
-    if (!shared && verificationAsset === main) continue
+    const owner = [...verificationPaths].some(prefix => path.startsWith(prefix + '/')) ? 'verification'
+      : file === 'management-shell.css' ? 'assets' : 'main'
+    if (!shared && owner !== scope) continue
     const route = shared && !main ? sharedPrefix + file : path
     const body = read(file)
     ctx.effect(() => textRoute(ctx, route, type, () => body))

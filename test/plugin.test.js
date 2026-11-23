@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view'
+import * as assetsPlugin from 'dsh-tunnel-view/assets'
+import { sceneAssetsService } from 'dsh-tunnel-view/scene-assets-contract'
 import * as verificationPlugin from 'dsh-tunnel-view/scene-verification'
 import * as environmentPlugin from 'dsh-tunnel-view/environment'
 
@@ -257,4 +262,38 @@ test('验证插件先挂载时独立提供页面，主插件挂载和卸载后�
     await ctx.fiber.dispose()
   }
   assert.equal(routes.size, 0)
+})
+
+test('资产插件可独立挂载和卸载，提供场景查询与管理页面', async t => {
+  const ctx = new Context()
+  const routes = new Map()
+  ctx.provide('webServer', {
+    register(route) {
+      assert.ok(!routes.has(route.path))
+      routes.set(route.path, route)
+      return () => routes.delete(route.path)
+    },
+  })
+  try {
+    const dataDir = await mkdtemp(join(tmpdir(), 'tunnel-assets-'))
+    t.after(() => rm(dataDir, { recursive: true, force: true }))
+    const assets = await ctx.plugin(assetsPlugin, { dataDir }).await()
+    assert.ok(routes.has('/twin/models'))
+    assert.ok(routes.has('/twin/api/spaces'))
+    assert.ok(routes.has('/twin/assets/static/open-design.css'))
+    const page = await routes.get('/twin/models').resource()
+    assert.doesNotMatch(await page.text(), /href="\/twin\/scene-overview"/)
+    const service = ctx.get(sceneAssetsService)
+    assert.deepEqual(await service.listSpaces(), [])
+    const [result] = await service.resolve([{
+      spaceIds: [1], reportMissingSpaces: true, legacyAssets: [], meshPrefixes: [],
+    }])
+    assert.deepEqual(result.assets, [])
+    assert.match(result.issues[0].message, /空间节点 #1 不存在/)
+    await assets.dispose()
+    assert.equal(ctx.get(sceneAssetsService), undefined)
+    assert.equal(routes.size, 0)
+  } finally {
+    await ctx.fiber.dispose()
+  }
 })

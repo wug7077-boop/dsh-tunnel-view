@@ -11,6 +11,14 @@
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
+    "./assets": {
+      "types": "./dist/management-plugin.d.ts",
+      "default": "./dist/management-plugin.js"
+    },
+    "./scene-assets-contract": {
+      "types": "./dist/scene-assets-contract.d.ts",
+      "default": "./dist/scene-assets-contract.js"
+    },
     "./scene-verification": {
       "types": "./dist/scene-verification-plugin.d.ts",
       "default": "./dist/scene-verification-plugin.js"

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const main = 'src/index.ts'
+const assets = 'src/management-plugin.ts'
 const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
@@ -16,11 +17,17 @@ const boundaries = [
     rejects: target => /^src\/(index\.ts|formal-scene\.ts|environment-preset-admin\.ts|scene-environment-plugin\.ts|management\/)/.test(target) },
   { from: ['src/formal-scene.ts', 'src/environment-preset-admin.ts'], rule: '正式场景和预设管理通过目录契约读取验证信息。',
     rejects: target => target === verification || target === 'src/scene-stage.ts' || target === 'src/scene-verification.ts' },
+  { from: ['src/formal-scene.ts'], rule: '正式场景只读取资产与空间的公开契约。',
+    rejects: target => target === assets || target.startsWith('src/management/') },
+  { from: [assets], rule: '资产与空间可独立装配，不依赖正式场景或验证实现。',
+    rejects: target => [main, verification, 'src/formal-scene.ts', 'src/scene-verification.ts', 'src/scene-stage.ts'].includes(target) },
   { from: lineRules, rule: '线路领域规则接收显式输入，文件、存储与宿主调用由外层处理。',
     rejects: target => !lineRules.includes(target) },
 ]
 
 function moduleId(from, specifier) {
+  if (specifier === 'dsh-tunnel-view/assets') return assets
+  if (specifier === 'dsh-tunnel-view/scene-assets-contract') return 'src/scene-assets-contract.ts'
   if (specifier === 'dsh-tunnel-view/scene-verification') return verification
   if (specifier === 'dsh-tunnel-view/environment') return environment
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'

@@ -1,6 +1,6 @@
 # DSH 插件结构与开发约定
 
-本仓发布一个 npm 包，提供三个隧道业务插件入口。每个插件由 DSH profile 装配，主插件内部的模块随主插件启停。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
+本仓发布一个 npm 包，提供四个隧道业务插件入口。每个插件由 DSH profile 装配，主插件内部的模块随主插件启停。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
 
 | 层级 | 装配入口或代码位置 | 负责的能力与依赖 |
 | --- | --- | --- |
@@ -8,6 +8,8 @@
 | 主插件 | `dsh-tunnel-view` | 声明依赖 `webServer`，装配线路、资产、正式场景和管理页面。通过 Cordis 按需消费环境服务。[主入口](../src/index.ts) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment`。可在 profile 独立配置和停用。[环境入口](../src/scene-environment-plugin.ts) · [服务契约](../src/scene-environment-contract.ts) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需使用环境服务。[验证入口](../src/scene-verification-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../src/management-plugin.ts) |
+| 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名和接口类型，供提供方与消费方引用。 |
 
 ## 业务依赖
@@ -17,8 +19,12 @@
 | Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。主插件和验证插件独立启停，共用视口与基础样式，导航按当前装配显示。[页面注册](../src/admin-pages.ts) · [视口](../web/scene-viewport.js) |
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../src/line-snapshot.ts) · [查询](../src/linear-span-query.ts) · [投影](../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../src/management/index.ts) · [空间](../src/management/spaces.ts) · [存储](../src/management/storage.ts) |
-| 正式与验证场景 | 正式大屏根据容器空间绑定从 `Catalog` 读取摆放。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../src/formal-scene.ts) · [验证大屏](../src/scene-stage.ts) · [验证运行](../src/scene-verification.ts) |
+| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的摆放和模型资源。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../src/formal-scene.ts) · [验证大屏](../src/scene-stage.ts) · [验证运行](../src/scene-verification.ts) |
 | 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。验证插件停用时，可配置只读目录保护预设引用。[预设管理](../src/environment-preset-admin.ts) |
+
+## 资产与空间装配
+
+资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。链桩号定位按需读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
 
 ## 装配与依赖约定
 

@@ -6,13 +6,14 @@ import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
 import * as legacyVerification from './scene-verification-plugin.js'
 import type { SceneStageConfig } from './scene-stage-catalog.js'
-import { registerManagement, type ManagementConfig } from './management/index.js'
+import * as legacyAssets from './management-plugin.js'
 
 export const name = 'dsh-tunnel-view'
 export const inject = ['webServer']
 
 export interface Config {
-  management?: ManagementConfig
+  management?: legacyAssets.Config
+  modules?: { assets?: boolean }
   sceneStage?: legacyVerification.Config['sceneStage']
   sceneVerification?: legacyVerification.Config['sceneVerification']
   formalScene?: {
@@ -42,9 +43,9 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'calibration'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'reference'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
-  const management = await registerManagement(ctx, config?.management)
+  if (config?.modules?.assets !== false) await ctx.plugin(legacyAssets, config?.management).await()
   const stageFile = config?.sceneStage?.editableCatalogFile
-  const formal = registerFormalScene(ctx, management,
+  const formal = registerFormalScene(ctx,
     config?.formalScene?.environmentBindingsFile ?? (stageFile && stageFile + '.environment.json'),
     config?.formalScene?.spaceBindingsFile ?? (stageFile && stageFile + '.spaces.json'))
   registerAdminPages(ctx, 'main')
