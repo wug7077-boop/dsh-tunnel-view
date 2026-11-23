@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { record, VerificationError } from './scene-baseline.js'
 import { replaceSceneJson } from './scene-config-write.js'
 
+export const formalEnvironmentBindingsService = 'tunnelFormalEnvironmentBindings'
+
 export interface EnvironmentContainer {
   id: string
   name: string

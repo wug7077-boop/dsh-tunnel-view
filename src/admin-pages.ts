@@ -18,16 +18,19 @@ const pages = [
   { path: '/twin/tags', file: 'management.html', title: '空间与对象' },
 ] as const
 const verificationPaths = new Set<string>(['/twin/scene-verification', '/twin/scene-stage'])
+const formalPaths = new Set<string>(['/twin/scene-overview', '/twin/scene-triple', '/twin/scene-containers'])
 const managementPaths = new Set<string>(['/twin/meta-models', '/twin/models', '/twin/tags'])
 const adminScopes = {
   main: { service: 'tunnelMainAdmin', home: '/twin/admin', shared: '/twin/admin-assets/' },
   verification: { service: 'tunnelVerificationAdmin', home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/' },
+  formal: { service: 'tunnelFormalAdmin', home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/' },
   assets: { service: 'tunnelAssetsAdmin', home: '/twin/meta-models', shared: '/twin/assets/static/' },
 } as const
 type Scope = keyof typeof adminScopes
 
 function pageScope(path: string): Scope {
   if (verificationPaths.has(path)) return 'verification'
+  if (formalPaths.has(path)) return 'formal'
   return managementPaths.has(path.split('#')[0]) ? 'assets' : 'main'
 }
 const assets = [
@@ -99,7 +102,7 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   const main = scope === 'main'
   const sharedPrefix = adminScopes[scope].shared
   ctx.provide(adminScopes[scope].service, true)
-  if (scope !== 'assets') {
+  if (scope === 'formal' || scope === 'verification') {
     const viewport = readBuilt('scene-viewport.js')
     ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
   }
@@ -132,10 +135,12 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   }
   for (const [path, file, type] of assets) {
     const shared = sharedPaths.has(path)
+    const formalQuery = scope === 'formal' && file === 'admin-query.js'
     const owner = [...verificationPaths].some(prefix => path.startsWith(prefix + '/')) ? 'verification'
+      : path.startsWith('/twin/formal-scene/') || path.startsWith('/twin/scene-containers/') ? 'formal'
       : file === 'management-shell.css' ? 'assets' : 'main'
-    if (!shared && owner !== scope) continue
-    const route = shared && !main ? sharedPrefix + file : path
+    if (!shared && !formalQuery && owner !== scope) continue
+    const route = (shared && !main) || formalQuery ? sharedPrefix + file : path
     const body = read(file)
     ctx.effect(() => textRoute(ctx, route, type, () => body))
   }

@@ -1,33 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { sceneSpaceBindings } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { VerificationError } from './scene-baseline.js'
-import { sceneAssetsService, type SceneAssetInput, type SceneAssetQuery, type SceneAssets, type SceneVector } from './scene-assets-contract.js'
-
-type Subject = { id: string; kind: 'segment' | 'component'; parentIds: [] }
-type Slot = { id: string; name: string; rect: { x: number; y: number; w: number; h: number }; sortOrder: number
-  initial: { templateId: string; subject: Subject | null } }
-type Container = { id: string; name: string; revision: number
-  definition: { templateKind: string; assetRefs: { tagRefs: { tagIds: number[]; recursive?: boolean }[]
-    meshRefs?: { modelId: number; meshPattern: string }[] }
-    features: { environment: { presetId: string }; terrainBend?: { presetId: string } } } }
-type LegacyRule<T> = { owner: { templateId: string; subject: null }; enabled: boolean; params: T }
-type Camera = { name: string; position: SceneVector; target: SceneVector }
-type Terrain = { enabled: boolean; mode: 'static' | 'altitude'; radius: number; fadeStart: number; fadeEnd: number
-  altitude: { enterHeight: number; exitHeight: number } }
-type Fixture = { containers: Container[]; layouts: { id: string; name: string; revision: number; config: { slots: Slot[] } }[]
-  legacyAssets: SceneAssetInput[]; cameraRules: LegacyRule<{ presets: Camera[] }>[]; terrainRules: LegacyRule<Terrain>[] }
-const fixture: Fixture = JSON.parse(readFileSync(new URL('../fixtures/formal-scene/catalog.json', import.meta.url), 'utf8'))
-
-const environmentContainers = fixture.containers.map(container => ({
-  id: container.id, name: container.name.replace('|', '与'), enabled: true,
-  presetId: container.definition.features.environment.presetId,
-  href: container.id === 'scene-s0' ? '/twin/scene-overview' : '/twin/scene-triple',
-}))
+import { environmentContainers, fixture, type Slot } from './formal-scene-directory.js'
+import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const

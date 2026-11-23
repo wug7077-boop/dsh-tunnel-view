@@ -1,5 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { registerFormalScene } from './formal-scene.js'
+import * as legacyFormal from './formal-scene-plugin.js'
+import { environmentContainers } from './formal-scene-directory.js'
+import { sceneAssetsService } from './scene-assets-contract.js'
+import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { registerAdminPages } from './admin-pages.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import { loadLineSnapshots } from './line-snapshot.js'
@@ -13,14 +16,10 @@ export const inject = ['webServer']
 
 export interface Config {
   management?: legacyAssets.Config
-  modules?: { assets?: boolean }
+  modules?: { assets?: boolean; formal?: boolean }
   sceneStage?: legacyVerification.Config['sceneStage']
   sceneVerification?: legacyVerification.Config['sceneVerification']
-  formalScene?: {
-    environmentBindingsFile?: string
-    spaceBindingsFile?: string
-    verificationPresetReferences?: SceneStageConfig
-  }
+  formalScene?: legacyFormal.Config & { verificationPresetReferences?: SceneStageConfig }
   lineSnapshotFile?: string
   lineSnapshotFiles?: string[]
 }
@@ -45,11 +44,17 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => registerLinearSpanQuery(ctx, 'bendConfig'))
   if (config?.modules?.assets !== false) await ctx.plugin(legacyAssets, config?.management).await()
   const stageFile = config?.sceneStage?.editableCatalogFile
-  const formal = registerFormalScene(ctx,
-    config?.formalScene?.environmentBindingsFile ?? (stageFile && stageFile + '.environment.json'),
-    config?.formalScene?.spaceBindingsFile ?? (stageFile && stageFile + '.spaces.json'))
+  const formal = {
+    environmentBindingsFile: config?.formalScene?.environmentBindingsFile ?? (stageFile && stageFile + '.environment.json'),
+    spaceBindingsFile: config?.formalScene?.spaceBindingsFile ?? (stageFile && stageFile + '.spaces.json'),
+  }
+  if (config?.modules?.formal !== false) {
+    const fiber = ctx.plugin(legacyFormal, formal)
+    if (ctx.get(sceneAssetsService)) await fiber.await()
+  }
   registerAdminPages(ctx, 'main')
-  registerEnvironmentPresetAdmin(ctx, formal, config?.formalScene?.verificationPresetReferences ?? config?.sceneStage)
+  registerEnvironmentPresetAdmin(ctx, formalEnvironmentBindings(environmentContainers, formal.environmentBindingsFile),
+    config?.formalScene?.verificationPresetReferences ?? config?.sceneStage)
   if (config?.sceneVerification || config?.sceneStage) {
     await ctx.plugin(legacyVerification, {
       sceneVerification: config.sceneVerification, sceneStage: config.sceneStage,

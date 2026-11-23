@@ -1,5 +1,5 @@
-import { createSceneContainerInstance } from '/twin/admin-assets/scene-viewport.js'
-import { formalSpaceChannel } from '/twin/admin-assets/query.js'
+import { createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
+import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
@@ -127,7 +127,7 @@ async function mountSlot(spec, assets) {
   try {
     const instance = createSceneContainerInstance(host, {
       ...spec,
-      ambientAudioUrl: '/twin/api/environment-presets/ambient-audio',
+      ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
       assetBuffer: key => loadBuffer(assets, key),
       onPick(hit) {
         part.dataset.pickedModel = String(hit.modelId)

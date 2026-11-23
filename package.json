@@ -11,6 +11,10 @@
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
+    "./formal-scene": {
+      "types": "./dist/formal-scene-plugin.d.ts",
+      "default": "./dist/formal-scene-plugin.js"
+    },
     "./assets": {
       "types": "./dist/management-plugin.d.ts",
       "default": "./dist/management-plugin.js"

@@ -1,41 +1,35 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { VerificationError } from './scene-baseline.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
-import type { FormalEnvironmentBindings } from './scene-environment-bindings.js'
+import { formalEnvironmentBindingsService, type FormalEnvironmentBindings } from './scene-environment-bindings.js'
+import { registerSceneEnvironmentAudio } from './scene-environment-audio.js'
 import { serializeSceneWrite } from './scene-config-write.js'
 import { loadStageCatalog, stageCatalogService, type SceneStageCatalogReader, type SceneStageConfig } from './scene-stage-catalog.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
-export function registerEnvironmentPresetAdmin(ctx: Context, formal: FormalEnvironmentBindings, offlineStage?: SceneStageConfig) {
+export function registerEnvironmentPresetAdmin(ctx: Context, offlineFormal: Pick<FormalEnvironmentBindings, 'read'>, offlineStage?: SceneStageConfig) {
   const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
+  const formal = () => ctx.get(formalEnvironmentBindingsService) as FormalEnvironmentBindings | undefined
   const stage = () => ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined
   const bindings = async (includeOffline = false) => {
     const validation = stage()
+    const productionService = formal()
     const active = Boolean(validation?.configured)
     const [production, sample] = await Promise.all([
-      formal.read(),
+      (productionService ?? (includeOffline ? offlineFormal : undefined))?.read(),
       active ? validation?.() : includeOffline && offlineStage
         ? loadStageCatalog(offlineStage.catalogFile, offlineStage.editableCatalogFile) : undefined,
     ])
     return [
-      ...production.containers.map(row => ({ ...row, kind: 'formal', revision: production.revision, editable: production.editable })),
+      ...(production?.containers.map(row => ({ ...row, kind: 'formal', revision: production.revision,
+        editable: Boolean(productionService) && production.editable })) ?? []),
       ...(sample?.containers ?? []).map(({ id, name, enabled, presetId }) => ({
         id, name, enabled, presetId, kind: 'stage', revision: sample!.revision, editable: active && Boolean(validation?.editable),
       })),
     ]
   }
   const refs = async (id: string) => (await bindings(true)).filter(row => row.presetId === id)
-  ctx.effect(() => registerProtectedResource(ctx, '/twin/api/environment-presets/ambient-audio', async request => {
-    try {
-      const service = provider()
-      if (!service) throw new VerificationError(503, '环境插件未启用。')
-      const bytes = await service.readAudio(new URL(request.url).searchParams.get('biome'))
-      return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'audio/wav', 'cache-control': 'no-store' } })
-    } catch (error) {
-      const known = error instanceof VerificationError
-      return Response.json({ error: known ? error.message : '无法读取环境声。' }, { status: known ? error.status : 500 })
-    }
-  }))
+  registerSceneEnvironmentAudio(ctx, '/twin/api/environment-presets/ambient-audio')
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/environment-presets', async request => {
     const headers = { 'cache-control': 'no-store' }
     try {
@@ -72,8 +66,11 @@ export function registerEnvironmentPresetAdmin(ctx: Context, formal: FormalEnvir
             (presetId !== null && typeof presetId !== 'string')) throw new VerificationError(400, '请选择容器与环境预设。')
         result = await serializeSceneWrite(async () => {
           if (presetId !== null) await service.readOriginal(presetId)
-          if (kind === 'formal') await formal.save(containerId, presetId, expectRevision)
-          else {
+          if (kind === 'formal') {
+            const production = formal()
+            if (!production) throw new VerificationError(503, '正式场景插件未启用。')
+            await production.save(containerId, presetId, expectRevision)
+          } else {
             const validation = stage()
             if (!validation) throw new VerificationError(503, '验证场景目录未配置。')
             await validation.saveEnvironment(containerId, presetId, expectRevision)

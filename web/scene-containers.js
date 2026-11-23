@@ -1,4 +1,4 @@
-import { formalSpaceChannel } from '/twin/admin-assets/query.js'
+import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 
 const get = id => document.getElementById(id)
 const state = get('container-status')
@@ -245,7 +245,7 @@ layoutForm.addEventListener('submit', event => {
 const [formalResult, stageResult, envResult] = await Promise.allSettled([
   request(formalRoute),
   document.body.dataset.verificationEnabled === 'true' ? request('scene-stage') : undefined,
-  request('environment-presets'),
+  request('formal-scene/environment-presets'),
 ])
 if (formalResult.status === 'fulfilled') formal = formalResult.value
 if (stageResult.status === 'fulfilled') catalog = stageResult.value
