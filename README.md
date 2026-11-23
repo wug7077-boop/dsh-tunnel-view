@@ -11,6 +11,8 @@ npm test
 
 `npm test` 会先编译 TypeScript，再用 Cordis 加载和卸载插件。单独构建请运行 `npm run build`。
 
+面向 `main` 的 PR 会由 `.github/workflows/xieshu-delivery.yml` 运行 `candidate-test`。该检查使用 Node.js 24，按锁文件安装依赖后运行 `npm test`。
+
 ## 文件布局
 
 | 路径 | 用途 |
