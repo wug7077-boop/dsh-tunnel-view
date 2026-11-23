@@ -2,18 +2,19 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import type { SceneEnvironmentConfig } from '@shared/types/scene-environment'
+import type { SceneEnvironmentConfig, SeedthreeLightingZone } from '@shared/types/scene-environment'
 import { porcelainAntdToken } from '../../theme/porcelainAntd'
 import EnvPanel from './EnvPanel'
 import type { SeedthreeEnvironmentSection } from './settings'
 
-function Settings({ config, onPatch }: {
+function Settings({ config, onPatch, zone }: {
   config: SceneEnvironmentConfig
+  zone: SeedthreeLightingZone
   onPatch: (patch: Partial<SceneEnvironmentConfig>) => void
 }) {
   const [section, setSection] = useState<SeedthreeEnvironmentSection>('light')
   return <ConfigProvider locale={zhCN} theme={{ token: porcelainAntdToken }}>
-    <EnvPanel draft={config} onPatch={onPatch} tier="narrow"
+    <EnvPanel draft={config} onPatch={onPatch} tier="narrow" initialZone={zone}
       biomes={['temperate', 'desert']} activeSection={section} onSectionChange={setSection} />
   </ConfigProvider>
 }
@@ -21,8 +22,8 @@ function Settings({ config, onPatch }: {
 export function mountEnvironmentEditor(host: HTMLElement, onPatch: (patch: Partial<SceneEnvironmentConfig>) => void) {
   const root = createRoot(host)
   return {
-    render(config: SceneEnvironmentConfig, key: number) {
-      root.render(<Settings config={config} onPatch={onPatch} key={key} />)
+    render(config: SceneEnvironmentConfig, key: number, zone: SeedthreeLightingZone) {
+      root.render(<Settings config={config} onPatch={onPatch} zone={zone} key={key} />)
     },
     dispose() { root.unmount() },
   }

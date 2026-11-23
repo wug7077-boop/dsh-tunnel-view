@@ -84,6 +84,7 @@ function renderDetail(preset) {
   const config = preset.resolved
   const background = config.background?.gradientType === 'linear' ? '线性渐变' : backgroundNames[config.background?.mode] ?? '未配置'
   const fog = config.fog
+  const shadow = config.shadow
   const rows = [
     ['环境总开关', onOff(preset.original.enabled)],
     ['外观模式', appearanceNames[preset.original.appearance?.mode] ?? '原始配置'],
@@ -97,7 +98,14 @@ function renderDetail(preset) {
       ].filter(([, light]) => light.enabled && light.intensity > 0).map(([name, light]) => name + ' ' + light.intensity).join(' · ') || '关闭'
       : '关闭'],
     ['太阳阴影', onOff(config.lighting.enabled && config.lighting.directional.enabled &&
-      config.lighting.directional.intensity > 0 && config.shadow.canvasEnabled && config.shadow.castEnabled)],
+      config.lighting.directional.intensity > 0 && shadow.canvasEnabled && shadow.castEnabled)],
+    ['阴影开关', '画布 ' + onOff(shadow.canvasEnabled) + ' · 太阳投射 ' + onOff(shadow.castEnabled) +
+      ' · 模型接收 ' + onOff(shadow.modelReceiveShadow)],
+    ['阴影强度与精度', shadow.modelShadowStrength + ' · ' + shadow.mapSize + ' × ' + shadow.mapSize],
+    ['阴影视锥', '近远 ' + shadow.near + ' 至 ' + shadow.far + ' · 左右 ' + shadow.left + ' 至 ' + shadow.right +
+      ' · 下 ' + shadow.bottom + ' 上 ' + shadow.top],
+    ['阴影偏移与半径', '深度偏移 ' + shadow.bias + ' · 法线偏移 ' + shadow.normalBias + ' · 半径 ' + shadow.radius],
+    ['太阳光跟随注视点', onOff(config.lighting.directional.followGaze)],
     ['雾', fog?.mode === 'mountain' ? '山地雾 · 起始 ' + fog.start + ' 米' : fog ? '线性雾 · 远端 ' + fog.far + ' 米' : '关闭'],
     ['天空', onOff(config.sky)],
     ['体积云', config.cloud?.count ? config.cloud.count + ' 个 · 高度 ' + config.cloud.altitude + ' 米' : '关闭'],
@@ -132,6 +140,7 @@ async function loadDetail(id) {
   }
   const address = new URL(location.href)
   for (const [key, value] of Object.entries({ id, zone: zone.value, theme: theme.value })) address.searchParams.set(key, value)
+  address.searchParams.delete('edit')
   history.replaceState(null, '', address)
   preview.hidden = true
   element('env-edit').hidden = true
@@ -147,6 +156,7 @@ async function loadDetail(id) {
     status(bindingStatus, '')
     status(detailStatus, '')
     void loadReferences(preset, controller.signal)
+    return preset
   } catch (error) {
     if (detailRequest === controller) {
       details.hidden = true
@@ -246,9 +256,9 @@ async function refreshSettings() {
     settingsEditor ??= mountEnvironmentEditor(settingsHost, patch => {
       if (!draft || saving) return
       configField.value = JSON.stringify({ ...readConfig(), ...patch }, null, 2)
-      settingsEditor.render(readConfig(), editorKey)
+      settingsEditor.render(readConfig(), editorKey, draft.zone)
     })
-    settingsEditor.render(readConfig(), editorKey)
+    settingsEditor.render(readConfig(), editorKey, draft.zone)
   } catch (error) {
     if (draft === active) status(editorStatus, error.message, true)
   }
@@ -256,7 +266,7 @@ async function refreshSettings() {
 
 function beginDraft(id, revision, name, config) {
   const formatted = JSON.stringify(config, null, 2)
-  draft = { id, revision, name, formatted }
+  draft = { id, revision, name, formatted, zone: zone.value }
   editorKey++
   nameField.value = name
   configField.value = formatted
@@ -375,7 +385,12 @@ try {
   selectedId = requested?.id ?? defaultId
   search.disabled = false
   renderList()
-  if (selectedId) await loadDetail(selectedId)
+  if (selectedId) {
+    const preset = await loadDetail(selectedId)
+    if (preset && requested && editable && params.get('edit') === '1') {
+      beginDraft(preset.id, preset.revision, preset.name, preset.original)
+    }
+  }
 } catch (error) {
   status(listStatus, error.message, true)
   status(detailStatus, '')

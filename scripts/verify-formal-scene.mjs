@@ -15,7 +15,10 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
 const diagnostics = []
 page.on('pageerror', error => diagnostics.push(error.message))
-page.on('console', message => { if (message.type() === 'error') diagnostics.push(message.text() + ' ' + message.location().url) })
+page.on('console', message => {
+  const url = message.location().url
+  if (message.type() === 'error' && url !== new URL('/favicon.ico', base).href) diagnostics.push(message.text() + ' ' + url)
+})
 const part = id => page.locator('.formal-part[data-slot="screen-' + id + '"]')
 const ready = id => page.locator('.formal-part[data-slot="screen-' + id + '"][data-state="ready"] canvas').waitFor({ timeout: 100000 })
 const canvas = id => part(id).locator('canvas')
@@ -39,8 +42,74 @@ const rendered = async (id, container, count) => {
   assert.ok(Number(evidence.triangles) > 0)
   return evidence
 }
+const overview = new URL('/twin/scene-overview', base).href
+const overviewSpec = new URL('/twin/api/formal-scene?layout=layout-overview', base).href
+const enterFullscreen = async () => {
+  const button = page.locator('#formal-fullscreen')
+  await page.bringToFront()
+  await page.waitForFunction(() => document.hasFocus())
+  await button.click()
+  await page.waitForFunction(() => document.fullscreenElement?.id === 'formal-shell')
+  await page.getByRole('button', { name: '退出全屏' }).waitFor()
+}
+const exitFullscreen = async () => {
+  await page.getByRole('button', { name: '退出全屏' }).click()
+  await page.waitForFunction(() => document.fullscreenElement === null)
+}
+const shadowFrames = async suffix => {
+  await enterFullscreen()
+  const frames = {}
+  const view = part('a').getByRole('combobox', { name: '取景预设' })
+  for (const name of ['总览', '恩上大桥']) {
+    await view.selectOption({ label: name })
+    frames[name] = {
+      evidence: await canvas('a').evaluate(element => ({ ...element.dataset })),
+      image: await canvas('a').screenshot({ path: resolve(directory, name + '-' + suffix + '.png') }),
+    }
+  }
+  await exitFullscreen()
+  return frames
+}
+const darkenedPixels = (on, off) => page.evaluate(async frames => {
+  const [dark, light] = await Promise.all(frames.map(async data => {
+    const response = await fetch('data:image/png;base64,' + data)
+    const image = await createImageBitmap(await response.blob())
+    const surface = new OffscreenCanvas(image.width, image.height)
+    const context = surface.getContext('2d')
+    context.drawImage(image, 0, 0)
+    image.close()
+    return context.getImageData(0, 0, surface.width, surface.height)
+  }))
+  if (dark.width !== light.width || dark.height !== light.height) throw new Error('阴影对照截图尺寸不同。')
+  let count = 0
+  for (let i = 0; i < dark.data.length; i += 4) {
+    const delta = light.data[i] - dark.data[i] + light.data[i + 1] - dark.data[i + 1] + light.data[i + 2] - dark.data[i + 2]
+    if (delta > 12) count++
+  }
+  return count
+}, [on, off].map(image => image.toString('base64')))
+const assertPresetPanel = async (spec, { checkShadow = false } = {}) => {
+  const { environmentPreset: preset, environmentView: view, slot, shadow } = spec.baseline
+  await page.locator(`[data-slot="${slot.id}"]`).getByRole('link', { name: '环境参数' }).click()
+  await page.getByRole('heading', { name: preset.name, exact: true }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('id'), preset.id)
+  assert.equal(await page.locator('#env-zone').inputValue(), view.zone)
+  assert.equal(await page.locator('#env-theme').inputValue(), view.theme)
+  assert.equal(await page.locator('#env-edit-name').inputValue(), preset.name)
+  await page.getByRole('button', { name: '阴影与山影' }).click()
+  const field = name => page.locator(`[data-st3-field="env.lighting.zones.${view.zone}.shadow.${name}"]`)
+  for (const name of ['canvasEnabled', 'castEnabled', 'modelReceiveShadow']) {
+    assert.equal(await field(name).getByRole('switch').getAttribute('aria-checked'), String(shadow[name]))
+  }
+  for (const name of ['near', 'far', 'left', 'right', 'bottom', 'top', 'modelShadowStrength', 'bias', 'normalBias', 'radius']) {
+    assert.equal(Number(await field(name).getByRole('spinbutton').inputValue()), shadow[name], name)
+  }
+  assert.equal(await field('mapSize').locator('input:checked').locator('..').innerText(), String(shadow.mapSize))
+  if (checkShadow) await page.locator('#env-editor').screenshot({ path: resolve(directory, '全线-阴影参数.png') })
+}
+
 try {
-  await page.goto(new URL('/twin/scene-overview', base).href)
+  await page.goto(overview)
   await ready('a')
   const scene = await rendered('a', 'scene-s0', 3669)
   assert.ok(Number(scene.terrainMeshes) > 0)
@@ -53,7 +122,31 @@ try {
   await view.selectOption({ label: '总览' })
   assert.equal(await canvas('a').getAttribute('data-terrain-bend'), 'true')
 
-  await page.getByRole('link', { name: '作业三屏' }).click()
+  const overviewData = await (await page.request.get(overviewSpec)).json()
+  const onFrames = await shadowFrames('开启阴影')
+  await page.route(overviewSpec, async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.slots[0].baseline.shadow.castEnabled = false
+    await route.fulfill({ response, json })
+  })
+  await page.goto(overview)
+  await ready('a')
+  const offFrames = await shadowFrames('关闭阴影')
+  await page.unroute(overviewSpec)
+  for (const name of Object.keys(onFrames)) {
+    const { evidence, image } = onFrames[name]
+    const off = offFrames[name]
+    assert.equal(evidence.cameraPosition, off.evidence.cameraPosition)
+    assert.equal(evidence.cameraTarget, off.evidence.cameraTarget)
+    assert.equal(JSON.parse(evidence.shadow).enabled, true)
+    assert.equal(JSON.parse(off.evidence.shadow).enabled, false)
+    const count = await darkenedPixels(image, off.image)
+    assert.ok(count > 30, name + '没有绘出可见阴影（像素数 ' + count + '）。')
+    console.log(name + '全屏阴影变暗像素数 ' + count)
+  }
+  await assertPresetPanel(overviewData.slots[0], { checkShadow: true })
+  await page.goto(new URL('/twin/scene-triple', base).href)
   await Promise.all(['a', 'b', 'c'].map(ready))
   await rendered('a', 'scene-s1', 3664)
   await rendered('b', 'scene-s2', 16)
@@ -80,11 +173,17 @@ try {
   }
   assert.equal(await part('c').getAttribute('data-picked-model'), '7497')
   assert.equal(await part('c').getAttribute('data-picked-version'), '7500')
-  await page.getByRole('button', { name: '全屏', exact: true }).click()
-  await page.getByRole('button', { name: '退出全屏' }).waitFor()
+  await enterFullscreen()
   await fit('a', 2 / 3, 1)
-  await page.getByRole('button', { name: '退出全屏' }).click()
-  assert.equal(await page.evaluate(() => document.fullscreenElement), null)
+  await exitFullscreen()
+  const triple = await (await page.request.get(new URL('/twin/api/formal-scene?layout=layout-work', base).href)).json()
+  for (const { baseline: { slot, environmentPreset, environmentView } } of triple.slots) {
+    const link = page.locator(`[data-slot="${slot.id}"]`).getByRole('link', { name: '环境参数' })
+    const params = new URL(await link.getAttribute('href'), base).searchParams
+    assert.equal(params.get('id'), environmentPreset.id)
+    assert.equal(params.get('zone'), environmentView.zone)
+  }
+  await assertPresetPanel(triple.slots[1])
   assert.deepEqual(diagnostics, [])
   console.log('全线和三屏绘制、原尺寸比例、三种窗口宽度、地形弯曲切换、聚焦拾取及全屏验证通过。')
 } catch (error) {

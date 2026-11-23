@@ -62,6 +62,7 @@ export interface EnvPanelProps {
   tier: SeedthreeTier
   /** 受控分类（light|shadow|fog|motion|effects|all）；未传 = 全参数面板（既有行为） */
   activeSection?: SeedthreeEnvironmentSection
+  initialZone?: SeedthreeLightingZone
   /** 分类切换上抛（与 activeSection 成对使用；默认 light 由容器持有并回传） */
   onSectionChange?: (section: SeedthreeEnvironmentSection) => void
 }
@@ -462,7 +463,7 @@ function DirectionRows({
 }
 
 export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(function EnvPanel(
-  { draft, onPatch, biomes, snapshotSlot, tier, activeSection, onSectionChange },
+  { draft, onPatch, biomes, snapshotSlot, tier, activeSection, onSectionChange, initialZone = 'overview' },
   ref,
 ) {
   const env = draft
@@ -480,7 +481,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
   const fogMountainDisabled = !atmoEnabled || !fog.enabled || fog.mode !== 'mountain'
 
   // 两档 zones 灯组/阴影/山影共用的视口档（纯 UI 态，不属于 env 配置）
-  const [lightingZone, setLightingZone] = useState<SeedthreeLightingZone>('overview')
+  const [lightingZone, setLightingZone] = useState<SeedthreeLightingZone>(initialZone)
   // 命令式定位：zones 字段命中另一档时先切档，待重渲染后定位
   useEffect(() => {
     const pending = pendingFocusRef.current

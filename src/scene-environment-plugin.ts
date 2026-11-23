@@ -134,17 +134,18 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
   const direction = record(directional.direction)
   const azimuth = Number(direction.azimuth) * Math.PI / 180
   const elevation = Number(direction.elevation) * Math.PI / 180
-  const offset = direction.offset
+  const offset = direction.mode === 'offset' && Array.isArray(direction.offset) && direction.offset.length === 3
+    ? direction.offset.map(Number) : undefined
+  const distance = offset && Math.hypot(...offset)
   const unit = direction.mode === 'angles'
     ? [Math.cos(elevation) * Math.sin(azimuth), Math.sin(elevation), Math.cos(elevation) * Math.cos(azimuth)]
-    : direction.mode === 'offset' && Array.isArray(offset) && offset.length === 3
-      ? offset.map(value => Number(value) / Math.hypot(...offset)) : undefined
+    : offset && distance ? offset.map(value => value / distance) : undefined
   const desert = record(record(config.atmosphere).ambience).biome === 'desert'
   const lighting = readLighting({
     enabled: config.enabled,
     ambient: { ...ambient, color: hex(ambient.color) },
     hemisphere: { ...hemisphere, skyColor: hex(hemisphere.skyColor), groundColor: hex(hemisphere.groundColor) },
-    directional: { ...directional, color: hex(directional.color ?? (desert ? '#ffe6b8' : '#fff4e6')), direction: unit },
+    directional: { ...directional, color: hex(directional.color ?? (desert ? '#ffe6b8' : '#fff4e6')), direction: unit, distance },
   })!
   const bgEnabled = config.enabled === true && bg.enabled === true
   const gradient = record(bg.gradient)

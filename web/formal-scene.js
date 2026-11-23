@@ -57,7 +57,13 @@ async function mountSlot(spec, assets) {
   const focus = part.querySelector('button')
   const cameras = part.querySelector('select')
   const issues = part.querySelector('details')
-  const { container, slot } = spec.baseline
+  const { container, slot, environmentPreset, environmentView } = spec.baseline
+  const environment = part.querySelector('.formal-environment')
+  if (environmentPreset) {
+    environment.href += '?' + new URLSearchParams({ id: environmentPreset.id,
+      zone: environmentView.zone, theme: environmentView.theme, edit: '1' })
+    environment.hidden = false
+  }
   part.dataset.slot = slot.id
   part.dataset.container = container.id
   part.dataset.state = 'loading'

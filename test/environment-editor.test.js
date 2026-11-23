@@ -28,6 +28,7 @@ test('预设编辑保持源快照，连续保存和复制按修订约束', async
   const seed = await service.readOriginal(defaultId)
   const config = structuredClone(seed.original)
   config.lighting.zones.overview.directional.intensity = 2
+  config.lighting.zones.overview.directional.direction = { mode: 'offset', offset: [30, 40, 0] }
   const item = await service.saveOriginal({ action: 'create', name: ' 环境草稿 ', config })
   assert.equal(item.revision, 1)
   assert.equal(item.name, '环境草稿')
@@ -42,7 +43,10 @@ test('预设编辑保持源快照，连续保存和复制按修订约束', async
   await assert.rejects(service.saveOriginal({ action: 'create', name: '无效配置', config: {} }), { status: 400 })
   const restarted = await open({ editableCatalogFile })
   assert.equal((await restarted.readOriginal(item.id)).name, '重命名')
-  assert.equal((await restarted.resolve(item.id, 2)).lighting.directional.intensity, 2)
+  const { directional } = (await restarted.resolve(item.id, 2)).lighting
+  assert.equal(directional.intensity, 2)
+  assert.deepEqual(directional.direction, [0.6, 0.8, 0])
+  assert.equal(directional.distance, 50)
   await assert.rejects(restarted.resolve(item.id, 1), { status: 409 })
   assert.equal(await readFile(catalogFile, 'utf8'), original)
 })

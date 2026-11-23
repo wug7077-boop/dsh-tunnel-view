@@ -15,7 +15,7 @@ export interface SceneLighting {
   enabled: boolean
   ambient: Light & { color: string }
   hemisphere: Light & { skyColor: string; groundColor: string }
-  directional: Light & { color: string; direction: Vector3; followGaze: boolean }
+  directional: Light & { color: string; direction: Vector3; distance?: number; followGaze: boolean }
 }
 
 export type SceneBackground =
@@ -117,6 +117,8 @@ export function readLighting(value: unknown): SceneLighting | undefined {
   if (typeof enabled !== 'boolean' || !light(ambient) || !color(ambient.color) ||
       !light(hemisphere) || !color(hemisphere.skyColor) || !color(hemisphere.groundColor) ||
       !light(directional) || !color(directional.color) || typeof directional.followGaze !== 'boolean' ||
+      (directional.distance !== undefined && (typeof directional.distance !== 'number' ||
+        !Number.isFinite(directional.distance) || directional.distance <= 0)) ||
       !vector(directional.direction) || Math.abs(Math.hypot(...directional.direction) - 1) > 1e-6) {
     throw new VerificationError(503, '验证灯光配置无效，请检查开关、非负强度、十六进制颜色和太阳单位方向。')
   }
@@ -130,6 +132,7 @@ export function readLighting(value: unknown): SceneLighting | undefined {
     directional: {
       enabled: directional.enabled, intensity: directional.intensity, color: directional.color,
       direction: directional.direction, followGaze: directional.followGaze,
+      ...(typeof directional.distance === 'number' && { distance: directional.distance }),
     },
   }
 }

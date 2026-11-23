@@ -1,4 +1,4 @@
-import { Vector2 } from 'three'
+import { MeshDepthMaterial, Vector2, Vector3 } from 'three'
 
 export function createFormalTerrain(root, config, center) {
   const active = { value: 0 }
@@ -14,11 +14,11 @@ export function createFormalTerrain(root, config, center) {
       applied.set(material, Boolean(previous || mesh.userData.formalTerrain))
     }
   })
-  for (const [material, fade] of applied) {
+  function bendMaterial(material, fade, depth = false) {
     const previous = material.onBeforeCompile
     const originalKey = material.customProgramCacheKey()
-    material.customProgramCacheKey = () => originalKey + ':formal-terrain:' + fade
-    if (fade) material.transparent = true
+    material.customProgramCacheKey = () => originalKey + ':formal-terrain:' + fade + ':' + depth
+    if (fade && !depth) material.transparent = true
     material.onBeforeCompile = function (shader, renderer) {
       previous.call(this, shader, renderer)
       Object.assign(shader.uniforms, { formalBendActive: active, formalBendOrigin: origin, formalBendRadius: radius,
@@ -42,24 +42,59 @@ export function createFormalTerrain(root, config, center) {
         }
         #include <project_vertex>
       `)
-      if (fade) shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
-        uniform float formalBendActive;
-        uniform float formalFadeStart;
-        uniform float formalFadeEnd;
-        varying vec2 formalTerrainWorld;
-      `).replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        if (formalBendActive > 0.5 && formalFadeEnd > formalFadeStart) {
-          gl_FragColor.a *= 1.0 - smoothstep(formalFadeStart, formalFadeEnd, length(formalTerrainWorld));
+      if (fade) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+          uniform float formalBendActive;
+          uniform float formalFadeStart;
+          uniform float formalFadeEnd;
+          varying vec2 formalTerrainWorld;
+        `)
+        const fadeCode = depth ? `
+          if (coverage < 0.01) discard;
+        ` : `
+          gl_FragColor.a *= coverage;
           if (gl_FragColor.a < 0.01) discard;
-        }
-      `)
+        `
+        const chunk = depth ? '#include <alphatest_fragment>' : '#include <dithering_fragment>'
+        shader.fragmentShader = shader.fragmentShader.replace(chunk, `${chunk}
+          if (formalBendActive > 0.5 && formalFadeEnd > formalFadeStart) {
+            float coverage = 1.0 - smoothstep(formalFadeStart, formalFadeEnd, length(formalTerrainWorld));
+            ${fadeCode}
+          }
+        `)
+      }
     }
     material.needsUpdate = true
   }
-  return cameraY => {
-    if (!config.enabled) return false
-    if (config.mode === 'static' || cameraY >= config.altitude.enterHeight) active.value = 1
-    else if (cameraY <= config.altitude.exitHeight) active.value = 0
-    return active.value === 1
+  const depthMaterials = new Map()
+  for (const [material, fade] of applied) bendMaterial(material, fade)
+  root.traverse(mesh => {
+    if (!mesh.isMesh || !mesh.castShadow) return
+    const fade = Boolean(mesh.userData.formalTerrain)
+    if (!depthMaterials.has(fade)) {
+      const material = new MeshDepthMaterial()
+      bendMaterial(material, fade, true)
+      depthMaterials.set(fade, material)
+    }
+    mesh.customDepthMaterial = depthMaterials.get(fade)
+  })
+
+  const shadowTarget = new Vector3()
+  return {
+    update(cameraY) {
+      if (!config.enabled) return false
+      if (config.mode === 'static' || cameraY >= config.altitude.enterHeight) active.value = 1
+      else if (cameraY <= config.altitude.exitHeight) active.value = 0
+      return active.value === 1
+    },
+    shadowTarget(gaze, bounds) {
+      if (!active.value || gaze.y >= bounds.min.y) return gaze
+      // 高空总览的注视点可能在模型下方，阴影相机仍需覆盖弯曲后的模型。
+      const x = Math.max(bounds.min.x, Math.min(bounds.max.x, gaze.x))
+      const z = Math.max(bounds.min.z, Math.min(bounds.max.z, gaze.z))
+      const bend = ((x - origin.value.x) ** 2 + (z - origin.value.y) ** 2) / (2 * radius.value)
+      return shadowTarget.set(x, Math.max(gaze.y, bounds.min.y - bend), z)
+    },
+    dispose() { for (const material of depthMaterials.values()) material.dispose() },
   }
 }

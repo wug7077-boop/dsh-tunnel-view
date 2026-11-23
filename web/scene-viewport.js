@@ -31,6 +31,11 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
   const sun = enabled && directional.enabled && directional.intensity > 0
     ? new DirectionalLight(directional.color, directional.intensity) : null
   const offset = sun ? new Vector3().fromArray(directional.direction) : null
+  if (offset && (shadow || directional.distance !== undefined)) {
+    const farMargin = Math.max((shadow?.far ?? 500) * 0.8, 1)
+    const distance = directional.distance ?? farMargin
+    offset.setLength(directional.followGaze ? Math.min(Math.max(distance, 1), farMargin) : distance)
+  }
   if (sun && shadow?.canvasEnabled && shadow.castEnabled) {
     sun.castShadow = true
     sun.shadow.autoUpdate = false
@@ -41,7 +46,6 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
     })
     sun.shadow.camera.updateProjectionMatrix()
     Object.assign(sun.shadow, { bias: shadow.bias, normalBias: shadow.normalBias, radius: shadow.radius })
-    offset.multiplyScalar(Math.max(shadow.far * 0.8, 1))
   }
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
@@ -210,11 +214,19 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
     if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
-    lighting.update(controls.target)
+    let lightTarget = controls.target
+    if (terrain) {
+      const bend = String(terrain.update(camera.position.y))
+      if (canvas.dataset.terrainBend !== bend) {
+        canvas.dataset.terrainBend = bend
+        lighting.invalidateShadow()
+      }
+      if (lighting.castsShadow) lightTarget = terrain.shadowTarget(controls.target, bounds)
+    }
+    lighting.update(lightTarget)
     shadows.beforeDraw()
     sky.beforeDraw()
     clouds.beforeDraw()
-    if (terrain) canvas.dataset.terrainBend = String(terrain(camera.position.y))
     renderer.render(scene, camera)
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
@@ -430,6 +442,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       controls.removeEventListener('change', draw)
       controls.removeEventListener('start', stopAutoFrame)
       controls.dispose()
+      terrain?.dispose()
       disposeModel(model)
       shadows.dispose()
       fog.configure()
