@@ -11,7 +11,7 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。单独构建请运行 `npm run build`。
 
-当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/plugins.md)。
+当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](GOVERNANCE.md)，当前延期项见 [技术债](TECH_DEBT.md)。
 
 ## 文件布局
 
