@@ -13,6 +13,10 @@
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名和接口类型，供提供方与消费方引用。 |
 
+## 职责与维护时机
+
+本文件是稳定规则与插件边界的权威落点，只写当前有效的装配与依赖约定。新增或调整插件入口、跨模块服务、路由或 profile，以及架构检查规则变化时更新本文件。需求与验收记在 GitHub Issue，测试与运行证据记在 PR 和 Actions Run，不写入本文件。落点与读序见 [文档治理](../GOVERNANCE.md)。
+
 ## 业务依赖
 
 | 模块 | 输入和调用方向 |
