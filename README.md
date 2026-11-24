@@ -11,7 +11,7 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。单独构建请运行 `npm run build`。
 
-当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](GOVERNANCE.md)，当前延期项见 [技术债](TECH_DEBT.md)。
+当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
 ## 文件布局
 
@@ -174,7 +174,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 ## 全线大屏与作业三屏
 
-两种大屏和正式场景容器页由 `dsh-tunnel-view/formal-scene` 装配，依赖资产插件。独立装配时可沿用现有绑定文件，完整的线路定位按需装配主插件的线路数据。[profile 配置示例](docs/plugins.md#正式场景装配)
+两种大屏和正式场景容器页由 `dsh-tunnel-view/formal-scene` 装配，依赖资产插件。独立装配时可沿用现有绑定文件，完整的线路定位按需装配主插件的线路数据。[profile 配置示例](docs/reference/plugins.md#正式场景装配)
 
 `/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。保留「总览」和「恩上大桥」取景。地形按原 `Wutong_Terrain` 网格范围识别，保留原高度阈值、弯曲半径和径向淡出。
 
@@ -420,11 +420,11 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 先完成环境预设各元素的运行时迁移，再迁移原环境预设管理前端。以完整预设快照及旧视口行为为盘点依据，逐项核对背景模式和暗角、明暗变体、总览和详情灯光、阴影、雾、天空、云、风、生境与音效及后处理。已接入的元素继续用独立场景验证挂载、切换、解绑和恢复，并补齐尚未覆盖的配置分支。管理前端接入预设编辑和容器绑定，沿用新 Admin 的 DSH 插件接线。
 
-鸟鸣已移出迁移范围。植被风场及 AO、MSAA、SPOM 延期记录在[技术债](TECH_DEBT.md)，均移出环境管理前端的前置清单。山地雾太阳染色专项验收已完成，现范围内的运行时前置工作已验收。
+鸟鸣已移出迁移范围。植被风场及 AO、MSAA、SPOM 延期记录在[技术债](docs/other/TECH_DEBT.md)，均移出环境管理前端的前置清单。山地雾太阳染色专项验收已完成，现范围内的运行时前置工作已验收。
 
 环境预设管理前端已接入目录、详情、编辑保存、场景预览和容器引用。按用户决定，预设版本历史和回滚移出迁移范围。
 
-环境管理以[原项目预设工作台](../tunnel-view-dsh/frontend/src/admin/domains/seedthree/SeedThreeConfig.tsx)及[预设接口](../tunnel-view-dsh/dsh-plugin/src/features/seedthree/rest.ts)为行为基准。目录保留预设身份与修订，编辑采用当前预设草稿，切换和新建前确认未保存改动。保存按当前修订校验，失败或冲突时保留草稿，成功后更新修订。容器绑定单独保存，引用清单同时覆盖停用容器，有引用的预设阻止删除。
+环境管理以[原项目预设工作台](https://github.com/dongyeTOP/tunnel-view-dsh/blob/febf821b4fd16f0f3168cd770b911662d2f5b6cc/frontend/src/admin/domains/seedthree/SeedThreeConfig.tsx)及[预设接口](https://github.com/dongyeTOP/tunnel-view-dsh/blob/febf821b4fd16f0f3168cd770b911662d2f5b6cc/dsh-plugin/src/features/seedthree/rest.ts)为行为基准。目录保留预设身份与修订，编辑采用当前预设草稿，切换和新建前确认未保存改动。保存按当前修订校验，失败或冲突时保留草稿，成功后更新修订。容器绑定单独保存，引用清单同时覆盖停用容器，有引用的预设阻止删除。
 
 每个分组可拆成多个待审批次，按实际使用场景和依赖决定取舍。
 

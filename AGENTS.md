@@ -13,14 +13,28 @@
 
 | 需要 | 文件 |
 | --- | --- |
-| 治理、落点与读序 | [GOVERNANCE.md](GOVERNANCE.md) |
+| 治理、落点与读序 | [文档治理](docs/document-governance.md) |
 | 使用说明与迁移规则 | [README.md](README.md) |
-| DSH 插件结构与开发约定 | [docs/plugins.md](docs/plugins.md) |
-| 技术债与恢复条件 | [TECH_DEBT.md](TECH_DEBT.md) |
+| DSH 插件结构与开发约定 | [插件参考](docs/reference/plugins.md) |
+| 技术债与恢复条件 | [TECH_DEBT.md](docs/other/TECH_DEBT.md) |
 
 ## 现行约束
 
 - 迁移任务按 [README.md 的每批迁移规则](README.md#每批迁移规则)和[迁移清单](README.md#迁移清单)办理；动手前说明来源、范围、依赖与验收方式。
-- 改 DSH 插件入口、跨模块服务、路由或 profile 前，先读 [DSH 插件结构与开发约定](docs/plugins.md)，并运行 `npm run check:architecture`。
+- 改 DSH 插件入口、跨模块服务、路由或 profile 前，先读 [DSH 插件结构与开发约定](docs/reference/plugins.md)，并运行 `npm run check:architecture`。
 - 新建或重设计前端页面时，先用 Open Design 生成该页面的 HTML 和 CSS，再以产物为底稿接入正式接口和交互。保留原型来源，按相同窗口尺寸对照原型与实际页面，并验证受影响的业务流程；核对命令见 [README.md 的工作台导航与窄屏布局](README.md#工作台导航与窄屏布局)。
-- 文档更新与结档按 [GOVERNANCE.md](GOVERNANCE.md) 的落点表执行；证据链接按该文件的定位规则写入对应 Issue、PR、Actions Run 或 Temporal 记录。
+- 按[文档治理](docs/document-governance.md)更新和结档。交付执行按[任务卡要求](docs/agents/task-card.md)，证据挂回对应 Issue、PR、Actions Run 或 Temporal 记录。
+
+## Agent skills
+
+### Issue tracker
+
+[工单与正式方案](docs/agents/issue-tracker.md)。
+
+### Triage labels
+
+[分诊标签映射](docs/agents/triage-labels.md)。
+
+### Domain docs
+
+[术语和 ADR 布局](docs/agents/domain.md)。
