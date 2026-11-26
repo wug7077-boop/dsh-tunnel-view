@@ -14,6 +14,6 @@
 
 工作台以 Open Design 的「植被配置 · 完整参数与新建草稿」原型为底稿。下载解包后从 index.html 打开，随包的注册清单、HTML、CSS、交互脚本和示例可离线重现评审界面。正式页面从受保护 API 取数，验证时使用同一窗口尺寸复查操作区、控件与窄屏布局。[原始设计文件](../explanation/design/vegetation-editor-prototype.zip)
 
-旧项目源码基线为 tunnel-view-dsh 的 `febf821b4fd16f0f3168cd770b911662d2f5b6cc`。20 种树种的词表和白橡空白预设随可选数据插件提供，树皮、树叶、地物纹理及运行时随渲染包提供。版本变更时应分别核对控件的回读、精确绑定，以及真实预览的绘制和资源释放。[历史布局证据](../history/seedthree-runtime/验收.md) · [管理与装配接口](../reference/plugins.md#植被配置插件)
+旧项目源码基线为 tunnel-view-dsh 的 `febf821b4fd16f0f3168cd770b911662d2f5b6cc`。20 种树种的词表和白橡空白预设随可选数据插件提供，树皮、树叶、地物纹理及运行时随渲染包提供。版本变更时应分别核对控件的回读、精确绑定，以及真实预览的绘制和资源释放。[工作台与逐面绑定验收](../history/vegetation-admin-preview/工作台与绑定.md) · [历史布局证据](../history/seedthree-runtime/验收.md) · [管理与装配接口](../reference/plugins.md#植被配置插件)
 
 正式性能复跑使用相同 GLB、植被预设、摆放与相机，分别记录近树首次实际绘制、静止与拖动帧间隔、三屏及撤场。交互计数、菜单截图、模拟 WebGL 和单元测试分别覆盖各自路径。工单记录冻结包、环境和硬件对照结果。
