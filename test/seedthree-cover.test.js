@@ -11,6 +11,10 @@ const dir = resolve('packages/dsh-seedthree-renderer/src/frontend/src/scene-runt
 const compiled = await build({
   stdin: { contents: `export { mountSeedthreeCover } from './viewport'
     export * as InternalThree from 'three'
+    export { createFarCardMaterial, createBalancedFarCardMaterial, normalizeFarCardSunIntensity } from './far-cards/material'
+    export { createOuterRingMaterial, normalizeCanopySunIntensity } from './canopy/material'
+    export { registerSceneEnvironment } from '../environment/registry'
+    export { DEFAULT_SCENE_ENVIRONMENT_CONFIG } from '../../shared/types/scene-environment'
     export { resolveEffectiveSurface } from '../surface/surface-resolver'
     export { getSurfaceLeafColors } from '../surface/surface-leaf-color'
     export { SeedthreeStreamer } from './streamer'
@@ -30,7 +34,9 @@ const compiled = await build({
   } }],
   bundle: true, write: false, format: 'esm', platform: 'node', minify: true, logLevel: 'error',
 })
-const { mountSeedthreeCover, SeedthreeStreamer, InternalThree, resolveEffectiveSurface, getSurfaceLeafColors, assets } = await import(
+const { mountSeedthreeCover, SeedthreeStreamer, InternalThree, resolveEffectiveSurface, getSurfaceLeafColors, assets,
+  createFarCardMaterial, createBalancedFarCardMaterial, normalizeFarCardSunIntensity, createOuterRingMaterial,
+  normalizeCanopySunIntensity, registerSceneEnvironment, DEFAULT_SCENE_ENVIRONMENT_CONFIG } = await import(
   'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 
 function fixture(t, trees = {}) {
@@ -52,6 +58,62 @@ function fixture(t, trees = {}) {
     await setImmediate()
   } }
 }
+
+test('宿主太阳抵达外环与远卡实际绘制，共用材质保持格、覆盖和显式关灯隔离', t => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  const renderer = () => ({ domElement: Object.assign(new EventTarget(), { clientWidth: 80, clientHeight: 80 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 4096 } })
+  const gl = renderer(), otherGl = renderer()
+  function make(gl) {
+    const cover = mountSeedthreeCover({ renderer: gl, scene, assetBase: '/seedthree-assets', mesh: new THREE.Mesh(new THREE.PlaneGeometry()),
+      config: { enabled: true, trees: { enabled: false } } })
+    const draw = new THREE.Mesh()
+    cover.group.add(draw)
+    t.after(() => cover.dispose())
+    return { cover, draw }
+  }
+  const a = make(gl), b = make(gl), c = make(otherGl)
+  const sun = { direction: [0, 1, 0], color: [1, 0.6, 0.1], intensity: 3 }
+  a.cover.update(camera, sun)
+  b.cover.update(camera, null)
+  c.cover.update(camera, { ...sun, intensity: 0.5 })
+  const asset = { textures: [], views: [], descriptor: { alphaCutoff: 0.4, quality: 'standard', captureResolution: 256 } }
+  const context = { viewportId: 'shared' }
+  const materials = [
+    [createOuterRingMaterial(asset, context), normalizeCanopySunIntensity],
+    [createFarCardMaterial(asset, context), normalizeFarCardSunIntensity],
+    [createBalancedFarCardMaterial(asset, context), normalizeFarCardSunIntensity],
+  ]
+  for (const [material, normalize] of materials) {
+    t.after(() => material.dispose())
+    const u = material.userData.canopyUniforms ?? material.userData.farCardUniforms
+    function draw(renderer, object) {
+      material.onBeforeRender(renderer, scene, camera, object.geometry, object)
+      return u.uSunIntensity.value
+    }
+    a.cover.update(camera, sun)
+    assert.equal(draw(gl, a.draw), normalize(3))
+    assert.deepEqual(u.uSunColor.value.toArray(), sun.color)
+    assert.deepEqual(u.uSunDirection.value.toArray(), sun.direction)
+    assert.equal(draw(gl, b.draw), 0)
+    assert.equal(draw(otherGl, a.draw), 0)
+    assert.equal(draw(otherGl, c.draw), normalize(0.5))
+    const config = structuredClone(DEFAULT_SCENE_ENVIRONMENT_CONFIG)
+    const zone = Object.keys(config.lighting.zones)[0]
+    config.lighting.zones[zone].directional.enabled = false
+    const release = registerSceneEnvironment(gl, scene, { zone, resolved: { config } })
+    assert.equal(draw(gl, a.draw), 0)
+    release()
+    assert.equal(draw(gl, a.draw), normalize(3))
+    a.cover.update(camera, null)
+    assert.equal(draw(gl, a.draw), 0)
+  }
+  a.cover.update(camera, sun)
+  a.cover.dispose()
+  const [outer] = materials[0]
+  outer.onBeforeRender(gl, scene, camera, a.draw.geometry, a.draw)
+  assert.equal(outer.userData.canopyUniforms.uSunIntensity.value, 0)
+})
 
 test('预算拒绝应结束本代申请，暂停三秒后继续绘制也不重申', async t => {
   let attempts = 0

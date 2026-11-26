@@ -1,3 +1,4 @@
+import { bindCoverSun } from './cover-sun'
 import { watchFirstDraws } from './draw-witness'
 import { createWindUniforms } from './webgl-wind'
 import * as THREE from 'three'
@@ -82,7 +83,8 @@ export function mountSeedthreeCover(options: CoverOptions) {
     return texture
   }
   const eye = new THREE.Vector3(), forward = new THREE.Vector3()
-  const releases: Array<() => void> = []
+  const coverSun = bindCoverSun(cover, renderer)
+  const releases: Array<() => void> = [coverSun.dispose]
   let disposed = false
   let treeShadow = options.treeShadow ?? null
 
@@ -424,6 +426,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
     group: cover,
     update(camera: THREE.Camera, sun: CanopySunFrame | null = null) {
       if (!placement || !config.enabled) return
+      coverSun.update(sun)
       mesh.updateWorldMatrix(true, false)
       if (placement.moved()) {
         placement.stop()
