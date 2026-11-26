@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial } from 'three'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { loadFormalModels } from '../web/formal-scene-models.js'
 
 function row(key, id, terrainPattern) {
@@ -85,4 +85,43 @@ test('相同哈希的发布版本有独立挂载根，实例批次保留来源�
   })
   assert.deepEqual(mounts, [{ assetKey: 'shared', modelId: 7, versionId: 8 }, { assetKey: 'shared', modelId: 7, versionId: 9 }])
   assert.equal(root.children[0].children[0].isInstancedMesh, true)
+})
+
+test('同哈希普通摆放跨模型版本只解析一次，射线命中仍对应原始发布身份', async () => {
+  const root = new Group()
+  const places = [[1, 8], [2, 9], [1, 10]].map(([modelId, versionId], i) =>
+    ({ ...row('shared', i + 1), modelId, versionId }))
+  let parses = 0
+  await loadFormalModels(root, places, async () => { parses++; return mesh() },
+    new AbortController().signal, assert.fail, () => true)
+  assert.equal(parses, 1)
+  assert.equal(root.children.length, 1)
+  const batch = root.children[0].children[0]
+  assert.equal(batch.isInstancedMesh, true)
+  for (const [index, place] of places.entries()) {
+    const ray = new Raycaster(new Vector3(place.position[0], 0, 3), new Vector3(0, 0, -1))
+    const [hit] = ray.intersectObject(root)
+    assert.equal(hit.instanceId, index)
+    assert.deepEqual(hit.object.userData.placements[hit.instanceId], place)
+  }
+})
+
+test('同一哈希下普通、植被绑定和地形各自成批，绑定的同版本摆放共享实例根', async () => {
+  const root = new Group()
+  const place = (id, versionId, extra = {}) => ({ ...row('shared', id), modelId: 7, versionId, ...extra })
+  const entries = [place(1, 8), place(2, 8, { vegetationBound: true }), place(3, 8, { vegetationBound: true }),
+    place(4, 9, { vegetationBound: true }), place(5, 8, { terrainPattern: 'surface' }), place(6, 9)]
+  const batches = []
+  await loadFormalModels(root, entries, async () => mesh(), new AbortController().signal, assert.fail,
+    (asset, report, terrainMeshes) => {
+      asset.traverse(node => {
+        if (node.isMesh) batches.push([node.userData.placements.map(row => row.placementId), terrainMeshes,
+          asset.userData.modelId, asset.userData.versionId, asset.userData.vegetationBound])
+      })
+      return true
+    })
+  assert.deepEqual(batches, [
+    [[5], 1, 7, 8, undefined], [[1, 6], 0, undefined, undefined, undefined],
+    [[2, 3], 0, 7, 8, true], [[4], 0, 7, 9, true],
+  ])
 })
