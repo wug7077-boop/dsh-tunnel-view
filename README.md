@@ -327,7 +327,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | 插件解耦 02 · 资产与空间 | 已完成 | 元模型、模型版本、Mesh、空间和摆放由独立插件维护。正式场景按布局查询定位后的资源，存储结构由资产插件管理。 | 35 项自动测试通过。独立 DSH 浏览器核对真实 GLB 发布、元模型批量实例、坐标变换和资源下载，组合实例读取正式视口资源。 |
 | 插件解耦 03 · 正式场景 | 已完成 | 正式容器、空间绑定、全线大屏和作业三屏随正式场景插件启停。通过公开服务装配资产和环境，保持原页面地址和绑定文件格式。 | 36 项自动测试通过。隔离 DSH 核对显式装配和旧组合配置，浏览器验证正式两种大屏、空间绑定和验证分屏回归。 |
 | 插件解耦 04 · 独立森林渲染 | 本地拆包验收 | 从已验收基线 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d` 分离森林浏览器模块、贴图和发行版本。 | [职责、装配和验证记录](docs/adr/0001-seedthree-renderer.md) · [工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8) |
-| 植被配置工作台 | 候选验证中 | 旧植被工作台的配置、树种词表、按面绑定与按需预览。 | [工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) · [插件边界](docs/adr/0002-vegetation-editor.md) |
+| 植被配置工作台 | 已接入管理菜单、逐面绑定与按需预览，桥底满载稳定性待复核 | 20 种树种的完整词表随数据插件安装。草稿和已保存预设可在真实发布面并排预览。 | 宿主 0.3.0、渲染包 1.1.0。[配置与渲染边界](docs/adr/0002-vegetation-editor.md) · [真实模型验收](docs/history/vegetation-admin-preview/验收.md) · [正式大屏复跑](scripts/verify-seedthree-performance.md#工单-11--植被工作台首轮冻结包) · [工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) |
 
 ### 批次 02 交付范围
 
