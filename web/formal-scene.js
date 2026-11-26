@@ -1,4 +1,4 @@
-import { createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
+import { createBufferLoader, createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
 import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
@@ -49,38 +49,6 @@ addEventListener('pagehide', event => {
   channel?.close()
   sizing.disconnect()
 })
-
-function createBufferLoader(assets, sceneSignal) {
-  const buffers = new Map()
-  function loadBuffer(key, signal) {
-    signal.throwIfAborted()
-    if (!buffers.has(key)) {
-      const url = assets[key]?.url
-      if (!url) throw new Error('缺少模型资源地址。')
-      const controller = new AbortController()
-      const entry = { controller, consumers: 0, settled: false }
-      const downloadSignal = AbortSignal.any([sceneSignal, controller.signal, AbortSignal.timeout(60000)])
-      entry.promise = fetch(url, { signal: downloadSignal }).then(response => {
-        if (!response.ok) throw new Error('资源下载失败（HTTP ' + response.status + '）。')
-        return response.arrayBuffer()
-      }).finally(() => { entry.settled = true })
-      buffers.set(key, entry)
-    }
-    const entry = buffers.get(key)
-    entry.consumers++
-    return new Promise((resolve, reject) => {
-      const abort = () => reject(signal.reason)
-      signal.addEventListener('abort', abort, { once: true })
-      entry.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
-    }).finally(() => {
-      if (--entry.consumers === 0 && !entry.settled) {
-        buffers.delete(key)
-        entry.controller.abort()
-      }
-    })
-  }
-  return { loadBuffer, clear: () => buffers.clear() }
-}
 
 function addCameraSelect(spec, slotId) {
   if (!spec.cameras.length) return
