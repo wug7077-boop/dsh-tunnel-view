@@ -62,9 +62,10 @@ try {
       if (files.has(pathname)) return intercepted.fulfill({ path: path(files.get(pathname)) })
       if (pathname === '/twin/api/formal-scene') {
         const slots = Array.from({ length: total }, (_, i) => slot(i, total))
+        if (total === 3) Object.assign(slots[0].geometries[0], { vegetationBound: true, vegetationEnabled: true })
         if (scenario === 'recover') slots[0].geometries = [slots[0].geometries[1]]
         return intercepted.fulfill({ json: {
-          id: route, slots,
+          id: route, slots, vegetationInputs: {},
           assets: { primary: { url: '/models/primary' }, tail: { url: '/models/tail' } },
         } })
       }
@@ -95,8 +96,31 @@ try {
       await parts.first().locator('canvas').click()
       assert.equal(await parts.first().getAttribute('data-picked-placement'), '11')
       const before = await snapshot()
+      const firstSlot = parts.first()
+      const loseContext = total === 3 && await firstSlot.locator('canvas').evaluateHandle(canvas =>
+        canvas.getContext('webgl2').getExtension('WEBGL_lose_context'))
+      if (loseContext) {
+        await loseContext.evaluate(extension => extension.loseContext())
+        await firstSlot.locator('.formal-error:not([hidden])').waitFor()
+        assert.equal(await firstSlot.getAttribute('data-state'), 'recovering')
+        assert.match(await firstSlot.locator('.formal-error').textContent(), /图形设备已中断/)
+        assert.equal(await page.locator('select').isDisabled(), true)
+      }
       release.resolve()
+      if (loseContext) {
+        // 后台装配可以先完成。失效格仍展示恢复提示，同页其他格可继续使用。
+        await page.waitForFunction(() => document.querySelectorAll('[data-state="ready"]').length === 2 &&
+          document.querySelector('[data-state="recovering"] canvas')?.dataset.allReadyAt)
+        await loseContext.evaluate(extension => extension.restoreContext())
+        await loseContext.dispose()
+      }
       await page.waitForFunction(n => document.querySelectorAll('[data-state="ready"]').length === n, total)
+      if (loseContext) {
+        assert.equal(await firstSlot.locator('canvas').getAttribute('data-context-state'), 'restored')
+        assert.ok(Number(await firstSlot.locator('canvas').getAttribute('data-triangles')) > 0)
+        assert.equal(await firstSlot.locator('.formal-error').isHidden(), true)
+        assert.equal(await page.locator('select').isEnabled(), true)
+      }
       const after = await snapshot()
       assert.deepEqual(downloads, ['/models/primary', '/models/tail'])
       assert.ok(after.every(item => item.mountedCount === '2' && Number(item.allReadyAt) > Number(item.interactiveAt)))

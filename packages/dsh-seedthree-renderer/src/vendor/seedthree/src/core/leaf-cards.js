@@ -131,7 +131,10 @@ export function makeFoliageMaterial(assets, cfg) {
   // muddy). The ×1.7 lifts the mid-luminance recolor so a saturated tint doesn't
   // darken the canopy. Live-editable via the returned uniforms.
   const tintNode = uniform(new Color(cfg.leafColorize ?? 0xffffff));
-  const tintAmount = uniform(cfg.leafTintAmount ?? 0);
+  const amount = Number(cfg.leafTintAmount ?? 0);
+  const tintAmount = uniform(Number.isFinite(amount) ? Math.max(0, Math.min(1, amount)) : 0);
+  // The DSH WebGL material adapter consumes the same inputs as the node shader.
+  mat.userData.seedthreeLeafTint = { color: tintNode.value.getHex(), amount: tintAmount.value };
   if (tex) {
     const texel = texture(tex);
     // Baseline species tint, multiplied in LINEAR space to match the old

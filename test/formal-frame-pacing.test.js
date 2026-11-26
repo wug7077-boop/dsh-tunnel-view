@@ -28,7 +28,8 @@ export class WebGLRenderer {
   })
   info = { render: { triangles: 0 } }
   shadowMap = {}
-  getContext() { return { isContextLost: () => Boolean(this.domElement.contextLost) } }
+  context = { isContextLost: () => Boolean(this.domElement.contextLost) }
+  getContext() { return this.context }
   setSize() {}
   setPixelRatio() {}
   dispose() {}
@@ -94,6 +95,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
       textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },
     onVegetationIssue: message => issues.push(message),
     onPick: hooks.onPick,
+    onContextState: hooks.onContextState,
     assetBuffer: async () => new ArrayBuffer(0),
   }, assert.fail)
   const { canvas } = host
@@ -211,17 +213,26 @@ test('隐藏页面或收起的格有待执行森林帧时，输入仍可立即�
 })
 
 test('上下文恢复主动绘制并恢复连续帧，销毁取消待处理的拖动和刷新', async t => {
-  const { canvas, move, refresh, frames, instance } = await mountViewport(t)
+  const states = []
+  const { canvas, move, refresh, frames, instance } = await mountViewport(t, { enabled: true }, {
+    onContextState: state => states.push(state),
+  })
   const before = canvas.poses.length
   move(10)
   canvas.contextLost = true
   canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
   refresh()
+  assert.deepEqual(states, ['lost'])
   assert.equal(frames.size, 0)
   assert.equal(canvas.poses.length, before)
+  // 即便浏览器发出恢复事件，仍失效的上下文不能把当前格恢复为就绪。
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.deepEqual(states, ['lost'])
+  assert.equal(canvas.dataset.contextState, 'lost')
   canvas.contextLost = false
   canvas.dispatchEvent(new Event('webglcontextrestored'))
   assert.equal(canvas.dataset.contextState, 'restored')
+  assert.deepEqual(states, ['lost', 'restored'])
   assert.equal(canvas.poses.length, before + 1)
   assert.notDeepEqual(canvas.poses.at(-1), canvas.poses.at(-2))
   move(20)
@@ -233,4 +244,52 @@ test('上下文恢复主动绘制并恢复连续帧，销毁取消待处理的�
   refresh()
   assert.equal(frames.size, 0)
   assert.equal(canvas.poses.length, before + 2)
+})
+
+
+test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每个视口的同步对象', async t => {
+  let busy = true
+  const created = [], deleted = [], transmissive = []
+  const { canvas, refresh, instance } = await mountViewport(t, {
+    enabled: true,
+    onCoverMount({ renderer }) {
+      renderer.renderLists = { get: () => ({ transmissive }) }
+      Object.assign(renderer.getContext(), {
+        SYNC_GPU_COMMANDS_COMPLETE: 1, CONDITION_SATISFIED: 2, TIMEOUT_EXPIRED: 3,
+        fenceSync() { const fence = {}; created.push(fence); return fence },
+        deleteSync(fence) { deleted.push(fence) },
+        clientWaitSync(fence, flags, timeout) {
+          assert.equal(fence, created.at(-1))
+          assert.deepEqual([flags, timeout], [0, 0])
+          return busy ? 3 : 2
+        },
+        flush() {},
+      })
+    },
+  })
+  refresh()
+  refresh()
+  assert.equal(created.length, 0, '森林单通道帧应沿用原来的连续绘制')
+  transmissive.push({})
+  refresh()
+  const initial = canvas.poses.length
+  assert.equal(created.length, 1)
+  instance.setCamera({ position: [0, 0, 7], target: [0, 0, 0] })
+  refresh()
+  assert.equal(canvas.poses.length, initial)
+  assert.equal(created.length, 1)
+  busy = false
+  refresh()
+  assert.equal(canvas.poses.length, initial + 1)
+  assert.ok(Math.hypot(...canvas.poses.at(-1).map((n, i) => n - [0, 0, 7][i])) < 1e-10)
+  assert.deepEqual(deleted, [created[0]])
+  busy = true
+  canvas.contextLost = true
+  canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+  canvas.contextLost = false
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.equal(canvas.poses.length, initial + 2)
+  instance.dispose()
+  assert.equal(created.length, 3)
+  assert.deepEqual(deleted, [created[0], created[2]])
 })

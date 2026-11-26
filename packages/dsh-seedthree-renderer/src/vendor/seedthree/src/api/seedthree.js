@@ -341,7 +341,7 @@ export function generate({ species, seed = 1, controls = {}, lod = {}, assets = 
   const sp = speciesOrThrow(species);
   const merged = mergeControls(species, controls, seed);
   const shaped = applySpeciesControls(sp, merged);
-  const bag = assets?.barkMat ? assets : (placeholders ? placeholderAssets(species) : (assets ?? {}));
+  const bag = assets?.barkMat ? assets : (placeholders ? placeholderAssets(species, { controls }) : (assets ?? {}));
   const { group } = buildTree(shaped, seed, bag, lod);
   group.userData.species = sp.id;
   return { group, stats: statsOf(group), preset: toPreset({ species, seed, controls: merged }), shaped };
@@ -365,7 +365,7 @@ export function setWind({ strength, speed } = {}) {
 // The material half of main.js loadSpeciesAssets: given a texture bag, build the
 // species' real material set (bark/cactus+spine/thatch/rosette/leaf+cluster).
 // Shared by buildAssets (real PBR maps) and placeholderAssets (1×1 stand-ins).
-function composeMaterials(sp, assets, sunLight = null) {
+function composeMaterials(sp, assets, sunLight, controls) {
   if (sp.cactus) {
     assets.barkDamage = sp.barkDamage ?? 0.35;
     assets.barkMat = makeCactusBarkMaterial(assets);
@@ -384,10 +384,15 @@ function composeMaterials(sp, assets, sunLight = null) {
   } else if (!sp.cactus) {
     const directMode = sp.foliage?.mode === 'willowCurtains'
       ? 'willowCurtains' : 'leaves';
-    const leafFol = makeFoliageMaterial(assets, { ...sp.foliage, mode: directMode });
+    const foliage = {
+      ...sp.foliage,
+      leafColorize: controls.leafColorize ?? sp.foliage?.leafColorize,
+      leafTintAmount: controls.leafTintAmount ?? sp.foliage?.leafTintAmount,
+    };
+    const leafFol = makeFoliageMaterial(assets, { ...foliage, mode: directMode });
     assets.leafMat = leafFol.material; assets.leafCenter = leafFol.centerUniform;
     assets.leafTintNode = leafFol.tintNode; assets.leafTintAmount = leafFol.tintAmount;
-    const clusterFol = makeFoliageMaterial(assets, { ...sp.foliage, mode: 'clusters' });
+    const clusterFol = makeFoliageMaterial(assets, { ...foliage, mode: 'clusters' });
     assets.clusterMat = clusterFol.material; assets.clusterCenter = clusterFol.centerUniform;
     assets.clusterTintNode = clusterFol.tintNode; assets.clusterTintAmount = clusterFol.tintAmount;
   }
@@ -414,7 +419,7 @@ const FLAT_NORMAL = [128, 128, 255], ROUGH = [210, 210, 210], TRANS = [130, 130,
  * plausible colors (green canopy, brown/green bark) and, more importantly, its
  * GEOMETRY, STATS, and BOUNDS are identical to the textured tree.
  */
-export function placeholderAssets(speciesKey, { sunLight = null } = {}) {
+export function placeholderAssets(speciesKey, { sunLight = null, controls = {} } = {}) {
   const sp = speciesOrThrow(speciesKey);
   const barkAlbedo = sp.cactus ? [96, 128, 72] : [110, 86, 62];
   const assets = {
@@ -431,7 +436,7 @@ export function placeholderAssets(speciesKey, { sunLight = null } = {}) {
     assets.thatchTexture = px([158, 132, 88], true);
     assets.thatchNormal = px(FLAT_NORMAL); assets.thatchRoughness = px(ROUGH);
   }
-  return composeMaterials(sp, assets, sunLight);
+  return composeMaterials(sp, assets, sunLight, controls);
 }
 
 // ---- textured materials (needs a THREE device, e.g. inside eidoverse) ------
@@ -458,11 +463,12 @@ async function loadMaps(loadTexture, dir, sub, file, extraLinear = []) {
  *
  * @param {object} o
  * @param {string} o.species
+ * @param {object} [o.controls] material controls for this tree or mix row
  * @param {(path:string, opts:{srgb:boolean}) => Promise<Texture|null>} o.loadTexture
  * @param {string} [o.assetsDir='assets']  root of the SeedThree assets/ tree
  * @param {object} [o.sunLight]            optional THREE light (cactus spine self-shadow)
  */
-export async function buildAssets({ species, loadTexture, assetsDir = 'assets', sunLight = null } = {}) {
+export async function buildAssets({ species, loadTexture, assetsDir = 'assets', sunLight = null, controls = {} } = {}) {
   const sp = speciesOrThrow(species);
   if (typeof loadTexture !== 'function') throw new Error('[seedthree] buildAssets needs a loadTexture(path,{srgb}) function');
   const bark = await loadMaps(loadTexture, assetsDir, 'bark', sp.bark);
@@ -487,7 +493,7 @@ export async function buildAssets({ species, loadTexture, assetsDir = 'assets', 
     const th = await loadMaps(loadTexture, assetsDir, 'bark', sp.thatchBark);
     assets.thatchTexture = th.albedo; assets.thatchNormal = th.normal; assets.thatchRoughness = th.roughness;
   }
-  return composeMaterials(sp, assets, sunLight);
+  return composeMaterials(sp, assets, sunLight, controls);
 }
 
 /**
@@ -498,8 +504,8 @@ export async function buildAssets({ species, loadTexture, assetsDir = 'assets', 
  */
 export async function createTree({ species, seed = 1, controls = {}, lod = {}, loadTexture, assetsDir = 'assets', sunLight = null, level = null } = {}) {
   const assets = loadTexture
-    ? await buildAssets({ species, loadTexture, assetsDir, sunLight })
-    : placeholderAssets(species, { sunLight });
+    ? await buildAssets({ species, loadTexture, assetsDir, sunLight, controls })
+    : placeholderAssets(species, { sunLight, controls });
   const res = generate({ species, seed, controls, lod, assets });
   if (level) {
     const lv = res.group.levels.find((l) => (l.object.userData?.lodName ?? '') === level);

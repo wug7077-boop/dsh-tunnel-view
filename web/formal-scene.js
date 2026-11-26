@@ -113,6 +113,14 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetation
   report(spec.issues)
 
   let instance
+  let settled = false
+  function showAvailable() {
+    part.dataset.state = settled ? 'ready' : 'loading'
+    part.dataset.phase = settled ? 'settled' : 'interactive'
+    note.hidden = true
+    note.textContent = ''
+    if (cameras) cameras.disabled = false
+  }
   const changeCamera = () => instance.setCamera(spec.cameras[Number(cameras.value)])
   function dispose() {
     signal.removeEventListener('abort', dispose)
@@ -127,9 +135,17 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetation
       onVegetationIssue(message) { report([{ name: '植被', message }]) },
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
       assetBuffer,
-      onInteractive() {
-        part.dataset.phase = 'interactive'
-        if (cameras) cameras.disabled = false
+      onInteractive: showAvailable,
+      onContextState(state) {
+        if (state === 'restored') {
+          showAvailable()
+          return
+        }
+        part.dataset.state = 'recovering'
+        part.dataset.phase = 'recovering'
+        if (cameras) cameras.disabled = true
+        note.textContent = '图形设备已中断，正在等待恢复。长时间没有画面时，请刷新页面。'
+        note.hidden = false
       },
       onPick(hit) {
         part.dataset.pickedModel = String(hit.modelId)
@@ -145,8 +161,8 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetation
     const mounted = await instance.mount()
     signal.throwIfAborted()
     report(mounted.failures)
-    part.dataset.phase = 'settled'
-    part.dataset.state = 'ready'
+    settled = true
+    if (part.dataset.state !== 'recovering') showAvailable()
   } catch (error) {
     dispose()
     if (!signal.aborted) showError(error.message)

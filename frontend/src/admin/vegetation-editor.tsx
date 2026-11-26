@@ -58,7 +58,10 @@ function Editor({record,onChange}){
   function patchConfig(patch){onChange({...record,config:overlay(cfg,patch)});}
   const patchTree=p=>patchConfig({trees:p});
   function patchRow(i,patch){patchTree({speciesMix:mix.map((item,n)=>n===i?overlay(item,patch):item)});}
-  function patchKnob(key,field,value){const patch={[key]:{[field]:value}};if(mixed)patchRow(index,patch);else patchTree(patch);}
+  function patchKnobs(key, values){
+    const patch = {[key]:values};
+    if(mixed) patchRow(index,patch); else patchTree(patch);
+  }
   function enter(){patchTree({speciesMix:[{species:t.species,weight:1,seed:t.seed,controls:{...t.controls},lod:{...t.lod}}]});setRow(0);}
   function exit(){
     const {species, seed, controls, lod} = mix[0];
@@ -93,7 +96,7 @@ function Editor({record,onChange}){
     onShowHorizontalCardChange={showHorizontalCard=>patchTree({showHorizontalCard})} activeTopic={topic} onTopicChange={setTopic}
     grassEnabled={cfg.grass.enabled} onGrassEnabledChange={enabled=>patchConfig({grass:{enabled}})}/>;
   const editor = element==='trees'?<TreeConfigPanel ref={treePanel} trees={t} schema={schemas[activeTree.species]||null} speciesList={species} isMix={mixed} activeIndex={index} onTreePatch={patchTree}
-    onControlPatch={(k,v)=>patchKnob('controls',k,v)} onLodPatch={(k,v)=>patchKnob('lod',k,v)} activeGroup={group} onGroupChange={setGroup} placementSlot={placement}
+    onControlsPatch={values=>patchKnobs('controls',values)} onLodPatch={(k,v)=>patchKnobs('lod',{[k]:v})} activeGroup={group} onGroupChange={setGroup} placementSlot={placement}
     mixSlot={mixed?<TreeMixEditor rows={mix} speciesOptions={options} activeIndex={index} onActivate={setRow} onPatchRow={patchRow}
       onAdd={addRow} onRemove={removeRow} onExitMix={exit} mixMode={t.mixMode} onMixModeChange={mixMode=>patchTree({mixMode})}/>:null}/>:
     element==='surface'?<><SurfaceCoordinationPanel value={cfg.surfaceCoordination} onPatch={patch=>patchConfig({surfaceCoordination:patchSeedthreeSurfaceCoordinationConfig(cfg.surfaceCoordination,patch)})}/></>:
