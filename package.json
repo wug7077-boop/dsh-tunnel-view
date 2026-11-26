@@ -59,6 +59,7 @@
     "!web/formal-scene-models.js",
     "!web/formal-scene-terrain.js",
     "fixtures/vegetation/terrain.json",
+    "fixtures/vegetation/scene-s0.json",
     "fixtures/vegetation/acceptance.patch.yml",
     "scripts/export-vegetation.mjs"
   ],

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 import {
-  vegetationPath, vegetationService, type SceneVegetationService, type VegetationSnapshot, type VegetationView,
+  vegetationPath, vegetationService, type SceneVegetationService, type VegetationCatalog, type VegetationSnapshot, type VegetationView,
 } from './vegetation-contract.js'
 
 export const name = 'dsh-tunnel-vegetation'
@@ -15,9 +15,7 @@ export interface Config {
   acceptanceEnablePresetIds?: string[]
 }
 
-function readSnapshot(file: string | URL, enabledPresetIds: string[]): VegetationView {
-  const original = readFileSync(file, 'utf8')
-  const snapshot: VegetationSnapshot = JSON.parse(original)
+function validateSnapshot(snapshot: VegetationSnapshot) {
   assert.equal(snapshot.schemaVersion, 1)
   assert.equal(snapshot.source, 'legacy-http')
   assert.ok(Number.isSafeInteger(snapshot.modelId) && snapshot.modelId > 0)
@@ -42,26 +40,58 @@ function readSnapshot(file: string | URL, enabledPresetIds: string[]): Vegetatio
     slots.add(slot)
     meshIds.add(mesh.meshNodeId)
   }
-  assert.ok(Array.isArray(enabledPresetIds))
-  const bound = new Set(snapshot.meshes.map(mesh => mesh.presetId).filter(Boolean))
-  for (const id of enabledPresetIds) {
-    assert.ok(bound.has(id), '验收覆盖需要已绑定的植被预设 ' + id)
-    snapshot.presets.find(preset => preset.id === id)!.config.enabled = true
+}
+
+const serialize = (data: unknown) => JSON.stringify(data, null, 2) + '\n'
+const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+
+function readService(file: string | URL, enabledPresetIds: string[]): SceneVegetationService {
+  const original = readFileSync(file, 'utf8')
+  const catalog: VegetationCatalog | VegetationSnapshot = JSON.parse(original)
+  assert.ok(catalog.schemaVersion === 1 || catalog.schemaVersion === 2)
+  const snapshots: VegetationSnapshot[] = catalog.schemaVersion === 1 ? [catalog] : catalog.models.map(model => ({
+    schemaVersion: 1, source: catalog.source, containerId: catalog.containerId, containerRevision: catalog.containerRevision,
+    ...model, presets: catalog.presets,
+  }))
+  const bound = new Set<string>()
+  const sources = new Map<VegetationSnapshot, string>()
+  for (const snapshot of snapshots) {
+    validateSnapshot(snapshot)
+    for (const mesh of snapshot.meshes) {
+      if (mesh.presetId) bound.add(mesh.presetId)
+    }
+    sources.set(snapshot, hash(catalog.schemaVersion === 1 ? original : serialize(snapshot)))
   }
-  const hash = (text: string) => createHash('sha256').update(text).digest('hex')
-  const sourceSha256 = hash(original)
-  const effectiveSha256 = enabledPresetIds.length ? hash(JSON.stringify(snapshot, null, 2) + '\n') : sourceSha256
-  return { ...snapshot, provenance: { sourceSha256, effectiveSha256, enabledPresetIds: [...new Set(enabledPresetIds)] } }
+  assert.ok(Array.isArray(enabledPresetIds))
+  const enabled = [...new Set(enabledPresetIds)]
+  for (const id of enabled) {
+    assert.ok(bound.has(id), '验收覆盖需要已绑定的植被预设 ' + id)
+    catalog.presets.find(preset => preset.id === id)!.config.enabled = true
+  }
+  const catalogHashes = catalog.schemaVersion === 2 ? {
+    catalogSourceSha256: hash(original), catalogEffectiveSha256: hash(enabled.length ? serialize(catalog) : original),
+  } : {}
+  const views = new Map<string, VegetationView>()
+  const withBindings = new Set<string>()
+  for (const snapshot of snapshots) {
+    const key = snapshot.modelId + '/' + snapshot.versionId
+    assert.ok(!views.has(key), '模型版本重复 ' + key)
+    if (snapshot.meshes.some(mesh => mesh.presetId)) withBindings.add(key)
+    const sourceSha256 = sources.get(snapshot)!
+    views.set(key, { ...snapshot, provenance: {
+      sourceSha256, effectiveSha256: enabled.length ? hash(serialize(snapshot)) : sourceSha256,
+      enabledPresetIds: enabled, ...catalogHashes,
+    } })
+  }
+  return {
+    hasBindings(modelId, versionId) { return withBindings.has(modelId + '/' + versionId) },
+    resolve(modelId, versionId) { return structuredClone(views.get(modelId + '/' + versionId) ?? null) },
+  }
 }
 
 export function apply(ctx: Context, config?: Config): void {
-  const file = config?.snapshotFile ?? new URL('../fixtures/vegetation/terrain.json', import.meta.url)
-  const snapshot = readSnapshot(file, config?.acceptanceEnablePresetIds ?? [])
-  const service: SceneVegetationService = {
-    resolve(modelId, versionId) {
-      return modelId === snapshot.modelId && versionId === snapshot.versionId ? structuredClone(snapshot) : null
-    },
-  }
+  const file = config?.snapshotFile ?? new URL('../fixtures/vegetation/scene-s0.json', import.meta.url)
+  const service = readService(file, config?.acceptanceEnablePresetIds ?? [])
   ctx.provide(vegetationService, service)
   ctx.effect(() => registerProtectedResource(ctx, vegetationPath, async request => {
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })

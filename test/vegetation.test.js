@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view/vegetation'
 import { vegetationPath, vegetationService } from 'dsh-tunnel-view/vegetation-contract'
 
-test('独立植被路由按实际发布版本和 primitive 绑定，卸载和重装随服务释放', async () => {
+test('旧单模型快照的绑定、覆盖摘要和独立路由生命周期兼容', async () => {
   const ctx = new Context()
   const routes = new Map()
   ctx.provide('webServer', { register(route) {
@@ -24,9 +24,13 @@ test('独立植被路由按实际发布版本和 primitive 绑定，卸载和重
     const ids = ['9d028d8d-d0d1-4ca7-9145-90c358e397d5', 'f88c3723-45f4-4362-9d74-28256779dbf4']
     const hash = text => createHash('sha256').update(text).digest('hex')
     for (const enabledPresetIds of [[], ids, []]) {
-      const fiber = ctx.plugin(plugin, { acceptanceEnablePresetIds: enabledPresetIds })
+      const fiber = ctx.plugin(plugin, {
+        snapshotFile: new URL('../fixtures/vegetation/terrain.json', import.meta.url).pathname,
+        acceptanceEnablePresetIds: enabledPresetIds,
+      })
       await fiber.await()
       const service = ctx.get(vegetationService)
+      assert.ok(!service.hasBindings(9757, 9764))
       const data = await (await request('modelId=1&versionId=9779')).json()
       assert.deepEqual(data, service.resolve(1, 9779))
       const expected = JSON.parse(original)
@@ -58,5 +62,53 @@ test('独立植被路由按实际发布版本和 primitive 绑定，卸载和重
       assert.equal(routes.size, 0)
       assert.ok(!ctx.get(vegetationService))
     }
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('总览全部植被绑定来自两个真实版本；同一启用清单只覆盖六个面', async () => {
+  const ctx = new Context()
+  let route
+  ctx.provide('webServer', { register(value) { route = value; return () => { route = undefined } } })
+  const original = JSON.parse(readFileSync(new URL('../fixtures/vegetation/scene-s0.json', import.meta.url), 'utf8'))
+  const ids = ['9d028d8d-d0d1-4ca7-9145-90c358e397d5', 'f88c3723-45f4-4362-9d74-28256779dbf4']
+  const digest = value => createHash('sha256').update(JSON.stringify(value, null, 2) + '\n').digest('hex')
+  try {
+    for (const enable of [false, true]) {
+      const fiber = ctx.plugin(plugin, enable ? { acceptanceEnablePresetIds: ids } : {})
+      await fiber.await()
+      const service = ctx.get(vegetationService)
+      assert.equal(service.hasBindings(1, 9779), true)
+      assert.equal(service.hasBindings(9757, 9764), true)
+      assert.equal(service.hasBindings(9757, 9779), false)
+      const response = await route.resource(new Request('http://localhost' + vegetationPath + '?modelId=9757&versionId=9764'))
+      assert.equal(response.status, 200)
+      const roadside = await response.json()
+      assert.deepEqual(roadside, service.resolve(9757, 9764))
+      assert.equal(roadside.sha256, 'ae97ca834968b05c798101fd5f1e0c9b015cb4b83065af930e47b4db5950efda')
+      const terrain = service.resolve(1, 9779)
+      const enabled = mesh => roadside.presets.find(row => row.id === mesh.presetId)?.config.enabled
+      assert.deepEqual(roadside.meshes.map(mesh =>
+        [mesh.meshNodeId, mesh.gltfNodeIndex, mesh.gltfMeshIndex, mesh.primitiveIndex, enabled(mesh)]), [
+        [1716520, 2, 2, 0, false], [1716538, 20, 18, 0, enable],
+      ])
+      const bound = [...roadside.meshes, ...terrain.meshes].filter(mesh => mesh.presetId)
+      assert.equal(bound.length, 7)
+      assert.equal(bound.filter(enabled).length, enable ? 6 : 0)
+      const effective = structuredClone(original)
+      if (enable) for (const preset of effective.presets) {
+        if (ids.includes(preset.id)) preset.config.enabled = true
+      }
+      for (const view of [terrain, roadside]) {
+        const { provenance, ...snapshot } = view
+        assert.equal(provenance.catalogSourceSha256, digest(original))
+        assert.equal(provenance.catalogEffectiveSha256, digest(effective))
+        assert.equal(provenance.effectiveSha256, digest(snapshot))
+        assert.equal(provenance.sourceSha256, digest({ ...snapshot, presets: original.presets }))
+      }
+      await fiber.dispose()
+    }
+    const { positioning, tagId } = original.placements.find(row => row.modelId === 9757 && row.versionId === 9764)
+    assert.deepEqual([tagId, positioning.source, positioning.offsetX, positioning.offsetY, positioning.offsetZ,
+      positioning.rotation], [10863, 'legacy-offset-v1', 0, 105.2, 70, [0, 0, 0]])
   } finally { await ctx.fiber.dispose() }
 })

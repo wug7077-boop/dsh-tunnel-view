@@ -1,33 +1,48 @@
-# 梧桐山地形植被输入
+# 全线纵览植被输入
 
-`terrain.json` 是旧实例全线纵览（scene-s0 修订 30）的只读导出。地形匹配前缀、模型、版本和植被字段分别来自以下 GET 路径，均位于旧实例的 `/twin/api/` 下。
+`scene-s0.json` 是旧实例全线纵览（修订 30）的多模型只读导出。模型 1 的 27 个地形面有 5 个植被绑定，模型 9757 的左右林带种植面各有 1 个。旧五套预设在全库的反向引用共 7 条，均落在这两个模型。三套实际绑定的预设在原始输入中均停用。
+
+## 数据和摆放来源
+
+以下路径均为旧实例的 `GET /twin/api/` 读面。导出先对五套预设逐一反查，再与容器实际引用取交集。对指定 Mesh 范围取命中的面，对普通整模型取所有生效植被绑定的面。
 
 | 路径 | 用途 |
 | --- | --- |
-| `scene-containers/scene-s0` | 读取 terrain meshRef，按容器配置的模型 ID 和名字前缀选面 |
-| `models/1` | 选择唯一 isCurrent 版本 9779（v4） |
-| `models/1/meshes` | 保留旧 meshNodeId、GLB 路径和 glTF 节点索引 |
-| `models/1/material-bindings` | 按 meshNodeId 使用旧服务解析后的绑定 |
-| `seedthree/presets` | 原样保留五条预设及其 config |
-| `model-versions/9779/download-url` | 下载发布 GLB，核对文件长度、摘要及每个面的 primitive、顶点数和三角数 |
+| `scene-containers/scene-s0` | 保存 assetRefs，展开普通模型、标签及 Mesh 范围引用 |
+| `seedthree/presets`、`models/material-bindings/by-preset?presetId=…` | 保存完整配置，收集所有植被绑定的候选模型（含组绑定） |
+| `tags`、`models/versions` | 以当前版本的标签和容器的递归标志判断模型归属 |
+| `reference-points/:tagId/positioning` | 保存命中标签的旧定位结果，包括来源、位移、旋转、锚点链、冲突状态 |
+| `models/:modelId/meshes`、`models/:modelId/material-bindings` | 按旧 meshNodeId 核对实际生效预设和 GLB 路径 |
+| `model-versions/:versionId/download-url`、`models/:modelId` | 按版本和对象路径下载 GLB，核对长度、摘要、节点、primitive、顶点数和三角数，再检查当前发布身份 |
 
-旧实现见 tunnel-view-dsh 的 febf821b4。用以下命令重复导出；目标文件须为新文件。
+总览的 tagRef 包含标签 10863，模型 9757 的当前版本 9764（v2）通过该标签进入原场景。旧定位来源为 `legacy-offset-v1`，坐标为 `[0,105.2,70]`，旋转为 `[0,0,0]`。正式目录已有同一摆放。若场景显式选择空间，仍按空间过滤普通模型。复跑全线原范围时，隔离 profile 应使用独立、无覆盖的正式空间绑定文件。
+
+| 模型 / 版本 | GLB SHA-256 | Mesh 行、glTF 节点 / mesh / primitive |
+| --- | --- | --- |
+| 1 / 9779（v4） | `9aea5b9c9662000f4dbf7a546dcd0f85f6f88978a7c04c71a26e180f5c90ef67` | 27 个地形面，含节点 71 的两个 primitive，只有 primitive 1 绑定 |
+| 9757 / 9764（v2），13,205,300 字节 | `ae97ca834968b05c798101fd5f1e0c9b015cb4b83065af930e47b4db5950efda` | 右面 1716538，20 / 18 / 0；左面 1716520，2 / 2 / 0 |
+
+旧实现位于 tunnel-view-dsh 的 febf821b4。用以下命令重复导出；目标文件须为新文件。旧 mesh 目录按模型发布，无法认证历史 pinned 版本时导出报错。
 
 ```sh
-npm run vegetation:export -- http://127.0.0.1:3080 /tmp/terrain-export.json
-cmp fixtures/vegetation/terrain.json /tmp/terrain-export.json
+npm run vegetation:export -- http://127.0.0.1:3080 /tmp/vegetation-export.json
+cmp fixtures/vegetation/scene-s0.json /tmp/vegetation-export.json
 ```
 
-## 绑定和渲染
+## 渲染接线
 
-装配 `dsh-tunnel-view/vegetation` 后，`tunnelSceneVegetation.resolve(modelId, versionId)` 和 `GET /twin/api/vegetation?modelId=1&versionId=9779` 返回同一份数据。传入本次装配的 SceneAsset.modelId 和 versionId。未知版本的服务调用返回 null，HTTP 返回 404。停用插件后路由随之卸载，场景可继续显示地形。环境绑定、解析和切换沿用场景的 `tunnelSceneEnvironment`。
+装配 `dsh-tunnel-view/vegetation` 后，对场景已选的 SceneAsset 使用 `tunnelSceneVegetation.hasBindings(modelId, versionId)` 判断是否有绑定。该方法涵盖地形和普通 GLB，也涵盖配置已关闭的面。`resolve(modelId, versionId)` 和 `GET /twin/api/vegetation?modelId=9757&versionId=9764` 始终返回一个模型版本。未知版本的服务结果为 null，HTTP 状态为 404。停用插件后路由随之卸载。环境绑定和切换沿用场景的 `tunnelSceneEnvironment`。
 
-`modelId + versionId + gltfNodeIndex + primitiveIndex` 唯一定位已发布 GLB 中的面。渲染端可通过 GLTFLoader 关联的节点及 primitive 匹配（多 primitive 时节点关联通常在父对象上）。`meshNodeId` 是旧目录行身份，`gltfMeshIndex` 是发布 GLB 的 mesh 索引。名称供展示。模型 1 的 27 个面中有 5 个绑定植被，其余 `presetId` 为 null。节点 71 的 primitive 0 和 1 分别对应 1718568、1718569，仅后者绑定植被。
+`modelId + versionId + gltfNodeIndex + primitiveIndex` 唯一定位已发布 GLB 中的面。多 primitive 时，GLTFLoader 的节点关联通常在父对象上。`meshNodeId` 是旧目录行身份，`gltfMeshIndex` 是发布 GLB 的 mesh 索引。`mesh.presetId` 对应 `presets[].id`；null 表示无植被绑定。树位来自 `trees.seed`、`trees.placement` 和实际种植面。原数据中三套绑定均为 redMaple、seed 8812。右林带与另外两个地形面共用 5/6 米间距；左林带为 11/12 米。
 
-按 `mesh.presetId` 读取 `presets[].id` 对应的完整 config，两套已绑定预设的顶层 `enabled` 均为 false。旧种植器使用 `trees.seed`（实际均为 8812）和 `trees.placement` 采样；实际树种为 redMaple，最小/最大间距分别为 4/8 米和 5/6 米。树数由采样面和间距决定。`speciesMix`、LOD、草、石、灌木等原始设置保留在 config 内。快照不含预先生成的树位。
+## 隔离启用和摘要核验
 
-## 单独启用验收
+独立 DSH profile 安装本包及官方 WebServer 后，将本目录的 `acceptance.patch.yml` 用作该 profile 的 `cordis.patch.yml`，根配置 `cordis.yml` 使用空数组，profile 的 bundles 为空。在隔离 DSH_HOME 中启动该 profile（例 `dsh --profile acceptance --no-open`）。端口为 42437，该补丁只覆盖两套预设的 `config.enabled=true`，因此 7 个绑定中启用 6 个，左林带保持关闭。正常装配省略 `acceptanceEnablePresetIds`。
 
-独立 DSH profile 安装本包及官方 WebServer 后，将本目录的 `acceptance.patch.yml` 用作该 profile 的 `cordis.patch.yml`，根配置 `cordis.yml` 使用空数组，并保持 profile 的 bundles 为空。在隔离的 DSH_HOME 中启动该 profile（例 `dsh --profile acceptance --no-open`），读取 `http://127.0.0.1:42437/twin/api/vegetation?modelId=1&versionId=9779`。该补丁只为两套已绑定预设显式覆盖 `config.enabled=true`。正常装配省略 `acceptanceEnablePresetIds`。可通过插件配置 `snapshotFile` 指定另一份同格式导出文件。
+| 摘要对象 | 原始 SHA-256 | 两预设启用后的 SHA-256 |
+| --- | --- | --- |
+| 完整目录（含 assetRefs、placements、所有模型及共享预设） | `d00b2ef41e72d3f53da5bc3512657550342dd210b56e5b606b69be69142eba88` | `c9fe91355b012b0d52609ce05cefa7d3dae3e49d693675e51796c3dcf1d73a5b` |
+| 1 / 9779 单模型视图 | `469933526a3a85e788571930366ed8b34281bf67be3bc33505c46fffdc8b067b` | `24171ba661d01899a780acb21125a40a1b69cbace8d27ada00c6fb01bb456bbc` |
+| 9757 / 9764 单模型视图 | `9e28e2ce7e8ad53c2018a1a0eedb970d1b77b79315f0761e3678f0b76d1accca` | `9c872c4a31bc4cfe0e7a4a1d8133ca5c25c898f04794e112835d0399a710acc0` |
 
-原始文件 SHA-256 为 `469933526a3a85e788571930366ed8b34281bf67be3bc33505c46fffdc8b067b`，启用覆盖的输入为 `24171ba661d01899a780acb21125a40a1b69cbace8d27ada00c6fb01bb456bbc`。响应的 provenance 记录两个摘要和启用清单。覆盖摘要对去除 provenance 后的输入以 JSON 两空格缩进加末尾换行计算。顶层 sha256 单独标识 GLB。
+`provenance.catalogSourceSha256` 取原始文件字节。对完整目录的共享 presets 仅更改启用清单所指定的两个布尔值，以 `JSON.stringify(catalog, null, 2) + '\n'` 的 UTF-8 字节计算 `catalogEffectiveSha256`。每个单模型响应去除 provenance 后以相同序列化规则得到 `effectiveSha256`，恢复原始预设即可核对 `sourceSha256`。顶层 sha256 单独标识 GLB。`snapshotFile` 同时接受新多模型目录和旧 v1 单模型文件；保留的 `terrain.json` 用于验证原单模型输入及其摘要兼容。

@@ -7,7 +7,7 @@
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
 | 主插件 | `dsh-tunnel-view` | 管理线路查询、导航和预设管理，兼容旧 profile 中内置装配的资产、正式场景及验证。[主入口](../../src/index.ts) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment`。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
-| 可选业务插件 | `dsh-tunnel-view/vegetation` | 提供只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation`。依赖 WebServer，按场景实际装配的模型及版本返回地形 Mesh 的植被绑定。默认加载随包快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
+| 可选业务插件 | `dsh-tunnel-view/vegetation` | 提供只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation`。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需使用环境服务。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
