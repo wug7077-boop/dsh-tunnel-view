@@ -1,5 +1,6 @@
+import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { registerProtectedResource } from './web-resource.js'
 
 const pages = [
@@ -105,6 +106,19 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   if (scope === 'formal' || scope === 'verification') {
     const viewport = readBuilt('scene-viewport.js')
     ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
+  }
+  if (scope === 'formal') {
+    const bundle = 'seedthree-viewport.js'
+    ctx.effect(() => textRoute(ctx, sharedPrefix + bundle, 'application/javascript; charset=utf-8', () => readBuilt(bundle)))
+    for (const kind of ['bark', 'leaves', 'ground']) {
+      const dir = new URL('../web/seedthree-assets/' + kind + '/', import.meta.url)
+      for (const file of readdirSync(dir).filter(name => name.endsWith('.png'))) {
+        ctx.effect(() => registerProtectedResource(ctx, sharedPrefix + 'seedthree-assets/' + kind + '/' + file, async () =>
+          new Response(new Uint8Array(await readFile(new URL(file, dir))), {
+            headers: { 'content-type': 'image/png', 'cache-control': 'private, max-age=86400' },
+          })))
+      }
+    }
   }
   if (main) {
     for (const path of ['/twin/admin', '/twin/admin/']) {

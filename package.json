@@ -2,7 +2,7 @@
   "name": "dsh-tunnel-view",
   "version": "0.1.0",
   "private": true,
-  "description": "DSH \u96a7\u9053\u4e1a\u52a1\u63d2\u4ef6",
+  "description": "DSH 隧道业务插件",
   "type": "module",
   "exports": {
     ".": {
@@ -68,7 +68,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
+    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs && npm run build:vegetation",
+    "build:vegetation": "esbuild frontend/src/scene-runtime/seedthree/viewport.ts --bundle --minify --format=esm --target=es2022 --outfile=dist/web/seedthree-viewport.js",
+    "verify:vegetation": "node scripts/verify-vegetation.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
     "test": "npm run check:architecture && npm run build && node --test",
     "prepack": "npm run build",
@@ -89,6 +91,7 @@
     "antd": "6.4.3",
     "axios": "1.19.0",
     "esbuild": "0.25.12",
+    "lil-gui": "0.21.0",
     "playwright": "1.64.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",

@@ -52,6 +52,10 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(routes.has('/twin/scene-verification'), false)
     assert.equal(routes.has('/twin/api/scene-stage'), false)
     assert.equal(routes.has('/twin/formal-scene/assets/scene-viewport.js'), true)
+    assert.ok(routes.has('/twin/formal-scene/assets/seedthree-viewport.js'))
+    const bark = await routes.get('/twin/formal-scene/assets/seedthree-assets/bark/red_maple_albedo.png')()
+    assert.equal(bark.headers.get('content-type'), 'image/png')
+    assert.equal(Buffer.from(await bark.arrayBuffer()).readUInt32BE(), 0x89504e47)
     assert.equal(routes.has('/twin/scene-verification/assets/scene-viewport.js'), false)
     assert.doesNotMatch(await (await routes.get('/twin/line-query')()).text(), /href="\/twin\/scene-verification"/)
     const presetsPath = '/twin/api/environment-presets'
