@@ -203,7 +203,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  const camera = new PerspectiveCamera(46, 1, 0.01, 1e6)
+  // The published formal camera poses were framed with a 45-degree vertical field of view.
+  const camera = new PerspectiveCamera(formal ? 45 : 46, 1, 0.01, 1e6)
+  canvas.dataset.verticalFov = String(camera.fov)
   camera.position.fromArray(baseline.camera.position)
   const controls = new OrbitControls(camera, canvas)
   controls.enabled = !formal

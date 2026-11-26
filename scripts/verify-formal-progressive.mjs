@@ -91,6 +91,7 @@ try {
       await page.waitForFunction(n => document.querySelectorAll('[data-phase="interactive"][data-state="loading"]').length === n, total)
       const snapshot = () => parts.locator('canvas').evaluateAll(items => items.map(item => ({ ...item.dataset })))
       const first = await snapshot()
+      assert.ok(first.every(item => Number(item.verticalFov) === 45))
       assert.ok(first.every(item => Number(item.firstFrameAt) <= Number(item.interactiveAt) && Number(item.triangles) > 0 &&
         item.mountedCount === '1' && !item.allReadyAt))
       assert.ok(first.every(item => item.firstFrameModel === '1' && item.firstFrameMesh === 'surface'))
