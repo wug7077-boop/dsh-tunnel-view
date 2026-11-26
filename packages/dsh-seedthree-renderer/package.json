@@ -1,6 +1,6 @@
 {
   "name": "dsh-seedthree-renderer",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Standalone SeedThree scene renderer for DSH hosts",
   "type": "module",
   "exports": {
