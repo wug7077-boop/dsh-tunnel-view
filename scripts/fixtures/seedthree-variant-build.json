@@ -1,0 +1,48 @@
+{
+  "sourceCommit": "1979b76746b96e8ce47909c938042cb67c3d6f56",
+  "sourcePackagePath": "packages/dsh-seedthree-renderer",
+  "contractPath": "src/contract.ts",
+  "apiMajorBase": 1,
+  "apiMajorDeclaration": "export const apiMajor = 1",
+  "packedContractPath": "package/dist/contract.js",
+  "packedApiMajorCheck": "apiMajor = {apiMajor}",
+  "packageName": "dsh-seedthree-renderer",
+  "releaseDirectory": "packages",
+  "outputDirectory": "variants",
+  "fixedArtifacts": {
+    "rendererA": {
+      "file": "dsh-seedthree-renderer-1.0.0.tgz",
+      "name": "dsh-seedthree-renderer",
+      "version": "1.0.0",
+      "sha256": "15cd6ad65a3271aedac9a35696ca7ba9d9acfdf2262c64ef6b24c5d5ca86dd5c"
+    },
+    "dshTunnelView": {
+      "file": "dsh-tunnel-view-0.2.0.tgz",
+      "name": "dsh-tunnel-view",
+      "version": "0.2.0",
+      "sha256": "388cfa8f6312991c5c9afa46ea2643174bf84c06c7627fa1d0520d97f9214ef9"
+    }
+  },
+  "variants": [
+    {
+      "id": "rendererB",
+      "version": "1.0.1",
+      "apiMajor": 1
+    },
+    {
+      "id": "apiMajorMismatch",
+      "version": "1.0.2",
+      "apiMajor": 2
+    }
+  ],
+  "legacyHost": {
+    "id": "oldHost",
+    "sourceCommit": "040ee59f7042b1d40a3f88af6ce0b618073d3bc7",
+    "packageName": "dsh-tunnel-view",
+    "version": "0.1.0",
+    "packagePath": ".",
+    "paths": [
+      "."
+    ]
+  }
+}

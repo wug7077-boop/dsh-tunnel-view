@@ -181,3 +181,125 @@ node scripts/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" ol
 每侧另采一对同标签页热导航。旧近树首见冷/热为 43.308/41.342 秒，新为 20.339/23.352 秒。旧热页 49 个模型相关响应中 37 个由磁盘缓存提供；新端 23 个模型响应均声明 `private, no-store`，其他资源有 15 次浏览器缓存事件。两次旧离页均缺少显式释放见证，两次新离页均见活动画布在卸载后丢失上下文并移除。
 
 未过滤的 3675 项新桥底首次满场后，ANGLE 报 Vulkan 设备丢失，发生在主动卸载前。协调者随后在原生布局完成相同桥底的独立满场截图，六面清零、五个非空面均见远层颜色提交。新三屏三格实际挂载 3670、16、1。原桥底两次记录及旧端历史桥底见证仅用于完整性，最终桥底定量样本数为零。
+
+## 工单 8 · 独立渲染包
+
+本轮复核相同正式大屏安装包连接不同渲染发行包时的行为，以及拆分前后的同机负载。装配矩阵、浏览器依赖和回滚次序见 [ADR 0001](../docs/adr/0001-seedthree-renderer.md)。原始运行和发布回执由[工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8)关联，协枢启动运行编号为 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`。
+
+### 冻结的代码与包
+
+基线为 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d`，首次拆分为 `9e55a2285ba1f6991be390bfd691f0a0ed272ff2`。在首轮两个实包中为宿主、森林各创建出 ID 2 的 BufferGeometry，WebGLGeometries 只登记一项，销毁时漏掉森林几何。最终实测源码为 `1979b76746b96e8ce47909c938042cb67c3d6f56`，正式视口及浏览器渲染包共享同一份 Three。产物回归用渲染包生成真实红枫几何，验证两项分别登记、属性缓冲逐项释放。复跑命令为 `npm test`。
+
+| 实包 | 发行版本 / 接口主版本 | SHA-256 |
+| --- | --- | --- |
+| 正式大屏 | 0.2.0 | `388cfa8f6312991c5c9afa46ea2643174bf84c06c7627fa1d0520d97f9214ef9` |
+| 渲染包 A | 1.0.0 / 1 | `15cd6ad65a3271aedac9a35696ca7ba9d9acfdf2262c64ef6b24c5d5ca86dd5c` |
+| 本地验收包 B | 1.0.1 / 1 | `f0e4672351d1c694090b5a08b608d28acf42b25d5177ccafb7ef92df4ab8b06b` |
+| 本地不兼容包 | 1.0.2 / 2 | `4a925d7fae235b381e042e9d818b5e737c546a33356cb2b8af0583f15e628f3b` |
+
+在两份独立源码目录各运行 `npm ci --ignore-scripts && npm pack`。只保留宿主源码时生成相同的 1,069,914 字节大屏包；只保留渲染包目录时生成相同的 39,212,100 字节渲染包。后者包含浏览器模块、28 张 PNG 与三份第三方许可，前者包含通用 Three 模块与正式视口。B 和不兼容包从同一冻结源码另行打包，仅修改发行版本，以及不兼容包的接口主版本。
+
+在独立的 DSH `0.2.2-rc.5` profile 中只安装渲染 tarball 和其原宿主依赖，按 bundle 自动装配。模块 GET 200，692,769 字节，SHA-256 为 `dd4e6c9ac34d414fcac411367c27c95639ee908a70aa84ae41257e80971c7992`，模块 HEAD 200 且正文为零。叶片 PNG GET 200，1,147,778 字节，宿主入口返回 404。该版本 WebServer 的访问控制边界见 [ADR 0001](../docs/adr/0001-seedthree-renderer.md#部署矩阵)。
+
+附加的 AMD Vulkan 单层像素试验使用 `npm run build:vegetation` 后的模块，命令为 `VEGETATION_VULKAN=1 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:vegetation -- fixtures/vegetation/terrain.json <模型1-v9779.glb>`。真实面 1718569 在固定近、中、远镜头分别有 63,254、5,297、1,754 个像素随目标图层开关改变。独立上下文恢复后有 3,303 个像素变化；另一视口持有的远卡预算为 1,048,572 字节，末引用释放后归零。该试验使用隔离 harness，正式页面的发现和 HTTP 取数由下列实包验收覆盖。
+
+### 独立安装、访问控制与正式视口
+
+HTTP 使用 DSH `0.2.3-alpha.2` 的原生 token 登录和 WebServer 准入，七个独立 DSH_HOME 分别从真实 tgz 安装。逐文件核对六份新宿主各 130 个文件、旧宿主 154 个文件，以及每份已装渲染包的 40 个文件，均与对应 tarball 相同。下表的模块和 PNG 状态均来自登录后的请求。已注册的正式、旧兼容和渲染资源路由在匿名访问时返回 401，未安装的版本路由返回 404。对有文件的路由，另将响应正文与对应 tarball 成员核对 SHA-256。
+
+| Profile | 实际安装与发现 | 旧模块 / PNG | 版本模块 / PNG | 正式浏览器 |
+| --- | --- | --- | --- | --- |
+| `host-only` | 大屏 0.2.0、内置资产和正式场景，目录为空，描述为 null | 404 | 404 | 两个正式 HTML、两个布局 API 均 200。实际打开全线 1 个空槽和作业三屏 3 个空槽；三屏显示无可绘制资产的错误状态。 |
+| `old-host-renderer` | 旧大屏 0.1.0（040ee59）同时装配渲染包 1.0.0 | 200，旧大屏原件 | 200，独立包原件 | HTTP 核对两套路由同时工作。 |
+| `no-renderer` | 大屏 0.2.0、真实绑定，描述为 null | 404 | 404 | 地形和普通模型完成装配、拾取成功、渲染包请求 0。 |
+| `package-a` | 发现 1.0.0，接口 1 | 307 | 200 | 近中远颜色、延迟加载、取消、恢复和三格卸载通过。 |
+| `package-b` | 同一大屏发现 1.0.1，接口 1 | 307 | 200 | 同一组功能见证通过。 |
+| `api-major-mismatch` | 已安装 1.0.2，接口 2，大屏描述为 null | 404 | 200，1.0.2 自有地址 | 地形和普通模型完成装配、拾取成功、渲染包请求 0。 |
+| `disabled` | 已安装 1.0.0，主版本兼容，预设均停用 | 307 | 200 | 地形和普通模型完成装配、拾取成功、渲染包请求 0。 |
+
+功能浏览器使用 Playwright 1.64.1、Chromium 156.0.8078.4，一次一个进程。五个带资产的 profile 通过测试资产服务加载真实模型 1/v9779（GLB SHA-256 为 `9aea5b9c9662000f4dbf7a546dcd0f85f6f88978a7c04c71a26e180f5c90ef67`）及可拾取的普通模型 99001/v99002、摆放 99003。绑定由已安装的数据插件提供。启用时使用一份已发布的预设，镜头由浏览器在读取本次布局时写入各槽位，页面按正式取景控件切换。全量项目摆放由下一节的 AC3 另测。
+
+A 和 B 的面 1718569 均有 71 个树位。近镜为 48 近、23 中，中镜为 71 中，远镜为 71 远，三个颜色绘制见证均已触发。两版分别按描述请求一个模块与 15 份贴图。另将真实模块请求暂停至地形首绘、普通模型拾取及两个资产装配完成，切换空间绑定确认旧画布先移除，再开放响应，观察到当前视口挂上真实覆盖。强制 WebGL 丢失并恢复后，实际主画布的实例颜色 draw 计数分别从 120 增至 210、252 增至 368。
+
+两个兼容版本的作业三屏各有三个活动视口。每块活动画布在离页前记录 979 次 WebGL 对象创建，离页后 971 次显式删除，已脱离且上下文丢失。另有一个离屏远卡烘焙器，最后一次会话结束后有 2 秒空闲保留期。正式验收在同一文档先观察到该上下文自行丢失（131 次创建、102 次显式删除），再检查三个活动视口的离页释放。早期一次采样提前离页，烘焙器仍有效，删除计数 102→123；该轮保留为未观察到烘焙器空闲释放的记录。驱动级显存量未测。浏览器报告保存于 `/tmp/issue8-pack-evidence/browser`，HTTP 报告在同目录的 `http-final` 下。
+
+AC1/2 原始证据包为 `/tmp/issue8-ac12-final.ZgVTbmGY/evidence.tgz`，SHA-256 为 `8f2c96713e1d3f8448a9e10940dde20ac0451323c5d07df55584781c115fa283`。归档内的 `SUMMARY.json` 索引七例 HTTP、六例浏览器的接受轮次，同时保留早期四份浏览器失败报告。最终 `npm test` 通过 104 项，架构检查覆盖 179 个源码模块。两份最终重打的 tarball 与冻结实包逐字节相同。构建沿用的 Joshua tree 和 Saguaro 树种定义各有一个已有的重复 `tileWorldSize` 键警告。
+
+### 复跑实包矩阵
+
+在含本验收工具的候选提交根目录执行，生成的两个 tgz 与上述冻结源码产物逐字节相同。将 `TERRAIN` 设为本机 1/v9779 GLB 的绝对路径。命令使用 Node、npm、pnpm、Python 3、Git 与 tar。新建工作目录保存原始结果，两个输入清单随仓库分发。可以在工作目录的副本中把端口改成空闲回环端口。
+
+```sh
+REPO=$(pwd)
+RUN=$(mktemp -d)
+mkdir "$RUN/packages"
+npm ci --ignore-scripts
+(cd packages/dsh-seedthree-renderer && npm ci --ignore-scripts && npm pack --pack-destination "$RUN/packages")
+npm pack --pack-destination "$RUN/packages"
+cp scripts/fixtures/seedthree-{profiles,variant-build}.json "$RUN/"
+ln -s "$TERRAIN" "$RUN/terrain.glb"
+npx playwright install chromium
+cd "$RUN"
+node "$REPO/scripts/verify-seedthree-packages-build-variants.mjs" seedthree-variant-build.json
+npm install --prefix dsh-runtime --save-exact @deepseek-ai/dsh@0.2.3-alpha.2
+for id in host-only old-host-renderer no-renderer package-a package-b api-major-mismatch disabled
+do
+  python3 "$REPO/scripts/prepare-seedthree-profile.py" seedthree-profiles.json "$id" \
+    "$RUN/profiles/$id" "$RUN/dsh-runtime/node_modules/.bin/dsh" "$RUN/private/auth.json"
+done
+ISSUE8_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify-seedthree-packages.mjs" \
+  seedthree-profiles.json "$RUN/http"
+for id in package-a package-b no-renderer api-major-mismatch disabled host-only
+do
+  SEEDTHREE_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify-seedthree-profile-browser.mjs" \
+    seedthree-profiles.json "$id" "$RUN/browser"
+done
+for pidfile in "$RUN"/profiles/*/server.pid
+do
+  kill "$(cat "$pidfile")"
+done
+```
+
+安装脚本把各个 DSH 的登录凭据写入本机私有文件。归档保存公开清单、实包摘要、请求状态、截图和运行报告；保留私有 profile 的运行日志时按登录凭据管理。
+
+### 3669 个共同摆放的冷导航
+
+性能对照 A 是拆分前的正式集成包 `040ee59f7042b1d40a3f88af6ce0b618073d3bc7`（宿主 0.1.0 的实包 SHA-256 为 `54d1d03861c0624f47324eb74c2c49713bddb28b3cdcdeca83a10d330ecd1157`）。性能对照 B 是上表的大屏 0.2.0 与渲染包 1.0.0。每次新开 Chromium 157.0.8103.38，使用 AMD Ryzen 5 4500U、Vulkan RADV RENOIR、1424×805、DPR 1、垂直 FOV 45°。相机从 [-1.209,128.5,29.712] 看向 [-1.209,112.5,-8.288]。每组核对实例成员、六个绑定面就绪和 1718569 的 71 个树位中 48 个近层实例实际参与颜色绘制，然后静止 5 秒，以同一组 64 次鼠标移动采集拖动窗口的 rAF 间隔。
+
+| 冷组 | 程序首帧 s | 1718569 近层首见 s | 六面就绪 s | 静止 P95 ms | 拖动 P95 ms | 整机 CPU / GPU 中位 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 A | 2.135 | 18.706 | 20.901 | 133.2 | 133.3 | 76 / 94 |
+| 2 B | 1.723 | 18.057 | 18.057 | 266.7 | 133.3 | 64 / 98 |
+| 3 B | 2.189 | 18.632 | 18.632 | 133.4 | 133.4 | 63.8 / 99 |
+| 4 A | 3.060 | 21.393 | 23.246 | 183.4 | 183.3 | 70.2 / 99 |
+| 5 A | 3.397 | 40.368 | 40.368 | 316.6 | 133.3 | 82.8 / 97.5 |
+| 6 B | 1.802 | 21.122 | 21.122 | 250.0 | 133.4 | 66.7 / 97 |
+
+六组均有效。程序首帧中位数为 3.060 / 1.802 秒，六面就绪为 23.246 / 18.632 秒；拖动 P95 中位数为 133.3 / 133.4 毫秒。静止 P95 中位数升至 250.0 毫秒（对照为 183.4），两侧范围重叠。CPU 与交换空间压力、系统缓存和后台负载随组变化，每侧三次不足以单独归因。已挂载的 3669 项身份与变换导出在六组中的 SHA-256 均为 `6a5b33329c56acfc72fd81219a939ee2788a81e84a2924fce917f5ff9b973b29`。对照原报告中的 116.7 毫秒属于上一轮时段。原始轮次为 `smoke-93e00b3f-f975-4691-8e11-f2d7d3d2334e`，Orca 分派 `task_20931567ed98`。
+
+本次静止窗口各含 36–43 个完整间隔。双方 P50 的组中位数均为 116.7 毫秒，P95 范围分别为 133.2–316.6 和 133.4–266.7 毫秒。B 的三组及 A5 在最后一次结算轮询至静止窗结束之间首次提交目标面 23 株中层颜色，三角形数从 7,715,242 升到 8,521,438。A5 与 B6 的定姿图逐像素一致，A1、A4 的部分树冠较暗。
+
+### 未过滤的桥底与作业三屏
+
+同一 GPU 串行运行两端正式页面，桥底镜头均从 [-240,283,620] 看向 [94,82,300]，FOV 为 45°。原生规格在两侧各含 3,675 项、23 份唯一 GLB。轮次为 `smoke-5ce73a7f-3538-4985-a933-ba678b96c0ef`。
+
+| 入口 | A 拆分前 | B 拆分后 |
+| --- | --- | --- |
+| 恩上大桥 | 最后活动快照 3,673/3,675，五个非空面都有远层颜色。93.524 秒设备丢失，220 秒观察期限内未恢复。 | 78.289 秒已见五个非空面的远层颜色，85.377 秒挂满 3,675 项、六面就绪。85.384 秒设备丢失，86.398 秒恢复，90.573 秒复见满场，90.619 秒再次丢失。 |
+| 桥底截图、卸载与帧耗时 | 满场截图和主动卸载缺测，P95 缺测。 | 最终截图只有背景，判失败。90.986 秒才安装主动卸载探针，离页前上下文已经丢失，P95 缺测。 |
+| 作业三屏 | 3.126 秒三格就绪，分别挂载 3,670 / 16 / 1 项。 | 2.676 秒三格就绪，三格挂载数与 A 相同。 |
+
+两端三屏的实际缓冲区分别为 726×540、342×234、342×234，提交 3,303,022 / 12,500 / 244 个三角形。两端在三组近树和一次三屏上均观察到活动画布离页后脱离、上下文释放及 WebGL 删除调用。驱动级显存回收量未测。桥底两端各有一次 `DEVICE_LOST`，无完整无错的成对样本。[设备丢失跟踪](../docs/other/TECH_DEBT.md#恩上大桥满载时的-gpu-设备丢失)
+
+原始归档位于本机 `/tmp/issue8-ac3-final.avaNaspU/evidence.tgz`，包含 `REPORT.md`、`REPLAY.md`、逐组 JSON、浏览器事件、截图、负载和复跑工具，由协枢运行 `run_fe4f00cd550f` 关联本工单。归档 SHA-256 为 `4d0f4edad0afaff41373a28812fce64e2edc23b8d0755c958e48bd2e5a171d24`。[工单定量回执](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8#issuecomment-7185524690)
+
+按归档的 `REPLAY.md` 配置两端并核对输入后，在归档目录独占 GPU 依次执行以下命令。第二条实际返回 1，两次桥底设备丢失及两个三屏结果均保留。
+
+```sh
+bash tools/run.sh near
+bash tools/run.sh native old-overview new-overview old-triple new-triple
+python3 tools/results.py
+python3 tools/inspect-runs.py
+python3 tools/static-window.py
+python3 tools/fixed-figures.py
+```

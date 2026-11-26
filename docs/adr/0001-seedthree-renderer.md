@@ -24,10 +24,25 @@ GLB 解析时记录 `userData.gltfPrimitive` 的 `gltfNodeIndex`、`gltfMeshInde
 | 0.2.0 | 无、描述读取失败或主版本不匹配 | 模型、拾取和后台装配可用 | 404 |
 | 0.2.0 | 兼容的主版本 1 | 读取本次布局公布的发行地址；所有绑定停用时跳过森林请求 | 307 转向受保护的当前发行地址，重定向响应禁止缓存 |
 
+表内的资源状态码按已登录会话记录。生产部署需要 DSH WebServer 和认证插件执行路由的 `auth: required`。实包访问控制在 DSH `0.2.3-alpha.2` 的 WebServer、Connection 和 token 认证组合上验证。`0.2.2-rc.5` 的 WebServer 单独运行时没有执行该标记，本次仅在回环地址用它取得独立包静态响应与 GPU 负载数据。
+
 1. 在仓库根目录运行 `npm ci && npm pack` 生成大屏包。在 `packages/dsh-seedthree-renderer/` 内运行 `npm ci && npm pack` 生成渲染包。每个 tarball 都可独立安装。保留现有 WebServer、资产和正式场景条目；真实森林还需要项目的 `dsh-tunnel-view/vegetation` 条目及已启用的绑定。
 2. 在目标 profile 的包目录安装渲染 tarball，装配名为 `dsh-seedthree-renderer` 的条目并重载 profile。检查旧集成大屏仍使用原地址。再安装新大屏 tarball，重载并打开新的正式页面；检查 `/twin/api/formal-scene?layout=layout-overview` 中的描述、模块和 PNG 响应。用保留原绑定的测试 profile 分别访问 `/twin/scene-overview` 和 `/twin/scene-triple`。
 3. 以后只更新渲染 tarball，保持相同接口主版本，重载并刷新已打开的页面，使新布局与版本路径一起生效。移除森林时停用渲染条目后卸载包。回滚可单独恢复上一兼容渲染包；如需回滚至集成大屏，可先恢复旧大屏，再停用独立渲染器。已打开页面持有的 ESM、WebGL 资源和旧版 URL 随页面导航释放，升级时应安排在途视口刷新。
 
+以下命令假设已有名为 `forest` 的隔离 profile，且 `PACKS` 是实包的绝对目录。用 `dsh plugin --profile forest add "$PACKS/dsh-seedthree-renderer-1.0.0.tgz"` 安装渲染包，升级时把文件名换成目标版本。若 profile 通过 `package.json` 中的 `dsh.profile.bundles` 组合插件，把 `dsh-seedthree-renderer` 加入数组一次；其余 profile 可在现有 `cordis.patch.yml` 的 `insert` 列表加入下列条目。绑定数据插件已配置时保留原条目。
+
+```yaml
+- id: project-vegetation
+  name: dsh-tunnel-view/vegetation
+- id: forest-renderer
+  name: dsh-seedthree-renderer
+```
+
+使用 `dsh --profile forest --dump-config` 核对两个服务各有一项，再按 profile 的正常方式重载。移除时先移去渲染器的 bundle 或条目，再执行 `dsh plugin --profile forest remove dsh-seedthree-renderer`。
+
 ## 验收入口
 
-代码检查运行 `npm test`。旧集成实现的完整提交为 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d`。独立实包、浏览器与同机 GPU 的轮次、复跑方式及边界见[正式入口复跑记录](../../scripts/verify-seedthree-performance.md)。协枢交付关联工单 #8，启动运行 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`。
+旧集成基线为 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d`，独立包冻结源码为 `1979b76746b96e8ce47909c938042cb67c3d6f56`。最终 `npm test` 通过 104 项，七个实包 HTTP profile 与六个串行正式浏览器 profile 均通过。协枢交付关联工单 #8，启动标记 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`，协调运行 `run_fe4f00cd550f`。[实包结果与复跑命令](../../scripts/verify-seedthree-performance.md#独立安装访问控制与正式视口)
+
+同一 AMD 设备上的六组近树冷导航均完成 3,669 项、六面和目标面 48 株近层的真实绘制。拆分前后拖动 P95 中位数为 133.3 / 133.4 毫秒，静止 P95 中位数为 183.4 / 250.0 毫秒，每侧三组且部分静止窗含中层首次着色。未过滤的作业三屏两端均通过。3,675 项的恩上大桥在两端均发生设备丢失，拆分后的满场绘制可见，最终截图失败。[定量结果与缺测记录](../../scripts/verify-seedthree-performance.md#3669-个共同摆放的冷导航)
