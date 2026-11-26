@@ -19,7 +19,7 @@ export class SeedthreeViewportAdmission {
     this.signature.fill(NaN)
   }
 
-  update(frame: SeedthreeViewportFrame | null | undefined): boolean {
+  update(frame: SeedthreeViewportFrame | { enabled: false } | null | undefined): boolean {
     if (frame?.enabled === false) {
       const changed = !this.hidden
       this.hidden = true
