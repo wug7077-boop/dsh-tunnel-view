@@ -18,7 +18,7 @@ mixPreset.config.trees.speciesMix = [{ species: 'whiteOak', weight: 1, seed: 1, 
 let catalog = { revision: 1, presets: [source, mixPreset], models: [{ modelId: 1, versionId: 2, sha256: 'abc', modelName: '测试模型', version: 'v1', glbUrl: '/model.glb', meshes: [{ meshNodeId: 1718569, name: '面 0', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 0, presetId: source.id }, { meshNodeId: 1718570, name: '面 1', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 1, presetId: null }] }], renderer: { apiMajor: 1, version: 'test', moduleUrl: '/renderer.js', textureRoot: '/textures/' }, surfacePresets: [{ id: 'surface-a', name: 'A', type: 'tron', config: {} }] }
 let calls = [], posts = [], conflictNext = false
 const previewStub = `export function createVegetationPreview({container,onStatus}) { const p={container,disposed:false,update:async x=>{window.previewUpdates.push(structuredClone(x));onStatus({phase:'running',source:x.source,pending:0});},setCamera:c=>window.previewCameras.push(c),dispose:()=>{p.disposed=true;window.previewDisposals++;}}; return p }`
-const browser = await chromium.launch({ headless: true })
+const browser = await chromium.launch({ headless: true, args: ['--disable-gpu', '--disable-software-rasterizer'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.setDefaultTimeout(5000)
 const errors = []

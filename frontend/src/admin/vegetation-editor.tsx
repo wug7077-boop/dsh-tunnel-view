@@ -11,6 +11,7 @@ import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeCha
 import {presetSaveBlockingReason} from 'legacy/seedthreeViewModel';
 import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig} from '@shared/types/seedthree-config';
 let species = [], schemas = {}, shaders = [], options = [];
+let defaults = DEFAULT_SEEDTHREE_PRESET_CONFIG;
 const isObject = v => v && typeof v==='object' && !Array.isArray(v);
 function overlay(before,after) {
   if(!isObject(before)||!isObject(after))return after;
@@ -26,7 +27,19 @@ function prepareConfig(raw){
     for(const [k,v] of Object.entries(normalized))out[k]=preserve(input[k],v);
     return out;
   }
-  return preserve(raw,normalizeSeedthreePresetConfig(raw));
+  const view = preserve(raw,normalizeSeedthreePresetConfig(raw));
+  // The renderer repairs reversed ranges and disables invalid fades. While editing,
+  // show supplied values verbatim so the operator can correct the failing field.
+  const trees = raw?.trees;
+  view.trees.rings = { ...defaults.trees.rings, ...trees?.rings };
+  const fade = trees?.farCard?.farFade;
+  if (isObject(fade)) {
+    const fallback = defaults.trees.farCard.farFade;
+    view.trees.farCard.farFade = {
+      ...fallback, ...fade, distance: { ...fallback.distance, ...fade.distance },
+    };
+  }
+  return view;
 }
 function Editor({record,onChange}){
   const [element,setElement]=useState('trees'), [group,setGroup]=useState('shape'), [topic,setTopic]=useState('coverage'), [row,setRow]=useState(0), [query,setQuery]=useState('');
@@ -77,7 +90,7 @@ function Editor({record,onChange}){
 }
 let root;
 window.vegEditor = {
-  configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); },
+  configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); defaults=v.defaultConfig ?? DEFAULT_SEEDTHREE_PRESET_CONFIG; },
   resources:(config)=>{
     const trees=config.trees || {}, mix=trees.speciesMix || [];
     const speciesKeys=mix.length ? mix.map(row=>row.species) : [trees.species];
@@ -92,6 +105,11 @@ window.vegEditor = {
   initial:()=>structuredClone(DEFAULT_SEEDTHREE_PRESET_CONFIG),
   prepare:prepareConfig,
   diff:(current,base)=>collectSeedthreeChanges(current.config,base.config,{presetName:current.name,baselineName:base.name}),
-  validate:record=>presetSaveBlockingReason({presetName:record.name,trees:record.config.trees}),
+  validate:record=>{
+    const trees = record.config.trees;
+    return presetSaveBlockingReason({ presetName: record.name, trees: {
+      ...trees, rings: trees.rings === undefined ? defaults.trees.rings : trees.rings,
+    } });
+  },
   draw:(node,key,record,onChange)=>{root??=createRoot(node);root.render(<Editor key={key} record={record} onChange={onChange}/>);},
 };

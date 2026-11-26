@@ -256,13 +256,8 @@ export function lodDiagnostics(
   rings: SeedthreeRingsConfig | null | undefined,
   lodMetric: SeedthreeLodMetric | null | undefined,
 ): SeedthreeDiagnostic[] {
-  const safeRings: SeedthreeRingsConfig = {
-    nearRadius: Number(rings?.nearRadius),
-    middleRadius: Number(rings?.middleRadius),
-    farRadius: Number(rings?.farRadius),
-  }
   const check: SeedthreeLodValidation = validateSeedthreeLodControls(
-    safeRings,
+    rings ?? { nearRadius: NaN, middleRadius: NaN, farRadius: NaN },
     lodMetric === 'screen' ? 'screen' : 'distance',
   )
   const out: SeedthreeDiagnostic[] = []

@@ -113,7 +113,13 @@ function list() {
 function renderEditor() {
   const raw = current(), prepared = { ...raw, config: editor.prepare(raw.config) }
   editor.draw($('fields'), String(active), prepared, updated => {
-    drafts.set(active, { name: updated.name, config: applyChanges(raw.config, prepared.config, updated.config) })
+    const config = applyChanges(raw.config, prepared.config, updated.config)
+    const before = prepared.config.trees, after = updated.config.trees
+    // Legacy records can omit these groups. A first edit must send a complete range
+    // to the validator, including the default endpoints that the editor showed.
+    if (!equal(before.rings, after.rings)) config.trees.rings = clone(after.rings)
+    if (!equal(before.farCard.farFade, after.farCard.farFade)) config.trees.farCard.farFade = clone(after.farCard.farFade)
+    drafts.set(active, { name: updated.name, config })
     status(); renderEditor()
   })
 }
@@ -131,7 +137,7 @@ function render() {
     const button = element('button', '复制预设并改绑此面'); button.dataset.targetKey = targetKey(x)
     button.onclick = () => {
       const name = prompt('新预设名称', current().name + ' 副本')
-      if (name) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
+      if (name && validDraft({ name, config: current().config })) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
     }
     box.append(button); $('refs').append(box)
     const option = element('option', label(x)); option.value = String(targets.indexOf(x)); $('targets').append(option)
@@ -230,9 +236,14 @@ function showChanges() {
   if (!$('notice').open) $('notice').showModal()
 }
 $('summary').onclick = showChanges
+function validDraft(value) {
+  const error = editor.validate(value)
+  if (error) notice('检查输入', [error])
+  return !error
+}
 $('save').onclick = () => {
-  const value = current(), error = editor.validate({ ...value, config: editor.prepare(value.config) })
-  if (error) return notice('检查输入', [error])
+  const value = current()
+  if (!validDraft(value)) return
   const saved = rows().find(x => x.id === active)
   if (active !== 'new' && !saved) return notice('预设已删除', ['服务器中已找不到此预设。草稿仍保留，可复制草稿后另存。'])
   const diverged = saved && !equal({ name: saved.name, config: saved.config }, base())

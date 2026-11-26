@@ -18,7 +18,8 @@
  * 不再按 `disabled` 计算行内颜色。
  */
 import { useEffect, useRef, type ReactNode } from 'react'
-import { Checkbox, Collapse, InputNumber, Select, Slider } from 'antd'
+import { Checkbox, Collapse, Select, Slider } from 'antd'
+import { DraftNumberInput, draftNumberLabel } from './DraftNumberInput'
 import type { SeedthreeRingsConfig } from '@shared/types/seedthree-config'
 
 export type SeedthreeLodMetric = 'distance' | 'screen'
@@ -38,10 +39,6 @@ export interface SeedthreeLodValidation {
   blocking: string | null
 }
 
-const stepDigits = (step?: number) => {
-  const s = (step ?? 1).toString()
-  return s.includes('.') ? s.split('.')[1].length : 0
-}
 const isPositive = (v: number) => Number.isFinite(v) && v > 0
 const isNonNegative = (v: number) => Number.isFinite(v) && v >= 0
 
@@ -90,8 +87,6 @@ function RingRow({
   error?: string | null
   extra?: ReactNode
 }) {
-  const digits = stepDigits(step)
-  const safe = Number.isFinite(Number(value)) ? Number(value) : 0
   return (
     <div
       className="st3-control is-ring"
@@ -106,24 +101,22 @@ function RingRow({
           min={min}
           max={max}
           step={step}
-          value={safe}
+          value={Number.isFinite(value) ? value : min}
           disabled={disabled}
           onChange={v => onChange(Number(v))}
         />
-        <InputNumber
-          size="small"
+        <DraftNumberInput
           className="st3-control-input is-ring"
-          aria-label={name}
+          label={name}
           min={min}
           max={max}
           step={step}
-          precision={digits}
-          value={safe}
+          value={value}
           disabled={disabled}
-          onChange={v => onChange(v ?? safe)}
+          onChange={onChange}
         />
         <output className="st3-control-value st3-control-value-out">
-          {safe.toFixed(Math.max(0, Math.min(20, Math.trunc(digits))))}
+          {draftNumberLabel(value)}
         </output>
       </div>
       {error && <div className="st3-control-error">{error}</div>}

@@ -67,6 +67,7 @@ import {
   type SeedthreePlacementTopic,
 } from './seedthreeWorkbenchModel'
 import { SeedThreeLodControls } from './SeedThreeLodControls'
+import { DraftNumberInput, draftNumberLabel } from './DraftNumberInput'
 import { findVisibleSeedthreeAnchor, focusSeedthreeAnchor } from './seedthreePanelFocus'
 
 /**
@@ -165,6 +166,7 @@ function NumberRow({
   value,
   disabled,
   fieldPath,
+  validateOnSave,
   onChange,
 }: {
   name: string
@@ -175,6 +177,7 @@ function NumberRow({
   disabled?: boolean
   /** ⭐ 稳定锚点（data-st3-field）；行容器 tabIndex=-1 供 focusField 聚焦 */
   fieldPath?: string
+  validateOnSave?: boolean
   onChange: (v: number) => void
 }) {
   const digits = stepDigits(step)
@@ -190,7 +193,7 @@ function NumberRow({
       <div className="st3-control-head">
         <span className="st3-control-name">{name}</span>
         <output className="st3-control-value">
-          {safe.toFixed(Math.max(0, Math.min(20, Math.trunc(digits))))}
+          {validateOnSave ? draftNumberLabel(value) : safe.toFixed(Math.max(0, Math.min(20, Math.trunc(digits))))}
         </output>
       </div>
       <div className="st3-control-row">
@@ -206,18 +209,14 @@ function NumberRow({
             onChange={v => onChange(Number(v))}
           />
         ) : null}
-        <InputNumber
-          size="small"
-          className="st3-control-input"
-          min={min}
-          max={max}
-          step={step}
-          precision={digits}
-          value={safe}
-          aria-label={name}
-          disabled={disabled}
-          onChange={v => onChange(v ?? safe)}
-        />
+        {validateOnSave ? (
+          <DraftNumberInput label={name} className="st3-control-input" min={min} max={max}
+            step={step} value={value} disabled={disabled} onChange={onChange} />
+        ) : (
+          <InputNumber size="small" className="st3-control-input" min={min} max={max}
+            step={step} precision={digits} value={safe} aria-label={name} disabled={disabled}
+            onChange={v => onChange(v ?? safe)} />
+        )}
       </div>
     </div>
   )
@@ -659,6 +658,7 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                     <div className="st3-control-grid">
                       <NumberRow
                         name="远环淡出起点（m）"
+                        validateOnSave
                         min={0}
                         max={100000}
                         step={10}
@@ -669,13 +669,14 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                           onFarCardChange({
                             farFade: {
                               ...farFade,
-                              distance: { ...farFade.distance, start: Math.max(0, v) },
+                              distance: { ...farFade.distance, start: v },
                             },
                           })
                         }
                       />
                       <NumberRow
                         name="远环淡出终点（m）"
+                        validateOnSave
                         min={1}
                         max={100000}
                         step={10}
@@ -686,7 +687,7 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                           onFarCardChange({
                             farFade: {
                               ...farFade,
-                              distance: { ...farFade.distance, end: Math.max(1, v) },
+                              distance: { ...farFade.distance, end: v },
                             },
                           })
                         }
@@ -701,6 +702,7 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                       )}
                       <NumberRow
                         name="远环碎化颗粒密度"
+                        validateOnSave
                         min={8}
                         max={500}
                         step={1}
@@ -711,7 +713,7 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                           onFarCardChange({
                             farFade: {
                               ...farFade,
-                              grain: Math.min(500, Math.max(8, Math.round(v))),
+                              grain: v,
                             },
                           })
                         }
