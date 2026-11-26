@@ -426,7 +426,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     if (interactive) {
       notifyTerrain()
       backgroundFrame ??= nextFrame(signal).then(() => {
-        shadows.configure(shadow, lighting.castsShadow, bounds)
+        shadows.updateBounds(bounds)
         lighting.invalidateShadow()
         draw()
       }).finally(() => { backgroundFrame = undefined })
@@ -435,7 +435,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     }
     if (keepInFrame) frameBounds()
     clouds.configure(cloudConfig, sphere.center)
-    shadows.configure(shadow, lighting.castsShadow, bounds)
+    shadows.updateBounds(bounds)
     lighting.invalidateShadow()
     const witness = drawFirstAsset(asset)
     if (witness && Number(canvas.dataset.triangles) > 0 && !renderer.getContext().isContextLost()) {
@@ -462,11 +462,6 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       await nextFrame(signal)
       await ambience.configure(environment?.ambience, signal)
       installEnvironment(environment)
-      if (formal && model) model.traverse(node => {
-        if (!node.isMesh) return
-        node.castShadow = lighting.castsShadow
-        node.receiveShadow = lighting.castsShadow && shadow.modelReceiveShadow
-      })
       clouds.configure(cloudConfig, sphere.center)
       shadows.configure(shadow, lighting.castsShadow, bounds)
       draw()
