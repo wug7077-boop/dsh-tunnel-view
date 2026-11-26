@@ -10,6 +10,7 @@ import {resolveElementScalePatch} from 'legacy/element-scale-patch';
 import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeChanges} from 'legacy/seedthreeWorkbenchModel';
 import {presetSaveBlockingReason} from 'legacy/seedthreeViewModel';
 import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig} from '@shared/types/seedthree-config';
+import {applyConfigChanges, createDraftStore, equalValues} from './vegetation-drafts.js';
 let species = [], schemas = {}, shaders = [], options = [];
 let defaults = DEFAULT_SEEDTHREE_PRESET_CONFIG;
 const isObject = v => v && typeof v==='object' && !Array.isArray(v);
@@ -28,9 +29,17 @@ function prepareConfig(raw){
     return out;
   }
   const view = preserve(raw,normalizeSeedthreePresetConfig(raw));
+  const trees = raw?.trees;
+  if (Array.isArray(trees?.speciesMix)) {
+    // Runtime normalization drops disabled or incomplete rows. Keep the editable
+    // rows at their original indices so editing or removing one preserves its peers.
+    view.trees.speciesMix = trees.speciesMix.map(row => ({
+      ...row, species: row?.species ?? defaults.trees.species, weight: row?.weight ?? 1,
+      seed: row?.seed ?? 1, controls: row?.controls ?? {}, lod: row?.lod ?? {},
+    }));
+  }
   // The renderer repairs reversed ranges and disables invalid fades. While editing,
   // show supplied values verbatim so the operator can correct the failing field.
-  const trees = raw?.trees;
   view.trees.rings = { ...defaults.trees.rings, ...trees?.rings };
   const fade = trees?.farCard?.farFade;
   if (isObject(fade)) {
@@ -51,7 +60,21 @@ function Editor({record,onChange}){
   function patchRow(i,patch){patchTree({speciesMix:mix.map((item,n)=>n===i?overlay(item,patch):item)});}
   function patchKnob(key,field,value){const patch={[key]:{[field]:value}};if(mixed)patchRow(index,patch);else patchTree(patch);}
   function enter(){patchTree({speciesMix:[{species:t.species,weight:1,seed:t.seed,controls:{...t.controls},lod:{...t.lod}}]});setRow(0);}
-  function exit(){const first=mix[0];onChange({...record,config:{...cfg,trees:{...t,species:first.species,seed:first.seed,controls:{...first.controls},lod:{...first.lod},speciesMix:[]}}});setRow(0);}
+  function exit(){
+    const {species, seed, controls, lod} = mix[0];
+    const trees = {...t, species, seed, controls, lod, speciesMix:[]};
+    onChange({...record, config:{...cfg, trees}}, 'restore-first-species');
+    setRow(0);
+  }
+  function addRow(){
+    const next=species.find(s=>!mix.some(r=>r.species===s.key));
+    patchTree({speciesMix:[...mix,{species:next?.key??'whiteOak',weight:1,seed:t.seed,controls:{},lod:{}}]});
+    setRow(mix.length);
+  }
+  function removeRow(i){
+    patchTree({speciesMix:mix.filter((_,n)=>i!==n)});
+    setRow(Math.max(0,Math.min(index,mix.length-2)));
+  }
   const targets=buildSeedthreeParameterIndex({presetDraft:cfg,schemasBySpecies:schemas,activeMixIndex:index});
   const search=query.trim().toLowerCase();
   function jump(target){
@@ -72,8 +95,7 @@ function Editor({record,onChange}){
   const editor = element==='trees'?<TreeConfigPanel ref={treePanel} trees={t} schema={schemas[activeTree.species]||null} speciesList={species} isMix={mixed} activeIndex={index} onTreePatch={patchTree}
     onControlPatch={(k,v)=>patchKnob('controls',k,v)} onLodPatch={(k,v)=>patchKnob('lod',k,v)} activeGroup={group} onGroupChange={setGroup} placementSlot={placement}
     mixSlot={mixed?<TreeMixEditor rows={mix} speciesOptions={options} activeIndex={index} onActivate={setRow} onPatchRow={patchRow}
-      onAdd={()=>{const next=species.find(s=>!mix.some(r=>r.species===s.key));if(next){patchTree({speciesMix:[...mix,{species:next.key,weight:1,seed:t.seed,controls:{},lod:{}}]});setRow(mix.length);}}}
-      onRemove={i=>{patchTree({speciesMix:mix.filter((_,n)=>i!==n)});setRow(Math.max(0,i-1));}} onExitMix={exit} mixMode={t.mixMode} onMixModeChange={mixMode=>patchTree({mixMode})}/>:null}/>:
+      onAdd={addRow} onRemove={removeRow} onExitMix={exit} mixMode={t.mixMode} onMixModeChange={mixMode=>patchTree({mixMode})}/>:null}/>:
     element==='surface'?<><SurfaceCoordinationPanel value={cfg.surfaceCoordination} onPatch={patch=>patchConfig({surfaceCoordination:patchSeedthreeSurfaceCoordinationConfig(cfg.surfaceCoordination,patch)})}/></>:
     <ElementConfigPanel key={element} kind={element} meta={ELEMENT_META[element]} value={{...cfg[element],displayRadius:cfg[element].rings.displayRadius}}
       onPatch={({displayRadius,...rest})=>patchConfig({[element]:{...rest,...(displayRadius===undefined?{}:{rings:{displayRadius}})}})}
@@ -90,6 +112,7 @@ function Editor({record,onChange}){
 }
 let root;
 window.vegEditor = {
+  applyConfigChanges, createDraftStore, equalValues,
   configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); defaults=v.defaultConfig ?? DEFAULT_SEEDTHREE_PRESET_CONFIG; },
   resources:(config)=>{
     const trees=config.trees || {}, mix=trees.speciesMix || [];

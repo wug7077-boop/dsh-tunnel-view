@@ -2,20 +2,12 @@
 const $ = id => document.getElementById(id)
 const editor = window.vegEditor
 const API = '/twin/api/vegetation/admin'
-const storageKey = 'vegetation-admin-drafts-v1'
 const clone = structuredClone
 let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false
-let drafts = new Map(), bases = new Map()
 let targetFilter = () => true, showAssetCandidates = false, restrictBindingActions = false
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey) || sessionStorage.getItem(storageKey) || '{}')
-  drafts = new Map(saved.drafts || [])
-  bases = new Map(saved.bases || [])
-} catch { /* a damaged local draft cannot prevent the editor from opening */ }
-const persist = () => {
-  try { localStorage.setItem(storageKey, JSON.stringify({ drafts: [...drafts], bases: [...bases] })) }
-  catch { $('dirty').textContent += ' · 无法在浏览器保存草稿' }
-}
+const storage = key => { try { return window[key] } catch { return null } }
+const store = editor.createDraftStore(storage('localStorage'), storage('sessionStorage'))
+const equal = editor.equalValues
 const element = (tag, text, className) => {
   const node = document.createElement(tag)
   if (text != null) node.textContent = text
@@ -24,10 +16,16 @@ const element = (tag, text, className) => {
 }
 const rows = () => catalog.presets
 const refs = id => targets.filter(x => x.mesh.presetId === id)
-const current = () => drafts.get(active)
-const base = () => bases.get(active)
-const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-const changed = () => !equal(current(), base())
+function savedRecord(id) {
+  const row = rows().find(p => p.id === id)
+  return row && { name: row.name, config: row.config }
+}
+const base = () => store.pending.get(active)?.base ?? savedRecord(active) ?? blank
+const current = () => store.pending.get(active)?.draft ?? base()
+function editDraft(value) {
+  if (active !== 'new' && equal(value, savedRecord(active))) store.discard(active)
+  else store.set(active, value, base())
+}
 const target = x => ({ modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
 const label = x => `${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
 const targetKey = x => JSON.stringify(target(x))
@@ -47,31 +45,9 @@ function updateBindingControls() {
 }
 function select(id) {
   disposePreview()
-  active = id
-  const row = rows().find(x => x.id === id)
-  if (!drafts.has(id) || !bases.has(id)) {
-    const value = row ? { name: row.name, config: clone(row.config) } : clone(blank)
-    drafts.set(id, value)
-    bases.set(id, clone(value))
-  }
-  persist()
+  active = id === 'new' || savedRecord(id) || store.pending.has(id) ? id : (rows()[0]?.id ?? 'new')
+  store.select(active)
   render()
-}
-// Apply only edits made to the displayed normalized form, retaining sparse and unknown raw fields.
-function applyChanges(raw, before, after) {
-  if (equal(before, after)) return raw
-  if (Array.isArray(before) && Array.isArray(after)) {
-    const original = Array.isArray(raw) ? raw : []
-    if (before.length === after.length) return after.map((value, i) => applyChanges(original[i], before[i], value))
-    return after.map(value => {
-      const index = before.indexOf(value)
-      return index < 0 ? clone(value) : original[index]
-    })
-  }
-  if (!before || !after || typeof before !== 'object' || typeof after !== 'object' || Array.isArray(before) || Array.isArray(after)) return clone(after)
-  const result = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {}
-  for (const key of Object.keys(after)) if (!equal(before[key], after[key])) result[key] = applyChanges(result[key], before[key], after[key])
-  return result
 }
 function revertPath(record, baseline, path) {
   if (path === 'presetName') return { ...record, name: baseline.name }
@@ -93,33 +69,36 @@ function revertPath(record, baseline, path) {
   return result
 }
 function status() {
-  $('dirty').textContent = changed() ? '草稿 · 未保存' : active === 'new' ? '新建草稿 · 尚未保存' : '已保存'
-  persist()
+  $('dirty').textContent = store.pending.has(active) ? '草稿 · 未保存' : active === 'new' ? '新建草稿 · 尚未保存' : '已保存'
+  if (store.storageError) $('dirty').textContent += ' · 无法在浏览器保存草稿'
 }
 function list() {
   $('presets').replaceChildren(); $('pick').replaceChildren()
+  function add(id, name, description, count) {
+    if (!name.toLowerCase().includes($('search').value.toLowerCase()) || ($('unbound').checked && count)) return
+    const button = element('button', null, 'preset')
+    button.append(element('strong', name), element('small', description))
+    if (active === id) button.setAttribute('aria-current', 'true')
+    button.onclick = () => select(id)
+    $('presets').append(button)
+    const option = element('option', name); option.value = String(id); option.selected = active === id
+    $('pick').append(option)
+  }
+  for (const [id, { draft }] of store.pending) {
+    if (!savedRecord(id)) add(id, draft.name || '未命名草稿', id === 'new' ? '新建草稿 · 未保存' : '原预设已删除 · 未保存', 0)
+  }
   for (const p of rows()) {
     const count = refs(p.id).length
-    if (!p.name.toLowerCase().includes($('search').value.toLowerCase()) || ($('unbound').checked && count)) continue
-    const button = element('button', null, 'preset')
-    button.append(element('strong', p.name), element('small', `${p.config.enabled ? '已启用' : '已停用'} · ${count} 个绑定面`))
-    if (active === p.id) button.setAttribute('aria-current', 'true')
-    button.onclick = () => select(p.id)
-    $('presets').append(button)
-    const option = element('option', p.name); option.value = String(p.id); option.selected = active === p.id
-    $('pick').append(option)
+    add(p.id, p.name, `${p.config.enabled ? '已启用' : '已停用'} · ${count} 个绑定面`, count)
   }
 }
 function renderEditor() {
   const raw = current(), prepared = { ...raw, config: editor.prepare(raw.config) }
-  editor.draw($('fields'), String(active), prepared, updated => {
-    const config = applyChanges(raw.config, prepared.config, updated.config)
-    const before = prepared.config.trees, after = updated.config.trees
-    // Legacy records can omit these groups. A first edit must send a complete range
-    // to the validator, including the default endpoints that the editor showed.
-    if (!equal(before.rings, after.rings)) config.trees.rings = clone(after.rings)
-    if (!equal(before.farCard.farFade, after.farCard.farFade)) config.trees.farCard.farFade = clone(after.farCard.farFade)
-    drafts.set(active, { name: updated.name, config })
+  editor.draw($('fields'), String(active), prepared, (updated, action) => {
+    const config = editor.applyConfigChanges(raw.config, prepared.config, updated.config, action)
+    const wasPending = store.pending.has(active)
+    editDraft({ name: updated.name, config })
+    if (!savedRecord(active) && (wasPending !== store.pending.has(active) || raw.name !== updated.name)) list()
     status(); renderEditor()
   })
 }
@@ -127,8 +106,8 @@ function render() {
   if (!current()) return
   list(); status()
   const p = rows().find(x => x.id === active)
-  $('title').textContent = p?.name || '新建空白预设'
-  $('kind').textContent = p ? `${p.config.enabled ? '已启用' : '已停用'} · ${refs(active).length} 个绑定面` : '未保存'
+  $('title').textContent = p?.name || (active === 'new' ? '新建空白预设' : current().name)
+  $('kind').textContent = p ? `${p.config.enabled ? '已启用' : '已停用'} · ${refs(active).length} 个绑定面` : active === 'new' ? '未保存' : '原预设已删除 · 未保存'
   renderEditor()
   const selectedTarget = $('allTargets').value
   $('refs').replaceChildren(); $('targets').replaceChildren()
@@ -173,6 +152,13 @@ async function refreshCatalog() {
   const response = await fetch(API)
   if (!response.ok) throw Error(`无法读取植被目录（HTTP ${response.status}）`)
   catalog = await response.json()
+  for (const [id, { draft }] of store.pending) {
+    if (equal(draft, savedRecord(id))) store.discard(id)
+  }
+  if (active != null && active !== 'new' && !savedRecord(active) && !store.pending.has(active)) {
+    active = rows()[0]?.id ?? 'new'
+    store.select(active)
+  }
   targets = catalog.models.flatMap(model => model.meshes.map(mesh => ({ model, mesh })))
   editor.configure(vocabulary, surfaceDefinitions())
 }
@@ -200,7 +186,7 @@ async function mutate(body, switchToNew = false) {
     }
     const previous = active
     await refreshCatalog()
-    if (['update', 'create', 'delete'].includes(body.operation)) { drafts.delete(previous); bases.delete(previous) }
+    if (['update', 'create', 'delete'].includes(body.operation)) store.discard(previous)
     select(switchToNew || body.operation === 'create' ? result.presetId : body.operation === 'delete' ? (rows()[0]?.id ?? 'new') : previous)
   } catch (error) { notice('操作失败', [error.message, '草稿已保留。']) }
   finally { writing = false; document.querySelector('.layout').inert = false }
@@ -212,14 +198,17 @@ function disposePreview() {
   $('savedCanvas').replaceChildren(); $('draftCanvas').replaceChildren()
 }
 function replaceNew(value) {
-  if (drafts.has('new') && !equal(drafts.get('new'), bases.get('new')) && !confirm('替换现有未保存的新建草稿？')) return
-  drafts.set('new', clone(value)); bases.set('new', clone(blank)); select('new')
+  if (store.pending.has('new') && !confirm('替换现有未保存的新建草稿？')) return
+  store.set('new', clone(value), blank); select('new')
 }
 $('search').oninput = list; $('unbound').onchange = list
-$('pick').onchange = () => { const p = rows().find(x => String(x.id) === $('pick').value); if (p) select(p.id) }
+$('pick').onchange = () => {
+  const id = [...store.pending.keys(), ...rows().map(p => p.id)].find(id => String(id) === $('pick').value)
+  if (id != null) select(id)
+}
 $('create').onclick = () => replaceNew(blank)
 $('copy').onclick = () => { const copy = clone(current()); copy.name = (copy.name || '未命名') + ' 副本'; replaceNew(copy) }
-$('undo').onclick = () => { if (confirm('撤销当前草稿的所有修改？')) { drafts.set(active, clone(base())); render() } }
+$('undo').onclick = () => { if (confirm('撤销当前草稿的所有修改？')) { store.discard(active); select(active) } }
 function showChanges() {
   const changes = editor.diff(current(), base())
   $('noticeTitle').textContent = '草稿变更'
@@ -229,7 +218,7 @@ function showChanges() {
     const item = element('div', null, 'change-item')
     item.append(element('span', `${change.label}：${JSON.stringify(change.before) ?? '未设置'} → ${JSON.stringify(change.after) ?? '未设置'}`))
     const button = element('button', '撤销此项'); button.dataset.path = change.path
-    button.onclick = () => { drafts.set(active, revertPath(current(), base(), change.path)); render(); showChanges() }
+    button.onclick = () => { editDraft(revertPath(current(), base(), change.path)); render(); showChanges() }
     item.append(button); $('noticeBody').append(item)
   }
   $('apply').hidden = true
@@ -332,7 +321,7 @@ $('openPreview').onclick = async () => {
 }
 $('camera').onchange = () => previews.forEach(preview => preview.setCamera($('camera').value))
 $('targets').onchange = disposePreview
-window.addEventListener('beforeunload', event => { if ([...drafts.keys()].some(key => !equal(drafts.get(key), bases.get(key)))) { event.preventDefault(); event.returnValue = '' } })
+window.addEventListener('beforeunload', event => { if (store.pending.size) { event.preventDefault(); event.returnValue = '' } })
 window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview() })
 try {
   await load()
@@ -351,7 +340,8 @@ try {
     showAssetCandidates = valid && q.has('assetMeshId')
     restrictBindingActions = q.has('assetMeshId') || !valid
   }
-  select(match?.mesh.presetId ?? rows()[0]?.id ?? 'new')
+  const previous = store.selected ?? (store.pending.has('new') ? 'new' : undefined)
+  select(match?.mesh.presetId ?? (hasIdentity ? undefined : previous) ?? rows()[0]?.id ?? 'new')
   if (valid) {
     if (match) $('allTargets').value = targetKey(match)
     updateBindingControls()

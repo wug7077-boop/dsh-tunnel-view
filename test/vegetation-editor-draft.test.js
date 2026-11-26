@@ -16,6 +16,85 @@ runInNewContext(compiled.outputFiles[0].text, { window, require: createRequire(i
 const editor = window.vegEditor
 const record = () => ({ name: '草稿', config: editor.initial() })
 
+function browserStorage() {
+  const entries = new Map()
+  return {
+    get length() { return entries.size },
+    key: i => [...entries.keys()][i] ?? null,
+    getItem: k => entries.get(k) ?? null,
+    removeItem: k => entries.delete(k),
+    setItem: (k, v) => entries.set(k, v),
+  }
+}
+
+test('只升级有修改的旧草稿，干净视图不缓存服务端副本，撤销后不再恢复', () => {
+  const local = browserStorage(), session = browserStorage()
+  const base = { name: '旧值', config: { trees: { seed: 7 }, extension: false } }
+  const reordered = { name: base.name, config: { extension: false, trees: { seed: 7 } } }
+  const draft = { ...base, name: '自己修改' }
+  local.setItem('vegetation-admin-drafts-v1', JSON.stringify({
+    bases: [[1, base], [2, base], ['new', base]], drafts: [[1, reordered], [2, draft], ['new', draft]],
+  }))
+  const store = editor.createDraftStore(local, session)
+  assert.deepEqual([...store.pending.keys()], [2, 'new'])
+  assert.equal(local.getItem('vegetation-admin-drafts-v1'), null)
+  assert.equal(local.length, 2)
+  store.select('new')
+  const reload = editor.createDraftStore(local, session)
+  assert.equal(reload.selected, 'new')
+  assert.deepEqual(structuredClone(reload.pending.get('new')), { draft, base })
+  reload.set('new', reordered, base)
+  reload.discard(2)
+  assert.equal(local.length, 0)
+  assert.equal(editor.createDraftStore(local, session).pending.size, 0)
+})
+
+test('干净标签回访读取服务端，两份有修改的标签分别恢复自己的草稿和冲突基线', () => {
+  const local = browserStorage(), a = browserStorage(), b = browserStorage()
+  const left = editor.createDraftStore(local, a), right = editor.createDraftStore(local, b)
+  const original = record(), first = { ...original, name: '标签一草稿' }, second = { ...original, name: '标签二草稿' }
+  left.select(1); right.select(1)
+  left.set(1, first, original)
+  assert.equal(editor.createDraftStore(local, b).pending.size, 0)
+  assert.deepEqual(structuredClone(editor.createDraftStore(local, browserStorage()).pending.get(1)), { draft: first, base: original })
+  right.set(1, second, original)
+  left.set('new', first, { ...original, name: '' })
+  assert.deepEqual(structuredClone(editor.createDraftStore(local, a).pending.get(1)), { draft: first, base: original })
+  assert.deepEqual(structuredClone(editor.createDraftStore(local, b).pending.get(1)), { draft: second, base: original })
+  left.discard(1)
+  const recovered = editor.createDraftStore(local, browserStorage())
+  assert.deepEqual(structuredClone(recovered.pending.get(1)), { draft: second, base: original })
+  assert.equal(recovered.pending.get('new').draft.name, first.name)
+  right.discard(1); left.discard('new')
+  assert.equal(local.length, 0)
+})
+
+test('混交增删改保留原始稀疏行与扩展值，恢复单物种整份替换前行参数', () => {
+  const raw = record().config
+  const first = { species: 'whiteOak', seed: 9, controls: { height: 12, future: false }, lod: {}, extension: [null, 0] }
+  const hidden = { species: 'redMaple', weight: 0, extension: true }
+  const sparse = { species: 'whiteOak', rowExtension: { seed: false } }
+  Object.assign(raw.trees, { controls: { 'paramOverrides.downAngle.1': 83 }, lod: { old: 9 }, speciesMix: [first, hidden, sparse] })
+  const before = editor.prepare(raw), rows = before.trees.speciesMix
+  assert.equal(rows.length, 3)
+  function change(patch, action) {
+    return structuredClone(editor.applyConfigChanges(raw, before, { ...before, trees: { ...before.trees, ...patch } }, action))
+  }
+  const added = { species: 'whiteOak', seed: 1, weight: 1, controls: {}, lod: {} }
+  assert.deepEqual(change({ speciesMix: [...rows, added] }).trees.speciesMix, [first, hidden, sparse, added])
+  assert.deepEqual(change({ speciesMix: [rows[0], rows[2]] }).trees.speciesMix, [first, sparse])
+  assert.deepEqual(change({ speciesMix: [rows[0], rows[1], { ...rows[2], seed: 67 }] }).trees.speciesMix,
+    [first, hidden, { ...sparse, seed: 67 }])
+  const { species, seed, controls, lod } = first
+  const single = change({ species, seed, controls, lod, speciesMix: [] }, 'restore-first-species').trees
+  assert.deepEqual(single.controls, first.controls)
+  assert.deepEqual(single.lod, {})
+  assert.equal(single.species, first.species)
+  assert.equal(single.seed, first.seed)
+  assert.deepEqual(change({ speciesMix: [] }).trees.controls, raw.trees.controls)
+  assert.deepEqual(raw.trees.speciesMix, [first, hidden, sparse])
+})
+
 test('distance、screen 和旧缺省距离口径回显原始三环，保存校验按当前口径取值', () => {
   for (const metric of ['distance', 'screen', undefined]) {
     const draft = record()
