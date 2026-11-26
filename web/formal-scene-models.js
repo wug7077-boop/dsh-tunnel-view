@@ -25,14 +25,18 @@ function placementMatrix(place) {
 function grouped(values) {
   const groups = new Map()
   for (const value of values) {
-    if (!groups.has(value.assetKey)) groups.set(value.assetKey, [])
-    groups.get(value.assetKey).push(value)
+    // 相同文件可被不同发布版本引用；渲染根保留版本身份，下载按哈希共享。
+    const version = JSON.stringify([value.assetKey, value.modelId, value.versionId])
+    if (!groups.has(version)) groups.set(version, [])
+    groups.get(version).push(value)
   }
-  return [...groups.entries()]
+  return [...groups.values()]
 }
 
 function mountAsset(parent, parsed, items) {
   const asset = new Group()
+  asset.userData.modelId = items[0].modelId
+  asset.userData.versionId = items[0].versionId
   parsed.updateMatrixWorld(true)
   const meshes = []
   parsed.traverse(node => { if (node.isMesh) meshes.push(node) })
@@ -44,6 +48,9 @@ function mountAsset(parent, parsed, items) {
     for (const source of meshes) {
       const mesh = new InstancedMesh(source.geometry, source.material, items.length)
       mesh.name = source.name
+      if (source.userData.seedthreePrimitive !== undefined) {
+        mesh.userData.seedthreePrimitive = source.userData.seedthreePrimitive
+      }
       mesh.userData.placements = items
       for (let i = 0; i < items.length; i++) {
         mesh.setMatrixAt(i, new Matrix4().multiplyMatrices(targetMatrices[i], source.matrixWorld))
@@ -68,39 +75,50 @@ function mountAsset(parent, parsed, items) {
   return asset
 }
 
-export async function loadFormalModels(parent, entries, load, signal, release) {
-  const assets = grouped(entries)
-  const focusBounds = new Box3()
-  let count = 0
-  let terrainMeshes = 0
+// 优先接纳地形；未绑定地形的格按目录顺序寻找首个可见业务资产。
+export async function loadFormalModels(parent, entries, load, signal, release, onMounted) {
+  const assets = grouped(entries).sort((a, b) =>
+    Number(b.some(row => row.terrainPattern)) - Number(a.some(row => row.terrainPattern)))
+  const report = { count: 0, focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
   let cursor = 0
-  const failures = []
-  const workers = Array.from({ length: Math.min(4, assets.length) }, async () => {
-    while (!signal.aborted && cursor < assets.length) {
-      const [key, items] = assets[cursor++]
-      let parsed
-      try {
-        parsed = await load(key, signal)
-        signal.throwIfAborted()
-        const asset = mountAsset(parent, parsed, items)
-        if (!items.some(row => row.terrainPattern)) {
-          focusBounds.union(new Box3().setFromObject(asset))
-        }
-        asset.traverse(mesh => {
-          const prefix = items[0].terrainPattern
-          if (mesh.isMesh && prefix && mesh.name.startsWith(prefix)) {
-            mesh.userData.formalTerrain = true
-            terrainMeshes++
-          }
-        })
-        count += items.length
-      } catch (error) {
-        if (parsed) release(parsed)
-        if (!signal.aborted) failures.push({ modelId: items[0].modelId, name: items[0].name, message: error.message })
-      }
+
+  async function mountNext() {
+    signal.throwIfAborted()
+    const items = assets[cursor++]
+    const key = items[0].assetKey
+    let parsed
+    let asset
+    try {
+      parsed = await load(key, signal)
+      signal.throwIfAborted()
+      asset = mountAsset(parent, parsed, items)
+    } catch (error) {
+      if (parsed) release(parsed)
+      signal.throwIfAborted()
+      report.failures.push({ modelId: items[0].modelId, name: items[0].name, message: error.message })
+      return false
     }
-  })
-  await Promise.all(workers)
+    let terrainMeshes = 0
+    asset.traverse(mesh => {
+      if (mesh.isMesh && mesh.userData.placements.some(row =>
+        row.terrainPattern && mesh.name.startsWith(row.terrainPattern))) {
+        mesh.userData.formalTerrain = true
+        terrainMeshes++
+      }
+    })
+    if (!items.some(row => row.terrainPattern)) report.focusBounds.union(new Box3().setFromObject(asset))
+    report.count += items.length
+    report.terrainMeshes += terrainMeshes
+    return onMounted(asset, report, terrainMeshes)
+  }
+
+  while (cursor < assets.length) {
+    if (await mountNext()) break
+  }
+  async function drain() {
+    while (cursor < assets.length) await mountNext()
+  }
+  await Promise.all(Array.from({ length: Math.min(4, assets.length - cursor) }, drain))
   signal.throwIfAborted()
-  return { count, focusBounds, failures, terrainMeshes }
+  return report
 }
