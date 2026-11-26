@@ -1,0 +1,146 @@
+"""Compare authenticated candidate preview PNGs to the original renderer at native size."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def load_candidates(directories):
+    candidates = {}
+    for directory in directories:
+        report = read(directory / "report.json")
+        inputs = read(directory / "inputs.json")
+        configs = {row["id"]: row for row in inputs["cases"]}
+        for row in report["cases"]:
+            if not row.get("passed") or not row.get("receipt"):
+                continue
+            require(row["id"] not in candidates, f"Duplicate candidate {row['id']}")
+            candidates[row["id"]] = (directory, report, inputs, row, configs[row["id"]])
+    return candidates
+
+
+def rgb(path):
+    with Image.open(path) as image:
+        return np.array(image.convert("RGB"), dtype=np.int16)
+
+
+def compare(directory, row, candidate, manifest, output):
+    case = row["id"]
+    new_dir, proof, inputs, new, item = candidate
+    old = next(record for record in manifest["cases"] if record["id"] == case)
+    require(old == item, f"{case} input config or shader mismatch")
+    require(manifest["environment"] == inputs["environment"], f"{case} environment mismatch")
+    require(manifest["size"] == inputs["size"], f"{case} canvas size mismatch")
+    require(manifest["sha256"] == proof["fixture"]["sha256"], f"{case} GLB mismatch")
+    for key in ("modelId", "versionId"):
+        require(manifest[key] == proof["fixture"][key], f"{case} {key} mismatch")
+    require(manifest["presetId"] == proof["fixture"]["preset"], f"{case} preset mismatch")
+    for key in ("meshNodeId", "gltfNodeIndex", "gltfMeshIndex", "primitiveIndex"):
+        require(manifest["binding"][key] == proof["fixture"]["binding"][key], f"{case} {key} mismatch")
+    pose = new["snapshot"]["pose"]
+    for key in ("eye", "target", "fov"):
+        require(row["view"][key] == pose[key], f"{case} camera {key} mismatch")
+    old_path = directory / (case + ".png")
+    new_path = new_dir / (case + ".png")
+    a, b = rgb(old_path), rgb(new_path)
+    hidden = rgb(directory / (case + "-hidden.png"))
+    h, w = a.shape[:2]
+    require(a.shape == b.shape == hidden.shape and
+            (w, h) == (inputs["size"]["width"], inputs["size"]["height"]), f"{case} PNG size mismatch")
+    # The sensor is RGB8. A separate target-off image lets the report isolate errors
+    # on the old canopy/ground instead of letting the common sky dilute the mean.
+    delta = np.abs(a - b)
+    peak = delta.max(axis=2)
+    affected = np.any(a != hidden, axis=2)
+    require(affected.any(), f"{case} has no target-specific pixels in the old frame")
+    target_delta = delta[affected]
+    heat = np.minimum(255, peak * 4).astype(np.uint8)
+    triptych = Image.new("RGB", (w * 3, h + 24), "#242424")
+    for i, (label, image) in enumerate([
+        ("legacy", Image.fromarray(a.astype(np.uint8))),
+        ("package", Image.fromarray(b.astype(np.uint8))),
+        ("max absolute RGB difference x4", Image.fromarray(heat).convert("RGB")),
+    ]):
+        triptych.paste(image, (w * i, 24))
+        ImageDraw.Draw(triptych).text((w * i + 5, 5), label, fill="white")
+    triptych.save(output / (case + ".png"))
+    return {
+        "id": case, "kind": row["kind"], "old": str(old_path), "new": str(new_path),
+        "legacyPngSha256": digest(old_path), "candidatePngSha256": digest(new_path),
+        "hostSha256": proof["hostSha256"], "rendererSha256": proof["rendererSha256"],
+        "pose": pose, "size": [w, h], "pixels": w*h,
+        "identicalPixels": int(np.count_nonzero(peak == 0)),
+        "changedPixels": int(np.count_nonzero(peak)), "above8": int(np.count_nonzero(peak > 8)),
+        "above32": int(np.count_nonzero(peak > 32)),
+        "meanAbsoluteRGB8": round(float(delta.mean()), 4),
+        "maxRGB8": int(peak.max()), "oldTargetPixels": int(affected.sum()),
+        "oldTargetMeanAbsoluteRGB8": round(float(target_delta.mean()), 4),
+        "oldReceipt": row["receipt"], "candidateReceipt": new["receipt"],
+        "oldTiers": row["snapshot"]["tiers"], "newTiers": new["snapshot"]["tiers"],
+        "oldOuter": row["snapshot"]["outer"], "newOuter": new["snapshot"]["outer"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, action="append", required=True)
+    parser.add_argument("--candidate", type=Path, action="append", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--only", help="Comma-separated case IDs")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    candidates = load_candidates(args.candidate)
+    selected = set(args.only.split(",")) if args.only else None
+    rows, seen = [], set()
+    for directory in args.reference:
+        proof = read(directory / "legacy.json")
+        manifest = read(directory / "reference-inputs.json")
+        require(not proof["preflight"], "Preflight has no reference image")
+        require(proof["upstream"] == "febf821b4fd16f0f3168cd770b911662d2f5b6cc", "Wrong upstream revision")
+        require(proof["inputsSha256"] == digest(directory / "reference-inputs.json"), "Reference input digest mismatch")
+        for row in proof["cases"]:
+            case = row["id"]
+            if selected and case not in selected:
+                continue
+            require(case not in seen, f"Duplicate reference {case}")
+            require(row.get("passed") and case in candidates, f"Missing successful old/new capture for {case}")
+            require(candidates[case][1]["browser"] == proof["browser"], f"{case} Chromium version mismatch")
+            seen.add(case)
+            rows.append(compare(directory, row, candidates[case], manifest, args.output))
+    require(rows and (not selected or selected == seen), "Incomplete requested matrix")
+    (args.output / "comparison.json").write_text(json.dumps(rows, indent=2) + "\n")
+    lines = [
+        "# SeedThree 同输入画面对照", "",
+        "原始栅格逐像素比较，两端使用相同 Chromium、GLB 摘要、primitive、配置、相机、环境和画布尺寸。"
+        "RGB8 误差范围为 0–255，目标区域由旧版在原位隐藏被测层后实际改变的像素确定。"
+        "每张并排图依次为旧渲染器、冻结包和放大四倍的最大 RGB 通道绝对差。", "",
+        "| 场景 | 不同像素 | 最大通道差 >8 | 最大通道差 >32 | 全帧 RGB 平均绝对差 | 目标区域 RGB 平均绝对差 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in rows:
+        lines.append(f"| [{row['id']}]({row['id']}.png) | {row['changedPixels']}/{row['pixels']} | "
+                     f"{row['above8']} | {row['above32']} | {row['meanAbsoluteRGB8']} | "
+                     f"{row['oldTargetMeanAbsoluteRGB8']} |")
+    (args.output / "comparison.md").write_text("\n".join(lines) + "\n")
+    print(f"{len(rows)} registered image pairs in {args.output}")
+
+
+if __name__ == "__main__":
+    main()
