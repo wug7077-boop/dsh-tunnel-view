@@ -226,6 +226,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let backgroundFrame
   let interactive = false
   let awaitingRestoredFrame = false
+  let deferredDraw = false
   let disposed = false
   let pointerStart
   let keepInFrame = formal && run.autoFrame
@@ -245,6 +246,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
+    deferredDraw = Boolean(forest && !forest.canDraw())
+    if (deferredDraw) return
     if (clippingSphere.radius > 0) updateClipping(clippingSphere.center, clippingSphere.radius)
     let lightTarget = controls.target
     if (terrain) {
@@ -278,6 +281,13 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       controls.enabled = true
       canvas.dataset.contextState = 'restored'
       run.onContextState?.('restored')
+    }
+  }
+
+  async function finishDeferredDraw(signal) {
+    while (deferredDraw && !renderer.getContext().isContextLost()) {
+      await nextFrame(signal)
+      if (deferredDraw) draw()
     }
   }
 
@@ -479,6 +489,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       clouds.configure(cloudConfig, sphere.center)
       shadows.configure(shadow, lighting.castsShadow, bounds)
       draw()
+      await finishDeferredDraw(signal)
       if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
         throw new Error('环境切换后视口未绘制模型。')
       }
@@ -503,6 +514,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
           throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
         }
         if (!interactive) throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
+        await finishDeferredDraw(phaseSignal())
         await ambience.configure(baseline.ambience, phaseSignal())
         signal.throwIfAborted()
         canvas.dataset.modelId = baseline.model.id
@@ -562,6 +574,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       frameBounds()
       await nextFrame(signal)
       draw()
+      await finishDeferredDraw(signal)
       // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
       for (const corner of targetCorners) {
         const point = corner.project(camera)

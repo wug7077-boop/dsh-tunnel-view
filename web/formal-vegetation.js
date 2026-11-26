@@ -4,6 +4,8 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   const covers = []
   const queue = []
   const canvas = renderer.domElement
+  const gl = renderer.getContext()
+  let fence
   let frame
   let runtime
   let runtimePromise
@@ -26,7 +28,13 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     return true
   }
 
+  function releaseFence() {
+    if (fence && !gl.isContextLost()) gl.deleteSync(fence)
+    fence = undefined
+  }
+
   function clear() {
+    releaseFence()
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     queue.length = 0
@@ -72,6 +80,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
       if (queue.length || covers.length) schedule()
     })
   }
+  canvas.addEventListener('webglcontextlost', releaseFence, { signal })
   canvas.addEventListener('webglcontextrestored', schedule, { signal })
   signal.addEventListener('abort', clear, { once: true })
 
@@ -119,11 +128,23 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         if (!signal.aborted) message(error)
       }
     },
+    canDraw() {
+      if (!fence) return true
+      if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) return false
+      releaseFence()
+      return !gl.isContextLost()
+    },
     beforeDraw(sunFrame) {
       for (const { cover } of covers) cover.update(camera, sunFrame)
     },
     afterDraw() {
-      if (!covers.length || performance.now() - lastEvidence < 200) return
+      if (!covers.length) return
+      // 一帧含阴影、玻璃透射和主色遍。等 GPU 执行完这些命令再提交下一帧。
+      if (gl.fenceSync && !gl.isContextLost()) {
+        fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if (fence) gl.flush()
+      }
+      if (performance.now() - lastEvidence < 200) return
       lastEvidence = performance.now()
       canvas.dataset.vegetation = JSON.stringify({
         queued: queue.length,
