@@ -1,5 +1,6 @@
 import { Box3, Euler, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { gltfPrimitiveOf } from './gltf-primitive-identity.js'
 
 const axes = { x: [1, 0, 0], nx: [-1, 0, 0], y: [0, 1, 0], ny: [0, -1, 0], z: [0, 0, 1], nz: [0, 0, -1] }
 const axis = value => String(value).replace('+', '').replace('-', 'n').toLowerCase()
@@ -22,17 +23,32 @@ function placementMatrix(place) {
     new Vector3(1, 1, 1)).multiply(basis)
 }
 
+function needsVersionRoot(row) {
+  return row.vegetationBound === true || Boolean(row.terrainPattern)
+}
+
 function grouped(values) {
   const groups = new Map()
   for (const value of values) {
-    if (!groups.has(value.assetKey)) groups.set(value.assetKey, [])
-    groups.get(value.assetKey).push(value)
+    // 普通实例按文件复用，拾取身份随摆放保留。绑定根同时承载具体版本和网格角色。
+    const key = JSON.stringify(needsVersionRoot(value)
+      ? [value.assetKey, value.modelId, value.versionId, value.terrainPattern, value.vegetationBound === true]
+      : [value.assetKey])
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(value)
   }
-  return [...groups.entries()]
+  return [...groups.values()]
 }
 
 function mountAsset(parent, parsed, items) {
   const asset = new Group()
+  const first = items[0]
+  asset.userData.assetKey = first.assetKey
+  if (needsVersionRoot(first)) {
+    asset.userData.modelId = first.modelId
+    asset.userData.versionId = first.versionId
+    if (first.vegetationBound === true) asset.userData.vegetationBound = true
+  }
   parsed.updateMatrixWorld(true)
   const meshes = []
   parsed.traverse(node => { if (node.isMesh) meshes.push(node) })
@@ -44,6 +60,10 @@ function mountAsset(parent, parsed, items) {
     for (const source of meshes) {
       const mesh = new InstancedMesh(source.geometry, source.material, items.length)
       mesh.name = source.name
+      const primitive = gltfPrimitiveOf(source.userData)
+      if (primitive !== undefined) {
+        mesh.userData.gltfPrimitive = primitive
+      }
       mesh.userData.placements = items
       for (let i = 0; i < items.length; i++) {
         mesh.setMatrixAt(i, new Matrix4().multiplyMatrices(targetMatrices[i], source.matrixWorld))
@@ -58,7 +78,15 @@ function mountAsset(parent, parsed, items) {
       group.matrixAutoUpdate = false
       group.matrix.copy(targetMatrices[i])
       const copy = i === items.length - 1 ? parsed : clone(parsed)
-      copy.traverse(mesh => { if (mesh.isMesh) mesh.userData.placements = [items[i]] })
+      copy.traverse(mesh => {
+        if (!mesh.isMesh) return
+        const primitive = gltfPrimitiveOf(mesh.userData)
+        if (primitive !== undefined) {
+          mesh.userData.gltfPrimitive = primitive
+        }
+        delete mesh.userData.seedthreePrimitive
+        mesh.userData.placements = [items[i]]
+      })
       group.add(copy)
       asset.add(group)
     }
@@ -68,39 +96,55 @@ function mountAsset(parent, parsed, items) {
   return asset
 }
 
-export async function loadFormalModels(parent, entries, load, signal, release) {
-  const assets = grouped(entries)
-  const focusBounds = new Box3()
-  let count = 0
-  let terrainMeshes = 0
+function loadPriority(items) {
+  const first = items[0]
+  if (first.terrainPattern) return 0
+  if (first.vegetationBound === true && items.some(row => row.vegetationEnabled === true)) return 1
+  return 2
+}
+
+export async function loadFormalModels(parent, entries, load, signal, release, onMounted) {
+  const assets = grouped(entries).sort((a, b) => loadPriority(a) - loadPriority(b))
+  const report = { count: 0, focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
   let cursor = 0
-  const failures = []
-  const workers = Array.from({ length: Math.min(4, assets.length) }, async () => {
-    while (!signal.aborted && cursor < assets.length) {
-      const [key, items] = assets[cursor++]
-      let parsed
-      try {
-        parsed = await load(key, signal)
-        signal.throwIfAborted()
-        const asset = mountAsset(parent, parsed, items)
-        if (!items.some(row => row.terrainPattern)) {
-          focusBounds.union(new Box3().setFromObject(asset))
-        }
-        asset.traverse(mesh => {
-          const prefix = items[0].terrainPattern
-          if (mesh.isMesh && prefix && mesh.name.startsWith(prefix)) {
-            mesh.userData.formalTerrain = true
-            terrainMeshes++
-          }
-        })
-        count += items.length
-      } catch (error) {
-        if (parsed) release(parsed)
-        if (!signal.aborted) failures.push({ modelId: items[0].modelId, name: items[0].name, message: error.message })
-      }
+
+  async function mountNext() {
+    signal.throwIfAborted()
+    const items = assets[cursor++]
+    const key = items[0].assetKey
+    let parsed
+    let asset
+    try {
+      parsed = await load(key, signal)
+      signal.throwIfAborted()
+      asset = mountAsset(parent, parsed, items)
+    } catch (error) {
+      if (parsed) release(parsed)
+      signal.throwIfAborted()
+      report.failures.push({ modelId: items[0].modelId, name: items[0].name, message: error.message })
+      return false
     }
-  })
-  await Promise.all(workers)
+    let terrainMeshes = 0
+    asset.traverse(mesh => {
+      if (mesh.isMesh && mesh.userData.placements.some(row =>
+        row.terrainPattern && mesh.name.startsWith(row.terrainPattern))) {
+        mesh.userData.formalTerrain = true
+        terrainMeshes++
+      }
+    })
+    if (!items.some(row => row.terrainPattern)) report.focusBounds.union(new Box3().setFromObject(asset))
+    report.count += items.length
+    report.terrainMeshes += terrainMeshes
+    return onMounted(asset, report, terrainMeshes)
+  }
+
+  while (cursor < assets.length) {
+    if (await mountNext()) break
+  }
+  async function drain() {
+    while (cursor < assets.length) await mountNext()
+  }
+  await Promise.all(Array.from({ length: Math.min(4, assets.length - cursor) }, drain))
   signal.throwIfAborted()
-  return { count, focusBounds, failures, terrainMeshes }
+  return report
 }

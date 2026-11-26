@@ -1,8 +1,8 @@
 {
   "name": "dsh-tunnel-view",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "DSH \u96a7\u9053\u4e1a\u52a1\u63d2\u4ef6",
+  "description": "DSH 隧道业务插件",
   "type": "module",
   "exports": {
     ".": {
@@ -34,10 +34,19 @@
     "./environment": {
       "types": "./dist/scene-environment-plugin.d.ts",
       "default": "./dist/scene-environment-plugin.js"
+    },
+    "./vegetation": {
+      "types": "./dist/vegetation-plugin.d.ts",
+      "default": "./dist/vegetation-plugin.js"
+    },
+    "./vegetation-contract": {
+      "types": "./dist/vegetation-contract.d.ts",
+      "default": "./dist/vegetation-contract.js"
     }
   },
   "files": [
     "dist",
+    "!dist/web/seedthree-viewport.js",
     "web",
     "!web/scene-viewport.js",
     "!web/scene-shadows.js",
@@ -49,7 +58,11 @@
     "cordis.patch.yml",
     "fixtures/formal-scene/catalog.json",
     "!web/formal-scene-models.js",
-    "!web/formal-scene-terrain.js"
+    "!web/formal-scene-terrain.js",
+    "fixtures/vegetation/terrain.json",
+    "fixtures/vegetation/scene-s0.json",
+    "fixtures/vegetation/acceptance.patch.yml",
+    "scripts/export-vegetation.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -57,13 +70,16 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-viewport.mjs && node scripts/build-management.mjs",
+    "build:vegetation": "npm --prefix packages/dsh-seedthree-renderer run build",
+    "verify:vegetation": "node scripts/verify-vegetation.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
-    "test": "npm run check:architecture && npm run build && node --test",
+    "test": "npm run check:architecture && npm run build && npm run build:vegetation && node --test",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",
-    "verify:scene-stage": "node scripts/verify-scene-stage.mjs"
+    "verify:scene-stage": "node scripts/verify-scene-stage.mjs",
+    "vegetation:export": "node scripts/export-vegetation.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5"
@@ -77,6 +93,7 @@
     "antd": "6.4.3",
     "axios": "1.19.0",
     "esbuild": "0.25.12",
+    "lil-gui": "0.21.0",
     "playwright": "1.64.1",
     "react": "19.2.7",
     "react-dom": "19.2.7",

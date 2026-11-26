@@ -1,0 +1,5 @@
+Upstream: SeedThree, 3539a2bdc6d950a9d9f1ac1bbc491eaa4a09e9e1
+Imported from: tunnel-view-dsh, febf821b4, vendor/seedthree
+License: MIT (LICENSE; packaged as licenses/SeedThree.txt)
+Scope: generation API and its source dependencies; maps in assets/textures in the renderer package
+Local adjustment: removed the browser-global development wind probe.

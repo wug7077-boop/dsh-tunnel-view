@@ -1,0 +1,1457 @@
+{
+  "schemaVersion": 2,
+  "source": "legacy-http",
+  "containerId": "scene-s0",
+  "containerRevision": 30,
+  "assetRefs": {
+    "tagRefs": [
+      {
+        "role": "main",
+        "tagIds": [
+          1
+        ],
+        "recursive": true
+      },
+      {
+        "role": "main",
+        "tagIds": [
+          2
+        ],
+        "recursive": true
+      },
+      {
+        "role": "main",
+        "tagIds": [
+          8582
+        ],
+        "recursive": true
+      },
+      {
+        "role": "main",
+        "tagIds": [
+          10863
+        ],
+        "recursive": true
+      },
+      {
+        "tagIds": [
+          14259
+        ]
+      }
+    ],
+    "meshRefs": [
+      {
+        "role": "terrain",
+        "scope": "pattern",
+        "modelId": 1,
+        "meshPattern": "Wutong_Terrain"
+      }
+    ],
+    "modelRefs": []
+  },
+  "placements": [
+    {
+      "modelId": 1,
+      "versionId": 9779,
+      "tagId": 1,
+      "positioning": {
+        "tagId": 1,
+        "ok": true,
+        "source": "legacy-offset-v1",
+        "offsetX": 0,
+        "offsetY": 0,
+        "offsetZ": 0,
+        "axis": "z",
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "anchorPath": [
+          1
+        ],
+        "conflicts": []
+      }
+    },
+    {
+      "modelId": 9757,
+      "versionId": 9764,
+      "tagId": 10863,
+      "positioning": {
+        "tagId": 10863,
+        "ok": true,
+        "source": "legacy-offset-v1",
+        "offsetX": 0,
+        "offsetY": 105.2,
+        "offsetZ": 70,
+        "axis": "z",
+        "rotation": [
+          0,
+          0,
+          0
+        ],
+        "anchorPath": [
+          10863
+        ],
+        "conflicts": []
+      }
+    }
+  ],
+  "presets": [
+    {
+      "id": "09471428-68cc-470d-bfa4-a0f21960d2c4",
+      "name": "草",
+      "config": {
+        "grass": {
+          "wind": true,
+          "count": 2000,
+          "rings": {
+            "displayRadius": 300
+          },
+          "density": 8,
+          "enabled": true,
+          "fallback": true
+        },
+        "rocks": {
+          "count": 24,
+          "rings": {
+            "displayRadius": 35
+          },
+          "density": 0.001,
+          "enabled": false,
+          "fallback": true
+        },
+        "trees": {
+          "lod": {},
+          "seed": 1,
+          "rings": {
+            "farRadius": 0,
+            "nearRadius": 35,
+            "middleRadius": 70
+          },
+          "enabled": false,
+          "species": "whiteOak",
+          "controls": {},
+          "placement": {
+            "count": 24,
+            "radius": 40,
+            "maxDist": 8,
+            "minDist": 4,
+            "heightOffset": 0,
+            "useMeshBounds": true
+          },
+          "speciesMix": []
+        },
+        "shrubs": {
+          "count": 40,
+          "rings": {
+            "displayRadius": 290
+          },
+          "density": 0.37,
+          "enabled": true,
+          "fallback": true
+        },
+        "enabled": true,
+        "surface": {
+          "presetId": null
+        },
+        "forestRing": {
+          "count": 48,
+          "radius": 90,
+          "enabled": false
+        },
+        "fallenLimbs": {
+          "count": 12,
+          "rings": {
+            "displayRadius": 35
+          },
+          "density": 0.0005,
+          "enabled": false,
+          "fallback": true
+        }
+      },
+      "isBuiltin": false,
+      "createdAt": "2026-09-01T03:23:37.024Z"
+    },
+    {
+      "id": "0b4c4d06-9a4a-4d6e-98c8-3d886bfb3cd1",
+      "name": "隧道口外围树景 副本 副本",
+      "config": {
+        "grass": {
+          "wind": true,
+          "count": 2000,
+          "rings": {
+            "displayRadius": 200
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 8,
+          "enabled": true,
+          "fallback": true
+        },
+        "rocks": {
+          "count": 24,
+          "rings": {
+            "displayRadius": 110
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.215,
+          "enabled": true,
+          "fallback": true
+        },
+        "trees": {
+          "lod": {},
+          "seed": 8812,
+          "rings": {
+            "farRadius": 0,
+            "nearRadius": 105,
+            "middleRadius": 180
+          },
+          "enabled": true,
+          "farCard": {
+            "farFade": {
+              "mode": "unified",
+              "grain": 148,
+              "enabled": false,
+              "distance": {
+                "end": 1400,
+                "start": 800
+              },
+              "autoDistance": false
+            },
+            "quality": "balanced",
+            "lighting": {
+              "tint": [
+                1,
+                1,
+                1.79
+              ],
+              "sunCap": 1.25,
+              "upBias": 0.15,
+              "ambient": [
+                0.34,
+                0.4,
+                0.41
+              ]
+            },
+            "lodMetric": "distance",
+            "colorAdjust": {
+              "tint": [
+                1,
+                1,
+                1
+              ],
+              "aoStrength": 0.35,
+              "brightness": 1,
+              "transmission": 0.3
+            }
+          },
+          "mixMode": "random",
+          "species": "redMaple",
+          "controls": {
+            "trunks": 2,
+            "leafSize": 0.55,
+            "crownShape": 0
+          },
+          "outerRing": {
+            "enabled": false,
+            "farFade": {
+              "grain": 148,
+              "enabled": true,
+              "distance": {
+                "end": 1200,
+                "start": 300
+              }
+            },
+            "quality": "fine",
+            "endRadius": 0,
+            "appearance": {
+              "volume": 1,
+              "density": 1,
+              "shadows": true,
+              "occlusion": 0.4,
+              "variation": 0.38,
+              "crownScale": 1,
+              "transmission": 0.15
+            },
+            "startRadius": 300
+          },
+          "placement": {
+            "count": 24,
+            "radius": 100,
+            "maxDist": 12,
+            "minDist": 11,
+            "heightOffset": 0,
+            "useMeshBounds": true
+          },
+          "speciesMix": [],
+          "showHorizontalCard": false
+        },
+        "shrubs": {
+          "count": 40,
+          "rings": {
+            "displayRadius": 160
+          },
+          "scale": {
+            "max": 1.55,
+            "min": 1
+          },
+          "density": 0.5,
+          "enabled": true,
+          "fallback": true
+        },
+        "enabled": false,
+        "surface": {
+          "presetId": null
+        },
+        "forestRing": {
+          "count": 48,
+          "radius": 90,
+          "enabled": false
+        },
+        "fallenLimbs": {
+          "count": 12,
+          "rings": {
+            "displayRadius": 35
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.0005,
+          "enabled": false,
+          "fallback": true
+        },
+        "surfaceCoordination": {
+          "far": {
+            "end": 2000,
+            "mode": "original",
+            "start": 500
+          },
+          "mask": {
+            "slope": {
+              "max": 90,
+              "min": 0
+            },
+            "height": {
+              "max": null,
+              "min": null
+            },
+            "source": "all",
+            "assetId": null,
+            "feather": 2,
+            "excludeAssetId": null
+          },
+          "mode": "blend",
+          "blend": 0.8,
+          "color": {
+            "custom": "#315e46",
+            "source": "custom",
+            "warmth": 0,
+            "fallback": "#34452b",
+            "strength": 0.6,
+            "brightness": 1,
+            "saturation": 1
+          },
+          "patch": {
+            "size": 35,
+            "variation": 0.12
+          },
+          "space": {
+            "seed": 31,
+            "origin": [
+              0,
+              0,
+              0
+            ]
+          },
+          "detail": {
+            "scale": 1,
+            "normalStrength": 0.3
+          },
+          "contact": {
+            "enabled": false,
+            "softness": 0.65,
+            "strength": 0.35,
+            "radiusScale": 1
+          },
+          "enabled": true,
+          "texture": {
+            "detail": 0.5,
+            "source": "procedural",
+            "assetId": null,
+            "rotation": 0,
+            "worldSize": 8
+          },
+          "roughness": 0.8
+        }
+      },
+      "isBuiltin": false,
+      "createdAt": "2026-10-20T00:17:07.625Z"
+    },
+    {
+      "id": "5278ea6c-078a-4562-a811-4030491df2d4",
+      "name": "石头",
+      "config": {
+        "grass": {
+          "wind": true,
+          "count": 2000,
+          "rings": {
+            "displayRadius": 180
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 6,
+          "enabled": true,
+          "fallback": true
+        },
+        "rocks": {
+          "count": 24,
+          "rings": {
+            "displayRadius": 200
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.5,
+          "enabled": false,
+          "fallback": true
+        },
+        "trees": {
+          "lod": {},
+          "seed": 1,
+          "rings": {
+            "farRadius": 0,
+            "nearRadius": 30,
+            "middleRadius": 150
+          },
+          "enabled": true,
+          "farCard": {
+            "quality": "legacy",
+            "lighting": {
+              "tint": [
+                0.8,
+                1,
+                2
+              ],
+              "sunCap": 1.2,
+              "upBias": 0.05,
+              "ambient": [
+                0.34,
+                0.45,
+                0.34
+              ]
+            },
+            "lodMetric": "distance"
+          },
+          "mixMode": "random",
+          "species": "whiteOak",
+          "controls": {},
+          "outerRing": {
+            "enabled": false,
+            "farFade": {
+              "enabled": false,
+              "distance": {
+                "end": 1400,
+                "start": 800
+              }
+            },
+            "quality": "standard",
+            "endRadius": 0,
+            "appearance": {
+              "volume": 1,
+              "occlusion": 0.4,
+              "variation": 0.08,
+              "transmission": 0.15
+            },
+            "startRadius": 300
+          },
+          "placement": {
+            "count": 24,
+            "radius": 40,
+            "maxDist": 9,
+            "minDist": 5,
+            "heightOffset": 0,
+            "useMeshBounds": true
+          },
+          "speciesMix": [
+            {
+              "lod": {},
+              "seed": 9496,
+              "weight": 1,
+              "species": "whiteOak",
+              "controls": {
+                "height": 9.5,
+                "leafSize": 0.5,
+                "crownShape": 2
+              }
+            },
+            {
+              "lod": {},
+              "seed": 5142,
+              "weight": 1,
+              "species": "americanBeech",
+              "controls": {
+                "height": 8.5,
+                "leafSize": 0.7
+              }
+            }
+          ],
+          "showHorizontalCard": false
+        },
+        "shrubs": {
+          "count": 40,
+          "rings": {
+            "displayRadius": 240
+          },
+          "scale": {
+            "max": 2,
+            "min": 1.5
+          },
+          "density": 0.5,
+          "enabled": true,
+          "fallback": true
+        },
+        "enabled": true,
+        "surface": {
+          "presetId": null
+        },
+        "forestRing": {
+          "count": 48,
+          "radius": 90,
+          "enabled": false
+        },
+        "fallenLimbs": {
+          "count": 12,
+          "rings": {
+            "displayRadius": 210
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.2,
+          "enabled": false,
+          "fallback": true
+        },
+        "surfaceCoordination": {
+          "far": {
+            "end": 2000,
+            "mode": "original",
+            "start": 500
+          },
+          "mask": {
+            "slope": {
+              "max": 90,
+              "min": 0
+            },
+            "height": {
+              "max": null,
+              "min": null
+            },
+            "source": "all",
+            "assetId": null,
+            "feather": 2,
+            "excludeAssetId": null
+          },
+          "mode": "blend",
+          "blend": 0.85,
+          "color": {
+            "custom": "#102310",
+            "source": "custom",
+            "warmth": 0,
+            "fallback": "#34452b",
+            "strength": 0.6,
+            "brightness": 1,
+            "saturation": 1
+          },
+          "patch": {
+            "size": 35,
+            "variation": 0.12
+          },
+          "space": {
+            "seed": 31,
+            "origin": [
+              0,
+              0,
+              0
+            ]
+          },
+          "detail": {
+            "scale": 1,
+            "normalStrength": 0.5
+          },
+          "contact": {
+            "enabled": false,
+            "softness": 0.65,
+            "strength": 0.35,
+            "radiusScale": 1
+          },
+          "enabled": true,
+          "texture": {
+            "detail": 1,
+            "source": "procedural",
+            "assetId": null,
+            "rotation": 0,
+            "worldSize": 5
+          },
+          "roughness": 0.8
+        }
+      },
+      "isBuiltin": false,
+      "createdAt": "2026-09-01T03:21:30.964Z"
+    },
+    {
+      "id": "9d028d8d-d0d1-4ca7-9145-90c358e397d5",
+      "name": "隧道口外围树景",
+      "config": {
+        "grass": {
+          "wind": true,
+          "count": 2000,
+          "rings": {
+            "displayRadius": 130
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 3,
+          "enabled": false,
+          "fallback": true
+        },
+        "rocks": {
+          "count": 24,
+          "rings": {
+            "displayRadius": 110
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.11,
+          "enabled": false,
+          "fallback": true
+        },
+        "trees": {
+          "lod": {},
+          "seed": 8812,
+          "rings": {
+            "farRadius": 0,
+            "nearRadius": 10,
+            "middleRadius": 50
+          },
+          "enabled": true,
+          "farCard": {
+            "farFade": {
+              "mode": "perTree",
+              "grain": 148,
+              "enabled": false,
+              "distance": {
+                "end": 1400,
+                "start": 800
+              },
+              "autoDistance": false
+            },
+            "quality": "balanced",
+            "lighting": {
+              "tint": [
+                1,
+                1,
+                1.79
+              ],
+              "sunCap": 1.25,
+              "upBias": 0.15,
+              "ambient": [
+                0.34,
+                0.4,
+                0.41
+              ]
+            },
+            "lodMetric": "distance",
+            "colorAdjust": {
+              "tint": [
+                1,
+                1,
+                1
+              ],
+              "aoStrength": 0.35,
+              "brightness": 1,
+              "transmission": 0.3
+            }
+          },
+          "mixMode": "random",
+          "species": "redMaple",
+          "controls": {
+            "trunks": 2,
+            "leafSize": 0.6,
+            "crownShape": 0
+          },
+          "outerRing": {
+            "enabled": false,
+            "farFade": {
+              "grain": 148,
+              "enabled": true,
+              "distance": {
+                "end": 1200,
+                "start": 300
+              }
+            },
+            "quality": "fine",
+            "endRadius": 0,
+            "appearance": {
+              "volume": 1,
+              "density": 1,
+              "shadows": true,
+              "occlusion": 0.4,
+              "variation": 0.38,
+              "crownScale": 1,
+              "transmission": 0.15
+            },
+            "startRadius": 300
+          },
+          "placement": {
+            "count": 24,
+            "radius": 100,
+            "maxDist": 8,
+            "minDist": 4,
+            "heightOffset": 0,
+            "useMeshBounds": true
+          },
+          "speciesMix": [],
+          "showHorizontalCard": false
+        },
+        "shrubs": {
+          "count": 40,
+          "rings": {
+            "displayRadius": 160
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.5,
+          "enabled": false,
+          "fallback": true
+        },
+        "enabled": false,
+        "surface": {
+          "presetId": null
+        },
+        "forestRing": {
+          "count": 48,
+          "radius": 90,
+          "enabled": false
+        },
+        "fallenLimbs": {
+          "count": 12,
+          "rings": {
+            "displayRadius": 35
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.0005,
+          "enabled": false,
+          "fallback": true
+        },
+        "surfaceCoordination": {
+          "far": {
+            "end": 2000,
+            "mode": "original",
+            "start": 500
+          },
+          "mask": {
+            "slope": {
+              "max": 90,
+              "min": 0
+            },
+            "height": {
+              "max": null,
+              "min": null
+            },
+            "source": "all",
+            "assetId": null,
+            "feather": 2,
+            "excludeAssetId": null
+          },
+          "mode": "blend",
+          "blend": 0.8,
+          "color": {
+            "custom": "#315e46",
+            "source": "custom",
+            "warmth": 0,
+            "fallback": "#34452b",
+            "strength": 0.6,
+            "brightness": 1,
+            "saturation": 1
+          },
+          "patch": {
+            "size": 35,
+            "variation": 0.12
+          },
+          "space": {
+            "seed": 31,
+            "origin": [
+              0,
+              0,
+              0
+            ]
+          },
+          "detail": {
+            "scale": 1,
+            "normalStrength": 0.3
+          },
+          "contact": {
+            "enabled": false,
+            "softness": 0.65,
+            "strength": 0.35,
+            "radiusScale": 1
+          },
+          "enabled": true,
+          "texture": {
+            "detail": 0.5,
+            "source": "procedural",
+            "assetId": null,
+            "rotation": 0,
+            "worldSize": 8
+          },
+          "roughness": 0.8
+        }
+      },
+      "isBuiltin": false,
+      "createdAt": "2026-09-01T00:30:33.787Z"
+    },
+    {
+      "id": "f88c3723-45f4-4362-9d74-28256779dbf4",
+      "name": "隧道口外围树景 副本",
+      "config": {
+        "grass": {
+          "wind": true,
+          "count": 2000,
+          "rings": {
+            "displayRadius": 200
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 8,
+          "enabled": true,
+          "fallback": true
+        },
+        "rocks": {
+          "count": 24,
+          "rings": {
+            "displayRadius": 110
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.215,
+          "enabled": true,
+          "fallback": true
+        },
+        "trees": {
+          "lod": {},
+          "seed": 8812,
+          "rings": {
+            "farRadius": 0,
+            "nearRadius": 105,
+            "middleRadius": 180
+          },
+          "enabled": true,
+          "farCard": {
+            "farFade": {
+              "mode": "unified",
+              "grain": 148,
+              "enabled": false,
+              "distance": {
+                "end": 1400,
+                "start": 800
+              },
+              "autoDistance": false
+            },
+            "quality": "balanced",
+            "lighting": {
+              "tint": [
+                1,
+                1,
+                1.79
+              ],
+              "sunCap": 1.25,
+              "upBias": 0.15,
+              "ambient": [
+                0.34,
+                0.4,
+                0.41
+              ]
+            },
+            "lodMetric": "distance",
+            "colorAdjust": {
+              "tint": [
+                1,
+                1,
+                1
+              ],
+              "aoStrength": 0.35,
+              "brightness": 1,
+              "transmission": 0.3
+            }
+          },
+          "mixMode": "random",
+          "species": "redMaple",
+          "controls": {
+            "trunks": 2,
+            "leafSize": 0.55,
+            "crownShape": 0
+          },
+          "outerRing": {
+            "enabled": false,
+            "farFade": {
+              "grain": 148,
+              "enabled": true,
+              "distance": {
+                "end": 1200,
+                "start": 300
+              }
+            },
+            "quality": "fine",
+            "endRadius": 0,
+            "appearance": {
+              "volume": 1,
+              "density": 1,
+              "shadows": true,
+              "occlusion": 0.4,
+              "variation": 0.38,
+              "crownScale": 1,
+              "transmission": 0.15
+            },
+            "startRadius": 300
+          },
+          "placement": {
+            "count": 24,
+            "radius": 100,
+            "maxDist": 6,
+            "minDist": 5,
+            "heightOffset": 0,
+            "useMeshBounds": true
+          },
+          "speciesMix": [],
+          "showHorizontalCard": false
+        },
+        "shrubs": {
+          "count": 40,
+          "rings": {
+            "displayRadius": 160
+          },
+          "scale": {
+            "max": 2,
+            "min": 1
+          },
+          "density": 0.5,
+          "enabled": true,
+          "fallback": true
+        },
+        "enabled": false,
+        "surface": {
+          "presetId": null
+        },
+        "forestRing": {
+          "count": 48,
+          "radius": 90,
+          "enabled": false
+        },
+        "fallenLimbs": {
+          "count": 12,
+          "rings": {
+            "displayRadius": 35
+          },
+          "scale": {
+            "max": 1,
+            "min": 1
+          },
+          "density": 0.0005,
+          "enabled": false,
+          "fallback": true
+        },
+        "surfaceCoordination": {
+          "far": {
+            "end": 2000,
+            "mode": "original",
+            "start": 500
+          },
+          "mask": {
+            "slope": {
+              "max": 90,
+              "min": 0
+            },
+            "height": {
+              "max": null,
+              "min": null
+            },
+            "source": "all",
+            "assetId": null,
+            "feather": 2,
+            "excludeAssetId": null
+          },
+          "mode": "blend",
+          "blend": 0.8,
+          "color": {
+            "custom": "#315e46",
+            "source": "custom",
+            "warmth": 0,
+            "fallback": "#34452b",
+            "strength": 0.6,
+            "brightness": 1,
+            "saturation": 1
+          },
+          "patch": {
+            "size": 35,
+            "variation": 0.12
+          },
+          "space": {
+            "seed": 31,
+            "origin": [
+              0,
+              0,
+              0
+            ]
+          },
+          "detail": {
+            "scale": 1,
+            "normalStrength": 0.3
+          },
+          "contact": {
+            "enabled": false,
+            "softness": 0.65,
+            "strength": 0.35,
+            "radiusScale": 1
+          },
+          "enabled": true,
+          "texture": {
+            "detail": 0.5,
+            "source": "procedural",
+            "assetId": null,
+            "rotation": 0,
+            "worldSize": 8
+          },
+          "roughness": 0.8
+        }
+      },
+      "isBuiltin": false,
+      "createdAt": "2026-10-15T02:37:49.555Z"
+    }
+  ],
+  "models": [
+    {
+      "meshPattern": "Wutong_Terrain",
+      "modelId": 1,
+      "modelName": "地形",
+      "versionId": 9779,
+      "version": "v4",
+      "filePath": "9779/单层梧桐山地图26.glb",
+      "fileSize": 52896840,
+      "sha256": "9aea5b9c9662000f4dbf7a546dcd0f85f6f88978a7c04c71a26e180f5c90ef67",
+      "meshes": [
+        {
+          "meshNodeId": 1718564,
+          "name": "Wutong_Terrain_切片_Mesh008(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain/Wutong_Terrain_切片_Mesh.008#p0",
+          "gltfNodeIndex": 48,
+          "gltfMeshIndex": 38,
+          "primitiveIndex": 0,
+          "vertexCount": 164941,
+          "triangleCount": 326629,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718565,
+          "name": "Wutong_Terrain_切片_Mesh008(Wutong_Sat.001)",
+          "glbNodePath": "Scene/Wutong_Terrain/Wutong_Terrain_切片_Mesh.008#p1",
+          "gltfNodeIndex": 48,
+          "gltfMeshIndex": 38,
+          "primitiveIndex": 1,
+          "vertexCount": 3,
+          "triangleCount": 1,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718454,
+          "name": "Wutong_Terrain恩上大桥-林场-电房(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain.恩上大桥-林场-电房",
+          "gltfNodeIndex": 49,
+          "gltfMeshIndex": 39,
+          "primitiveIndex": 0,
+          "vertexCount": 29,
+          "triangleCount": 25,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718299,
+          "name": "Wutong_Terrain恩上大桥-桥底中间(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain.恩上大桥-桥底中间",
+          "gltfNodeIndex": 50,
+          "gltfMeshIndex": 40,
+          "primitiveIndex": 0,
+          "vertexCount": 66,
+          "triangleCount": 78,
+          "materialPresetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5",
+          "bindingSource": "direct",
+          "presetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5"
+        },
+        {
+          "meshNodeId": 1718473,
+          "name": "Wutong_Terrain恩上大桥-桥底中间001(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain.恩上大桥-桥底中间.001",
+          "gltfNodeIndex": 51,
+          "gltfMeshIndex": 41,
+          "primitiveIndex": 0,
+          "vertexCount": 80,
+          "triangleCount": 79,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718482,
+          "name": "Wutong_Terrain林场出口(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain.林场出口",
+          "gltfNodeIndex": 52,
+          "gltfMeshIndex": 42,
+          "primitiveIndex": 0,
+          "vertexCount": 272,
+          "triangleCount": 332,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717964,
+          "name": "Wutong_Terrain_夹门山(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_夹门山",
+          "gltfNodeIndex": 53,
+          "gltfMeshIndex": 43,
+          "primitiveIndex": 0,
+          "vertexCount": 1731,
+          "triangleCount": 2862,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718497,
+          "name": "Wutong_Terrain_夹门山_底面封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_夹门山_底面封口",
+          "gltfNodeIndex": 54,
+          "gltfMeshIndex": 44,
+          "primitiveIndex": 0,
+          "vertexCount": 619,
+          "triangleCount": 596,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718503,
+          "name": "Wutong_Terrain_夹门山_竖直封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_夹门山_竖直封口",
+          "gltfNodeIndex": 55,
+          "gltfMeshIndex": 45,
+          "primitiveIndex": 0,
+          "vertexCount": 646,
+          "triangleCount": 322,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718515,
+          "name": "Wutong_Terrain_林场_底面封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_林场_底面封口",
+          "gltfNodeIndex": 56,
+          "gltfMeshIndex": 46,
+          "primitiveIndex": 0,
+          "vertexCount": 505,
+          "triangleCount": 490,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718181,
+          "name": "Wutong_Terrain_林场_竖直封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_林场_竖直封口",
+          "gltfNodeIndex": 57,
+          "gltfMeshIndex": 47,
+          "primitiveIndex": 0,
+          "vertexCount": 791,
+          "triangleCount": 395,
+          "materialPresetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5",
+          "bindingSource": "direct",
+          "presetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5"
+        },
+        {
+          "meshNodeId": 1718517,
+          "name": "Wutong_Terrain_林场前面桥底(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_林场前面桥底",
+          "gltfNodeIndex": 58,
+          "gltfMeshIndex": 48,
+          "primitiveIndex": 0,
+          "vertexCount": 77,
+          "triangleCount": 73,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718566,
+          "name": "Wutong_Terrain_林场门面(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_林场门面",
+          "gltfNodeIndex": 59,
+          "gltfMeshIndex": 49,
+          "primitiveIndex": 0,
+          "vertexCount": 171,
+          "triangleCount": 164,
+          "materialPresetId": "f88c3723-45f4-4362-9d74-28256779dbf4",
+          "bindingSource": "direct",
+          "presetId": "f88c3723-45f4-4362-9d74-28256779dbf4"
+        },
+        {
+          "meshNodeId": 1717970,
+          "name": "Wutong_Terrain_正坑(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_正坑",
+          "gltfNodeIndex": 60,
+          "gltfMeshIndex": 50,
+          "primitiveIndex": 0,
+          "vertexCount": 1385,
+          "triangleCount": 2395,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717971,
+          "name": "Wutong_Terrain_正坑_底面封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_正坑_底面封口",
+          "gltfNodeIndex": 61,
+          "gltfMeshIndex": 51,
+          "primitiveIndex": 0,
+          "vertexCount": 374,
+          "triangleCount": 369,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717972,
+          "name": "Wutong_Terrain_正坑_竖直封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_正坑_竖直封口",
+          "gltfNodeIndex": 62,
+          "gltfMeshIndex": 52,
+          "primitiveIndex": 0,
+          "vertexCount": 841,
+          "triangleCount": 419,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717973,
+          "name": "Wutong_Terrain_田东(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东",
+          "gltfNodeIndex": 63,
+          "gltfMeshIndex": 53,
+          "primitiveIndex": 0,
+          "vertexCount": 930,
+          "triangleCount": 1619,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718567,
+          "name": "Wutong_Terrain_田东+林场(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东+林场",
+          "gltfNodeIndex": 64,
+          "gltfMeshIndex": 54,
+          "primitiveIndex": 0,
+          "vertexCount": 3191,
+          "triangleCount": 5259,
+          "materialPresetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5",
+          "bindingSource": "direct",
+          "presetId": "9d028d8d-d0d1-4ca7-9145-90c358e397d5"
+        },
+        {
+          "meshNodeId": 1717976,
+          "name": "Wutong_Terrain_田东-入口墙(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东-入口墙",
+          "gltfNodeIndex": 65,
+          "gltfMeshIndex": 55,
+          "primitiveIndex": 0,
+          "vertexCount": 4,
+          "triangleCount": 2,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717983,
+          "name": "Wutong_Terrain_田东-恩上大桥-管理中心(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东-恩上大桥-管理中心",
+          "gltfNodeIndex": 66,
+          "gltfMeshIndex": 56,
+          "primitiveIndex": 0,
+          "vertexCount": 21,
+          "triangleCount": 20,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717984,
+          "name": "Wutong_Terrain_田东-恩上大桥右线路(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东-恩上大桥右线路",
+          "gltfNodeIndex": 67,
+          "gltfMeshIndex": 57,
+          "primitiveIndex": 0,
+          "vertexCount": 20,
+          "triangleCount": 18,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717985,
+          "name": "Wutong_Terrain_田东-恩上大桥左线路(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东-恩上大桥左线路",
+          "gltfNodeIndex": 68,
+          "gltfMeshIndex": 58,
+          "primitiveIndex": 0,
+          "vertexCount": 20,
+          "triangleCount": 18,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717987,
+          "name": "Wutong_Terrain_田东_底面封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东_底面封口",
+          "gltfNodeIndex": 69,
+          "gltfMeshIndex": 59,
+          "primitiveIndex": 0,
+          "vertexCount": 396,
+          "triangleCount": 384,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1717988,
+          "name": "Wutong_Terrain_田东_竖直封口(M_GeologySection_Tech_Cyan)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东_竖直封口",
+          "gltfNodeIndex": 70,
+          "gltfMeshIndex": 60,
+          "primitiveIndex": 0,
+          "vertexCount": 830,
+          "triangleCount": 414,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718568,
+          "name": "Wutong_Terrain_Mesh008(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东入口/Wutong_Terrain_Mesh.008#p0",
+          "gltfNodeIndex": 71,
+          "gltfMeshIndex": 61,
+          "primitiveIndex": 0,
+          "vertexCount": 4,
+          "triangleCount": 2,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        },
+        {
+          "meshNodeId": 1718569,
+          "name": "Wutong_Terrain_Mesh008(Wutong_Sat.001)",
+          "glbNodePath": "Scene/Wutong_Terrain_田东入口/Wutong_Terrain_Mesh.008#p1",
+          "gltfNodeIndex": 71,
+          "gltfMeshIndex": 61,
+          "primitiveIndex": 1,
+          "vertexCount": 159,
+          "triangleCount": 161,
+          "materialPresetId": "f88c3723-45f4-4362-9d74-28256779dbf4",
+          "bindingSource": "direct",
+          "presetId": "f88c3723-45f4-4362-9d74-28256779dbf4"
+        },
+        {
+          "meshNodeId": 1718570,
+          "name": "Wutong_Terrain恩上大桥-田东路面(Wutong_Sat)",
+          "glbNodePath": "Scene/Wutong_Terrain恩上大桥-田东路面",
+          "gltfNodeIndex": 72,
+          "gltfMeshIndex": 62,
+          "primitiveIndex": 0,
+          "vertexCount": 38,
+          "triangleCount": 41,
+          "materialPresetId": null,
+          "bindingSource": "default",
+          "presetId": null
+        }
+      ]
+    },
+    {
+      "modelId": 9757,
+      "modelName": "路基段[K6_700-K6_570]-中间绿化带",
+      "versionId": 9764,
+      "version": "v2",
+      "filePath": "9764/田东隧道中间绿化带.glb",
+      "fileSize": 13205300,
+      "sha256": "ae97ca834968b05c798101fd5f1e0c9b015cb4b83065af930e47b4db5950efda",
+      "meshes": [
+        {
+          "meshNodeId": 1716520,
+          "name": "左侧林带_种植面(草地_近似灰绿)",
+          "glbNodePath": "Scene/LEFT_50x40m/左侧林带_种植面",
+          "gltfNodeIndex": 2,
+          "gltfMeshIndex": 2,
+          "primitiveIndex": 0,
+          "vertexCount": 978,
+          "triangleCount": 648,
+          "materialPresetId": "0b4c4d06-9a4a-4d6e-98c8-3d886bfb3cd1",
+          "bindingSource": "direct",
+          "presetId": "0b4c4d06-9a4a-4d6e-98c8-3d886bfb3cd1"
+        },
+        {
+          "meshNodeId": 1716538,
+          "name": "右侧林带_种植面(草地_近似灰绿)",
+          "glbNodePath": "Scene/RIGHT_50x40m/右侧林带_种植面",
+          "gltfNodeIndex": 20,
+          "gltfMeshIndex": 18,
+          "primitiveIndex": 0,
+          "vertexCount": 978,
+          "triangleCount": 648,
+          "materialPresetId": "f88c3723-45f4-4362-9d74-28256779dbf4",
+          "bindingSource": "direct",
+          "presetId": "f88c3723-45f4-4362-9d74-28256779dbf4"
+        }
+      ]
+    }
+  ]
+}

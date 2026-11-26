@@ -1,0 +1,140 @@
+{
+  "hostVersion": "0.2.0",
+  "artifactsFile": "variants/artifacts.json",
+  "profiles": [
+    {
+      "id": "host-only",
+      "kind": "static-host",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:4311",
+      "loginUrlEnv": "ISSUE8_HOST_ONLY_LOGIN_URL",
+      "expected": {
+        "renderer": false,
+        "apiMajor": null,
+        "legacyMode": "missing",
+        "paths": {
+          "legacyModule": "/twin/formal-scene/assets/seedthree-viewport.js",
+          "legacyTexture": "/twin/formal-scene/assets/seedthree-assets/bark/red_maple_albedo.png",
+          "canonicalModule": "/seedthree/1.0.0/renderer.js",
+          "canonicalTexture": "/seedthree/1.0.0/seedthree-assets/bark/red_maple_albedo.png"
+        }
+      }
+    },
+    {
+      "id": "old-host-renderer",
+      "kind": "static-host",
+      "hostVersion": "0.1.0",
+      "baseUrl": "http://127.0.0.1:4312",
+      "loginUrlEnv": "ISSUE8_OLD_HOST_RENDERER_LOGIN_URL",
+      "expected": {
+        "renderer": true,
+        "apiMajor": 1,
+        "packageName": "dsh-seedthree-renderer",
+        "version": "1.0.0",
+        "legacyMode": "original",
+        "paths": {
+          "legacyModule": "/twin/formal-scene/assets/seedthree-viewport.js",
+          "legacyTexture": "/twin/formal-scene/assets/seedthree-assets/bark/red_maple_albedo.png",
+          "canonicalModule": "/seedthree/1.0.0/renderer.js",
+          "canonicalTexture": "/seedthree/1.0.0/seedthree-assets/bark/red_maple_albedo.png"
+        }
+      }
+    },
+    {
+      "id": "no-renderer",
+      "kind": "scene",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:4314",
+      "loginUrlEnv": "ISSUE8_NO_RENDERER_LOGIN_URL",
+      "expected": {
+        "renderer": false,
+        "apiMajor": null,
+        "legacyMode": "missing"
+      },
+      "fixture": {
+        "terrainFile": "terrain.glb",
+        "acceptancePresetIds": [
+          "f88c3723-45f4-4362-9d74-28256779dbf4"
+        ]
+      }
+    },
+    {
+      "id": "package-a",
+      "kind": "scene",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:4313",
+      "loginUrlEnv": "ISSUE8_PACKAGE_A_LOGIN_URL",
+      "expected": {
+        "renderer": true,
+        "apiMajor": 1,
+        "packageName": "dsh-seedthree-renderer",
+        "version": "1.0.0",
+        "legacyMode": "redirect"
+      },
+      "fixture": {
+        "terrainFile": "terrain.glb",
+        "acceptancePresetIds": [
+          "f88c3723-45f4-4362-9d74-28256779dbf4"
+        ]
+      }
+    },
+    {
+      "id": "package-b",
+      "kind": "scene",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:4315",
+      "loginUrlEnv": "ISSUE8_PACKAGE_B_LOGIN_URL",
+      "expected": {
+        "renderer": true,
+        "apiMajor": 1,
+        "packageName": "dsh-seedthree-renderer",
+        "version": "1.0.1",
+        "legacyMode": "redirect"
+      },
+      "fixture": {
+        "terrainFile": "terrain.glb",
+        "acceptancePresetIds": [
+          "f88c3723-45f4-4362-9d74-28256779dbf4"
+        ]
+      }
+    },
+    {
+      "id": "api-major-mismatch",
+      "kind": "scene",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:4316",
+      "loginUrlEnv": "ISSUE8_API_MAJOR_MISMATCH_LOGIN_URL",
+      "expected": {
+        "renderer": false,
+        "apiMajor": 2,
+        "legacyMode": "missing",
+        "packageName": "dsh-seedthree-renderer",
+        "version": "1.0.2"
+      },
+      "fixture": {
+        "terrainFile": "terrain.glb",
+        "acceptancePresetIds": [
+          "f88c3723-45f4-4362-9d74-28256779dbf4"
+        ]
+      }
+    },
+    {
+      "id": "disabled",
+      "kind": "scene",
+      "hostVersion": "0.2.0",
+      "baseUrl": "http://127.0.0.1:33521",
+      "loginUrlEnv": "ISSUE8_DISABLED_LOGIN_URL",
+      "expected": {
+        "renderer": true,
+        "apiMajor": 1,
+        "packageName": "dsh-seedthree-renderer",
+        "version": "1.0.0",
+        "legacyMode": "redirect"
+      },
+      "fixture": {
+        "terrainFile": "terrain.glb",
+        "acceptancePresetIds": []
+      }
+    }
+  ]
+}

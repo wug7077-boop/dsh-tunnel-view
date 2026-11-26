@@ -160,6 +160,11 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
     }
       : { mode: bg.mode, color: hex(bg.color) })
   const atmosphere = record(config.atmosphere)
+  const windConfig = record(atmosphere.wind)
+  const wind = config.enabled === true && atmosphere.enabled === true && windConfig.enabled === true
+    && typeof windConfig.strength === 'number' && Number.isFinite(windConfig.strength)
+    && typeof windConfig.speed === 'number' && Number.isFinite(windConfig.speed)
+    ? { strength: windConfig.strength, speed: windConfig.speed } : undefined
   const sky = config.enabled === true && atmosphere.enabled === true && record(atmosphere.sky).enabled === true
     ? (desert ? { zenith: '#7a9cc4', horizon: '#dcc6a0' } : { zenith: '#3f6ea8', horizon: '#c6dcec' })
     : undefined
@@ -182,7 +187,7 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
     cloud = { count, altitude }
   }
   return { lighting, background, shadow: readShadow(zone.shadow), fog: readFog(config), sky,
-    vignette: readVignette(bg, bgEnabled), ambience, cloud }
+    vignette: readVignette(bg, bgEnabled), ambience, cloud, wind }
 }
 
 export const shadowComparisonId = 'verify-shadow-off'

@@ -3,7 +3,7 @@ import type { SceneBaseline, SceneEnvironmentView, ScenePreset } from './scene-b
 export const environmentService = 'tunnelSceneEnvironment'
 
 type EnvironmentSettings = Pick<SceneBaseline,
-  'lighting' | 'background' | 'shadow' | 'fog' | 'sky' | 'vignette' | 'ambience' | 'cloud'
+  'lighting' | 'background' | 'shadow' | 'fog' | 'sky' | 'vignette' | 'ambience' | 'cloud' | 'wind'
 >
 
 interface EnvironmentPresetDirectory {

@@ -2,18 +2,10 @@ import { MeshDepthMaterial, Vector2, Vector3 } from 'three'
 
 export function createFormalTerrain(root, config, center) {
   const active = { value: 0 }
-  const applied = new Map()
   const origin = { value: new Vector2(center.x, center.z) }
   const radius = { value: Math.max(1, config.radius) }
   const start = { value: config.fadeStart }
   const end = { value: config.fadeEnd }
-  root.traverse(mesh => {
-    if (!mesh.isMesh) return
-    for (const material of [].concat(mesh.material)) {
-      const previous = applied.get(material)
-      applied.set(material, Boolean(previous || mesh.userData.formalTerrain))
-    }
-  })
   function bendMaterial(material, fade, depth = false) {
     const previous = material.onBeforeCompile
     const originalKey = material.customProgramCacheKey()
@@ -67,20 +59,32 @@ export function createFormalTerrain(root, config, center) {
     material.needsUpdate = true
   }
   const depthMaterials = new Map()
-  for (const [material, fade] of applied) bendMaterial(material, fade)
-  root.traverse(mesh => {
-    if (!mesh.isMesh || !mesh.castShadow) return
-    const fade = Boolean(mesh.userData.formalTerrain)
-    if (!depthMaterials.has(fade)) {
-      const material = new MeshDepthMaterial()
-      bendMaterial(material, fade, true)
-      depthMaterials.set(fade, material)
-    }
-    mesh.customDepthMaterial = depthMaterials.get(fade)
-  })
+  function attach(root) {
+    const applied = new Map()
+    root.traverse(mesh => {
+      if (!mesh.isMesh) return
+      for (const material of [].concat(mesh.material)) {
+        const previous = applied.get(material)
+        applied.set(material, Boolean(previous || mesh.userData.formalTerrain))
+      }
+    })
+    for (const [material, fade] of applied) bendMaterial(material, fade)
+    root.traverse(mesh => {
+      if (!mesh.isMesh || !mesh.castShadow) return
+      const fade = Boolean(mesh.userData.formalTerrain)
+      if (!depthMaterials.has(fade)) {
+        const material = new MeshDepthMaterial()
+        bendMaterial(material, fade, true)
+        depthMaterials.set(fade, material)
+      }
+      mesh.customDepthMaterial = depthMaterials.get(fade)
+    })
+  }
+  attach(root)
 
   const shadowTarget = new Vector3()
   return {
+    attach,
     update(cameraY) {
       if (!config.enabled) return false
       if (config.mode === 'static' || cameraY >= config.altitude.enterHeight) active.value = 1
@@ -95,6 +99,7 @@ export function createFormalTerrain(root, config, center) {
       const bend = ((x - origin.value.x) ** 2 + (z - origin.value.y) ** 2) / (2 * radius.value)
       return shadowTarget.set(x, Math.max(gaze.y, bounds.min.y - bend), z)
     },
+    bend() { return active.value ? { x: origin.value.x, z: origin.value.y, radius: radius.value } : null },
     dispose() { for (const material of depthMaterials.values()) material.dispose() },
   }
 }

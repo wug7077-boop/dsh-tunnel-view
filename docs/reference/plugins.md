@@ -1,16 +1,19 @@
 # DSH 插件结构与开发约定
 
-本仓发布一个 npm 包，提供五个 DSH 插件入口。profile 可以分别装配，也可以沿用主插件的组合配置。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
+本仓维护两个单独打包的 npm 包。大屏包提供六个 DSH 插件入口，森林渲染包提供一个入口。profile 可以分别装配，也可以沿用主插件的组合配置。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
 
 | 层级 | 装配入口或代码位置 | 负责的能力与依赖 |
 | --- | --- | --- |
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
 | 主插件 | `dsh-tunnel-view` | 管理线路查询、导航和预设管理，兼容旧 profile 中内置装配的资产、正式场景及验证。[主入口](../../src/index.ts) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment`。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
+| 可选业务插件 | `dsh-tunnel-view/vegetation` | 提供只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation`。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
+| 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需使用环境服务。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
+| 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名和接口类型，供提供方与消费方引用。 |
 
 ## 职责与维护时机
@@ -32,6 +35,16 @@
 资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。按桩号定位时读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
 
 ## 正式场景装配
+
+正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
+
+正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
+
+对使用着色器弯曲的地形，`terrainBend` 回调在启用时返回 `{ x, z, radius }`，停用时返回 `null`。中心和半径与 `createFormalTerrain` 相同，采样在三角形顶点应用同一弯曲，再插值得到地表高度与法线。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
+
+`stats().firstDrawMs` 的 near、mid、far、element 分别记录首个含有效实例行的颜色绘制完成时间，单位是从挂载起的毫秒数；尚未发生时为 null。远卡资产以 farCards 的实际质量为准。
+
+`stats().farBytes` 是该 renderer 已保留和在途的旧远卡纹理字节，`outerBytes` 记录更远环。兼容卡、近中树桶、元素、材质和帧缓冲另占显存。节能、均衡预算分别为 16、64 MiB，更远环预算为 128 MiB；同一纹理在两个独立 WebGL 上下文会分别上传。多格使用同一个 renderer 时共享其预算和该 renderer 最近登记的调色配置。种植、流送和资源来源见[视口适配器](../../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/viewport.ts)及 [渲染包](../../packages/dsh-seedthree-renderer/package.json)。
 
 正式场景可与资产插件一起部署。需要线路查询或解析按桩号锚定的摆放时，同时装配主插件的线路快照。需要运维预设时，装配环境插件和主插件的预设管理入口。以下配置片段假设 WebServer 已在当前 profile 装配。
 

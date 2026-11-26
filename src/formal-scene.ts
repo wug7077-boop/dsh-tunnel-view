@@ -7,6 +7,8 @@ import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { VerificationError } from './scene-baseline.js'
 import { environmentContainers, fixture, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
+import { vegetationService, type SceneVegetationService, type VegetationView } from './vegetation-contract.js'
+import { vegetationRenderer } from './vegetation-renderer.js'
 
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
@@ -116,7 +118,36 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const selection = layout.config.slots.map(slot => selectSlot(slot, spaceSettings.byContainer))
       const resolved = await catalog().resolve(selection.map(row => row.query))
       const slots = await Promise.all(selection.map((row, index) => assemble(row, resolved[index], assets, provider, byId)))
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots },
+      const vegetation = ctx.get(vegetationService) as SceneVegetationService | undefined
+      const vegetationInputs: Record<string, VegetationView> = {}
+      if (vegetation) {
+        const inputs = new Map<string, VegetationView | null>()
+        const enabled = new Set<string>()
+        for (const slot of slots) {
+          const mismatches = new Set<string>()
+          for (const geometry of slot.geometries) {
+            if (!vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
+            const key = geometry.modelId + '/' + geometry.versionId
+            if (!inputs.has(key)) {
+              const value = vegetation.resolve(geometry.modelId, geometry.versionId)
+              inputs.set(key, value)
+              if (value?.presets.some(preset => preset.config.enabled && value.meshes.some(mesh => mesh.presetId === preset.id))) enabled.add(key)
+            }
+            const input = inputs.get(key)
+            if (!input) continue
+            if (input.sha256 === geometry.assetKey) {
+              vegetationInputs[key] = input
+              geometry.vegetationBound = true
+              geometry.vegetationEnabled = enabled.has(key)
+            } else if (!mismatches.has(key)) {
+              slot.issues.push({ modelId: geometry.modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
+              mismatches.add(key)
+            }
+          }
+        }
+      }
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs,
+        vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {
       return Response.json({ error: error instanceof VerificationError ? error.message : '无法装配原场景，请检查模型库。' },

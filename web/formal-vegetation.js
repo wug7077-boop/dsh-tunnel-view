@@ -1,0 +1,120 @@
+// Keep forest generation off the critical GLB parse and first-draw path.
+export function createFormalVegetation({ inputs, vegetationRenderer, signal, camera, renderer, scene, draw, options, report,
+  load = moduleUrl => import(moduleUrl) }) {
+  const covers = []
+  const queue = []
+  const canvas = renderer.domElement
+  let frame
+  let runtime
+  let runtimePromise
+  let lastEvidence = -Infinity
+  let cameraDrawPending = false
+  let retryingDraw = false
+  let stopped = false
+  let descriptorIssue
+  const message = error => report(error instanceof Error ? error.message : String(error))
+
+  function compatibleDescriptor() {
+    if (!vegetationRenderer) return false
+    if (vegetationRenderer.apiMajor !== 1 || typeof vegetationRenderer.moduleUrl !== 'string'
+        || !vegetationRenderer.moduleUrl || typeof vegetationRenderer.version !== 'string'
+        || typeof vegetationRenderer.textureRoot !== 'string') {
+      descriptorIssue ??= '植被渲染模块版本或地址不兼容。'
+      report(descriptorIssue)
+      return false
+    }
+    return true
+  }
+
+  function clear() {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    queue.length = 0
+    for (const { cover } of covers.splice(0)) cover.dispose()
+  }
+
+  function schedule() {
+    if (frame !== undefined || stopped || signal.aborted || renderer.getContext().isContextLost()) return
+    frame = requestAnimationFrame(() => {
+      frame = undefined
+      if (signal.aborted || renderer.getContext().isContextLost()) return
+      const binding = queue.shift()
+      if (binding) {
+        try {
+          const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config, scene, renderer,
+            ...options(), assetBase: vegetationRenderer.textureRoot })
+          covers.push({ meshNodeId: binding.meshNodeId, cover })
+        } catch (error) { message(error) }
+      }
+      if (covers.length) {
+        try {
+          draw()
+          cameraDrawPending = false
+          retryingDraw = false
+        } catch (error) {
+          if (renderer.getContext().isContextLost()) return
+          if (retryingDraw) {
+            stopped = true
+            clear()
+            canvas.dataset.vegetation = JSON.stringify({ queued: 0, covers: [], error: String(error) })
+            message(error)
+            if (cameraDrawPending) {
+              // Finish the deferred camera draw with the failed covers removed.
+              cameraDrawPending = false
+              try { draw() } catch (sceneError) { message(sceneError) }
+            }
+            return
+          }
+          retryingDraw = true
+        }
+      }
+      if (queue.length || covers.length) schedule()
+    })
+  }
+  canvas.addEventListener('webglcontextrestored', schedule, { signal })
+  signal.addEventListener('abort', clear, { once: true })
+
+  return {
+    drawOnCameraChange() {
+      // A queued mount can fail without drawing. Hidden slots may not receive a refresh.
+      cameraDrawPending = frame !== undefined && covers.length > 0 && !canvas.ownerDocument.hidden
+        && canvas.clientWidth > 0 && canvas.clientHeight > 0
+      if (!cameraDrawPending) draw()
+    },
+    async attach({ root, modelId, versionId }) {
+      const input = inputs[modelId + '/' + versionId]
+      if (!input || signal.aborted || stopped || !compatibleDescriptor()) return
+      const bound = new Set(input.meshes.map(row => row.presetId))
+      if (!input.presets.some(row => row.config.enabled && bound.has(row.id))) return
+      try {
+        runtimePromise ??= load(vegetationRenderer.moduleUrl)
+        runtime = await runtimePromise
+        if (signal.aborted || stopped) return
+        if ((runtime.apiMajor !== undefined && runtime.apiMajor !== vegetationRenderer.apiMajor)
+            || (runtime.version !== undefined && runtime.version !== vegetationRenderer.version)) {
+          descriptorIssue ??= '植被渲染模块版本与正式场景不匹配。'
+          report(descriptorIssue)
+          return
+        }
+        const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })
+        diagnostics.forEach(report)
+        const enabled = bindings.filter(row => row.config.enabled)
+        queue.push(...runtime.prioritizeSeedthreeBindings(enabled, camera))
+        if (queue.length) schedule()
+      } catch (error) {
+        if (!signal.aborted) message(error)
+      }
+    },
+    beforeDraw(sunFrame) {
+      for (const { cover } of covers) cover.update(camera, sunFrame)
+    },
+    afterDraw() {
+      if (!covers.length || performance.now() - lastEvidence < 200) return
+      lastEvidence = performance.now()
+      canvas.dataset.vegetation = JSON.stringify({
+        queued: queue.length,
+        covers: covers.map(({ meshNodeId, cover }) => ({ meshNodeId, ...cover.stats() })),
+      })
+    },
+  }
+}

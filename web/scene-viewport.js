@@ -10,6 +10,9 @@ import { createSceneSky } from './scene-sky.js'
 import { createSceneAmbience } from './scene-ambience.js'
 import { createSceneClouds } from './scene-clouds.js'
 import { loadFormalModels } from './formal-scene-models.js'
+import { createFormalVegetation } from './formal-vegetation.js'
+import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
+export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalTerrain } from './formal-scene-terrain.js'
 
 function translucentColor(hex, opacity) {
@@ -50,6 +53,8 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
     get castsShadow() { return sun?.castShadow === true },
+    sun,
+    sunFrame: sun && { direction: offset.clone().normalize().toArray(), color: sun.color.toArray(), intensity: sun.intensity },
     invalidateShadow() { if (sun?.castShadow) sun.shadow.needsUpdate = true },
     dispose() {
       for (const light of [fill, sky, sun, sun?.target]) if (light) scene.remove(light)
@@ -115,7 +120,7 @@ function nextFrame(signal) {
   })
 }
 
-function parseGlb(buffer, signal) {
+function parseGlb(buffer, signal, onGltfParsed) {
   const manager = new LoadingManager()
   manager.setURLModifier(url => {
     if (/^(blob:|data:)/.test(url)) return url
@@ -125,9 +130,15 @@ function parseGlb(buffer, signal) {
     signal.throwIfAborted()
     const abort = () => { manager.abort(); reject(signal.reason) }
     signal.addEventListener('abort', abort, { once: true })
-    new GLTFLoader(manager).parseAsync(buffer, '').then(({ scene }) => {
-      if (signal.aborted) disposeModel(scene)
-      else resolve(scene)
+    new GLTFLoader(manager).parseAsync(buffer, '').then(gltf => {
+      if (signal.aborted) { disposeModel(gltf.scene); return }
+      try {
+        onGltfParsed?.(gltf)
+        resolve(gltf.scene)
+      } catch (error) {
+        disposeModel(gltf.scene)
+        reject(error)
+      }
     }, () => reject(new Error('GLB 解析失败，请检查模型内容和所需解码器。')))
       .finally(() => signal.removeEventListener('abort', abort))
   })
@@ -147,7 +158,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let shadow
   let vignette
   let cloudConfig
+  let wind
   function installEnvironment(environment) {
+    wind = environment?.wind ?? { strength: 0, speed: 1 }
     lighting?.dispose()
     const background = environment?.background
     scene.background = !background || background.mode === 'color' ? new Color(background?.color ?? '#243746') : null
@@ -191,9 +204,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  const camera = new PerspectiveCamera(46, 1, 0.01, 1e6)
+  // The published formal camera poses were framed with a 45-degree vertical field of view.
+  const camera = new PerspectiveCamera(formal ? 45 : 46, 1, 0.01, 1e6)
+  canvas.dataset.verticalFov = String(camera.fov)
   camera.position.fromArray(baseline.camera.position)
   const controls = new OrbitControls(camera, canvas)
+  controls.enabled = !formal
   controls.target.fromArray(baseline.camera.target)
   controls.update()
   const placement = new Group()
@@ -203,17 +219,32 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   scene.add(placement)
   const bounds = new Box3()
   const sphere = new Sphere()
+  const loadedBounds = new Box3()
+  const clippingSphere = formal ? new Sphere() : sphere
   let model
   let terrain
+  let backgroundFrame
+  let interactive = false
+  let disposed = false
   let pointerStart
   let keepInFrame = formal && run.autoFrame
   const shadows = createSceneShadows(renderer, scene)
   installEnvironment(baseline)
   shadows.configure(shadow, lighting.castsShadow, bounds)
+  const forestAssets = new Set(run.geometries?.filter(row => row.vegetationEnabled).map(row => row.assetKey))
+  const forest = formal && forestAssets.size ? createFormalVegetation({
+    inputs: run.vegetationInputs, vegetationRenderer: run.vegetationRenderer,
+    signal: lifetime.signal, scene, renderer, camera, draw,
+    report: message => run.onVegetationIssue?.(message),
+    options: () => ({
+      sunLight: lighting.sun, wind: () => wind, terrainBend: () => terrain?.bend() ?? null,
+      treeShadow: { castTiers: lighting.castsShadow ? [0] : [], receiveTiers: shadow?.canvasEnabled && shadow.modelReceiveShadow ? [0, 1] : [] },
+    }),
+  }) : null
 
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
-    if (sphere.radius > 0) updateClipping(sphere.center, sphere.radius)
+    if (clippingSphere.radius > 0) updateClipping(clippingSphere.center, clippingSphere.radius)
     let lightTarget = controls.target
     if (terrain) {
       const bend = String(terrain.update(camera.position.y))
@@ -227,7 +258,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     shadows.beforeDraw()
     sky.beforeDraw()
     clouds.beforeDraw()
+    forest?.beforeDraw(lighting.sunFrame)
     renderer.render(scene, camera)
+    forest?.afterDraw()
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
@@ -265,11 +298,15 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   function contextLost(event) {
     event.preventDefault()
+    if (forest && interactive) {
+      canvas.dataset.contextState = 'lost'
+      return
+    }
     lifetime.abort(new Error('3D 视口已中断，请重新验证。'))
     onContextLost()
   }
   function startPick(event) {
-    pointerStart = event.button === 0 ? [event.clientX, event.clientY] : undefined
+    pointerStart = interactive && event.button === 0 ? [event.clientX, event.clientY] : undefined
   }
 
   function selectPick(event) {
@@ -293,9 +330,16 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     canvas.addEventListener('pointerup', selectPick)
   }
   canvas.addEventListener('webglcontextlost', contextLost)
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (canvas.dataset.contextState !== 'lost') return
+    canvas.dataset.contextState = 'restored'
+    lighting.invalidateShadow()
+    draw()
+  }, { signal: lifetime.signal })
   const stopAutoFrame = () => { keepInFrame = false }
+  const drawOnCameraChange = forest?.drawOnCameraChange ?? draw
   controls.addEventListener('start', stopAutoFrame)
-  controls.addEventListener('change', draw)
+  controls.addEventListener('change', drawOnCameraChange)
   const observer = new ResizeObserver(resize)
   observer.observe(host)
   resize()
@@ -331,6 +375,90 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     controls.update()
   }
 
+  function recordBounds() {
+    canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
+    canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
+    canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
+  }
+
+  function drawFirstAsset(asset) {
+    // 只记录主渲染通道实际提交的业务网格，排除天空、阴影接收面等环境几何。
+    let witness
+    const restore = []
+    asset.traverse(mesh => {
+      if (!mesh.isMesh) return
+      const previous = mesh.onAfterRender
+      mesh.onAfterRender = function (...args) {
+        previous.apply(this, args)
+        if (!witness || mesh.userData.formalTerrain) witness = mesh
+      }
+      restore.push(() => { mesh.onAfterRender = previous })
+    })
+    try { draw() }
+    finally { for (const reset of restore) reset() }
+    return witness
+  }
+
+  async function attachFormalAsset(asset, report, terrainMeshes, signal) {
+    shadows.registerModel(asset)
+    fog.registerModel(asset)
+    if (terrain) terrain.attach(asset)
+    else if (run.terrain && terrainMeshes) {
+      const center = new Box3().setFromObject(asset).getCenter(new Vector3())
+      terrain = createFormalTerrain(model, run.terrain, center)
+    }
+
+    loadedBounds.expandByObject(asset).getBoundingSphere(clippingSphere)
+    if (report.focusBounds.isEmpty()) bounds.copy(loadedBounds)
+    else bounds.copy(report.focusBounds)
+    bounds.getBoundingSphere(sphere)
+    canvas.dataset.mountedCount = String(report.count)
+    canvas.dataset.terrainMeshes = String(report.terrainMeshes)
+    if (bounds.isEmpty() || !Number.isFinite(sphere.radius) || sphere.radius <= 0) return false
+
+    recordBounds()
+    const notifyTerrain = () => {
+      if (asset.userData.vegetationBound && forestAssets.has(asset.userData.assetKey)) void forest.attach({
+        root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
+      })
+      if (terrainMeshes) run.onTerrainMounted?.({
+        root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
+        scene, renderer, camera, signal: lifetime.signal, draw,
+      })
+    }
+    if (interactive) {
+      notifyTerrain()
+      backgroundFrame ??= nextFrame(signal).then(() => {
+        shadows.updateBounds(bounds)
+        lighting.invalidateShadow()
+        draw()
+      }).finally(() => { backgroundFrame = undefined })
+      await backgroundFrame
+      return true
+    }
+    if (keepInFrame) frameBounds()
+    clouds.configure(cloudConfig, sphere.center)
+    shadows.updateBounds(bounds)
+    lighting.invalidateShadow()
+    const witness = drawFirstAsset(asset)
+    if (witness && Number(canvas.dataset.triangles) > 0 && !renderer.getContext().isContextLost()) {
+      canvas.dataset.firstFrameMesh = witness.name
+      canvas.dataset.firstFrameModel = String(witness.userData.placements[0].modelId)
+      canvas.dataset.firstFrameTerrain = String(Boolean(witness.userData.formalTerrain))
+      canvas.dataset.firstFrameAt = String(performance.now())
+      canvas.dataset.firstFrameTriangles = canvas.dataset.triangles
+      // 让合成器提交主体画面，再放行交互和后台任务。
+      await nextFrame(signal)
+      interactive = true
+      controls.enabled = true
+      run.onInteractive?.()
+      canvas.dataset.interactiveAt = String(performance.now())
+    }
+    notifyTerrain()
+    await nextFrame(signal)
+    return interactive
+  }
+
   return {
     async setEnvironment(environment) {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
@@ -345,20 +473,30 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       }
     },
     async mount() {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(formal ? 90000 : 30000)])
-      let report
+      const signal = formal ? lifetime.signal : AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
       if (formal) {
         model = new Group()
         placement.add(model)
-        report = await loadFormalModels(model, run.geometries, async (key, current) => {
-          return parseGlb(await run.assetBuffer(key, current), current)
-        }, signal, disposeModel)
-        if (!report.count) throw new Error('没有可绘制的模型。' + (report.failures[0]?.message ?? '请检查场景资产。'))
-        const limit = report.focusBounds
-        if (limit.isEmpty()) bounds.setFromObject(model)
-        else bounds.copy(limit)
-        canvas.dataset.mountedCount = String(report.count)
-        canvas.dataset.terrainMeshes = String(report.terrainMeshes)
+        // 下载按字节进度和尝试次数限时；各次解析与绘制从实际开始时单独计时。
+        const phaseSignal = () => AbortSignal.any([signal, AbortSignal.timeout(90000)])
+        const report = await loadFormalModels(model, run.geometries, async (key, current) => {
+          const bytes = await run.assetBuffer(key, current)
+          return parseGlb(bytes, phaseSignal(), gltf => {
+            if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
+            run.onGltfParsed?.(gltf)
+          })
+        }, signal, disposeModel, (asset, current, terrainMeshes) =>
+          attachFormalAsset(asset, current, terrainMeshes, phaseSignal()))
+        if (!report.count) {
+          const failure = report.failures[0]
+          throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
+        }
+        if (!interactive) throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
+        await ambience.configure(baseline.ambience, phaseSignal())
+        signal.throwIfAborted()
+        canvas.dataset.modelId = baseline.model.id
+        canvas.dataset.allReadyAt = String(performance.now())
+        return report
       } else {
         const modelUrl = run.modelUrl ?? '/twin/api/scene-verification/model?' + new URLSearchParams({ runId: run.id })
         const response = await fetch(modelUrl, { signal })
@@ -380,10 +518,6 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       }
       shadows.registerModel(model)
       fog.registerModel(model)
-      if (run.terrain && report?.terrainMeshes) {
-        const center = new Box3().setFromObject(model).getCenter(new Vector3())
-        terrain = createFormalTerrain(model, run.terrain, center)
-      }
       if (run.autoFrame) frameBounds()
       clouds.configure(cloudConfig, sphere.center)
       lighting.invalidateShadow()
@@ -395,10 +529,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       }
       await ambience.configure(baseline.ambience, signal)
       canvas.dataset.modelId = baseline.model.id
-      canvas.dataset.boundsCenter = JSON.stringify(sphere.center.toArray())
-      canvas.dataset.boundsMin = JSON.stringify(bounds.min.toArray())
-      canvas.dataset.boundsMax = JSON.stringify(bounds.max.toArray())
-      if (formal) return report
+      recordBounds()
       const source = baseline.environmentPreset ?? baseline.source?.lightingPreset
       const description = source ? ' 灯光使用旧预设「' + source.name + '」修订 ' + source.revision + '。' : ''
       return '「' + baseline.model.name + '」首帧已绘制 ' + canvas.dataset.triangles + ' 个三角面。' + description
@@ -414,13 +545,14 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
     async focus() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
-      const { center, radius } = sphere
+      const { center, radius } = sphere.clone()
+      const targetCorners = corners()
       keepInFrame = formal
       frameBounds()
       await nextFrame(signal)
       draw()
       // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
-      for (const corner of corners()) {
+      for (const corner of targetCorners) {
         const point = corner.project(camera)
         if (![point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)) {
           throw new Error('聚焦后模型仍超出视口，请重新验证。')
@@ -434,12 +566,14 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     },
 
     dispose() {
+      if (disposed) return
+      disposed = true
       lifetime.abort()
       observer.disconnect()
       canvas.removeEventListener('webglcontextlost', contextLost)
       canvas.removeEventListener('pointerdown', startPick)
       canvas.removeEventListener('pointerup', selectPick)
-      controls.removeEventListener('change', draw)
+      controls.removeEventListener('change', drawOnCameraChange)
       controls.removeEventListener('start', stopAutoFrame)
       controls.dispose()
       terrain?.dispose()

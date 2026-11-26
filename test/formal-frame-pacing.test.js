@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test, { after } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+
+// Drive the shipped viewport, OrbitControls and forest loop on the CPU. Substitute
+// the GPU renderer and forest assets at their normal module boundaries.
+const viewport = new URL('../web/scene-viewport.js', import.meta.url).href
+const hooks = registerHooks({ resolve(specifier, context, next) {
+  if ((context.parentURL === viewport && specifier === 'three') ||
+      specifier === '/twin/formal-scene/assets/seedthree-viewport.js') {
+    return { url: import.meta.url, shortCircuit: true }
+  }
+  return next(specifier, context)
+} })
+after(() => hooks.deregister())
+const viewportCleanups = new WeakMap()
+
+export * from 'three'
+export class WebGLRenderer {
+  domElement = Object.assign(new EventTarget(), {
+    ownerDocument: new EventTarget(), dataset: {}, style: {}, clientWidth: 320, clientHeight: 240,
+    poses: [], getRootNode() { return this.ownerDocument },
+    setAttribute() {}, setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 320, height: 240 } },
+  })
+  info = { render: { triangles: 0 } }
+  shadowMap = {}
+  getContext() { return { isContextLost: () => Boolean(this.domElement.contextLost) } }
+  setSize() {}
+  setPixelRatio() {}
+  dispose() {}
+  forceContextLoss() {}
+  render(scene, camera) {
+    this.domElement.poses.push(camera.position.toArray())
+    this.info.render.triangles = 0
+    scene.traverseVisible(mesh => {
+      if (!mesh.userData.placements) return
+      this.info.render.triangles += mesh.geometry.index.count / 3
+      mesh.onAfterRender()
+    })
+  }
+}
+export const resolveSeedthreeBindings = (root, input) => ({ bindings: input.presets, diagnostics: [] })
+export const prioritizeSeedthreeBindings = rows => rows
+export const mountSeedthreeCover = ({ config, renderer, ...options }) => {
+  config.onCoverMount?.({ renderer, ...options })
+  return config.mountCover?.({ renderer, ...options }) ?? { update() {}, dispose() {}, stats: () => ({}) }
+}
+
+async function mountViewport(t, config = { enabled: true }, hooks = {}) {
+  const { createSceneContainerInstance } = await import(viewport)
+  const frames = new Map()
+  let sequence = 0
+  let instance
+  let cleanup = viewportCleanups.get(t)
+  if (!cleanup) {
+    cleanup = []
+    viewportCleanups.set(t, cleanup)
+    t.after(() => {
+      for (const dispose of cleanup) dispose()
+      delete globalThis.window
+      delete globalThis.ResizeObserver
+      delete globalThis.requestAnimationFrame
+      delete globalThis.cancelAnimationFrame
+    })
+  }
+  globalThis.window = { devicePixelRatio: 1 }
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+  globalThis.requestAnimationFrame = fn => { frames.set(++sequence, fn); return sequence }
+  globalThis.cancelAnimationFrame = id => frames.delete(id)
+  cleanup.push(() => instance?.dispose())
+  function refresh() {
+    for (const [id, fn] of [...frames]) if (frames.delete(id)) fn()
+  }
+  t.mock.method(GLTFLoader.prototype, 'parseAsync', async () => ({
+    scene: new Mesh(new BoxGeometry(), new MeshBasicMaterial()), parser: { associations: new Map() },
+  }))
+  const host = { clientWidth: 320, clientHeight: 240, dataset: {}, style: { removeProperty() {} },
+    replaceChildren(canvas) { this.canvas = canvas } }
+  const model = { id: 'model', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+  const issues = []
+  instance = createSceneContainerInstance(host, {
+    id: 'run', baseline: { slot: { id: 'slot', containerId: 'view' }, container: { id: 'view' },
+      camera: { position: [0, 0, 4], target: [0, 0, 0] }, model },
+    geometries: [{ ...model, assetKey: 'ground', modelId: 1, versionId: 2, vegetationBound: Boolean(config),
+      vegetationEnabled: config?.enabled === true,
+      transform: { upAxis: 'y', forwardAxis: 'z' } }],
+    vegetationInputs: config && { '1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
+      presets: [{ id: 'trees', config }] } },
+    vegetationRenderer: { apiMajor: 1, version: 'test', moduleUrl: '/twin/formal-scene/assets/seedthree-viewport.js',
+      textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },
+    onVegetationIssue: message => issues.push(message),
+    onPick: hooks.onPick,
+    assetBuffer: async () => new ArrayBuffer(0),
+  }, assert.fail)
+  const { canvas } = host
+  const mounted = instance.mount()
+  await setImmediate()
+  assert.equal(canvas.dataset.firstFrameModel, '1')
+  refresh()
+  await setImmediate()
+  refresh()
+  await mounted
+  function pointer(target, type, x) {
+    target.dispatchEvent(Object.assign(new Event(type), {
+      pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: 20,
+    }))
+  }
+  pointer(canvas, 'pointerdown', 0)
+  return { canvas, instance, issues, frames, refresh, move: x => pointer(canvas.ownerDocument, 'pointermove', x) }
+}
+
+test('正式森林连续刷新与同周期轨道拖动只提交一次整场绘制，并使用最后的镜头', async t => {
+  const { canvas, refresh, move } = await mountViewport(t)
+  assert.equal(JSON.parse(canvas.dataset.vegetation).covers.length, 1)
+  const { poses } = canvas
+  const start = poses.at(-1)
+  function sample(xs) {
+    const before = poses.length
+    for (const x of xs) move(x)
+    const afterInput = poses.length
+    refresh()
+    return { input: afterInput - before, refresh: poses.length - afterInput }
+  }
+  assert.deepEqual([sample([10]), sample([20, 30, 0]), sample([])], [
+    { input: 0, refresh: 1 }, { input: 0, refresh: 1 }, { input: 0, refresh: 1 },
+  ])
+  assert.notDeepEqual(poses.at(-3), start)
+  assert.ok(poses.at(-2).every((value, i) => Math.abs(value - start[i]) < 1e-10))
+})
+
+test('主体首绘后才挂载植被，多视口状态隔离且拾取保留发布身份', async t => {
+  const picks = []
+  const first = await mountViewport(t, {
+    enabled: true,
+    onCoverMount: ({ renderer }) => assert.equal(renderer.domElement.dataset.firstFrameModel, '1'),
+  })
+  const second = await mountViewport(t, { enabled: true }, { onPick: hit => picks.push(hit) })
+  assert.notEqual(first.canvas, second.canvas)
+  assert.equal(JSON.parse(first.canvas.dataset.vegetation).covers.length, 1)
+  assert.equal(JSON.parse(second.canvas.dataset.vegetation).covers.length, 1)
+  for (const type of ['pointerdown', 'pointerup']) {
+    second.canvas.dispatchEvent(Object.assign(new Event(type), {
+      pointerId: 1, pointerType: 'mouse', button: 0, clientX: 160, clientY: 120,
+    }))
+  }
+  assert.equal(picks.length, 1)
+  assert.equal(picks[0].modelId, 1)
+  assert.equal(picks[0].versionId, 2)
+  assert.equal(first.canvas.dataset.pickedModel, undefined)
+})
+
+test('等待森林帧的拖动遇到连续异常后仍绘出新镜头，后续输入直接绘制', async t => {
+  let fail = false
+  const { canvas, refresh, move, frames, issues } = await mountViewport(t, {
+    enabled: true, mountCover: () => ({
+      update() { if (fail) throw Error('cover failed') },
+      stats: () => ({}), dispose() {},
+    }),
+  })
+  const start = canvas.poses.at(-1)
+  const before = canvas.poses.length
+  fail = true
+  move(10)
+  refresh()
+  refresh()
+  assert.deepEqual(issues, ['cover failed'])
+  assert.equal(frames.size, 0)
+  assert.equal(canvas.poses.length, before + 1)
+  assert.notDeepEqual(canvas.poses.at(-1), start)
+  move(20)
+  assert.equal(canvas.poses.length, before + 2)
+})
+
+for (const [name, config, diagnostics] of [
+  ['没有植被', null, []],
+  ['预设禁用', { enabled: false }, []],
+  ['覆盖挂载失败', { enabled: true, mountCover() { throw Error('mount failed') } }, ['mount failed']],
+]) {
+  test(name + '时轨道输入直接绘制', async t => {
+    const { canvas, move, refresh, issues, frames } = await mountViewport(t, config)
+    const before = canvas.poses.length
+    assert.deepEqual(issues, diagnostics)
+    assert.equal(frames.size, 0)
+    move(10)
+    assert.equal(canvas.poses.length, before + 1)
+    assert.notDeepEqual(canvas.poses.at(-1), canvas.poses.at(-2))
+    refresh()
+    assert.equal(canvas.poses.length, before + 1)
+  })
+}
+
+test('隐藏页面或收起的格有待执行森林帧时，输入仍可立即绘制', async t => {
+  const { canvas, move, refresh } = await mountViewport(t)
+  const before = canvas.poses.length
+  canvas.ownerDocument.hidden = true
+  move(10)
+  assert.equal(canvas.poses.length, before + 1)
+  canvas.ownerDocument.hidden = false
+  canvas.clientWidth = 0
+  move(20)
+  assert.equal(canvas.poses.length, before + 2)
+  canvas.clientWidth = 320
+  move(30)
+  assert.equal(canvas.poses.length, before + 2)
+  refresh()
+  assert.equal(canvas.poses.length, before + 3)
+})
+
+test('上下文恢复主动绘制并恢复连续帧，销毁取消待处理的拖动和刷新', async t => {
+  const { canvas, move, refresh, frames, instance } = await mountViewport(t)
+  const before = canvas.poses.length
+  move(10)
+  canvas.contextLost = true
+  canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+  refresh()
+  assert.equal(frames.size, 0)
+  assert.equal(canvas.poses.length, before)
+  canvas.contextLost = false
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.equal(canvas.dataset.contextState, 'restored')
+  assert.equal(canvas.poses.length, before + 1)
+  assert.notDeepEqual(canvas.poses.at(-1), canvas.poses.at(-2))
+  move(20)
+  refresh()
+  assert.equal(canvas.poses.length, before + 2)
+  move(30)
+  instance.dispose()
+  move(40)
+  refresh()
+  assert.equal(frames.size, 0)
+  assert.equal(canvas.poses.length, before + 2)
+})

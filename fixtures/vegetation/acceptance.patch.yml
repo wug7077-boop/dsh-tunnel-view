@@ -1,0 +1,12 @@
+- insert:
+    - id: local-web
+      name: '@deepseek-ai/dsh-host-webserver'
+      config:
+        host: 127.0.0.1
+        port: 42437
+    - id: terrain-vegetation-acceptance
+      name: dsh-tunnel-view/vegetation
+      config:
+        acceptanceEnablePresetIds:
+          - 9d028d8d-d0d1-4ca7-9145-90c358e397d5
+          - f88c3723-45f4-4362-9d74-28256779dbf4
