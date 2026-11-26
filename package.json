@@ -34,6 +34,14 @@
     "./environment": {
       "types": "./dist/scene-environment-plugin.d.ts",
       "default": "./dist/scene-environment-plugin.js"
+    },
+    "./vegetation": {
+      "types": "./dist/vegetation-plugin.d.ts",
+      "default": "./dist/vegetation-plugin.js"
+    },
+    "./vegetation-contract": {
+      "types": "./dist/vegetation-contract.d.ts",
+      "default": "./dist/vegetation-contract.js"
     }
   },
   "files": [
@@ -49,7 +57,10 @@
     "cordis.patch.yml",
     "fixtures/formal-scene/catalog.json",
     "!web/formal-scene-models.js",
-    "!web/formal-scene-terrain.js"
+    "!web/formal-scene-terrain.js",
+    "fixtures/vegetation/terrain.json",
+    "fixtures/vegetation/acceptance.patch.yml",
+    "scripts/export-vegetation.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -63,7 +74,8 @@
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",
-    "verify:scene-stage": "node scripts/verify-scene-stage.mjs"
+    "verify:scene-stage": "node scripts/verify-scene-stage.mjs",
+    "vegetation:export": "node scripts/export-vegetation.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5"
