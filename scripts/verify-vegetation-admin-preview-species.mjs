@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { parseArgs, promisify } from 'node:util'
 import { chromium } from 'playwright'
 import { assertLoopbackUrl } from './verify-seedthree-packages-lib.mjs'
-import { previewCases, referenceEnvironment, referenceSize } from './verify-vegetation-admin-preview-cases.mjs'
+import { previewCases, referenceEnvironment, referenceOffsets, referenceSize, referenceTarget } from './verify-vegetation-admin-preview-cases.mjs'
+import { inspectPreviewGroups } from './verify-vegetation-admin-preview-color-probe.mjs'
 
 const { values } = parseArgs({ options: {
   base: { type: 'string' }, host: { type: 'string' }, renderer: { type: 'string' }, 'texture-proof': { type: 'string' },
@@ -149,11 +150,17 @@ try {
       report.cases.push(result)
       const started = performance.now()
       const pageErrors = []
+      const wireDigests = []
       page.on('pageerror', err => pageErrors.push(err.message))
       page.on('response', response => {
         const url = new URL(response.url())
-        if (url.origin === base && url.pathname.startsWith(textureRoot))
-          result.requests.push({ path: url.pathname.slice(textureRoot.length), status: response.status() })
+        if (url.origin !== base || !url.pathname.startsWith(textureRoot)) return
+        const row = { path: url.pathname.slice(textureRoot.length), status: response.status() }
+        result.requests.push(row)
+        if (row.status === 200) wireDigests.push(response.body().then(bytes => {
+          row.bytes = bytes.byteLength
+          row.sha256 = sha(bytes)
+        }, error => { row.bodyError = error.message }))
       })
       const failurePath = item.kind === 'failure'
         ? textureRoot + 'bark/white_oak_' + (item.id.endsWith('normal') ? 'normal' : 'albedo') + '.png' : null
@@ -173,6 +180,7 @@ try {
           return window.matrixPreview.update(input)
         }, { input, previewPath, size: referenceSize })
         assert.equal(initial.phase, 'running', initial.error)
+        result.mounted = { slots: initial.slots, pending: initial.pending, firstDrawMs: initial.firstDrawMs }
         if (item.id.endsWith('-albedo')) {
           await page.waitForFunction(() => window.matrixPreview.stats().errors.length > 0, null, { timeout })
           result.degraded = await page.evaluate(() => window.matrixPreview.stats())
@@ -197,6 +205,14 @@ try {
           requestAnimationFrame(next)
         }))
         result.snapshot = await page.evaluate(() => window.matrixPreview.stats())
+        assert.equal(result.snapshot.model.sha256, model.sha256)
+        assert.equal(result.snapshot.model.bytes, 52896840)
+        assert.deepEqual(result.snapshot.binding, { meshNodeId: 1718569, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 1 })
+        assert.equal(result.snapshot.pose.fov, 55)
+        referenceTarget.forEach((v, i) => {
+          assert.ok(Math.abs(result.snapshot.pose.target[i] - v) < 0.001)
+          assert.ok(Math.abs(result.snapshot.pose.eye[i] - v - referenceOffsets[item.camera][i]) < 0.001)
+        })
         result.receipt = await page.evaluate(layer => window.matrixPreview.measureColor(layer), item.layer)
         assert.ok(result.receipt.changedPixels > 0 && result.receipt.colorDrawCalls > 0, item.id + ' made no color-buffer contribution')
         if (item.kind !== 'surface') assert.ok(result.receipt.populatedRows.some(n => n > 0))
@@ -206,6 +222,14 @@ try {
           assert.equal(result.snapshot.tiers[0].near, 48)
           const names = new Set(resources[item.id].map(row => row.path))
           assert.ok(result.requests.some(row => row.status === 200 && names.has(row.path)), item.id + ' did not request a declared texture')
+          if (item.id === 'joshuaTree') for (const variant of resources[item.id].filter(row => !row.required)) {
+            assert.ok(result.requests.some(row => row.status === 200 && row.path === variant.path), variant.path + ' was not loaded')
+          }
+        }
+        if (item.kind === 'mixed' || item.kind === 'outer') {
+          result.groups = await page.evaluate(inspectPreviewGroups, { kind: item.kind, resources: resources[item.id] })
+          const expected = item.kind === 'mixed' ? item.config.trees.speciesMix.map(row => row.species) : ['outer-reference-atlas']
+          for (const owner of expected) assert.ok(result.groups[owner]?.changedPixels > 0, owner + ' has no isolated color contribution')
         }
         if (item.kind === 'mixed') assert.equal(result.snapshot.tiers.length, 2)
         if (item.kind === 'outer') {
@@ -213,10 +237,12 @@ try {
           assert.ok(result.snapshot.resources.outerBytes > 0)
         }
         if (item.kind === 'failure') assert.ok(result.requests.some(row => row.path === failurePath.slice(textureRoot.length) && row.status === 404))
+        await Promise.all(wireDigests)
         for (const row of result.requests) {
           if (row.status === 404 && row.path === failurePath?.slice(textureRoot.length)) continue
           assert.ok((row.status === 200 || row.status === 304) && proof.files[row.path]?.sourceMatch,
             item.id + ' unverified texture ' + row.status + ' ' + row.path)
+          if (row.status === 200) assert.equal(row.sha256, proof.files[row.path].sha256, row.bodyError || row.path)
         }
         assert.deepEqual(pageErrors, [])
         const canvas = page.locator('#draftCanvas canvas')
