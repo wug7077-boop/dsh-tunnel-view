@@ -9,7 +9,7 @@
  * - `schema: SeedthreeSchemaResponse | null`：**激活行**的词表（单物种 = 主物种，混交 = 激活行）；
  * - `speciesList: SeedthreeSpeciesItem[]`：物种词表（下拉来源，禁止硬编码）；
  * - `isMix` / `activeIndex`：混交模式与激活行（组标题带「第 N 行」标注，CAP-34）；
- * - `onTreePatch` / `onControlPatch(key,value)` / `onLodPatch(key,value)`：受控 patch 回调；
+ * - `onTreePatch` / `onControlsPatch(patch)` / `onLodPatch(key,value)`：受控 patch 回调；
  * - `mixSlot`：混交编辑槽位（混交模式注入 `TreeMixEditor`；单物种模式可注入「进入混交」入口，
  *   对应设计稿 `.st-species-row` 内的「添加物种」按钮，CAP-29/CAP-33）；
  * - `placementSlot`：放置与显示范围槽位（注入 `PlacementPanel`，CAP-40..CAP-51）；
@@ -92,7 +92,7 @@ export interface TreeConfigPanelProps {
   /** 树配置 patch */
   onTreePatch: (patch: Partial<SeedthreeTreeConfig>) => void
   /** 形态/材质键 patch（激活行） */
-  onControlPatch: (key: string, value: SeedthreeKnobValue) => void
+  onControlsPatch: (patch: Record<string, SeedthreeKnobValue>) => void
   /** LOD 词表键 patch（激活行） */
   onLodPatch: (key: string, value: SeedthreeKnobValue) => void
   /** 混交编辑槽位 */
@@ -291,7 +291,7 @@ export const TreeConfigPanel = forwardRef<SeedthreePanelFocusHandle, TreeConfigP
       isMix,
       activeIndex,
       onTreePatch,
-      onControlPatch,
+      onControlsPatch,
       onLodPatch,
       mixSlot,
       placementSlot,
@@ -304,6 +304,7 @@ export const TreeConfigPanel = forwardRef<SeedthreePanelFocusHandle, TreeConfigP
     const [internalGroup, setInternalGroup] = useState<SeedthreeTreeGroup>('placement')
     const group = activeGroup ?? internalGroup
     const rootRef = useRef<HTMLDivElement>(null)
+    const onControlPatch = (key: string, value: SeedthreeKnobValue) => onControlsPatch({ [key]: value })
 
     // ⭐ 命令式定位（JSDoc 见 SeedthreePanelFocusHandle）：只定位当前可见锚点
     useImperativeHandle(ref, () => ({
@@ -356,6 +357,9 @@ export const TreeConfigPanel = forwardRef<SeedthreePanelFocusHandle, TreeConfigP
       (Array.isArray(schema?.lod) ? (schema?.lod ?? []) : []).filter(
         d => !d.temperateOnly || temperate,
       ),
+    )
+    const hasLeafTint = ['leafColorize', 'leafTintAmount'].every(key =>
+      materialDescs.some(descriptor => descriptorKey(descriptor) === key),
     )
     // ⭐ 迁移字段：词表组仍为 global，读写仍走 controls 字典 + onControlPatch（语义不变）
     const migratedLodFields: GroupField[] = editable(
@@ -570,27 +574,20 @@ export const TreeConfigPanel = forwardRef<SeedthreePanelFocusHandle, TreeConfigP
               aria-labelledby={`st3-group-tab-${g.key}`}
               hidden={!active}
             >
-              {g.key === 'material' ? (
+              {g.key === 'material' && hasLeafTint ? (
                 /* 秋色快捷染色（既有动作保留）：上游仅 yucca_rosette 提供 dry/dryest 秋色贴图，
                    其余物种无变体；此处以词表现成旋钮 leafColorize/leafTintAmount 模拟落叶色 */
                 <div className="st3-inline-actions">
                   <span className="st3-hint st3-inline-actions-note">秋色（枯叶染色）</span>
                   <Button
                     size="small"
-                    onClick={() => {
-                      // 与既有实现逐字一致：material 组 patch 通道恒为 onControlPatch（不依赖组内字段在否）
-                      onControlPatch('leafColorize', hexToInt('#C98F3E'))
-                      onControlPatch('leafTintAmount', 0.35)
-                    }}
+                    onClick={() => onControlsPatch({ leafColorize: 0xc98f3e, leafTintAmount: 0.35 })}
                   >
                     一键秋色
                   </Button>
                   <Button
                     size="small"
-                    onClick={() => {
-                      onControlPatch('leafColorize', hexToInt('#FFFFFF'))
-                      onControlPatch('leafTintAmount', 0)
-                    }}
+                    onClick={() => onControlsPatch({ leafColorize: 0xffffff, leafTintAmount: 0 })}
                   >
                     恢复绿色
                   </Button>

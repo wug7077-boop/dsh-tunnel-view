@@ -17,6 +17,7 @@ import { buildRocks } from '../../../../vendor/seedthree/src/core/rocks.js'
 import { buildScrub } from '../../../../vendor/seedthree/src/core/scrub.js'
 import { buildFallenLimbs } from '../../../../vendor/seedthree/src/core/fallen-limbs.js'
 import { poissonDiscSampler } from '../forest/poisson'
+import { installLeafTint } from './leaf-tint'
 import { bakePostProcess } from './far-cards/pixels'
 import { NEAR_SOURCE_CONTRACT, NEAR_SOURCE_GRID } from './far-cards/near-source'
 import {
@@ -2356,6 +2357,7 @@ export function degradeSeedthreeMaterials(group: THREE.Object3D, opts?: DegradeO
       alphaTest: src.alphaTest ?? 0,
     })
     if (canopyLighting) installCanopyLighting(degraded, src)
+    installLeafTint(degraded, src.userData.seedthreeLeafTint)
     opts?.onDegraded?.(degraded)
     if (opts?.wind) installVegetationWind(mesh, degraded, opts.wind)
     return degraded
