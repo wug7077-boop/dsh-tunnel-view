@@ -10,13 +10,14 @@ const fullscreen = document.getElementById('formal-fullscreen')
 const template = document.getElementById('formal-slot')
 const cameraControls = document.getElementById('formal-camera-controls')
 const pageLifetime = new AbortController()
-const instances = []
-const buffers = new Map()
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
-let loading = Promise.resolve()
+let sceneLoad
+let displayedScene
 
 function requestScene() {
-  loading = loading.then(loadScene)
+  sceneLoad?.abort()
+  sceneLoad = new AbortController()
+  void loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]))
 }
 
 channel?.addEventListener('message', ({ data: containerId }) => {
@@ -47,21 +48,38 @@ addEventListener('pagehide', event => {
   pageLifetime.abort()
   channel?.close()
   sizing.disconnect()
-  instances.forEach(instance => instance.dispose())
-  buffers.clear()
 })
 
-function loadBuffer(assets, key) {
-  if (!buffers.has(key)) {
-    const url = assets[key]?.url
-    if (!url) throw new Error('缺少模型资源地址。')
-    const signal = AbortSignal.any([pageLifetime.signal, AbortSignal.timeout(60000)])
-    buffers.set(key, fetch(url, { signal }).then(response => {
-      if (!response.ok) throw new Error('资源下载失败（HTTP ' + response.status + '）。')
-      return response.arrayBuffer()
-    }))
+function createBufferLoader(assets, sceneSignal) {
+  const buffers = new Map()
+  function loadBuffer(key, signal) {
+    signal.throwIfAborted()
+    if (!buffers.has(key)) {
+      const url = assets[key]?.url
+      if (!url) throw new Error('缺少模型资源地址。')
+      const controller = new AbortController()
+      const entry = { controller, consumers: 0, settled: false }
+      const downloadSignal = AbortSignal.any([sceneSignal, controller.signal, AbortSignal.timeout(60000)])
+      entry.promise = fetch(url, { signal: downloadSignal }).then(response => {
+        if (!response.ok) throw new Error('资源下载失败（HTTP ' + response.status + '）。')
+        return response.arrayBuffer()
+      }).finally(() => { entry.settled = true })
+      buffers.set(key, entry)
+    }
+    const entry = buffers.get(key)
+    entry.consumers++
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      entry.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+    }).finally(() => {
+      if (--entry.consumers === 0 && !entry.settled) {
+        buffers.delete(key)
+        entry.controller.abort()
+      }
+    })
   }
-  return buffers.get(key)
+  return { loadBuffer, clear: () => buffers.clear() }
 }
 
 function addCameraSelect(spec, slotId) {
@@ -83,7 +101,7 @@ function addCameraSelect(spec, slotId) {
   return select
 }
 
-async function mountSlot(spec, assets) {
+async function mountSlot(spec, assetBuffer, signal) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
@@ -92,6 +110,7 @@ async function mountSlot(spec, assets) {
   const cameras = addCameraSelect(spec, slot.id)
   function showError(message) {
     part.dataset.state = 'error'
+    part.dataset.phase = 'error'
     if (cameras) cameras.disabled = true
     note.textContent = message
     note.hidden = false
@@ -99,6 +118,7 @@ async function mountSlot(spec, assets) {
   part.dataset.slot = slot.id
   part.dataset.container = container.id
   part.dataset.state = 'loading'
+  part.dataset.phase = 'loading'
   if (spec.subject) part.dataset.subject = spec.subject.id
   const title = part.querySelector('h2')
   if (layout !== 'layout-overview') {
@@ -124,49 +144,67 @@ async function mountSlot(spec, assets) {
   }
   report(spec.issues)
 
+  let instance
+  const changeCamera = () => instance.setCamera(spec.cameras[Number(cameras.value)])
+  function dispose() {
+    signal.removeEventListener('abort', dispose)
+    cameras?.removeEventListener('change', changeCamera)
+    instance?.dispose()
+  }
   try {
-    const instance = createSceneContainerInstance(host, {
+    instance = createSceneContainerInstance(host, {
       ...spec,
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
-      assetBuffer: key => loadBuffer(assets, key),
+      assetBuffer,
+      onInteractive() {
+        part.dataset.phase = 'interactive'
+        if (cameras) cameras.disabled = false
+      },
       onPick(hit) {
         part.dataset.pickedModel = String(hit.modelId)
         part.dataset.pickedVersion = String(hit.versionId)
         part.dataset.pickedPlacement = String(hit.placementId ?? '')
       },
-    }, () => showError('当前格的 3D 视口已中断。'))
-    instances.push(instance)
+    }, () => {
+      dispose()
+      showError('当前格的 3D 视口已中断。')
+    })
+    signal.addEventListener('abort', dispose, { once: true })
+    cameras?.addEventListener('change', changeCamera)
     const mounted = await instance.mount()
+    signal.throwIfAborted()
     report(mounted.failures)
-    if (cameras) {
-      cameras.addEventListener('change', () => instance.setCamera(spec.cameras[Number(cameras.value)]))
-      cameras.disabled = false
-    }
+    part.dataset.phase = 'settled'
     part.dataset.state = 'ready'
   } catch (error) {
-    showError(error.message)
+    dispose()
+    if (!signal.aborted) showError(error.message)
   }
 }
 
-async function loadScene() {
-  if (pageLifetime.signal.aborted) return
+async function loadScene(signal) {
+  if (signal.aborted) return
   try {
-    const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal: pageLifetime.signal })
+    const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal })
     const data = await response.json()
+    signal.throwIfAborted()
     if (!response.ok) throw new Error(data.error)
-    instances.splice(0).forEach(instance => instance.dispose())
+    displayedScene?.abort()
+    displayedScene = new AbortController()
+    const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
     board.replaceChildren()
     cameraControls.replaceChildren()
     cameraControls.hidden = true
     board.dataset.layout = data.id
     status.hidden = true
-    await Promise.all(data.slots.map(slot => mountSlot(slot, data.assets)))
+    const assetBuffer = createBufferLoader(data.assets, lifetime)
+    try {
+      await Promise.all(data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime)))
+    } finally { assetBuffer.clear() }
   } catch (error) {
-    if (pageLifetime.signal.aborted) return
+    if (signal.aborted) return
     status.hidden = false
     status.textContent = error.message || '无法读取场景。'
-  } finally {
-    buffers.clear()
   }
 }
 
