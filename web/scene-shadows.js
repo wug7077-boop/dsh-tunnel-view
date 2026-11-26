@@ -2,17 +2,19 @@ import { Mesh, PlaneGeometry, ShaderChunk, ShadowMaterial } from 'three'
 
 export function createSceneShadows(renderer, scene) {
   let receiver
-  let model
-  let config
+  const meshes = new Set()
+  let receives = false
   let renders = 0
   let enabled = false
   const strength = { value: 0 }
 
   function registerModel(root) {
-    model = root
     const materials = new Set()
     root.traverse(node => {
-      if (!node.isMesh) return
+      if (!node.isMesh || meshes.has(node)) return
+      meshes.add(node)
+      node.castShadow = enabled
+      node.receiveShadow = receives
       for (const material of [].concat(node.material)) {
         if (material.isMeshStandardMaterial) materials.add(material)
       }
@@ -26,16 +28,6 @@ export function createSceneShadows(renderer, scene) {
         )
       }
     }
-    updateModel()
-  }
-
-  function updateModel() {
-    strength.value = enabled ? config.modelShadowStrength : 0
-    model?.traverse(node => {
-      if (!node.isMesh) return
-      node.castShadow = enabled
-      node.receiveShadow = enabled && config.modelReceiveShadow
-    })
   }
 
   function clearReceiver() {
@@ -46,26 +38,46 @@ export function createSceneShadows(renderer, scene) {
     receiver = undefined
   }
 
-  return {
-    registerModel,
-    configure(shadow, sunlight, bounds) {
-      clearReceiver()
-      config = shadow
-      enabled = Boolean(shadow?.canvasEnabled && shadow.castEnabled && sunlight)
-      renderer.shadowMap.enabled = enabled
-      if (enabled) renderer.shadowMap.needsUpdate = true
-      updateModel()
-      if (!enabled || !model) return
-      const size = Math.max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z)
-      receiver = new Mesh(new PlaneGeometry(size * 6, size * 6), new ShadowMaterial({ opacity: 0.5, depthWrite: false }))
+  function updateBounds(bounds) {
+    if (!enabled || !meshes.size || bounds.isEmpty()) return
+    if (!receiver) {
+      receiver = new Mesh(new PlaneGeometry(), new ShadowMaterial({ opacity: 0.5, depthWrite: false }))
       receiver.receiveShadow = true
       receiver.rotation.x = -Math.PI / 2
-      receiver.position.set((bounds.min.x + bounds.max.x) / 2, bounds.min.y - 0.02, (bounds.min.z + bounds.max.z) / 2)
       receiver.onAfterRender = () => { renders++ }
       scene.add(receiver)
+    }
+    const side = 6 * Math.max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z)
+    receiver.scale.set(side, side, 1)
+    receiver.position.set((bounds.min.x + bounds.max.x) / 2, bounds.min.y - 0.02, (bounds.min.z + bounds.max.z) / 2)
+  }
+
+  return {
+    registerModel,
+    updateBounds,
+    configure(shadow, sunlight, bounds) {
+      const casts = Boolean(shadow?.canvasEnabled && shadow.castEnabled && sunlight)
+      const receiveShadow = Boolean(casts && shadow.modelReceiveShadow)
+      if (enabled !== casts || receives !== receiveShadow) {
+        for (const mesh of meshes) {
+          mesh.castShadow = casts
+          mesh.receiveShadow = receiveShadow
+        }
+      }
+      enabled = casts
+      receives = receiveShadow
+      strength.value = enabled ? shadow.modelShadowStrength : 0
+      renderer.shadowMap.enabled = enabled
+      if (enabled) {
+        renderer.shadowMap.needsUpdate = true
+        updateBounds(bounds)
+      } else clearReceiver()
     },
     beforeDraw() { renders = 0 },
     evidence() { return { enabled, receiverDrawn: renders > 0, modelStrength: strength.value } },
-    dispose: clearReceiver,
+    dispose() {
+      meshes.clear()
+      clearReceiver()
+    },
   }
 }
