@@ -38,7 +38,7 @@
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
-正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
+正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
 
 对使用着色器弯曲的地形，`terrainBend` 回调在启用时返回 `{ x, z, radius }`，停用时返回 `null`。中心和半径与 `createFormalTerrain` 相同，采样在三角形顶点应用同一弯曲，再插值得到地表高度与法线。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
 

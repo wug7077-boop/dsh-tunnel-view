@@ -12,6 +12,10 @@
 
 GLB 解析时记录 `userData.gltfPrimitive` 的 `gltfNodeIndex`、`gltfMeshIndex`、`primitiveIndex`，实例批次保留这组三元组。独立模块可读取旧版 `seedthreePrimitive`，绑定文件继续使用已发布的三元组。近中远层及元素由渲染器在宿主颜色绘制前更新，已有待绘制帧可吸收相机变化。每个视口持有自己的覆盖，离页和重新装配会取消旧队列并释放引用；在途导入返回后检查视口是否仍有效。三层颜色提交、远卡缓存和地形弯曲的口径见[插件参考](../reference/plugins.md#正式场景装配)。
 
+### 共享的 Three 浏览器依赖
+
+接口主版本 1 使用 Three `0.184.0`。正式页面的 import map 把 `three` 和 `three/core` 解析到该视口使用的同一份 WebGL 模块与核心模块；渲染包将这两个模块视为浏览器依赖。WebGPU/TSL 树材质也从同一核心取得几何和材质类。其他宿主加载该 ESM 时需先提供同样的映射。两个独立 Three 实例会从各自的计数器分配相同的 geometry.id，大屏的 WebGL 几何缓存按这个 ID 注册释放监听，冲突会漏掉属性缓冲的释放。
+
 ## 部署矩阵
 
 | 大屏 | 独立渲染服务 | 正式页面行为 | 旧模块和 PNG 地址 |

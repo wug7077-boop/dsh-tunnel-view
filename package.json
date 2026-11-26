@@ -70,11 +70,11 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-viewport.mjs && node scripts/build-management.mjs",
     "build:vegetation": "npm --prefix packages/dsh-seedthree-renderer run build",
     "verify:vegetation": "node scripts/verify-vegetation.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
-    "test": "npm run check:architecture && npm run build && node --test",
+    "test": "npm run check:architecture && npm run build && npm run build:vegetation && node --test",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",

@@ -22,10 +22,16 @@ if (snapshot) {
   files.set('/terrain.glb', ['model/gltf-binary', model])
 }
 const code = await build({ entryPoints: [fileURLToPath(new URL('./fixtures/vegetation-harness.js', import.meta.url))],
-  bundle: true, write: false, minify: true, format: 'esm', external: ['/seedthree-viewport.js'] })
+  bundle: true, write: false, minify: true, format: 'esm', external: ['/seedthree-viewport.js'],
+  plugins: [{ name: 'harness-three', setup(build) {
+    build.onResolve({ filter: /^three$/ }, () => ({ path: 'three', external: true }))
+  } }] })
 files.set('/harness.js', ['application/javascript', code.outputFiles[0].contents])
 files.set('/seedthree-viewport.js', ['application/javascript', await readFile(new URL('packages/dsh-seedthree-renderer/dist/public/renderer.js', root))])
-files.set('/', ['text/html', '<!doctype html><link rel="icon" href="data:,"><script type="module" src="/harness.js"></script>'])
+for (const name of ['three.module.min.js', 'three.core.min.js']) {
+  files.set('/' + name, ['application/javascript', await readFile(new URL(name, import.meta.resolve('three')))])
+}
+files.set('/', ['text/html', '<!doctype html><link rel="icon" href="data:,"><script type="importmap">{"imports":{"three":"/three.module.min.js","three/core":"/three.core.min.js"}}</script><script type="module" src="/harness.js"></script>'])
 const server = createServer(async (req, res) => {
   let file = files.get(req.url)
   if (!file && /^\/seedthree-assets\/(bark|leaves|ground)\/[a-z0-9_]+\.png$/.test(req.url)) {

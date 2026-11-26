@@ -34,7 +34,8 @@ function slot(index, total) {
 
 const files = new Map(['open-design.css', 'line-query.css', 'admin-query.js'].map(name =>
   ['/twin/formal-scene/assets/' + name, 'web/' + name]))
-files.set('/twin/formal-scene/assets/scene-viewport.js', 'packages/dsh-seedthree-renderer/dist/public/renderer.js')
+for (const name of ['scene-viewport.js', 'three.module.min.js', 'three.core.min.js'])
+  files.set('/twin/formal-scene/assets/' + name, 'dist/web/' + name)
 for (const name of ['formal-scene.js', 'formal-scene.css']) files.set('/twin/formal-scene/' + name, 'web/' + name)
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
   args: ['--enable-unsafe-swiftshader'] })

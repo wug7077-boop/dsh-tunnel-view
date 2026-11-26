@@ -104,8 +104,10 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   const sharedPrefix = adminScopes[scope].shared
   ctx.provide(adminScopes[scope].service, true)
   if (scope === 'formal' || scope === 'verification') {
-    const viewport = readBuilt('scene-viewport.js')
-    ctx.effect(() => textRoute(ctx, sharedPrefix + 'scene-viewport.js', 'application/javascript; charset=utf-8', () => viewport))
+    for (const file of ['scene-viewport.js', 'three.module.min.js', 'three.core.min.js']) {
+      const source = readBuilt(file)
+      ctx.effect(() => textRoute(ctx, sharedPrefix + file, 'application/javascript; charset=utf-8', () => source))
+    }
   }
   if (scope === 'formal') registerLegacyVegetationRoutes(ctx, sharedPrefix)
   if (main) {
