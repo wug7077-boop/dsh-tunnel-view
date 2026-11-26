@@ -76,7 +76,9 @@ function applyChanges(raw, before, after) {
 function revertPath(record, baseline, path) {
   if (path === 'presetName') return { ...record, name: baseline.name }
   const result = clone(record)
-  const keys = path.split('.')
+  // Schema keys inside controls/lod are literal, including "paramOverrides.downAngle.1".
+  const knob = /^(trees\.(?:speciesMix\.\d+\.)?(?:controls|lod))\.(.+)$/u.exec(path)
+  const keys = knob ? [...knob[1].split('.'), knob[2]] : path.split('.')
   let dest = result.config, source = baseline.config
   for (const key of keys.slice(0, -1)) {
     if (dest == null) return result

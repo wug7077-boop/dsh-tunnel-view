@@ -13,7 +13,8 @@ const source = structuredClone(fixture.presets[0]); source.config.extraUnknown =
 source.config.trees.controls = { customUnknown: 17 }
 source.config.surface = { ...source.config.surface, presetId: 'surface-a' }
 const mixPreset = structuredClone(fixture.presets[1]); mixPreset.name = '混交测试'; mixPreset.config.trees.enabled = true
-mixPreset.config.trees.speciesMix = [{ species: 'whiteOak', weight: 1, seed: 1, controls: { mystery: 9 }, lod: {} }, { species: 'redMaple', weight: 2, seed: 2, controls: {}, lod: { mysteryLod: 3 } }]
+const angleKey = 'paramOverrides.downAngle.1'
+mixPreset.config.trees.speciesMix = [{ species: 'whiteOak', weight: 1, seed: 1, controls: { mystery: 9, [angleKey]: 61 }, lod: {} }, { species: 'redMaple', weight: 2, seed: 2, controls: {}, lod: { mysteryLod: 3 } }]
 let catalog = { revision: 1, presets: [source, mixPreset], models: [{ modelId: 1, versionId: 2, sha256: 'abc', modelName: '测试模型', version: 'v1', glbUrl: '/model.glb', meshes: [{ meshNodeId: 1718569, name: '面 0', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 0, presetId: source.id }, { meshNodeId: 1718570, name: '面 1', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 1, presetId: null }] }], renderer: { apiMajor: 1, version: 'test', moduleUrl: '/renderer.js', textureRoot: '/textures/' }, surfacePresets: [{ id: 'surface-a', name: 'A', type: 'tron', config: {} }] }
 let calls = [], posts = [], conflictNext = false
 const previewStub = `export function createVegetationPreview({container,onStatus}) { const p={container,disposed:false,update:async x=>{window.previewUpdates.push(structuredClone(x));onStatus({phase:'running',source:x.source,pending:0});},setCamera:c=>window.previewCameras.push(c),dispose:()=>{p.disposed=true;window.previewDisposals++;}}; return p }`
@@ -45,6 +46,20 @@ await page.route('http://editor.test/**', async route => {
   catch { return route.fulfill({ status: 404 }) }
 })
 const click = async selector => page.locator(selector).click()
+async function revertBranchAngle(prefix, original) {
+  await click('button[data-group="advanced"]')
+  const path = prefix + '.controls.' + angleKey
+  const input = page.locator(`[data-st3-field="${path}"] input`)
+  assert.equal(Number(await input.inputValue()), original)
+  await input.fill('83')
+  await input.press('Tab')
+  await click('#summary')
+  const revert = page.locator(`#notice [data-path="${path}"]`)
+  await revert.click()
+  assert.equal(await revert.count(), 0, '撤销后该叶键不再列为变更')
+  await click('#dismiss')
+  assert.equal(Number(await input.inputValue()), original)
+}
 try {
   const assetUrl = 'http://editor.test/twin/vegetation-config?modelId=1&versionId=2&assetMeshId=1001822'
   await page.goto(assetUrl)
@@ -103,12 +118,13 @@ try {
   await click('#save'); await click('#apply'); await page.waitForFunction(() => document.querySelector('#dirty').textContent === '已保存')
   assert.equal(posts.at(-1).operation, 'update'); assert.equal(posts.at(-1).name, '我的草稿')
   await page.locator('#presets button').filter({ hasText: '混交测试' }).click()
+  await revertBranchAngle('trees.speciesMix.0', 61)
   await page.getByLabel('第 1 行权重（%）').fill('7'); await page.getByLabel('第 1 行权重（%）').press('Tab')
   await click('#summary'); await page.locator('[data-path="trees.speciesMix.0.weight"]').click(); await click('#dismiss')
   assert.equal(await page.getByLabel('第 1 行权重（%）').inputValue(), '1')
   await page.getByLabel('第 1 行权重（%）').fill('7'); await page.getByLabel('第 1 行权重（%）').press('Tab')
   await click('#save'); await click('#apply'); await page.waitForFunction(() => document.querySelector('#dirty').textContent === '已保存')
-  assert.deepEqual(posts.at(-1).config.trees.speciesMix, [{ species: 'whiteOak', weight: 7, seed: 1, controls: { mystery: 9 }, lod: {} }, { species: 'redMaple', weight: 2, seed: 2, controls: {}, lod: { mysteryLod: 3 } }])
+  assert.deepEqual(posts.at(-1).config.trees.speciesMix, [{ species: 'whiteOak', weight: 7, seed: 1, controls: { mystery: 9, [angleKey]: 61 }, lod: {} }, { species: 'redMaple', weight: 2, seed: 2, controls: {}, lod: { mysteryLod: 3 } }])
   await page.locator('#presets button').filter({ hasText: '我的草稿' }).first().click()
   await click('#resources'); await page.getByText(/检测完成/).waitFor(); assert.ok(calls.some(x => x.method === 'HEAD' && x.path.startsWith('/textures/'))); await click('#closeResources')
   await page.getByLabel('预设名称', { exact: true }).fill('预览草稿')
@@ -136,6 +152,7 @@ try {
   await page.locator('[data-st3-field="trees.enabled"] button').click()
   const groups = await page.locator('button[data-group]').allTextContents()
   assert.deepEqual(groups.slice(0, 4).map(x => Number(x.match(/\d+/)?.[0])), [10,28,9,14])
+  await revertBranchAngle('trees', 68)
   await page.getByRole('button', { name: '添加混交物种' }).click()
   await page.getByRole('button', { name: '添加物种', exact: false }).last().click()
   assert.equal(await page.locator('.st3-mix-row').count(), 2)
