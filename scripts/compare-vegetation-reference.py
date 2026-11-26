@@ -41,6 +41,23 @@ def rgb(path):
         return np.array(image.convert("RGB"), dtype=np.int16)
 
 
+def canvas_region(image, width, height):
+    # Playwright rounds a fractional DOM bounding box outwards. Accept only one
+    # extra row/column and only when exactly one whole outside edge is page white.
+    h, w = image.shape[:2]
+    require(w in (width, width + 1) and h in (height, height + 1), "Unexpected screenshot dimensions")
+    left, top = 0, 0
+    if w > width:
+        borders = [bool((image[:, x] == 255).all()) for x in (0, -1)]
+        require(sum(borders) == 1, "Cannot identify the outside page column")
+        left = int(borders[0])
+    if h > height:
+        borders = [bool((image[y] == 255).all()) for y in (0, -1)]
+        require(sum(borders) == 1, "Cannot identify the outside page row")
+        top = int(borders[0])
+    return image[top:top + height, left:left + width], [left, top, left + width, top + height]
+
+
 def compare(directory, row, candidate, manifest, output):
     case = row["id"]
     new_dir, proof, inputs, new, item = candidate
@@ -59,9 +76,11 @@ def compare(directory, row, candidate, manifest, output):
         require(row["view"][key] == pose[key], f"{case} camera {key} mismatch")
     old_path = directory / (case + ".png")
     new_path = new_dir / (case + ".png")
-    a, b = rgb(old_path), rgb(new_path)
+    a, screenshot = rgb(old_path), rgb(new_path)
     hidden = rgb(directory / (case + "-hidden.png"))
     h, w = a.shape[:2]
+    require((new["receipt"]["width"], new["receipt"]["height"]) == (w, h), f"{case} drawing-buffer size mismatch")
+    b, crop = canvas_region(screenshot, w, h)
     require(a.shape == b.shape == hidden.shape and
             (w, h) == (inputs["size"]["width"], inputs["size"]["height"]), f"{case} PNG size mismatch")
     # The sensor is RGB8. A separate target-off image lets the report isolate errors
@@ -85,7 +104,7 @@ def compare(directory, row, candidate, manifest, output):
         "id": case, "kind": row["kind"], "old": str(old_path), "new": str(new_path),
         "legacyPngSha256": digest(old_path), "candidatePngSha256": digest(new_path),
         "hostSha256": proof["hostSha256"], "rendererSha256": proof["rendererSha256"],
-        "pose": pose, "size": [w, h], "pixels": w*h,
+        "pose": pose, "size": [w, h], "pixels": w*h, "candidateScreenshotRegion": crop,
         "identicalPixels": int(np.count_nonzero(peak == 0)),
         "changedPixels": int(np.count_nonzero(peak)), "above8": int(np.count_nonzero(peak > 8)),
         "above32": int(np.count_nonzero(peak > 32)),
@@ -130,6 +149,7 @@ def main():
         "# SeedThree 同输入画面对照", "",
         "原始栅格逐像素比较，两端使用相同 Chromium、GLB 摘要、primitive、配置、相机、环境和画布尺寸。"
         "RGB8 误差范围为 0–255，目标区域由旧版在原位隐藏被测层后实际改变的像素确定。"
+        "Playwright 向外取整产生的单行或单列纯白页面边缘经过核实后裁掉，原图尺寸和裁切坐标可从原件与 JSON 复查。"
         "每张并排图依次为旧渲染器、冻结包和放大四倍的最大 RGB 通道绝对差。", "",
         "| 场景 | 不同像素 | 最大通道差 >8 | 最大通道差 >32 | 全帧 RGB 平均绝对差 | 目标区域 RGB 平均绝对差 |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
