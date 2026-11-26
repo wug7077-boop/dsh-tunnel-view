@@ -22,21 +22,31 @@ function placementMatrix(place) {
     new Vector3(1, 1, 1)).multiply(basis)
 }
 
+function needsVersionRoot(row) {
+  return row.vegetationBound === true || Boolean(row.terrainPattern)
+}
+
 function grouped(values) {
   const groups = new Map()
   for (const value of values) {
-    // 相同文件可被不同发布版本引用；渲染根保留版本身份，下载按哈希共享。
-    const version = JSON.stringify([value.assetKey, value.modelId, value.versionId])
-    if (!groups.has(version)) groups.set(version, [])
-    groups.get(version).push(value)
+    // 普通实例按文件复用，拾取身份随摆放保留。绑定根同时承载具体版本和网格角色。
+    const key = JSON.stringify(needsVersionRoot(value)
+      ? [value.assetKey, value.modelId, value.versionId, value.terrainPattern, value.vegetationBound === true]
+      : [value.assetKey])
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(value)
   }
   return [...groups.values()]
 }
 
 function mountAsset(parent, parsed, items) {
   const asset = new Group()
-  asset.userData.modelId = items[0].modelId
-  asset.userData.versionId = items[0].versionId
+  const first = items[0]
+  if (needsVersionRoot(first)) {
+    asset.userData.modelId = first.modelId
+    asset.userData.versionId = first.versionId
+    if (first.vegetationBound === true) asset.userData.vegetationBound = true
+  }
   parsed.updateMatrixWorld(true)
   const meshes = []
   parsed.traverse(node => { if (node.isMesh) meshes.push(node) })
