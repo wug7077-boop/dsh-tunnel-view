@@ -38,6 +38,8 @@ interface CoverOptions {
 }
 
 type CacheEntry = { key: string; ex: THREE.Object3D | TreeCardSet; far: boolean; release(): void }
+class MissingTreeTemplate extends Error {}
+type CoverJob = { run(): Promise<void>; busy: boolean; retryAt: number; done: boolean; error: string | null }
 type ExemplarOptions = Parameters<typeof acquireSeedthreeExemplar>[0]
 
 /** One cover per bound primitive per viewport. CPU templates can span covers, GPU budgets belong to the renderer. */
@@ -83,7 +85,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
     const farCards: Array<{ species: string; requested: string; effective: string; reason: string | null }> = []
     const abort = new AbortController()
     const { signal } = abort
-    const jobs: Array<{ run(): Promise<void>; busy: boolean; retryAt: number; done: boolean; error: string | null }> = []
+    const jobs: CoverJob[] = []
     let element: SeedthreeElementStreamer | null = null
     let bend = options.terrainBend?.()
     let bendEpoch = 0
@@ -104,15 +106,23 @@ export function mountSeedthreeCover(options: CoverOptions) {
 
     async function exemplar(spec: Pick<ExemplarOptions, 'species' | 'seed' | 'controls' | 'lod'>, level: ExemplarOptions['level'], sunLight = options.sunLight ?? null) {
       const key = seedthreeExemplarCacheKey({ ...spec, level: level!, assetBase, sunUuid: sunLight?.uuid ?? 'none' })
-      const ex = await acquireSeedthreeExemplar({ ...spec, level, sunLight, assetsDir: assetBase, loadTexture })
-      if (!ex) throw new Error('Tree template unavailable: ' + spec.species + '/' + level)
-      refs.push({ key, ex, far: false, release: () => releaseSeedthreeExemplar(key, ex) })
       signal.throwIfAborted()
+      const ex = await acquireSeedthreeExemplar({ ...spec, level, sunLight, assetsDir: assetBase, loadTexture }).catch(() => null)
+      if (ex) refs.push({ key, ex, far: false, release: () => releaseSeedthreeExemplar(key, ex) })
+      signal.throwIfAborted()
+      if (!ex) return null
       return { key, ex }
     }
 
-    function enqueue(run: () => Promise<void>) {
-      jobs.push({ run, busy: false, retryAt: 0, done: false, error: null })
+    function enqueue(run: () => Promise<void>, retryAt = 0) {
+      const job: CoverJob = { run, busy: false, retryAt, done: false, error: null }
+      jobs.push(job)
+      return job
+    }
+    function failed(job: CoverJob, error: unknown) {
+      job.error = String(error)
+      if (error instanceof MissingTreeTemplate && !signal.aborted) job.retryAt = performance.now() + 3000
+      else job.done = true
     }
     function pump() {
       if (signal.aborted) return
@@ -122,10 +132,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
         const task = job.run().then(() => {
           job.done = true
           job.error = null
-        }, error => {
-          job.error = String(error)
-          job.retryAt = performance.now() + 3000
-        }).finally(() => {
+        }, error => failed(job, error)).finally(() => {
           job.busy = false
           tasks.delete(task)
         })
@@ -152,67 +159,95 @@ export function mountSeedthreeCover(options: CoverOptions) {
       const referenceSources: Array<{ sourceKey: string; source: THREE.Object3D }> = []
       let outerCards: Awaited<ReturnType<typeof acquireReferenceOuterRingForest>> | null = null
 
-      groups.forEach(({ slots: localSlots, chunks: localChunks }, i) => {
-        if (!localSlots.length) return
+      async function mountSpecies({ slots: localSlots, chunks: localChunks }: typeof groups[number], i: number) {
         const templates: Array<Awaited<ReturnType<typeof exemplar>>> = []
+        for (const level of levels) templates.push(await exemplar(mix[i], level))
+        if (!templates.some(Boolean)) throw new MissingTreeTemplate('Tree templates unavailable: ' + mix[i].species)
+        let source = templates[0] ?? templates[2]
+        const streamer = new SeedthreeStreamer({
+          slots: localSlots, chunks: localChunks, layers, seed: trees.seed + 1 + i, ...trees.rings,
+          exemplars: templates.map(t => t?.ex ?? null), farCard: null, allowFarGeometryFallback: !source,
+          farCardViewportId: mesh.uuid, slotNormals: normals, showHorizontalCard: trees.showHorizontalCard,
+          lodMetric: streamerOptions.lodMetric, farCardFade: resolveFarCardFadeWindow(streamerOptions.farFade, trees.rings.farRadius),
+          outerRing: outerState, treeShadow, wind: windUniforms,
+          nearCap: mix.length > 1 ? Math.max(4, Math.round(48 / mix.length)) : undefined,
+          midCap: mix.length > 1 ? Math.max(8, Math.round(144 / mix.length)) : undefined,
+          terrainVersion: version,
+          resampleSlotHeights() {
+            for (const slot of localSlots) {
+              const h = heightAt?.(slot.elements[12], slot.elements[14])
+              if (h != null) slot.elements[13] = h + trees.placement.heightOffset
+            }
+            resampleTreeSlotNormals(localSlots, surfaceAt, normals)
+          },
+        })
+        streamers.push(streamer)
+        if (outerCards) {
+          streamer.applyOuterRing(outerState, outerCards.cardSet, outerCards.asset)
+          streamer.applyOuterRingAppearance(outer.appearance)
+        }
         enqueue(async () => {
-          while (templates.length < levels.length) templates.push(await exemplar(mix[i], levels[templates.length]))
-          signal.throwIfAborted()
-          const streamer = new SeedthreeStreamer({
-            slots: localSlots, chunks: localChunks, layers, seed: trees.seed + 1 + i, ...trees.rings,
-            exemplars: templates.map(t => t.ex), farCard: null, allowFarGeometryFallback: false,
-            farCardViewportId: mesh.uuid, slotNormals: normals, showHorizontalCard: trees.showHorizontalCard,
-            lodMetric: streamerOptions.lodMetric, farCardFade: resolveFarCardFadeWindow(streamerOptions.farFade, trees.rings.farRadius),
-            outerRing: outerState, treeShadow, wind: windUniforms,
-            nearCap: mix.length > 1 ? Math.max(4, Math.round(48 / mix.length)) : undefined,
-            midCap: mix.length > 1 ? Math.max(8, Math.round(144 / mix.length)) : undefined,
-            terrainVersion: version,
-            resampleSlotHeights() {
-              for (const slot of localSlots) {
-                const h = heightAt?.(slot.elements[12], slot.elements[14])
-                if (h != null) slot.elements[13] = h + trees.placement.heightOffset
-              }
-              resampleTreeSlotNormals(localSlots, surfaceAt, normals)
-            },
-          })
-          streamers.push(streamer)
-          if (outerCards) {
-            streamer.applyOuterRing(outerState, outerCards.cardSet, outerCards.asset)
-            streamer.applyOuterRingAppearance(outer.appearance)
+          if (!source) {
+            source = await exemplar(mix[i], levels[0]) ?? await exemplar(mix[i], levels[2])
+            if (!source) throw new MissingTreeTemplate('Tree template unavailable: ' + mix[i].species)
           }
-          enqueue(async () => {
-            let failure = 'Far-card bake failed'
-            const card = await acquireFarCardBucketSource({
-              ...commonBake(), sourceKey: templates[0].key, source: templates[0].ex,
+          let failure = 'Far-card bake failed'
+          let allowGeometry = true
+          let card: Awaited<ReturnType<typeof acquireFarCardBucketSource>> = null
+          try {
+            card = await acquireFarCardBucketSource({
+              ...commonBake(), sourceKey: source.key, source: source.ex,
               capacity: localSlots.length, quality: streamerOptions.quality, captureSeed: trees.seed + 1 + i,
               onUnavailable(info) {
                 failure = info.reason
-                if (!signal.aborted) streamer.applyFarGeometryFallback(info.kind !== 'budget')
+                allowGeometry = info.kind !== 'budget'
               },
             })
-            if (!card) throw new Error(failure)
-            refs.push({ key: card.key, ex: card.cardSet, far: true, release: card.release })
             signal.throwIfAborted()
+            if (!card) throw new Error(failure)
             streamer.applyFarCard(card.cardSet, card.asset)
-            farCards.push({ species: mix[i].species, requested: streamerOptions.quality, effective: card.effectiveQuality, reason: card.fallbackReason })
-          })
+          } catch (error) {
+            card?.release()
+            if (!signal.aborted) streamer.applyFarGeometryFallback(allowGeometry)
+            throw error
+          }
+          refs.push({ key: card.key, ex: card.cardSet, far: true, release: card.release })
+          farCards.push({ species: mix[i].species, requested: streamerOptions.quality, effective: card.effectiveQuality, reason: card.fallbackReason })
+        }, source ? 0 : performance.now() + 3000)
+      }
+
+      enqueue(async () => {
+        // The legacy build acquires each species and LOD in order within a cover.
+        // Other covers share the engine's in-flight exemplar and atlas caches.
+        for (const [i, group] of groups.entries()) {
+          if (!group.slots.length) continue
+          const mount = () => mountSpecies(group, i)
+          try {
+            await mount()
+          } catch (error) {
+            signal.throwIfAborted()
+            failed(enqueue(mount), error)
+          }
+        }
+
+        if (outerState) enqueue(async () => {
+          for (let i = 0; i < REFERENCE_OUTER_RING_VARIANT_COUNT; i++) {
+            const spec = referenceOuterRingSourceSpec(i)
+            const template = await exemplar(spec, spec.level, null)
+            if (!template) throw new Error('Outer ring template unavailable: ' + spec.species)
+            referenceSources.push({ sourceKey: spec.sourceKey + '|assets=' + assetBase, source: template.ex })
+          }
+          const card = await acquireReferenceOuterRingForest({ ...commonBake(), sources: referenceSources, quality: outer.quality })
+          if (!card.release || !card.cardSet || !card.key) throw new Error(card.fallbackReason ?? card.status)
+          // One cover-level lease spans all outer streamers, including a partial install.
+          refs.push({ key: card.key, ex: card.cardSet, far: true, release: card.release })
+          signal.throwIfAborted()
+          outerCards = card
+          for (const streamer of streamers) {
+            streamer.applyOuterRing(outerState, card.cardSet, card.asset)
+            streamer.applyOuterRingAppearance(outer.appearance)
+          }
         })
-      })
-      if (outerState) enqueue(async () => {
-        while (referenceSources.length < REFERENCE_OUTER_RING_VARIANT_COUNT) {
-          const spec = referenceOuterRingSourceSpec(referenceSources.length)
-          const { ex } = await exemplar(spec, spec.level, null)
-          referenceSources.push({ sourceKey: spec.sourceKey + '|assets=' + assetBase, source: ex })
-        }
-        const card = await acquireReferenceOuterRingForest({ ...commonBake(), sources: referenceSources, quality: outer.quality })
-        if (!card.release || !card.cardSet || !card.key) throw new Error(card.fallbackReason ?? card.status)
-        refs.push({ key: card.key, ex: card.cardSet, far: true, release: card.release })
-        signal.throwIfAborted()
-        outerCards = card
-        for (const streamer of streamers) {
-          streamer.applyOuterRing(outerState, card.cardSet, card.asset)
-          streamer.applyOuterRingAppearance(outer.appearance)
-        }
       })
     }
     if (active && [config.grass, config.shrubs, config.rocks, config.fallenLimbs].some(kind => kind.enabled)) {
@@ -276,7 +311,11 @@ export function mountSeedthreeCover(options: CoverOptions) {
       let visible = true
       for (let o: THREE.Object3D | null = mesh; o; o = o.parent) visible &&= o.visible
       cover.visible = visible
-      if (!visible) return
+      if (!visible) {
+        // Other covers can pump the shared queue while this one is hidden.
+        placement.streamers.forEach(streamer => streamer.updateViewport({ enabled: false }))
+        return
+      }
       placement.updateBend()
       placement.pump()
       camera.getWorldPosition(eye)

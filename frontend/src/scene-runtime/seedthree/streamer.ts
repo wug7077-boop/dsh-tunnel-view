@@ -872,8 +872,12 @@ export class SeedthreeStreamer {
     return this.viewportPriorities[bi] ?? 0
   }
 
-  private updateViewport(frame: SeedthreeViewportFrame | null | undefined): void {
+  updateViewport(frame: Parameters<SeedthreeViewportAdmission['update']>[0]): void {
     if (!this.viewportAdmission.update(frame)) return
+    if (frame?.enabled === false) {
+      this.viewportPriorities.fill(2)
+      return
+    }
     for (let bi = 0; bi < this.blocks.length; bi++)
       this.viewportPriorities[bi] = this.viewportAdmission.priority(this.viewportBounds[bi]!)
   }
