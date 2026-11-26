@@ -336,8 +336,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     draw()
   }, { signal: lifetime.signal })
   const stopAutoFrame = () => { keepInFrame = false }
+  const drawOnCameraChange = forest?.drawOnCameraChange ?? draw
   controls.addEventListener('start', stopAutoFrame)
-  controls.addEventListener('change', draw)
+  controls.addEventListener('change', drawOnCameraChange)
   const observer = new ResizeObserver(resize)
   observer.observe(host)
   resize()
@@ -571,7 +572,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       canvas.removeEventListener('webglcontextlost', contextLost)
       canvas.removeEventListener('pointerdown', startPick)
       canvas.removeEventListener('pointerup', selectPick)
-      controls.removeEventListener('change', draw)
+      controls.removeEventListener('change', drawOnCameraChange)
       controls.removeEventListener('start', stopAutoFrame)
       controls.dispose()
       terrain?.dispose()
