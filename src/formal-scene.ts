@@ -7,6 +7,7 @@ import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { VerificationError } from './scene-baseline.js'
 import { environmentContainers, fixture, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
+import { vegetationService, type SceneVegetationService, type VegetationView } from './vegetation-contract.js'
 
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
@@ -116,7 +117,26 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const selection = layout.config.slots.map(slot => selectSlot(slot, spaceSettings.byContainer))
       const resolved = await catalog().resolve(selection.map(row => row.query))
       const slots = await Promise.all(selection.map((row, index) => assemble(row, resolved[index], assets, provider, byId)))
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots },
+      const vegetation = ctx.get(vegetationService) as SceneVegetationService | undefined
+      const vegetationInputs: Record<string, VegetationView> = {}
+      if (vegetation) {
+        const inspected = new Set<string>()
+        for (const slot of slots) {
+          for (const geometry of slot.geometries) {
+            if (!geometry.terrainPattern) continue
+            const key = geometry.modelId + '/' + geometry.versionId
+            if (vegetationInputs[key]?.sha256 === geometry.assetKey) continue
+            const identity = key + '/' + geometry.assetKey
+            if (inspected.has(identity)) continue
+            inspected.add(identity)
+            const input = vegetation.resolve(geometry.modelId, geometry.versionId)
+            if (!input) continue
+            if (input.sha256 === geometry.assetKey) vegetationInputs[key] = input
+            else slot.issues.push({ modelId: geometry.modelId, message: '植被绑定引用的地形摘要与当前资产不一致。' })
+          }
+        }
+      }
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {
       return Response.json({ error: error instanceof VerificationError ? error.message : '无法装配原场景，请检查模型库。' },
