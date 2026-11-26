@@ -133,7 +133,15 @@ function capture(renderer, scene, camera, mesh, original, item) {
             const value = u[key]?.value
             if (value != null) values[key] = value.toArray?.() ?? value
           }
-          sunlightDraws.push({ name: this.name, count: this.count, ...values })
+          const program = gl.getParameter(gl.CURRENT_PROGRAM)
+          const gpu = {}
+          if (program) for (const key of Object.keys(values)) {
+            const location = gl.getUniformLocation(program, key)
+            if (location === null) continue
+            const read = gl.getUniform(program, location)
+            gpu[key] = ArrayBuffer.isView(read) ? [...read] : read
+          }
+          sunlightDraws.push({ name: this.name, count: this.count, ...values, gpu })
         }
       }
     }

@@ -58,7 +58,7 @@ def canvas_region(image, width, height):
     return image[top:top + height, left:left + width], [left, top, left + width, top + height]
 
 
-def compare(directory, row, candidate, manifest, output):
+def compare(directory, row, candidate, manifest, output, invisible, native_required):
     case = row["id"]
     new_dir, proof, inputs, new, item = candidate
     old = next(record for record in manifest["cases"] if record["id"] == case)
@@ -82,6 +82,7 @@ def compare(directory, row, candidate, manifest, output):
     require((new["receipt"]["width"], new["receipt"]["height"]) == (w, h), f"{case} drawing-buffer size mismatch")
     registered, crop = canvas_region(screenshot, w, h)
     frame = new.get("framebuffer")
+    require(frame or not native_required, f"{case} has no native framebuffer capture")
     new_path = screenshot_path
     if frame:
         require(frame["file"] == case + "-buffer.png", f"{case} invalid framebuffer filename")
@@ -94,7 +95,11 @@ def compare(directory, row, candidate, manifest, output):
     delta = np.abs(a - b)
     peak = delta.max(axis=2)
     affected = np.any(a != hidden, axis=2)
-    require(affected.any(), f"{case} has no target-specific pixels in the old frame")
+    require(row["receipt"]["unstablePixels"] == new["receipt"]["controlChangedPixels"] == 0,
+            f"{case} control framebuffer changed during layer isolation")
+    require(affected.sum() == row["receipt"]["changedPixels"], f"{case} raw reference mask disagrees with GL readback")
+    require(bool(affected.any()) != invisible, f"{case} unexpected reference visibility")
+    require(new["receipt"]["changedPixels"] > 0, f"{case} candidate makes no isolated contribution")
     target_delta = delta[affected]
     heat = np.minimum(255, peak * 4).astype(np.uint8)
     triptych = Image.new("RGB", (w * 3, h + 24), "#242424")
@@ -118,7 +123,10 @@ def compare(directory, row, candidate, manifest, output):
         "above32": int(np.count_nonzero(peak > 32)),
         "meanAbsoluteRGB8": round(float(delta.mean()), 4),
         "maxRGB8": int(peak.max()), "oldTargetPixels": int(affected.sum()),
-        "oldTargetMeanAbsoluteRGB8": round(float(target_delta.mean()), 4),
+        "oldTargetMeanAbsoluteRGB8": round(float(target_delta.mean()), 4) if target_delta.size else None,
+        "changedOnOldTarget": int(np.count_nonzero(peak[affected])),
+        "candidateTargetPixels": new["receipt"]["changedPixels"],
+        "expectedInvisibleReference": invisible,
         "oldReceipt": row["receipt"], "candidateReceipt": new["receipt"],
         "oldTiers": row["snapshot"]["tiers"], "newTiers": new["snapshot"]["tiers"],
         "oldOuter": row["snapshot"]["outer"], "newOuter": new["snapshot"]["outer"],
@@ -131,11 +139,15 @@ def main():
     parser.add_argument("--candidate", type=Path, action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--only", help="Comma-separated case IDs")
+    parser.add_argument("--expect-invisible-reference", action="append", default=[], metavar="CASE",
+                        help="Require zero old pixels with a submitted draw and a visible repaired candidate")
+    parser.add_argument("--require-framebuffer", action="store_true", help="Require native candidate PNGs for every case")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     candidates = load_candidates(args.candidate)
     selected = set(args.only.split(",")) if args.only else None
     rows, seen = [], set()
+    invisible_cases = set(args.expect_invisible_reference)
     for directory in args.reference:
         proof = read(directory / "legacy.json")
         manifest = read(directory / "reference-inputs.json")
@@ -147,11 +159,18 @@ def main():
             if selected and case not in selected:
                 continue
             require(case not in seen, f"Duplicate reference {case}")
-            require(row.get("passed") and case in candidates, f"Missing successful old/new capture for {case}")
+            invisible = case in invisible_cases
+            if invisible:
+                require(row.get("passed") is False and row.get("error") == case + " has no isolated color contribution"
+                        and row["receipt"]["colorDraws"] > 0 and row["receipt"]["changedPixels"] == 0,
+                        f"{case} did not reproduce the specified old visibility defect")
+            else:
+                require(row.get("passed"), f"Missing successful old capture for {case}")
+            require(case in candidates, f"Missing successful candidate capture for {case}")
             require(candidates[case][1]["browser"] == proof["browser"], f"{case} Chromium version mismatch")
             seen.add(case)
-            rows.append(compare(directory, row, candidates[case], manifest, args.output))
-    require(rows and (not selected or selected == seen), "Incomplete requested matrix")
+            rows.append(compare(directory, row, candidates[case], manifest, args.output, invisible, args.require_framebuffer))
+    require(rows and (not selected or selected == seen) and invisible_cases <= seen, "Incomplete requested matrix")
     (args.output / "comparison.json").write_text(json.dumps(rows, indent=2) + "\n")
     lines = [
         "# SeedThree 同输入画面对照", "",
@@ -159,13 +178,14 @@ def main():
         "RGB8 误差范围为 0–255，目标区域由旧版在原位隐藏被测层后实际改变的像素确定。"
         "Playwright 向外取整产生的单行或单列纯白页面边缘经过核实后裁掉，原图尺寸和裁切坐标可从原件与 JSON 复查。"
         "每张并排图依次为旧渲染器、冻结包和放大四倍的最大 RGB 通道绝对差。", "",
-        "| 场景 | 不同像素 | 最大通道差 >8 | 最大通道差 >32 | 全帧 RGB 平均绝对差 | 目标区域 RGB 平均绝对差 |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "| 场景 | 不同像素 | 最大通道差 >8 | 最大通道差 >32 | 全帧 RGB 平均绝对差 | 旧目标区 RGB 平均绝对差 | 旧 / 新目标像素 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in rows:
+        target_error = row["oldTargetMeanAbsoluteRGB8"] if row["oldTargetPixels"] else "旧版无可见像素"
         lines.append(f"| [{row['id']}]({row['id']}.png) | {row['changedPixels']}/{row['pixels']} | "
                      f"{row['above8']} | {row['above32']} | {row['meanAbsoluteRGB8']} | "
-                     f"{row['oldTargetMeanAbsoluteRGB8']} |")
+                     f"{target_error} | {row['oldTargetPixels']} / {row['candidateTargetPixels']} |")
     (args.output / "comparison.md").write_text("\n".join(lines) + "\n")
     print(f"{len(rows)} registered image pairs in {args.output}")
 
