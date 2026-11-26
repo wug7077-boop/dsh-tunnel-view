@@ -9,15 +9,15 @@ import { parseArgs, promisify } from 'node:util'
 import { chromium } from 'playwright'
 import { assertLoopbackUrl } from './verify-seedthree-packages-lib.mjs'
 import { previewCases, referenceEnvironment, referenceOffsets, referenceSize, referenceTarget } from './verify-vegetation-admin-preview-cases.mjs'
-import { inspectPreviewGroups } from './verify-vegetation-admin-preview-color-probe.mjs'
+import { capturePreviewBuffer, diagnosePreviewGeometry, inspectPreviewGroups } from './verify-vegetation-admin-preview-color-probe.mjs'
 
 const { values } = parseArgs({ options: {
   base: { type: 'string' }, host: { type: 'string' }, renderer: { type: 'string' }, 'texture-proof': { type: 'string' },
   phase: { type: 'string', default: 'assets' }, only: { type: 'string' }, evidence: { type: 'string', default: '/tmp/vegetation-admin-matrix' },
-  timeout: { type: 'string', default: '180000' }, help: { type: 'boolean' },
+  timeout: { type: 'string', default: '180000' }, diagnose: { type: 'boolean' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host || !values.renderer || !values['texture-proof']) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--evidence DIRECTORY]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--diagnose] [--evidence DIRECTORY]')
   console.log('assets uses a GPU-disabled browser to read the installed editor vocabulary and verify HTTP bytes. Other phases run one cold draft preview at a time, without changing the saved catalog.')
   process.exit(values.help ? 0 : 2)
 }
@@ -152,6 +152,9 @@ try {
       const pageErrors = []
       const wireDigests = []
       page.on('pageerror', err => pageErrors.push(err.message))
+      page.on('console', message => {
+        if (['error', 'warning'].includes(message.type())) result.errors.push({ type: message.type(), text: message.text() })
+      })
       page.on('response', response => {
         const url = new URL(response.url())
         if (url.origin !== base || !url.pathname.startsWith(textureRoot)) return
@@ -213,23 +216,62 @@ try {
           assert.ok(Math.abs(result.snapshot.pose.target[i] - v) < 0.001)
           assert.ok(Math.abs(result.snapshot.pose.eye[i] - v - referenceOffsets[item.camera][i]) < 0.001)
         })
-        result.receipt = await page.evaluate(layer => window.matrixPreview.measureColor(layer), item.layer)
-        assert.ok(result.receipt.changedPixels > 0 && result.receipt.colorDrawCalls > 0, item.id + ' made no color-buffer contribution')
-        if (item.kind !== 'surface') assert.ok(result.receipt.populatedRows.some(n => n > 0))
+        const measure = () => page.evaluate(layer => window.matrixPreview.measureColor(layer), item.layer)
+        const expectedGroups = item.kind === 'mixed' ? item.config.trees.speciesMix.map(row => row.species) :
+          item.kind === 'outer' ? ['outer-reference-atlas'] : item.id === 'saguaro' ? ['stem'] : []
+        const groups = () => page.evaluate(inspectPreviewGroups, {
+          kind: item.id === 'saguaro' ? item.id : item.kind, resources: resources[item.id],
+        })
+        result.receipt = await measure()
+        if (expectedGroups.length) result.groups = await groups()
+        if (values.diagnose && item.layer === 'near') {
+          const owner = item.kind === 'mixed' ? expectedGroups.find(key => !result.groups[key]?.changedPixels) : undefined
+          const { images, ...geometry } = await page.evaluate(diagnosePreviewGeometry, { owner, resources: resources[item.id] })
+          result.geometry = geometry
+          for (const [key, image] of Object.entries(images))
+            await writeFile(join(dir, item.id + '-' + key + '.png'), Buffer.from(image.split(',')[1], 'base64'))
+        }
+        const settled = () => result.receipt.changedPixels > 0 && expectedGroups.every(key => result.groups[key]?.changedPixels > 0)
+        if (!settled()) {
+          result.samples = []
+          const start = performance.now()
+          do {
+            result.samples.push({ ms: Math.round(performance.now() - start), receipt: result.receipt, groups: result.groups })
+            await new Promise(resolve => setTimeout(resolve, 650))
+            result.receipt = await measure()
+            if (expectedGroups.length) result.groups = await groups()
+          } while (!settled() && performance.now() - start < 16000)
+          result.samples.push({ ms: Math.round(performance.now() - start), receipt: result.receipt, groups: result.groups })
+          result.snapshot = await page.evaluate(() => window.matrixPreview.stats())
+        }
+        const canvas = page.locator('#draftCanvas canvas')
+        assert.deepEqual(await canvas.evaluate(c => [c.width, c.height]), [referenceSize.width, referenceSize.height])
+        await canvas.screenshot({ path: join(dir, item.id + '.png'), timeout })
+        const { data, ...frame } = await page.evaluate(capturePreviewBuffer)
+        result.framebuffer = { ...frame, file: item.id + '-buffer.png' }
+        await writeFile(join(dir, result.framebuffer.file), Buffer.from(data.split(',')[1], 'base64'))
         if (item.kind === 'species') {
           assert.equal(result.snapshot.slots, 71)
           assert.equal(result.snapshot.tiers.length, 1)
           assert.equal(result.snapshot.tiers[0].near, 48)
           const names = new Set(resources[item.id].map(row => row.path))
           assert.ok(result.requests.some(row => row.status === 200 && names.has(row.path)), item.id + ' did not request a declared texture')
-          if (item.id === 'joshuaTree') for (const variant of resources[item.id].filter(row => !row.required)) {
+          const requested = new Set(result.requests.filter(row => row.status === 200 || row.status === 304).map(row => row.path))
+          result.resourceCoverage = {
+            requiredLoaded: resources[item.id].filter(row => row.required && requested.has(row.path)).map(row => row.path),
+            requiredNotRequested: resources[item.id].filter(row => row.required && !requested.has(row.path)).map(row => row.path),
+            optionalLoaded: resources[item.id].filter(row => !row.required && requested.has(row.path)).map(row => row.path),
+            additionalLoaded: [...requested].filter(path => !names.has(path)),
+          }
+          // The supplied historical sagebrush factory borrows blackbrush bark.
+          // Record both the editor's declared path and the actual matching PBR maps.
+          for (const path of result.resourceCoverage.requiredNotRequested) {
+            assert.ok(item.id === 'sagebrush' && /^bark\/sagebrush_branch_(albedo|normal|roughness)\.png$/.test(path), path)
+            assert.ok(requested.has(path.replace('sagebrush_branch_', 'blackbrush_branch_')), path)
+          }
+          if (['joshuaTree', 'saguaro'].includes(item.id)) for (const variant of resources[item.id].filter(row => !row.required)) {
             assert.ok(result.requests.some(row => row.status === 200 && row.path === variant.path), variant.path + ' was not loaded')
           }
-        }
-        if (item.kind === 'mixed' || item.kind === 'outer') {
-          result.groups = await page.evaluate(inspectPreviewGroups, { kind: item.kind, resources: resources[item.id] })
-          const expected = item.kind === 'mixed' ? item.config.trees.speciesMix.map(row => row.species) : ['outer-reference-atlas']
-          for (const owner of expected) assert.ok(result.groups[owner]?.changedPixels > 0, owner + ' has no isolated color contribution')
         }
         if (item.kind === 'mixed') assert.equal(result.snapshot.tiers.length, 2)
         if (item.kind === 'outer') {
@@ -245,9 +287,9 @@ try {
           if (row.status === 200) assert.equal(row.sha256, proof.files[row.path].sha256, row.bodyError || row.path)
         }
         assert.deepEqual(pageErrors, [])
-        const canvas = page.locator('#draftCanvas canvas')
-        assert.deepEqual(await canvas.evaluate(c => [c.width, c.height]), [referenceSize.width, referenceSize.height])
-        await canvas.screenshot({ path: join(dir, item.id + '.png'), timeout })
+        assert.ok(result.receipt.changedPixels > 0 && result.receipt.colorDrawCalls > 0, item.id + ' made no color-buffer contribution')
+        if (item.kind !== 'surface') assert.ok(result.receipt.populatedRows.some(n => n > 0))
+        for (const owner of expectedGroups) assert.ok(result.groups[owner]?.changedPixels > 0, owner + ' has no isolated color contribution')
         result.passed = true
       } catch (error) { result.error = error.message; result.passed = false }
       finally {
