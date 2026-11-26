@@ -13,11 +13,11 @@ import { chromium } from 'playwright'
 
 const { values } = parseArgs({ options: {
   legacy: { type: 'string' }, glb: { type: 'string' }, inputs: { type: 'string' },
-  output: { type: 'string' }, only: { type: 'string' }, preflight: { type: 'boolean' },
+  output: { type: 'string' }, only: { type: 'string' }, poses: { type: 'string' }, preflight: { type: 'boolean' },
   timeout: { type: 'string', default: '180000' }, help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('node scripts/verify-vegetation-legacy-reference.mjs --legacy OLD_CHECKOUT --glb MODEL_9779.glb --inputs reference-inputs.json [--preflight] [--only redMaple,far-balanced] [--output EVIDENCE_DIR]')
+  console.log('node scripts/verify-vegetation-legacy-reference.mjs --legacy OLD_CHECKOUT --glb MODEL_9779.glb --inputs reference-inputs.json [--preflight] [--only redMaple,far-balanced] [--poses CASE_TO_EYE_TARGET_FOV.json] [--output EVIDENCE_DIR]')
   process.exit()
 }
 for (const key of ['legacy', 'glb', 'inputs']) assert.ok(values[key], 'Missing --' + key)
@@ -34,6 +34,12 @@ for await (const chunk of createReadStream(values.glb)) glbHash.update(chunk)
 assert.equal(glbHash.digest('hex'), fixture.sha256)
 assert.equal(fixture.sha256, '9aea5b9c9662000f4dbf7a546dcd0f85f6f88978a7c04c71a26e180f5c90ef67')
 const { modelId, versionId, binding, target, offsets, size, environment, presetId } = fixture
+const poses = values.poses ? JSON.parse(await readFile(values.poses, 'utf8')) : {}
+for (const [id, pose] of Object.entries(poses)) {
+  assert.ok(fixture.cases.some(item => item.id === id), 'Unknown pose ' + id)
+  for (const vector of [pose.eye, pose.target]) assert.ok(Array.isArray(vector) && vector.length === 3 && vector.every(Number.isFinite))
+  assert.ok(Number.isFinite(pose.fov) && pose.fov > 0 && pose.fov < 180)
+}
 assert.deepEqual([modelId, versionId, binding.meshNodeId, binding.gltfNodeIndex, binding.gltfMeshIndex, binding.primitiveIndex], [1, 9779, 1718569, 71, 61, 1])
 const cases = fixture.cases.filter(row => row.kind !== 'failure' && (!values.only || values.only.split(',').includes(row.id)))
 if (values.only) assert.deepEqual(cases.map(r => r.id).sort(), values.only.split(',').sort())
@@ -42,7 +48,7 @@ const dir = values.output ? resolve(values.output) : await mkdtemp(join(tmpdir()
 await mkdir(dir, { recursive: true })
 console.log(dir)
 const report = { upstream, glbSha256: fixture.sha256, inputsSha256: sha(bytes), modelId, versionId,
-  binding, presetId, target, offsets, size, environment, preflight: Boolean(values.preflight), cases: [] }
+  binding, presetId, target, offsets, poses, size, environment, preflight: Boolean(values.preflight), cases: [] }
 await writeFile(join(dir, 'reference-inputs.json'), bytes)
 const save = () => writeFile(join(dir, 'legacy.json'), JSON.stringify(report, null, 2))
 
@@ -120,11 +126,12 @@ try {
       assert.equal(row.geometry.triangles, binding.triangleCount)
       assert.deepEqual(row.geometry.target, target)
       if (!values.preflight) {
-        const pose = { target, eye: target.map((n, i) => n + offsets[item.camera][i]), fov: 55 }
+        const pose = poses[item.id] ?? { target, eye: target.map((n, i) => n + offsets[item.camera][i]), fov: 55 }
         row.view = await page.evaluate(input => window.startLegacy(input),
           { item, size, pose, environment, fixture: { modelId, preset: presetId } })
         assert.deepEqual([row.view.width, row.view.height, row.view.toneMapping], [size.width, size.height, 0])
         assert.deepEqual(row.view.eye, pose.eye)
+        assert.deepEqual(row.view.target, pose.target)
         await page.waitForFunction(({ layer, kind }) => {
           const s = window.legacyStats()
           if (s.pendingBuckets !== 0) return false

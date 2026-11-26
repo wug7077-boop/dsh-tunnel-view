@@ -13,6 +13,7 @@ import { useSeedthreeStore } from 'legacy/scene-runtime/seedthree/store'
 import { useShaderStore } from 'legacy/shared/store/shaderStore'
 import { PaneContext } from 'legacy/scene-runtime/container/paneContext'
 import { SceneEnvironmentContext } from 'legacy/scene-runtime/environment/SceneEnvironmentContext'
+import { resolveEnvironmentLightFrame } from 'legacy/scene-runtime/seedthree/environment-light-frame'
 import { registerSceneEnvironment } from 'legacy/scene-runtime/environment/registry'
 import { DEFAULT_SCENE_ENVIRONMENT_CONFIG } from 'legacy/shared/types/scene-environment'
 import { seedthreeFarCardStatusSnapshot } from 'legacy/shared/ws/seedthree-far-card-status'
@@ -114,6 +115,7 @@ function capture(renderer, scene, camera, mesh, original, item) {
   const control = frame()
   const hooks = new Map()
   let colorDraws = 0
+  const sunlightDraws = []
   for (const subject of subjects) subject.traverseVisible(object => {
     if (!object.isMesh || hooks.has(object)) return
     const previous = object.onAfterRender
@@ -121,7 +123,19 @@ function capture(renderer, scene, camera, mesh, original, item) {
     object.onAfterRender = function (...args) {
       previous.apply(this, args)
       if (args[0] === renderer && !renderer.getRenderTarget() && !scene.overrideMaterial &&
-          args[4].colorWrite && [this.material].flat().includes(args[4])) colorDraws++
+          args[4].colorWrite && [this.material].flat().includes(args[4])) {
+        colorDraws++
+        const u = args[4].userData.canopyUniforms ?? args[4].userData.farCardUniforms
+        if (u) {
+          const values = {}
+          for (const key of ['uSunDirection', 'uSunColor', 'uSunIntensity', 'uCamLocal', 'uFadeStart',
+            'uFadeEnd', 'uFadeGrain', 'uCardYaw', 'uVariantIndex', 'uVariantCount']) {
+            const value = u[key]?.value
+            if (value != null) values[key] = value.toArray?.() ?? value
+          }
+          sunlightDraws.push({ name: this.name, count: this.count, ...values })
+        }
+      }
     }
   })
   let drawn
@@ -146,7 +160,7 @@ function capture(renderer, scene, camera, mesh, original, item) {
     if (control[i] !== drawn[i] || control[i+1] !== drawn[i+1] || control[i+2] !== drawn[i+2]) unstablePixels++
     else if (drawn[i] !== without[i] || drawn[i+1] !== without[i+1] || drawn[i+2] !== without[i+2]) changedPixels++
   }
-  return { image, baseline, changedPixels, unstablePixels, colorDraws }
+  return { image, baseline, changedPixels, unstablePixels, colorDraws, sunlightDraws }
 }
 
 // Diagnose a submitted batch with no visible color. Project one nearest populated
@@ -188,7 +202,8 @@ window.prepareLegacy = async binding => {
     renderer.setSize(size.width, size.height)
     const camera = new THREE.PerspectiveCamera(pose.fov, size.width / size.height, 0.1, 10000)
     camera.position.fromArray(pose.eye)
-    camera.lookAt(target)
+    const cameraTarget = new THREE.Vector3().fromArray(pose.target)
+    camera.lookAt(cameraTarget)
     camera.updateMatrixWorld()
     const runtime = installEnvironment(renderer, scene, environment)
     const original = mesh.material
@@ -213,8 +228,9 @@ window.prepareLegacy = async binding => {
     window.legacyBatchBounds = () => batchBounds(scene, mesh, item, camera)
     window.stopLegacy = () => { root.unmount(); runtime.unregister(); query.clear() }
     const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info')
-    return { target: target.toArray(), eye: camera.position.toArray(), fov: camera.fov,
+    return { target: cameraTarget.toArray(), eye: camera.position.toArray(), fov: camera.fov,
       width: canvas.width, height: canvas.height, toneMapping: renderer.toneMapping,
+      hostSun: resolveEnvironmentLightFrame(runtime.state.resolved.config, runtime.state.zone).sun,
       renderer: debug && gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) }
   }
   return { target: target.toArray(), vertices: mesh.geometry.attributes.position.count,
