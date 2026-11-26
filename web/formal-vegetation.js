@@ -10,10 +10,19 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
   let runtime
   let runtimePromise
   let lastEvidence = -Infinity
+  let retryingDraw = false
+  let stopped = false
   const message = error => report(error instanceof Error ? error.message : String(error))
 
+  function clear() {
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
+    queue.length = 0
+    for (const { cover } of covers.splice(0)) cover.dispose()
+  }
+
   function schedule() {
-    if (frame !== undefined || signal.aborted || renderer.getContext().isContextLost()) return
+    if (frame !== undefined || stopped || signal.aborted || renderer.getContext().isContextLost()) return
     frame = requestAnimationFrame(() => {
       frame = undefined
       if (signal.aborted || renderer.getContext().isContextLost()) return
@@ -24,27 +33,38 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
           covers.push({ meshNodeId: binding.meshNodeId, cover })
         } catch (error) { message(error) }
       }
-      if (covers.length) draw()
+      if (covers.length) {
+        try {
+          draw()
+          retryingDraw = false
+        } catch (error) {
+          if (renderer.getContext().isContextLost()) return
+          if (retryingDraw) {
+            stopped = true
+            clear()
+            canvas.dataset.vegetation = JSON.stringify({ queued: 0, covers: [], error: String(error) })
+            message(error)
+            return
+          }
+          retryingDraw = true
+        }
+      }
       if (queue.length || covers.length) schedule()
     })
   }
   canvas.addEventListener('webglcontextrestored', schedule, { signal })
-  signal.addEventListener('abort', () => {
-    if (frame !== undefined) cancelAnimationFrame(frame)
-    queue.length = 0
-    for (const { cover } of covers.splice(0)) cover.dispose()
-  }, { once: true })
+  signal.addEventListener('abort', clear, { once: true })
 
   return {
     async attach({ root, modelId, versionId }) {
       const input = inputs[modelId + '/' + versionId]
-      if (!input || signal.aborted) return
+      if (!input || signal.aborted || stopped) return
       const bound = new Set(input.meshes.map(row => row.presetId))
       if (!input.presets.some(row => row.config.enabled && bound.has(row.id))) return
       try {
         runtimePromise ??= load()
         runtime = await runtimePromise
-        if (signal.aborted) return
+        if (signal.aborted || stopped) return
         const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })
         diagnostics.forEach(report)
         const enabled = bindings.filter(row => row.config.enabled)

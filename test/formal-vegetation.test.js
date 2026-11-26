@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createFormalVegetation } from '../web/formal-vegetation.js'
 
-function fixture(load, enabled = true) {
+function fixture(load, enabled = true, hooks = {}) {
   const controller = new AbortController()
   const canvas = new EventTarget()
   canvas.dataset = {}
@@ -14,7 +14,7 @@ function fixture(load, enabled = true) {
     options: () => ({}), load, report: assert.fail, draw: () => {
       vegetation.beforeDraw()
       vegetation.afterDraw()
-    },
+    }, ...hooks,
   })
   return { controller, canvas, attach: () => vegetation.attach({ root: {}, modelId: 1, versionId: 9779 }) }
 }
@@ -61,4 +61,38 @@ test('每帧只挂一块，首绘来自运行时，卸载取消下一帧并释�
   view.controller.abort()
   assert.equal(released, 2)
   assert.equal(raf.size, 0)
+})
+
+test('单帧绘制异常可恢复，持续失败时报告并释放覆盖', async t => {
+  let queued
+  globalThis.requestAnimationFrame = fn => { queued = fn; return 1 }
+  globalThis.cancelAnimationFrame = () => { queued = undefined }
+  t.after(() => { delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame })
+  let fail = true, released = 0
+  const errors = []
+  const view = fixture(async () => ({
+    resolveSeedthreeBindings: () => ({ bindings: [{ config: { enabled: true } }], diagnostics: [] }),
+    prioritizeSeedthreeBindings: rows => rows,
+    mountSeedthreeCover: () => ({ dispose() { released++ } }),
+  }), true, {
+    draw: () => { if (fail) throw new Error('绘制失败') },
+    report: error => errors.push(error),
+  })
+  await view.attach()
+  function tick() {
+    const fn = queued
+    queued = undefined
+    fn()
+  }
+  tick()
+  fail = false
+  tick()
+  fail = true
+  tick()
+  assert.equal(released, 0)
+  tick()
+  assert.deepEqual(errors, ['绘制失败'])
+  assert.equal(queued, undefined)
+  view.controller.abort()
+  assert.equal(released, 1)
 })
