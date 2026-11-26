@@ -275,7 +275,13 @@ $('openPreview').onclick = async () => {
     const snapshots = [['saved', clone(p.config)], ['draft', clone(current().config)]]
     await Promise.all(snapshots.map(async ([source, config]) => {
       const controller = createVegetationPreview({ container: $(source + 'Canvas'), onStatus: status => {
-        if (generation === previewGeneration) $(source + 'Status').textContent = status.error || `${status.phase} · ${source === 'saved' ? '已保存' : '草稿'} · 待处理 ${status.pending ?? 0}`
+        if (generation !== previewGeneration) return
+        const details = [`${status.phase} · ${source === 'saved' ? '已保存' : '草稿'} · 待处理 ${status.pending ?? 0}`]
+        if (status.error) details.push(typeof status.error === 'string' ? status.error : JSON.stringify(status.error))
+        for (const [key, label] of [['slots', '树位'], ['tiers', '层级'], ['firstDrawMs', '首绘毫秒'], ['resources', '资源'], ['surface', '地表']]) {
+          if (status[key] != null) details.push(`${label} ${JSON.stringify(status[key])}`)
+        }
+        $(source + 'Status').textContent = details.join(' · ')
       } })
       previews.push(controller)
       await controller.update({ renderer: catalog.renderer, model, binding, presetId: p.id, surfacePreset: catalog.surfacePresets?.find(s => s.id === config.surface?.presetId) || null, config, source, camera: $('camera').value })
