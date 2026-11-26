@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import tarfile
 from pathlib import Path
 
 import numpy as np
@@ -13,8 +14,16 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def stream_sha256(stream):
+    sha = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        sha.update(chunk)
+    return sha.hexdigest()
+
+
 def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return stream_sha256(stream)
 
 
 def require(value, message):
@@ -34,6 +43,33 @@ def load_candidates(directories):
             require(row["id"] not in candidates, f"Duplicate candidate {row['id']}")
             candidates[row["id"]] = (directory, report, inputs, row, configs[row["id"]])
     return candidates
+
+
+def packaged_textures(path):
+    prefix = "package/dist/public/seedthree-assets/"
+    files = {}
+    with tarfile.open(path, "r|gz") as archive:
+        for member in archive:
+            if member.isfile() and member.name.startswith(prefix) and member.name.endswith(".png"):
+                key = member.name[len(prefix):]
+                require(key not in files, "Duplicate packaged texture " + key)
+                files[key] = {"bytes": member.size, "sha256": stream_sha256(archive.extractfile(member))}
+    require(files, "Renderer package contains no textures at its public asset path")
+    return {"digest": digest(path), "files": files}
+
+
+def compare_species_textures(reference, candidate, archive):
+    require(all(r["status"] == 200 and r["path"].startswith("/seedthree-assets/") for r in reference["requests"]),
+            reference["id"] + " has failed or unexpected original HTTP requests")
+    original = {r["path"][len("/seedthree-assets/"):] for r in reference["requests"]}
+    actual = {}
+    for request in candidate["requests"]:
+        path = request["path"]
+        blob = {k: request[k] for k in ("bytes", "sha256")}
+        require(request["status"] == 200 and blob == archive["files"].get(path), "Package response mismatch " + path)
+        actual[path] = blob
+    require(original == actual.keys(), reference["id"] + " changed the set of actual texture requests")
+    return actual
 
 
 def rgb(path):
@@ -141,10 +177,12 @@ def main():
     parser.add_argument("--only", help="Comma-separated case IDs")
     parser.add_argument("--expect-invisible-reference", action="append", default=[], metavar="CASE",
                         help="Require zero old pixels with a submitted draw and a visible repaired candidate")
+    parser.add_argument("--renderer-archive", type=Path, help="Verify actual species HTTP paths, sizes and SHA-256 against this tarball")
     parser.add_argument("--require-framebuffer", action="store_true", help="Require native candidate PNGs for every case")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     candidates = load_candidates(args.candidate)
+    archive = packaged_textures(args.renderer_archive) if args.renderer_archive else None
     selected = set(args.only.split(",")) if args.only else None
     rows, seen = [], set()
     invisible_cases = set(args.expect_invisible_reference)
@@ -169,7 +207,12 @@ def main():
             require(case in candidates, f"Missing successful candidate capture for {case}")
             require(candidates[case][1]["browser"] == proof["browser"], f"{case} Chromium version mismatch")
             seen.add(case)
-            rows.append(compare(directory, row, candidates[case], manifest, args.output, invisible, args.require_framebuffer))
+            result = compare(directory, row, candidates[case], manifest, args.output, invisible, args.require_framebuffer)
+            if archive:
+                require(result["rendererSha256"] == archive["digest"], "Captured a different renderer package")
+                if row["kind"] == "species":
+                    result["verifiedTextures"] = compare_species_textures(row, candidates[case][3], archive)
+            rows.append(result)
     require(rows and (not selected or selected == seen) and invisible_cases <= seen, "Incomplete requested matrix")
     (args.output / "comparison.json").write_text(json.dumps(rows, indent=2) + "\n")
     lines = [
