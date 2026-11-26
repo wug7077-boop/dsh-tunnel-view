@@ -4,7 +4,8 @@ import * as THREE from 'three'
 import { build } from 'esbuild'
 
 const modules = {
-  engine: ['assignSlotsToSpecies', 'acquireSeedthreeExemplar', 'releaseSeedthreeExemplar', 'seedthreeExemplarCacheKey', 'updateFarCardRows'],
+  engine: ['assignSlotsToSpecies', 'acquireSeedthreeExemplar', 'releaseSeedthreeExemplar', 'seedthreeExemplarCacheKey', 'updateFarCardRows',
+    'createTreesExemplar', 'prepareNearSourceCapture', 'createStaticTreeBucketSet', 'updateStaticTreeBucketSet', 'rebinTreeBucketSet', 'buildStaticTreeBucketSetSteps', 'disposeTreeBucketSet'],
   streamer: ['assignTreeTiers', 'SeedthreeStreamer', '__testResetBucketBudgetFrame'],
   bindings: ['tagSeedthreePrimitives', 'resolveSeedthreeBindings'],
   '../forest/terrain': ['createTerrainHeightSampler', 'createTerrainSurfaceSampler'],
@@ -18,6 +19,108 @@ const source = Object.entries(modules).map(([module, names]) =>
 const compiled = await build({ stdin: { contents: source, resolveDir: process.cwd() }, bundle: true, write: false,
   format: 'esm', platform: 'node', logLevel: 'error', minify: true })
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
+
+test('巨人柱近源捕获同时包含实体茎和透明刺片，共用单株栽植矩阵', async () => {
+  const { exemplar } = await runtime.createTreesExemplar({ species: 'saguaro', seed: 8812, controls: {}, lod: {}, level: 'LOD0' })
+  const sources = []
+  exemplar.traverse(node => { if (node.isMesh) sources.push(node) })
+  assert.equal(sources.length, 2)
+  const capture = runtime.prepareNearSourceCapture(exemplar)
+  const meshes = [...capture.source.children]
+  const disposed = []
+  for (const mesh of meshes) {
+    for (const resource of [mesh.geometry, mesh, mesh.material]) {
+      resource.addEventListener('dispose', () => disposed.push(resource))
+    }
+  }
+  for (const source of sources) {
+    source.material.addEventListener('dispose', () => assert.fail('shared material released'))
+    source.geometry.addEventListener('dispose', () => assert.fail('shared geometry released'))
+  }
+  try {
+    assert.deepEqual(meshes.map(mesh => mesh.geometry.index.count), [29184, 12096])
+    assert.ok(meshes.every(mesh => mesh.isInstancedMesh && mesh.count === 1))
+    assert.equal(meshes[0].material.alphaTest, 0)
+    assert.ok(meshes[1].material.alphaTest > 0)
+  } finally { capture.release() }
+  capture.release()
+  assert.equal(capture.source.children.length, 0)
+  assert.equal(disposed.length, 6)
+  assert.equal(new Set(disposed).size, 6)
+})
+
+test('复合子网格保留局部姿态和材质，共同重采地高、分层和释放', () => {
+  const tree = new THREE.Group(), branch = new THREE.Group()
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  const materials = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()]
+  const spines = new THREE.Mesh(new THREE.BoxGeometry(), materials)
+  tree.position.set(80, 2, 0)
+  tree.add(stem, branch)
+  branch.position.set(1, 3, 0)
+  branch.rotation.z = Math.PI / 2
+  spines.position.x = 2
+  branch.add(spines)
+  const slots = [0, 1].map(x => new THREE.Matrix4().makeTranslation(x * 10, x, 0))
+  const buckets = runtime.createStaticTreeBucketSet(tree, slots, 7)
+  const centers = []
+  for (const part of buckets.meshParts) {
+    part.geometry.computeBoundingBox()
+    centers.push(part.geometry.boundingBox.getCenter(new THREE.Vector3()).toArray())
+    assert.equal(part.count, 2)
+    assert.ok(part.frustumCulled)
+  }
+  assert.deepEqual(centers, [[0, 0, 0], [1, 5, 0]])
+  assert.equal(buckets.meshParts[0].material, stem.material)
+  assert.equal(buckets.meshParts[1].material, materials)
+  assert.notEqual(buckets.meshParts[1].geometry, spines.geometry)
+  const high = new THREE.Matrix4().makeTranslation(10, 200, 0)
+  slots[1] = high
+  assert.ok(runtime.updateStaticTreeBucketSet(buckets, slots, [1]))
+  const matrix = new THREE.Matrix4()
+  for (const part of buckets.meshParts) {
+    part.getMatrixAt(1, matrix)
+    assert.ok(matrix.equals(high))
+    assert.deepEqual(part.instanceMatrix.updateRanges, [{ start: 16, count: 16 }])
+    assert.ok(part.boundingSphere.containsPoint(new THREE.Vector3(10, 201, 0)))
+  }
+  runtime.rebinTreeBucketSet(buckets, [1], slots)
+  const group = new THREE.Group()
+  let freed = 0
+  for (const part of buckets.meshParts) {
+    group.add(part)
+    part.getMatrixAt(0, matrix)
+    assert.ok(matrix.equals(high))
+    assert.equal(part.count, 1)
+    for (const resource of [part, part.geometry]) resource.addEventListener('dispose', () => freed++)
+  }
+  runtime.disposeTreeBucketSet(buckets)
+  assert.equal(group.children.length, 0)
+  assert.equal(freed, 4)
+})
+
+test('多子网格的实际行数触发分片建桶，取消时只释放已分配的私有缓冲', () => {
+  const tree = new THREE.Group()
+  let clones = 0, freed = 0
+  for (let i = 0; i < 2; i++) {
+    const geometry = new THREE.BoxGeometry()
+    const clone = geometry.clone.bind(geometry)
+    geometry.clone = () => {
+      const copy = clone()
+      clones++
+      copy.addEventListener('dispose', () => freed++)
+      return copy
+    }
+    tree.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial()))
+  }
+  const slots = Array.from({ length: 600 }, () => new THREE.Matrix4())
+  const steps = runtime.buildStaticTreeBucketSetSteps(tree, slots, 0)
+  assert.equal(steps.next().done, false)
+  assert.equal(steps.next().done, false)
+  assert.equal(clones, 2)
+  assert.equal(freed, 0)
+  steps.return()
+  assert.equal(freed, 2)
+})
 
 test('共用红枫模板按最终引用释放，包括 TSL 材质加载的贴图', async () => {
   let disposed = 0
@@ -33,6 +136,9 @@ test('共用红枫模板按最终引用释放，包括 TSL 材质加载的贴图
   const [a, b] = await Promise.all([runtime.acquireSeedthreeExemplar(params), runtime.acquireSeedthreeExemplar(params)])
   assert.ok(a?.isObject3D)
   assert.equal(a, b)
+  const capture = runtime.prepareNearSourceCapture(a)
+  assert.equal(capture.source.children.filter(mesh => !mesh.userData.isTreeCard).length, 1)
+  capture.release()
   let vertices = 0
   a.traverse(o => vertices += o.geometry?.getAttribute('position').count ?? 0)
   assert.ok(vertices > 100)

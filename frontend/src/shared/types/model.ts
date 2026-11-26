@@ -54,6 +54,7 @@ export interface ModelVersion {
   version: string
   filePath: string
   fileSize: number
+  sha256?: string
   lodLevel: number
   chainageStart: number | null
   chainageEnd: number | null

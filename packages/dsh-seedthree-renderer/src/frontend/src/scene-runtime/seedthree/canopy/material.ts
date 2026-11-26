@@ -20,7 +20,7 @@ import {
 // 灯光批 B 流（太阳拆锚）：环境模式太阳权威 = 环境配置直连（三态解析纯函数）；
 // 消费侧按帧从 store 快照取 env（zustand vanilla 用法，仓内既有先例）。
 // 【过渡】旧三态帧（步 3 迁移到 environment-light-frame 新合同后删，RET-05）
-import { resolveEnvironmentLightFrame } from '../environment-light-frame'
+import { treeCardDrawSun } from '../cover-sun'
 import { getSceneEnvironment } from '../../environment/registry'
 import { canopyViewWeights, canopyGrid } from './layout'
 import type { CanopySunFrame, OuterRingCardAsset, OuterRingAppearance } from './types'
@@ -454,12 +454,9 @@ export function createOuterRingMaterial(
   // tint/光照覆盖范围内（独立常量链），仅借用视口太阳写入，显式断言划清边界。
   applyViewportUniforms(uniforms as unknown as Parameters<typeof applyViewportUniforms>[0], ctx)
 
-  // 太阳跟随（与均衡档同构）：每帧从所属 scene 读有效方向光；显式视口上下文优先。
-  // §4.1（去 native）：太阳权威 = 本格 gl 结果（新 EnvironmentLightFrame：sun:null|frame）
-  // ——直射三件套从本格结果直取（S 关/强度 0 ⇒ 显式清 0），强度经 canopy 独立定标消费
-  // 一次；**无 context/场景寻灯回退**（外来灯/陈旧 context 都不得复活太阳）。
+  // 取本格已注册环境，或独立宿主传给当前覆盖的太阳。关闭时清零直射。
   let contextSun = ctx.sunDirection != null
-  material.onBeforeRender = renderer => {
+  material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
     refreshFarCardSunVisibilityUniforms(
       uniforms as unknown as Parameters<typeof refreshFarCardSunVisibilityUniforms>[0],
       renderer,
@@ -472,7 +469,7 @@ export function createOuterRingMaterial(
     uniforms.uCanopySunVisFilterRadius.value = visStyle.filterRadius
     const envState = getSceneEnvironment(renderer)
     const config = envState?.resolved?.config ?? null
-    const envSun = config ? resolveEnvironmentLightFrame(config, envState!.zone).sun : null
+    const envSun = treeCardDrawSun(renderer, object, envState)
     // 雾统一：卡片雾已并入场景山体雾（compileReferenceCardShader 直连
     // 全局 uniform 单例，此处的 uReferenceFog 双线已删）。仅剩染色太阳三件套按环境帧
     // 更新——门语义与场景 viewport 槽一致：mountain∧sunTint∧有效环境太阳 ⇒ gate=1。

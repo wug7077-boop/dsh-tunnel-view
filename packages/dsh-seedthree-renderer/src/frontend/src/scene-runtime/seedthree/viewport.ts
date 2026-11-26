@@ -1,3 +1,4 @@
+import { bindCoverSun } from './cover-sun'
 import { watchFirstDraws } from './draw-witness'
 import { createWindUniforms } from './webgl-wind'
 import * as THREE from 'three'
@@ -6,7 +7,7 @@ import { createTerrainHeightSampler, createTerrainSurfaceSampler, measureTerrain
 import { bindGpuResourceOwner } from '../rendering/resourceOwners/gpu-asset-owner'
 import {
   acquireFarCardBucketSource, acquireReferenceOuterRingForest, acquireSeedthreeExemplar,
-  chunkCellForSlotCount, degradeSeedthreeMaterials, farCardUsedBytes, generateSlotsPoisson,
+  getTreeCardLayout, chunkCellForSlotCount, degradeSeedthreeMaterials, farCardUsedBytes, generateSlotsPoisson,
   outerRingUsedBytesOf, ownedSharedSeedGpuBuffers, partitionAreaForElements, partitionSlots,
   releaseSeedthreeExemplar, resampleTreeSlotNormals, sampleTreeSlotNormals,
   seedthreeExemplarCacheKey, shouldLoadLeafVariant, type CanopySunFrame, type TreeCardSet,
@@ -19,6 +20,14 @@ import { referenceOuterRingSourceSpec, REFERENCE_OUTER_RING_VARIANT_COUNT } from
 import { dividePlanting } from './placement'
 import { SeedthreeStreamer, type SeedthreeTreeShadowPolicy } from './streamer'
 import { NEUTRAL_SEEDTHREE_WIND, runWithSeedthreeWindScope, seedthreeWindFor } from './wind-scope'
+import { resolveEffectiveSurface, type SurfacePreset } from '../surface/surface-resolver'
+import { createSurfaceCoordinationMaterial, disposeSurfaceCoordinationMaterial } from '../surface/surface-coordination'
+import { attachSurfaceOutline, createSurfacePresetMaterial } from '../surface/presets'
+import { buildGroundTerrainMaterial, disposeGroundTerrainMaterial } from '../surface/ground-terrain'
+import { normalizeGroundTerrainConfig } from '../surface/ground-config'
+import { getSurfaceContactField, retainSurfaceContactField } from '../surface/surface-contact'
+import { deriveSurfaceLeafColors, retainSurfaceLeafColors } from '../surface/surface-leaf-color'
+import { SPECIES } from '../../../../vendor/seedthree/src/species/index.js'
 
 export { registerSceneEnvironment } from '../environment/registry'
 export { runWithSeedthreeWindScope, seedthreeWindFor }
@@ -30,6 +39,10 @@ interface CoverOptions {
   scene: THREE.Scene
   mesh: THREE.Mesh
   config: unknown
+  /** The vegetation binding identity used to scope shared surface registries. */
+  presetId?: string | null
+  /** Host-resolved direct or vegetation-referenced shader preset snapshot. */
+  surfacePreset?: SurfacePreset | null
   terrainBend?: () => { x: number; z: number; radius: number } | null
   assetBase?: string
   /** Host supplied canonical texture directory; takes precedence over legacy assetBase. */
@@ -70,9 +83,104 @@ export function mountSeedthreeCover(options: CoverOptions) {
     return texture
   }
   const eye = new THREE.Vector3(), forward = new THREE.Vector3()
-  const releases: Array<() => void> = []
+  const coverSun = bindCoverSun(cover, renderer)
+  const releases: Array<() => void> = [coverSun.dispose]
   let disposed = false
   let treeShadow = options.treeShadow ?? null
+
+  if (options.presetId && config.surfaceCoordination.enabled && config.surfaceCoordination.color.source === 'trees') {
+    const leafSource = !trees.enabled
+      ? null
+      : deriveSurfaceLeafColors(
+          (trees.speciesMix.length ? trees.speciesMix : [{ species: trees.species, weight: 1 }])
+            .map(item => ({ key: item.species, weight: item.weight })),
+          key => {
+            const tint = (SPECIES as Record<string, { foliage?: { tint?: number } }>)[key]?.foliage?.tint
+            return typeof tint === 'number' && Number.isFinite(tint) && tint >= 0 && tint <= 0xffffff
+              ? `#${Math.round(tint).toString(16).padStart(6, '0')}`
+              : null
+          },
+        )
+    releases.push(retainSurfaceLeafColors(options.presetId, leafSource
+      ? { entries: leafSource, reason: null }
+      : { entries: [], reason: trees.enabled ? 'species-missing' : 'trees-disabled' }))
+  }
+
+  // A cover decorates the host-owned primitive. Keep the original material and its
+  // textures borrowed; only preset/coordination materials created here belong to it.
+  const surfaceDecision = resolveEffectiveSurface({
+    presetId: options.presetId ?? null,
+    surfacePreset: options.surfacePreset ?? null,
+    config: options.config,
+  })
+  const originalSurfaceMaterial = mesh.material
+  let coordinatedSurfaceMaterial: THREE.Material | THREE.Material[] | null = null
+  let presetSurfaceMaterial: THREE.Material | null = null
+  let detachSurfaceLines: (() => void) | null = null
+  let surfaceReason: string | null = null
+  let surfaceMode: 'original' | 'preset' | 'coordination' = 'original'
+  const shader = surfaceDecision.kind === 'coordination' ? surfaceDecision.base?.preset
+    : surfaceDecision.kind === 'preset' ? surfaceDecision.surface.preset : null
+  let groundPending = false
+  let groundMaterial: THREE.Material | null = null
+  if (shader?.type === 'ground') {
+    groundPending = true
+    const box = new THREE.Box3().setFromObject(mesh)
+    void buildGroundTerrainMaterial({ assetBase: assetBase + '/', config: normalizeGroundTerrainConfig(shader.config),
+      heightRange: { min: box.min.y, max: box.max.y } }).then(material => {
+      if (!material) { surfaceReason = 'ground-texture-unavailable'; return }
+      if (disposed) { disposeGroundTerrainMaterial(material); return }
+      groundMaterial = material
+      material.side = (Array.isArray(originalSurfaceMaterial) ? originalSurfaceMaterial[0] : originalSurfaceMaterial).side
+      coordinatedSurfaceMaterial = surfaceDecision.kind === 'coordination'
+        ? createSurfaceCoordinationMaterial(material, surfaceDecision.config, { presetId: surfaceDecision.presetId }) : null
+      mesh.material = coordinatedSurfaceMaterial ?? material
+      surfaceMode = coordinatedSurfaceMaterial ? 'coordination' : 'preset'
+    }).catch(() => { surfaceReason = 'ground-texture-unavailable' }).finally(() => { groundPending = false })
+  } else if (surfaceDecision.kind === 'coordination') {
+    presetSurfaceMaterial = surfaceDecision.base
+      ? createSurfacePresetMaterial(surfaceDecision.base.preset)
+      : null
+    if (surfaceDecision.base?.preset.type === 'outline' || surfaceDecision.base?.preset.type === 'wireframe') {
+      detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.base.preset.config)
+    }
+    const baseMaterial = presetSurfaceMaterial ?? originalSurfaceMaterial
+    coordinatedSurfaceMaterial = createSurfaceCoordinationMaterial(
+      baseMaterial,
+      surfaceDecision.config,
+      { presetId: surfaceDecision.presetId },
+    )
+    if (coordinatedSurfaceMaterial) {
+      mesh.material = coordinatedSurfaceMaterial
+      presetSurfaceMaterial?.dispose()
+      presetSurfaceMaterial = null
+      surfaceMode = 'coordination'
+    } else {
+      if (presetSurfaceMaterial) {
+        mesh.material = presetSurfaceMaterial
+        surfaceMode = 'preset'
+      }
+      surfaceReason = 'unsupported-coordination-input'
+    }
+  } else if (surfaceDecision.kind === 'preset') {
+    if (surfaceDecision.surface.preset.type === 'outline') {
+      detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.surface.preset.config)
+      surfaceMode = 'preset'
+    } else {
+      presetSurfaceMaterial = createSurfacePresetMaterial(surfaceDecision.surface.preset)
+      if (presetSurfaceMaterial) {
+        mesh.material = presetSurfaceMaterial
+        surfaceMode = 'preset'
+      } else {
+        surfaceReason = 'unsupported-surface-preset-type'
+      }
+      if (surfaceDecision.surface.preset.type === 'wireframe') {
+        detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.surface.preset.config)
+      }
+    }
+  } else if (config.surface.presetId) {
+    surfaceReason = 'surface-preset-unresolved'
+  }
 
   function startPlacement() {
     mesh.updateWorldMatrix(true, false)
@@ -103,6 +211,18 @@ export function mountSeedthreeCover(options: CoverOptions) {
     const slots = active && trees.enabled ? generateSlotsPoisson({
       ...trees.placement, bounds, heightAt, seed: trees.seed,
     }) : []
+    const contactId = surfaceDecision.kind === 'coordination' && surfaceDecision.config.contact.enabled ? surfaceDecision.presetId : null
+    let releaseContact: (() => void) | undefined
+    function registerContact(source?: THREE.Object3D) {
+      if (!contactId || releaseContact) return
+      const box = source && new THREE.Box3().setFromObject(source)
+      releaseContact = retainSurfaceContactField(contactId, {
+        positions: slots, treesEnabled: trees.enabled, receivers: [mesh],
+        crownRadius: box ? getTreeCardLayout(box).frameSize * 0.5 : 0,
+        crownHeight: box ? Math.max(box.max.y, 1) : 0,
+      })
+    }
+    if (!slots.length) registerContact()
     const chunks = partitionSlots(slots, chunkCellForSlotCount(slots.length))
     const mix = trees.speciesMix.length ? trees.speciesMix : [{ ...trees, weight: 1 }]
 
@@ -165,6 +285,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
         const templates: Array<Awaited<ReturnType<typeof exemplar>>> = []
         for (const level of levels) templates.push(await exemplar(mix[i], level))
         if (!templates.some(Boolean)) throw new MissingTreeTemplate('Tree templates unavailable: ' + mix[i].species)
+        if (contactId && !releaseContact) registerContact(templates.find(template => template !== null)?.ex)
         let source = templates[0] ?? templates[2]
         const streamer = new SeedthreeStreamer({
           slots: localSlots, chunks: localChunks, layers, seed: trees.seed + 1 + i, ...trees.rings,
@@ -275,9 +396,10 @@ export function mountSeedthreeCover(options: CoverOptions) {
         count !== instanced.count || !matrix.equals(mesh.matrixWorld),
       resources: () => [...ownedSharedSeedGpuBuffers(refs), ...streamers.flatMap(s => s.ownedGpuBuffers()), ...(element?.ownedGpuBuffers() ?? [])],
       stats: () => ({ farCards: [...farCards], slots: slots.length, tiers: streamers.map(s => s.counts()), outer: streamers.map(s => s.outerCount()),
-        pending: jobs.filter(job => !job.done).length, errors: jobs.flatMap(job => job.error ? [job.error] : []) }),
+        pending: jobs.filter(job => !job.done).length + Number(groundPending), errors: jobs.flatMap(job => job.error ? [job.error] : []) }),
       stop() {
         abort.abort()
+        releaseContact?.()
         element?.dispose()
         streamers.forEach(s => s.dispose())
         // A cooperative bake may still be reading its exemplar until its next abort checkpoint.
@@ -304,6 +426,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
     group: cover,
     update(camera: THREE.Camera, sun: CanopySunFrame | null = null) {
       if (!placement || !config.enabled) return
+      coverSun.update(sun)
       mesh.updateWorldMatrix(true, false)
       if (placement.moved()) {
         placement.stop()
@@ -339,7 +462,9 @@ export function mountSeedthreeCover(options: CoverOptions) {
       treeShadow = policy
       placement?.streamers.forEach(s => s.applyTreeShadowPolicy(policy))
     },
-    stats: () => ({ ...(placement?.stats() ?? lastStats), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer) }),
+    stats: () => ({ ...(placement?.stats() ?? lastStats), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer),
+      surface: { mode: surfaceMode, presetId: options.surfacePreset?.id ?? options.presetId ?? null, reason: surfaceReason ?? (surfaceDecision.kind === 'coordination' && surfaceDecision.config.contact.enabled
+        ? getSurfaceContactField(surfaceDecision.presetId)?.reason ?? null : null) } }),
     dispose() {
       if (disposed) return
       disposed = true
@@ -350,6 +475,23 @@ export function mountSeedthreeCover(options: CoverOptions) {
         placement = null
       }
       cover.removeFromParent()
+      if (coordinatedSurfaceMaterial) {
+        if (mesh.material === coordinatedSurfaceMaterial) mesh.material = originalSurfaceMaterial
+        disposeSurfaceCoordinationMaterial(coordinatedSurfaceMaterial)
+        coordinatedSurfaceMaterial = null
+      }
+      if (presetSurfaceMaterial) {
+        if (mesh.material === presetSurfaceMaterial) mesh.material = originalSurfaceMaterial
+        presetSurfaceMaterial.dispose()
+        presetSurfaceMaterial = null
+      }
+      if (groundMaterial) {
+        if (mesh.material === groundMaterial) mesh.material = originalSurfaceMaterial
+        disposeGroundTerrainMaterial(groundMaterial)
+        groundMaterial = null
+      }
+      detachSurfaceLines?.()
+      detachSurfaceLines = null
     },
   }
 }

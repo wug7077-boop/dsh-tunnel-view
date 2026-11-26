@@ -25,6 +25,7 @@ test('旧单模型快照的绑定、覆盖摘要和独立路由生命周期兼�
     const hash = text => createHash('sha256').update(text).digest('hex')
     for (const enabledPresetIds of [[], ids, []]) {
       const fiber = ctx.plugin(plugin, {
+        stateFile: ':memory:',
         snapshotFile: new URL('../fixtures/vegetation/terrain.json', import.meta.url).pathname,
         acceptanceEnablePresetIds: enabledPresetIds,
       })
@@ -74,7 +75,7 @@ test('总览全部植被绑定来自两个真实版本；同一启用清单只�
   const digest = value => createHash('sha256').update(JSON.stringify(value, null, 2) + '\n').digest('hex')
   try {
     for (const enable of [false, true]) {
-      const fiber = ctx.plugin(plugin, enable ? { acceptanceEnablePresetIds: ids } : {})
+      const fiber = ctx.plugin(plugin, { stateFile: ':memory:', acceptanceEnablePresetIds: enable ? ids : [] })
       await fiber.await()
       const service = ctx.get(vegetationService)
       assert.equal(service.hasBindings(1, 9779), true)

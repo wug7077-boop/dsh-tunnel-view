@@ -1,5 +1,5 @@
 // Keep forest generation off the critical GLB parse and first-draw path.
-export function createFormalVegetation({ inputs, vegetationRenderer, signal, camera, renderer, scene, draw, options, report,
+export function createFormalVegetation({ inputs, surfacePresets = [], vegetationRenderer, signal, camera, renderer, scene, draw, options, report,
   load = moduleUrl => import(moduleUrl) }) {
   const covers = []
   const queue = []
@@ -41,7 +41,8 @@ export function createFormalVegetation({ inputs, vegetationRenderer, signal, cam
       const binding = queue.shift()
       if (binding) {
         try {
-          const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config, scene, renderer,
+          const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config,
+            presetId: binding.presetId, surfacePreset: binding.surfacePreset, scene, renderer,
             ...options(), assetBase: vegetationRenderer.textureRoot })
           covers.push({ meshNodeId: binding.meshNodeId, cover })
         } catch (error) { message(error) }
@@ -84,6 +85,11 @@ export function createFormalVegetation({ inputs, vegetationRenderer, signal, cam
     async attach({ root, modelId, versionId }) {
       const input = inputs[modelId + '/' + versionId]
       if (!input || signal.aborted || stopped || !compatibleDescriptor()) return
+      const assetKey = root?.userData?.assetKey
+      if (typeof assetKey === 'string' && assetKey && input.sha256 !== assetKey) {
+        report('植被绑定引用的模型摘要与当前资产不一致。')
+        return
+      }
       const bound = new Set(input.meshes.map(row => row.presetId))
       if (!input.presets.some(row => row.config.enabled && bound.has(row.id))) return
       try {
@@ -99,7 +105,15 @@ export function createFormalVegetation({ inputs, vegetationRenderer, signal, cam
         const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })
         diagnostics.forEach(report)
         const enabled = bindings.filter(row => row.config.enabled)
-        queue.push(...runtime.prioritizeSeedthreeBindings(enabled, camera))
+        const resolvedSurfacePresets = Array.isArray(input.surfacePresets) ? input.surfacePresets : surfacePresets
+        queue.push(...runtime.prioritizeSeedthreeBindings(enabled, camera).map(binding => {
+          const surfacePresetId = binding.config?.surface?.presetId
+          return {
+            ...binding,
+            presetId: binding.presetId,
+            surfacePreset: resolvedSurfacePresets.find(preset => preset.id === surfacePresetId) ?? null,
+          }
+        }))
         if (queue.length) schedule()
       } catch (error) {
         if (!signal.aborted) message(error)

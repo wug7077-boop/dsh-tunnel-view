@@ -1382,8 +1382,8 @@ export function flattenTreeLevelTo(
  * 远树不灭、只是换桶——视觉上是「同形态连续位移切换」，无 pop 闪烁。
  */
 export interface TreeBucketSet {
-  /** 骨架桶（每 slot 1 实例；骨架 mesh 材质/几何与 exemplar 共享克隆） */
-  skeleton: THREE.InstancedMesh | null
+  /** 每个普通子网格独立保留几何和材质，每个树位一行（如巨人柱的茎与刺片）。 */
+  meshParts: THREE.InstancedMesh[]
   /** 卡片桶（每 slot k 实例；foliage 桶） */
   cards: Array<{ im: THREE.InstancedMesh; k: number }>
   /** 层签名（rebin 跳过无变化层；内部使用） */
@@ -1416,9 +1416,23 @@ export function createTreeBucketSet(
   opts?: { enableCanopyLighting?: boolean },
 ): TreeBucketSet {
   const { set, thickness, steps } = allocateTreeBucketSet(exemplar, capacity, opts)
-  steps.next()
-  initializeTreeThicknessSteps(thickness, seed, Infinity).next()
-  return set
+  try {
+    steps.next()
+    initializeTreeThicknessSteps(thickness, seed, Infinity).next()
+    return set
+  } catch (error) {
+    disposeTreeBucketSet(set)
+    throw error
+  }
+}
+
+/** Release the privately cloned geometry and instance buffers. Materials belong to the caller. */
+export function disposeTreeBucketSet(set: TreeBucketSet): void {
+  for (const mesh of [...set.meshParts, ...set.cards.map(card => card.im)]) {
+    mesh.removeFromParent()
+    mesh.geometry.dispose()
+    mesh.dispose()
+  }
 }
 
 /** 大桶私有候选随后会完整填充；首次上传前省去将被覆盖的单位矩阵预写。 */
@@ -1448,25 +1462,17 @@ function allocateTreeBucketSet(
   opts?: { enableCanopyLighting?: boolean },
   stepped = false,
 ): { set: TreeBucketSet; thickness: Float32Array[]; steps: Generator<void> } {
-  const set: TreeBucketSet = { skeleton: null, cards: [] }
+  const set: TreeBucketSet = { meshParts: [], cards: [] }
   const thickness: Float32Array[] = []
   const sources: THREE.Mesh[] = []
-  const visit = (node: THREE.Object3D) => {
-    for (const child of node.children) {
-      const mesh = child as THREE.Mesh
-      if ((mesh as THREE.InstancedMesh).isInstancedMesh || mesh.isMesh) sources.push(mesh)
-      else if (child.children.length > 0) visit(child)
-    }
-  }
-  visit(exemplar)
-  // 与最终桶一致：叶片全部保留，普通mesh仅保留最后一个骨架；小桶不额外让出。
-  const rows =
-    capacity *
-    (Number(sources.some(mesh => !(mesh as THREE.InstancedMesh).isInstancedMesh)) +
-      sources.reduce((n, mesh) => {
-        const inst = mesh as THREE.InstancedMesh
-        return n + (inst.isInstancedMesh ? inst.count : 0)
-      }, 0))
+  exemplar.traverse(node => { if ((node as THREE.Mesh).isMesh) sources.push(node as THREE.Mesh) })
+  exemplar.updateWorldMatrix(true, true)
+  const worldToTree = exemplar.matrixWorld.clone().invert()
+  const transform = new THREE.Matrix4(), identity = new THREE.Matrix4()
+  const rows = capacity * sources.reduce((sum, mesh) => {
+    const inst = mesh as THREE.InstancedMesh
+    return sum + (inst.isInstancedMesh ? inst.count : 1)
+  }, 0)
   function* allocate(): Generator<void> {
     for (const mesh of sources) {
       if ((mesh as THREE.InstancedMesh).isInstancedMesh) {
@@ -1538,6 +1544,9 @@ function allocateTreeBucketSet(
         im.userData.isTreeCard = true
       } else if (mesh.isMesh) {
         const geo = mesh.geometry.clone()
+        // 烘入子网格相对模板的局部变换。移株、重采地高与交接仍只写树位矩阵。
+        transform.multiplyMatrices(worldToTree, mesh.matrixWorld)
+        if (!transform.equals(identity)) geo.applyMatrix4(transform)
         geo.setAttribute(
           'aWindVec',
           new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3),
@@ -1549,13 +1558,7 @@ function allocateTreeBucketSet(
         const im = createBucketMesh(geo, mesh.material, capacity, stepped)
         im.frustumCulled = false
         im.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-        // t32（V12）：既有行为 = 只保留最后一个骨架 mesh；被替换掉的实例网及其
-        // cloned 几何必须显式释放，否则桶每次重建都会遗留几何 + 实例矩阵 buffer。
-        if (set.skeleton) {
-          set.skeleton.geometry.dispose()
-          set.skeleton.dispose()
-        }
-        set.skeleton = im
+        set.meshParts.push(im)
       }
       // 单个Three构造不可拆；仅在私有大桶的mesh之间给调度器检查预算的机会。
       if (stepped && rows > 1024) yield
@@ -1629,9 +1632,7 @@ export function prepareNearSourceCapture(
     enableCanopyLighting: true,
   })
   const group = new THREE.Group()
-  const meshes = [set.skeleton, ...set.cards.map(c => c.im)].filter(
-    (m): m is THREE.InstancedMesh => !!m,
-  )
+  const meshes = [...set.meshParts, ...set.cards.map(c => c.im)]
   meshes.forEach(m => {
     m.frustumCulled = false
     group.add(m)
@@ -1642,11 +1643,7 @@ export function prepareNearSourceCapture(
     if (released) return
     released = true
     materials.forEach(m => m.dispose())
-    meshes.forEach(m => {
-      m.geometry.dispose()
-      m.dispose()
-      group.remove(m)
-    })
+    disposeTreeBucketSet(set)
   }
   try {
     degradeSeedthreeMaterials(group, {
@@ -1680,8 +1677,7 @@ export function rebinTreeBucketSet(
   const sig = slotIndices.length > 0 ? (slotIndices.join(',') as string) : ''
   if (set._lastSig === sig) return
   set._lastSig = sig
-  if (set.skeleton) {
-    const im = set.skeleton
+  for (const im of set.meshParts) {
     for (let i = 0; i < n; i++) im.setMatrixAt(i, slots[slotIndices[i]])
     im.count = n
     im.instanceMatrix.needsUpdate = true
@@ -1762,8 +1758,7 @@ function* fillTreeBucketSetSteps(
   let remaining = rowBudget
   let sliceStarted = performance.now()
   const n = slots.length
-  if (set.skeleton) {
-    const im = set.skeleton
+  for (const im of set.meshParts) {
     im.count = n
     if (n > 0) {
       for (let i = 0; i < n; i++) {
@@ -1851,16 +1846,14 @@ export function createStaticTreeBucketSet(
   opts?: { enableCanopyLighting?: boolean },
 ): TreeBucketSet {
   const set = createTreeBucketSet(exemplar, slots.length, seed, opts)
-  fillTreeBucketSet(set, slots)
-  // （性能评估）：静态桶（构建后零运行时重写、外层为 chunk 内槽位
-  // 子集）的包络一次算死——computeBoundingSphere 按实例矩阵求包络（three r159+
-  // InstancedMesh 支持）+ 余量（风摆/贴合误差）后开启视锥剔除：视野外 chunk 桶不再
-  // 进绘制。原「桶一律 frustumCulled=false」是为防「实例扩散 + 几何包围球小」误剔的
-  // 刻意设计（见 rebinTreeBucketSet.test 注释），静态桶下可安全收紧；桶重建（子集
-  // 变化 → 本函数重入）包络同步更新。legacy rebinTreeBucketSet/createTreeBucketSet
-  // 路径不改（保持其测试与行为）。
-  enableStaticBucketCulling(set)
-  return set
+  try {
+    fillTreeBucketSet(set, slots)
+    enableStaticBucketCulling(set)
+    return set
+  } catch (error) {
+    disposeTreeBucketSet(set)
+    throw error
+  }
 }
 
 /**
@@ -1879,7 +1872,7 @@ export function* buildStaticTreeBucketSetSteps(
   try {
     yield* steps
     const rows =
-      slots.length * (Number(!!set.skeleton) + set.cards.reduce((n, card) => n + card.k, 0))
+      slots.length * (set.meshParts.length + set.cards.reduce((n, card) => n + card.k, 0))
     if (rows > 1024) {
       yield* initializeTreeThicknessSteps(thickness, seed, 1024)
       yield* fillTreeBucketSetSteps(set, slots, null, 1024)
@@ -1892,12 +1885,7 @@ export function* buildStaticTreeBucketSetSteps(
     handedOff = true
     return set
   } finally {
-    if (!handedOff) {
-      for (const mesh of [set.skeleton, ...set.cards.map(card => card.im)]) {
-        mesh?.geometry.dispose()
-        mesh?.dispose()
-      }
-    }
+    if (!handedOff) disposeTreeBucketSet(set)
   }
 }
 
@@ -1953,7 +1941,7 @@ export function updateStaticTreeBucketSet(
   sourceRows: readonly number[] = [],
 ): boolean {
   const n = slots.length
-  const meshes = [...(set.skeleton ? [{ im: set.skeleton, k: 1 }] : []), ...set.cards]
+  const meshes = [...set.meshParts.map(im => ({ im, k: 1 })), ...set.cards]
   if (
     !meshes.length ||
     changedRows.some(row => !Number.isInteger(row) || row < 0 || row >= n) ||
@@ -2009,8 +1997,7 @@ export function updateStaticTreeBucketSet(
 
   // 合并而非丢弃尚未上传的范围；同帧连续换层/交接不会漏掉前一次改写。
   const changedRanges = mergeTreeRowRanges(changedRows)
-  if (set.skeleton) {
-    const im = set.skeleton
+  for (const im of set.meshParts) {
     for (const row of changedRows) im.setMatrixAt(row, slots[row]!)
     im.count = n
     markRows(im.instanceMatrix, 1, changedRanges)
@@ -2079,9 +2066,8 @@ function* staticBucketCullingSteps(set: TreeBucketSet, rowBudget: number): Gener
   const sphere = new THREE.Sphere()
   let remaining = rowBudget
   let sliceStarted = performance.now()
-  const ims = [set.skeleton, ...set.cards.map(c => c.im)]
+  const ims = [...set.meshParts, ...set.cards.map(c => c.im)]
   for (const im of ims) {
-    if (!im) continue
     if (rowBudget === Infinity) im.computeBoundingSphere()
     else {
       if (!im.geometry.boundingSphere) im.geometry.computeBoundingSphere()
@@ -2308,18 +2294,16 @@ normal = normalize( seedthreeCanopyView + ( normal - leafFlatNormal ) * 0.9 );`,
 }
 
 export function degradeSeedthreeMaterials(group: THREE.Object3D, opts?: DegradeOptions): void {
-  group.traverse(o => {
-    if (!(o as THREE.Mesh).isMesh) return
-    const src = (o as THREE.Mesh).material as THREE.Material & {
-      map?: THREE.Texture | null
-      color?: THREE.Color
-      colorNode?: unknown
-      normalMap?: THREE.Texture | null
-      normalNode?: unknown
-      roughnessMap?: THREE.Texture | null
-      roughness?: number
-      metalness?: number
-    }
+  group.traverse(node => {
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh) return
+    mesh.material = Array.isArray(mesh.material)
+      ? mesh.material.map(material => degrade(mesh, material))
+      : degrade(mesh, mesh.material)
+  })
+
+  function degrade(mesh: THREE.Mesh, material: THREE.Material): THREE.MeshStandardMaterial {
+    const src = material as THREE.MeshStandardMaterial & { colorNode?: unknown; normalNode?: unknown }
     // （用户「树木都变白了/叶子白膜卡片」）：生产 bundle 的
     // NodeMaterial 无 .map getter（vendor 贴图只进 colorNode 节点图）——`src.map`
     // 恒 undefined，「保留 src?.color」落空为**保留叶子 SSS 内部 tint**
@@ -2356,7 +2340,7 @@ export function degradeSeedthreeMaterials(group: THREE.Object3D, opts?: DegradeO
     const canopyLighting =
       opts?.enableCanopyLighting === true &&
       leafLike &&
-      !!(o as THREE.Mesh).geometry?.getAttribute('aCanopyOrigin')
+      !!mesh.geometry.getAttribute('aCanopyOrigin')
     const degraded = new THREE.MeshStandardMaterial({
       map: srcMap ?? null,
       normalMap:
@@ -2372,10 +2356,10 @@ export function degradeSeedthreeMaterials(group: THREE.Object3D, opts?: DegradeO
       alphaTest: src.alphaTest ?? 0,
     })
     if (canopyLighting) installCanopyLighting(degraded, src)
-    if (opts?.wind) installVegetationWind(o as THREE.Mesh, degraded, opts.wind)
-    ;(o as THREE.Mesh).material = degraded
     opts?.onDegraded?.(degraded)
-  })
+    if (opts?.wind) installVegetationWind(mesh, degraded, opts.wind)
+    return degraded
+  }
 }
 
 // ── 风（§4.1 风行：作用域桥在独立小模块 wind-scope（烘焙链与本模块共用、无循环）；
@@ -4464,7 +4448,7 @@ export function createFarCardBucket(
   if (farCard.createLitMaterial) im.userData.ownsMaterial = true
   const cardsForBucket: TreeBucketSet['cards'] = [{ im, k: 3 }]
   if (options.showHorizontalCard !== true) {
-    const set: TreeBucketSet = { skeleton: null, cards: cardsForBucket }
+    const set: TreeBucketSet = { meshParts: [], cards: cardsForBucket }
     fillTreeBucketSet(set, slots, slotNormals)
     installFarCardBucketCoverage(set)
     return set
@@ -4500,7 +4484,7 @@ export function createFarCardBucket(
   topIm.userData.isTreeCardTop = true
   topIm.userData.ownsMaterial = true
   const set: TreeBucketSet = {
-    skeleton: null,
+    meshParts: [],
     cards: [...cardsForBucket, { im: topIm, k: 1 }],
   }
   fillTreeBucketSet(set, slots, slotNormals)
@@ -4551,7 +4535,7 @@ function createLowQualityFarCardBucket(
     view.attachShadow?.(im)
     cards.push({ im, k: 1 })
   }
-  const set: TreeBucketSet = { skeleton: null, cards }
+  const set: TreeBucketSet = { meshParts: [], cards }
   fillTreeBucketSet(set, slots, slotNormals)
   // 任务 C：节能档逐方向桶与均衡档桶同经此路径 ⇒ 一处覆盖两者（不因目录名 low 漏掉均衡档）
   installFarCardBucketCoverage(set)

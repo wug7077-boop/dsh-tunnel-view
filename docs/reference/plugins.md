@@ -7,7 +7,7 @@
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
 | 主插件 | `dsh-tunnel-view` | 管理线路查询、导航和预设管理，兼容旧 profile 中内置装配的资产、正式场景及验证。[主入口](../../src/index.ts) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment`。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
-| 可选业务插件 | `dsh-tunnel-view/vegetation` | 提供只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation`。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
+| 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需使用环境服务。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
@@ -33,6 +33,20 @@
 ## 资产与空间装配
 
 资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。按桩号定位时读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
+
+## 植被配置插件
+
+`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产服务可选，提供模型当前发布的版本、GLB SHA-256、下载地址和逐面身份。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏沿用按模型和版本的只读服务。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /twin/api/vegetation/vocabulary` | 20 种旧树种的控件描述、稀疏空白草稿、地表着色器定义，可使用 ETag。 |
+| `GET /twin/api/vegetation/admin` | 已保存的预设、修订、模型版本及各个 primitive 的绑定、可用渲染描述。 |
+| `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定身份含 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
+| `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
+| `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。模型引用地表预设时随响应提供对应定义。 |
+
+在植被插件的 profile 条目用 `stateFile` 指定可写 SQLite 文件的绝对路径。初次启动从 `snapshotFile` 或随包目录初始化；重启读取已保存的修订。多个独立 profile 应各自指定数据库。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。
 
 ## 正式场景装配
 

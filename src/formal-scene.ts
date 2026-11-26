@@ -120,6 +120,7 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const slots = await Promise.all(selection.map((row, index) => assemble(row, resolved[index], assets, provider, byId)))
       const vegetation = ctx.get(vegetationService) as SceneVegetationService | undefined
       const vegetationInputs: Record<string, VegetationView> = {}
+      const surfacePresets = new Map<string, { id: string; name: string; type: string; config: unknown }>()
       if (vegetation) {
         const inputs = new Map<string, VegetationView | null>()
         const enabled = new Set<string>()
@@ -137,6 +138,10 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
             if (!input) continue
             if (input.sha256 === geometry.assetKey) {
               vegetationInputs[key] = input
+              const surfaces = (input as VegetationView & {
+                surfacePresets?: { id: string; name: string; type: string; config: unknown }[]
+              }).surfacePresets
+              for (const preset of surfaces ?? []) surfacePresets.set(preset.id, preset)
               geometry.vegetationBound = true
               geometry.vegetationEnabled = enabled.has(key)
             } else if (!mismatches.has(key)) {
@@ -147,6 +152,7 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
         }
       }
       return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs,
+        surfacePresets: [...surfacePresets.values()],
         vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {

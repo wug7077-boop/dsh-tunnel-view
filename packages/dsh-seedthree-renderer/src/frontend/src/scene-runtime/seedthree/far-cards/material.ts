@@ -13,8 +13,7 @@ import {
 // 灯光批 B 流（太阳拆锚）：环境模式太阳权威 = 环境配置直连（三态解析纯函数，
 // 不依赖灯对象）；消费侧按帧从 store 快照取 env（zustand vanilla 用法，仓内既有先例）。
 // 【过渡】旧三态帧（步 3 迁移到 environment-light-frame 新合同后删，RET-05）
-import { resolveEnvironmentLightFrame, type EnvironmentSunFrame } from '../environment-light-frame'
-import { getSceneEnvironment } from '../../environment/registry'
+import { treeCardDrawSun } from '../cover-sun'
 // M5-B 山地雾：共享 uniform 对象 + 注入器（见 components/mountain-fog.ts；
 // 注入点 = #include <opaque_fragment> 之前，tone mapping 前线性空间合成一次）
 // R2 §8.2：太阳三件套改材质私有（createMountainFogSunUniforms）+ 每帧从视口槽
@@ -400,24 +399,6 @@ export function __resetFarCardEffectiveEnv(): void {
   farCardMaterialsByGl = new WeakMap()
   farCardMaterialGlPools = new WeakMap()
   farCardMaterialsUnassigned.clear()
-}
-
-/**
- * 本 gl 环境光照帧（§4.1，去 native）：从 gl 键控注册面取**本格解析结果**，
- * 新 `EnvironmentLightFrame`（sun: null|frame）——S 关/环境关/强度 0 ⇒ 显式 null
- * （调用方清太阳贡献），**无 context/场景寻灯回退**（陈旧显式 context 与场景灯都不得
- * 复活太阳）。颜色已单次线性化、方向已单位化；解析按 config 引用缓存（每帧零开销）。
- */
-function currentEnvironmentLightFrame(renderer: THREE.WebGLRenderer): {
-  enabled: boolean
-  sun: EnvironmentSunFrame | null
-} {
-  const state = getSceneEnvironment(renderer)
-  const config = state?.resolved?.config ?? null
-  return {
-    enabled: config?.enabled === true,
-    sun: config ? resolveEnvironmentLightFrame(config, state!.zone).sun : null,
-  }
 }
 
 const farCardMaterialsUnassigned = new Set<THREE.MeshBasicMaterial>()
@@ -943,7 +924,7 @@ export function createFarCardMaterial(
   // R2 §8.2：山地雾向光染色的太阳三件套为材质私有，onBeforeRender 从本视口槽拷贝
   const farCardFogSunUniforms = createMountainFogSunUniforms()
   material.userData.farCardFogSunUniforms = farCardFogSunUniforms
-  material.onBeforeRender = renderer => {
+  material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
     // M4-C 山体太阳遮挡：与「太阳来源」无关，每帧先刷可见度（无 baker/未 ready → enabled=0）；
     // 按 renderer 键控取本视口 baker（分屏多 Canvas 深度纹理不跨上下文）
     const wasSunVis = sunVisActive
@@ -967,11 +948,8 @@ export function createFarCardMaterial(
       farCardFogSunUniforms.uMFSunColor.value.copy(sunSlot.uMFSunColor.value)
       farCardFogSunUniforms.uMFSunTintGate.value = sunSlot.uMFSunTintGate.value
     }
-    // §4.1（去 native）：太阳权威 = 本格 gl 结果（新 EnvironmentLightFrame：sun:null|frame）
-    // ——S 关/强度 0 ⇒ 强度显式清 0（保留环境项，不全黑）；**无 context/场景寻灯回退**
-    // （旧 contextSun/findSceneSun native 路径已删，外来灯/陈旧 context 不得复活太阳）。
-    const envFrame = currentEnvironmentLightFrame(renderer)
-    const envSun = envFrame.sun
+    // 取本格已注册环境，或独立宿主传给当前覆盖的太阳。
+    const envSun = treeCardDrawSun(renderer, object)
     if (envSun) {
       uniforms.uSunDirection.value.set(
         envSun.direction[0],
@@ -1388,7 +1366,7 @@ export function createBalancedFarCardMaterial(
   // R2 §8.2：同节能档——雾染色太阳三件套材质私有 + 每帧从本视口槽拷贝
   const farCardFogSunUniforms = createMountainFogSunUniforms()
   material.userData.farCardFogSunUniforms = farCardFogSunUniforms
-  material.onBeforeRender = renderer => {
+  material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
     // S1：每帧按绘制 renderer 校准 lighting 三 uniform（同 createFarCardMaterialImpl）
     refreshFarCardLightingUniforms(uniforms as FarCardUniforms, renderer)
     // M5-A/残留②：每帧读本 gl 有效环境（fill 接管 ⇒ mode=1，否则 0 回配置底座）
@@ -1401,11 +1379,8 @@ export function createBalancedFarCardMaterial(
       farCardFogSunUniforms.uMFSunColor.value.copy(sunSlot.uMFSunColor.value)
       farCardFogSunUniforms.uMFSunTintGate.value = sunSlot.uMFSunTintGate.value
     }
-    // §4.1（去 native）：太阳权威 = 本格 gl 结果（新 EnvironmentLightFrame：sun:null|frame）
-    // ——S 关/强度 0 ⇒ 强度显式清 0（保留环境项，不全黑）；**无 context/场景寻灯回退**
-    // （旧 contextSun/findSceneSun native 路径已删，外来灯/陈旧 context 不得复活太阳）。
-    const envFrame = currentEnvironmentLightFrame(renderer)
-    const envSun = envFrame.sun
+    // 取本格已注册环境，或独立宿主传给当前覆盖的太阳。
+    const envSun = treeCardDrawSun(renderer, object)
     if (envSun) {
       uniforms.uSunDirection.value.set(
         envSun.direction[0],
