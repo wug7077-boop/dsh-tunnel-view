@@ -102,7 +102,7 @@ export async function capturePreviewBuffer() {
 
 // Keep the proven camera and the live buckets. Inspect bounds/location and take
 // a second local exposure only when a group submits rows but colors no pixels.
-export async function diagnosePreviewGeometry({ owner, resources }) {
+export async function diagnosePreviewGeometry({ owner, resources, referencePose }) {
   const { Scene, Matrix4, Vector3, Frustum, Raycaster } = await import('three')
   const canvas = document.querySelector('#draftCanvas canvas')
   let pass
@@ -188,14 +188,23 @@ export async function diagnosePreviewGeometry({ owner, resources }) {
     for (const material of terrainMaterials) material.visible = false
     paired('terrain-hidden')
   } finally { terrainMaterials.forEach((m, i) => { m.visible = terrainVisible[i] }) }
-  if (focus) {
+  if (focus || referencePose) {
     const eye = camera.position.clone(), quaternion = camera.quaternion.clone()
-    const distance = Math.max(2, 1.65 * Math.max(focus.size.x, focus.size.y, focus.size.z))
     try {
-      camera.position.copy(focus.center).add(new Vector3(distance * .25, distance * .25, distance))
-      camera.lookAt(focus.center)
+      let center
+      if (referencePose) {
+        if (referencePose.fov !== camera.fov) throw Error('Local reference lens differs from the mounted preview lens.')
+        center = new Vector3().fromArray(referencePose.center)
+        camera.position.fromArray(referencePose.eye)
+      } else {
+        center = focus.center
+        const distance = Math.max(2, 1.65 * Math.max(focus.size.x, focus.size.y, focus.size.z))
+        camera.position.copy(center).add(new Vector3(distance * .25, distance * .25, distance))
+      }
+      camera.lookAt(center)
       camera.updateMatrixWorld()
-      output.focus = { ...focus, center: focus.center.toArray(), size: focus.size.toArray(),
+      const bounds = referencePose ? {} : { ...focus, size: focus.size.toArray() }
+      output.focus = { ...bounds, replayed: !!referencePose, center: center.toArray(),
         eye: camera.position.toArray(), fov: camera.fov }
       paired('local')
     } finally {

@@ -13,11 +13,12 @@ import { capturePreviewBuffer, diagnosePreviewGeometry, inspectPreviewGroups } f
 
 const { values } = parseArgs({ options: {
   base: { type: 'string' }, host: { type: 'string' }, renderer: { type: 'string' }, 'texture-proof': { type: 'string' },
+  'reference-inputs': { type: 'string' }, 'focus-reference': { type: 'string' },
   phase: { type: 'string', default: 'assets' }, only: { type: 'string' }, evidence: { type: 'string', default: '/tmp/vegetation-admin-matrix' },
   timeout: { type: 'string', default: '180000' }, diagnose: { type: 'boolean' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host || !values.renderer || !values['texture-proof']) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--diagnose] [--evidence DIRECTORY]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--reference-inputs manifest.json] [--focus-reference diagnostic-report.json] [--diagnose] [--evidence DIRECTORY]')
   console.log('assets uses a GPU-disabled browser to read the installed editor vocabulary and verify HTTP bytes. Other phases run one cold draft preview at a time, without changing the saved catalog.')
   process.exit(values.help ? 0 : 2)
 }
@@ -76,6 +77,28 @@ try {
   report.fixture = { modelId: model.modelId, versionId: model.versionId, sha256: model.sha256, binding, preset: preset.id,
     revision: catalog.revision, descriptor: catalog.renderer, environment: referenceEnvironment, seed: preset.config.trees.seed }
   const all = previewCases(preset, vocabulary)
+  const reference = { modelId: model.modelId, versionId: model.versionId, sha256: model.sha256, binding,
+    presetId: preset.id, environment: referenceEnvironment, size: referenceSize, target: referenceTarget, offsets: referenceOffsets, cases: all }
+  if (values['reference-inputs']) {
+    const bytes = await readFile(values['reference-inputs'])
+    assert.deepEqual(reference, JSON.parse(bytes), 'The published inputs differ from the reference case matrix.')
+    report.referenceInputsSha256 = sha(bytes)
+  }
+  const focusPoses = new Map()
+  if (values['focus-reference']) {
+    const bytes = await readFile(values['focus-reference'])
+    const prior = JSON.parse(bytes)
+    assert.equal(prior.fixture.sha256, model.sha256)
+    for (const row of prior.cases) {
+      const pose = row.geometry?.focus
+      if (!pose) continue
+      assert.ok([pose.eye, pose.center].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)))
+      assert.equal(pose.fov, 55)
+      focusPoses.set(row.id, { eye: pose.eye, center: pose.center, fov: pose.fov })
+    }
+    assert.ok(focusPoses.size, 'No recorded local camera in the diagnostic report.')
+    report.focusReferenceSha256 = sha(bytes)
+  }
   const selected = values.only ? values.only.split(',') : null
   if (selected) for (const id of selected) assert.ok(all.some(item => item.id === id), id)
   const cases = all.filter(row => (!selected || selected.includes(row.id)) && (
@@ -224,9 +247,11 @@ try {
         })
         result.receipt = await measure()
         if (expectedGroups.length) result.groups = await groups()
-        if (values.diagnose && item.layer === 'near') {
+        if (item.layer === 'near' && (values.diagnose || focusPoses.has(item.id))) {
           const owner = item.kind === 'mixed' ? expectedGroups.find(key => !result.groups[key]?.changedPixels) : undefined
-          const { images, ...geometry } = await page.evaluate(diagnosePreviewGeometry, { owner, resources: resources[item.id] })
+          const { images, ...geometry } = await page.evaluate(diagnosePreviewGeometry, {
+            owner, resources: resources[item.id], referencePose: focusPoses.get(item.id),
+          })
           result.geometry = geometry
           for (const [key, image] of Object.entries(images))
             await writeFile(join(dir, item.id + '-' + key + '.png'), Buffer.from(image.split(',')[1], 'base64'))
