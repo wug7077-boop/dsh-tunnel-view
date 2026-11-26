@@ -1,7 +1,7 @@
 name: Xieshu delivery checks
 on:
   pull_request:
-    branches: ["main"]
+    branches: ["main", "rehearsal/governance-ui-20261126-063350"]
 permissions:
   contents: read
 jobs:
