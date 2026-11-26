@@ -38,11 +38,26 @@ for (const site of [cfg.old, cfg.new])
 const dir = join(output, 'smoke-' + randomUUID())
 await mkdir(dir, { recursive: true, mode: 0o700 })
 console.log(dir)
-const alternating = cases.join(' ') === 'abbaab'
+const alternating = cases[0] === 'abbaab'
+const firstGroup = Number(cases[1] ?? 1),
+  lastGroup = Number(cases[2] ?? 6)
+if (
+  alternating &&
+  (cases.length > 3 ||
+    !Number.isInteger(firstGroup) ||
+    !Number.isInteger(lastGroup) ||
+    firstGroup < 1 ||
+    lastGroup > 6 ||
+    firstGroup > lastGroup)
+)
+  throw Error('ABBAAB group range must be within 1..6')
+
 if (alternating && (!cfg.sampleOrbit || !['near', 'far'].includes(cfg.requiredRing)))
   throw Error('ABBAAB needs a fixed-camera orbit study')
 const entries = alternating
-  ? order.map((side, i) => ({ label: i + 1 + '-' + side + '-overview', name: side + '-overview' }))
+  ? order
+      .map((side, i) => ({ label: i + 1 + '-' + side + '-overview', name: side + '-overview' }))
+      .slice(firstGroup - 1, lastGroup)
   : (cases.length ? cases : ['new-overview', 'new-triple', 'old-overview']).map((name) => ({
       label: name,
       name,
@@ -73,7 +88,8 @@ for (const { label, name } of entries) {
     site = cfg[side],
     url = new URL(site[route])
   const disabled = variant === 'disabled'
-  if (variant && !(side === 'new' && route === 'overview' && disabled))
+  const reloadPair = variant === 'reload' && route === 'overview'
+  if (variant && !reloadPair && !(side === 'new' && route === 'overview' && disabled))
     throw Error('Unsupported diagnostic variant')
   if (
     !['old', 'new'].includes(side) ||
@@ -112,12 +128,18 @@ for (const { label, name } of entries) {
     coldNearMs: null,
     coldStableStudyMs: null,
     hotSubjectDrawnMs: null,
+    hotNearMs: null,
+    hotSixSettledMs: null,
+    hotStableStudyMs: null,
+    coldProgramFirstFrameMs: null,
+    hotProgramFirstFrameMs: null,
+    coldSixSettledMs: null,
   }
   const save = () => writeFile(join(dir, label + '.json'), JSON.stringify(report, null, 2))
   const stream = join(dir, label + '.jsonl')
   const start = Date.now()
   let phase = 'load'
-  const hardLimit = (cfg.smokeTimeoutMs ?? 60000) + (cfg.sampleOrbit ? 45000 : 15000)
+  const hardLimit = (cfg.smokeTimeoutMs ?? 60000) * (reloadPair ? 2 : 1) + (cfg.sampleOrbit ? 45000 : 15000)
   const guard = setTimeout(() => {
     report.watchdogMs = Date.now() - start
     record('watchdog', { hardLimit })
@@ -149,7 +171,8 @@ for (const { label, name } of entries) {
     const ctx = await browser.newContext({ viewport: { width: 1424, height: 805 }, deviceScaleFactor: 1 })
     await setup(ctx, site)
     const camera = cfg.camera ?? { name: '恩上大桥', position: [-240, 283, 620], target: [94, 82, 300] }
-    if (cfg.overrideCamera && route === 'overview') await installCamera(ctx, site, camera)
+    if ((cfg.overrideCamera || site.workloadFilter) && route === 'overview')
+      await installCamera(ctx, site, cfg.overrideCamera ? camera : null)
     if (disabled) {
       const path = new URL('/twin/api/formal-scene?layout=layout-overview', url).href
       await ctx.route(path, async (route) => {
@@ -255,17 +278,50 @@ for (const { label, name } of entries) {
     })
     const cdp = await ctx.newCDPSession(page)
     const paths = new Map()
+    let visit = 'cold'
+    const cacheRows = new Map()
+    if (reloadPair) {
+      report.navigations = {}
+      report.cacheReceipts = []
+      cdp.on('Network.requestServedFromCache', ({ requestId }) => {
+        const hit = cacheRows.get(requestId)
+        if (hit) hit.servedFromCache = true
+      })
+      cdp.on('Network.responseReceivedExtraInfo', ({ requestId, statusCode }) => {
+        const hit = cacheRows.get(requestId)
+        if (hit) hit.networkStatus = statusCode
+      })
+    }
     let downloaded = 0,
       finished = 0,
       requests = 0
     cdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
       requests++
-      paths.set(requestId, new URL(request.url).pathname.slice(0, 220))
+      const path = new URL(request.url).pathname.slice(0, 220)
+      paths.set(requestId, path)
+      if (site.workloadFilter?.exclusivePaths.includes(path))
+        report.errors.push('Requested excluded-only asset ' + path)
+      if (reloadPair && path !== '/__ac4_release__') {
+        const receipt = { visit, path }
+        cacheRows.set(requestId, receipt)
+        report.cacheReceipts.push(receipt)
+      }
     })
     cdp.on('Network.responseReceived', ({ requestId, response }) => {
+      const hit = cacheRows.get(requestId)
+      if (hit)
+        Object.assign(hit, {
+          status: response.status,
+          disk: response.fromDiskCache === true,
+          serviceWorker: response.fromServiceWorker === true,
+          cacheControl:
+            Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'cache-control')?.[1] ?? null,
+        })
       if (response.status >= 400) report.httpErrors.push([response.status, paths.get(requestId)])
     })
     cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+      const hit = cacheRows.get(requestId)
+      if (hit) hit.bytes = encodedDataLength
       downloaded += encodedDataLength
       finished++
       const path = paths.get(requestId)
@@ -278,7 +334,7 @@ for (const { label, name } of entries) {
       paths.delete(requestId)
     })
     await cdp.send('Network.enable')
-    const deadline = Date.now() + (cfg.smokeTimeoutMs ?? 60000)
+    let deadline = Date.now() + (cfg.smokeTimeoutMs ?? 60000)
     await page.goto(url.href, { waitUntil: 'commit', timeout: 30000 })
     let aimed = false
     let stable = null
@@ -290,6 +346,9 @@ for (const { label, name } of entries) {
         }))
         return {
           now: performance.now(),
+          timeOrigin: performance.timeOrigin,
+          workloadFilter: window.__ac4PlacementFilter ?? null,
+          navigationType: performance.getEntriesByType('navigation')[0]?.type ?? null,
           slots: [...document.querySelectorAll('.formal-part')].map((el) => ({
             ...el.dataset,
             message: el.querySelector('.formal-error')?.textContent ?? null,
@@ -325,6 +384,7 @@ for (const { label, name } of entries) {
         .filter((s) => /^(MemAvailable|SwapFree):/.test(s))
       report.last = {
         ...snap,
+        visit,
         coverage,
         state,
         meminfo,
@@ -335,8 +395,9 @@ for (const { label, name } of entries) {
       }
       record('snapshot', report.last)
       if (view?.triangles > 0 && report.cameraWitness) {
-        report.metrics.coldSubjectDrawnMs ??= snap.now
-        if (state.near) report.metrics.coldNearMs ??= snap.now
+        report.metrics[visit + 'SubjectDrawnMs'] ??= snap.now
+        report.metrics[visit + 'ProgramFirstFrameMs'] ??= view.programFirstFrameMs
+        if (state.near) report.metrics[visit + 'NearMs'] ??= snap.now
       }
       const errors = snap.slots.filter((s) => s.state === 'error' || s.issues.length)
       if (errors.length) {
@@ -376,9 +437,24 @@ for (const { label, name } of entries) {
           }
         }
       }
-      const signature = JSON.stringify(coverage.map((r) => [r.mesh, r.slots, r.near, r.far, r.quality]))
-      const ready = report.cameraWitness && studyReady(coverage, state, cfg.requiredRing, site.expectedSlots)
-      stable = stableWindow(stable, signature, snap.now, ready)
+      const signature = JSON.stringify([
+        view?.placements,
+        coverage.map((r) => [r.mesh, r.slots, r.near, r.far, r.quality]),
+      ])
+      const targetDrawn =
+        site.nearTarget == null ||
+        coverage.some((r) => r.mesh === site.nearTarget && r.near === site.nearCount && r.nearDrawn > 0)
+      const ready =
+        (!site.workloadFilter || snap.workloadFilter?.after === site.workloadFilter.after) &&
+        report.cameraWitness &&
+        (site.expectedPlacements == null || view?.placements === site.expectedPlacements) &&
+        (cfg.requiredRing !== 'near' || targetDrawn) &&
+        studyReady(coverage, state, cfg.requiredRing, site.expectedSlots)
+      const fullScene =
+        site.legacy ||
+        (view?.state === 'ready' && (site.expectedMounted == null || view.mounted === site.expectedMounted))
+      if (ready && fullScene) report.metrics[visit + 'SixSettledMs'] ??= snap.now
+      stable = stableWindow(stable, signature, snap.now, ready && fullScene)
       if (
         route === 'triple'
           ? snap.views.length === 3 &&
@@ -390,8 +466,62 @@ for (const { label, name } of entries) {
               (view.state === 'ready' &&
                 (site.expectedMounted == null || view.mounted === site.expectedMounted)))
       ) {
-        if (route === 'overview') report.metrics.coldStableStudyMs = snap.now
-        if (cfg.sampleOrbit && route === 'overview') {
+        if (route === 'overview') report.metrics[visit + 'StableStudyMs'] = snap.now
+        if (
+          cfg.capturePlacementMembers &&
+          (site.legacy || site.captureFormalMembers) &&
+          route === 'overview'
+        ) {
+          const members = await page.evaluate(
+            ({ legacy, matrices }) =>
+              legacy ? window.__ac4.placementMembers(matrices) : window.ac4FormalMembers(),
+            { legacy: site.legacy, matrices: !!site.captureTransforms },
+          )
+          const filename = label + '-' + visit + '-members.json'
+          const content = JSON.stringify(members)
+          await writeFile(join(dir, filename), content)
+          report.placementMembers ??= {}
+          report.placementMembers[visit] = {
+            filename,
+            count: members.length,
+            sha256: createHash('sha256').update(content).digest('hex'),
+          }
+          if (site.expectedPlacements != null && members.length !== site.expectedPlacements)
+            throw Error('Business member identities missing')
+        }
+        if (reloadPair) {
+          const screen = join(dir, label + '-' + visit + '.png')
+          await page.screenshot({ path: screen, timeout: 10000 })
+          report.navigations[visit] = {
+            timeOrigin: snap.timeOrigin,
+            navigationType: snap.navigationType,
+            coverage,
+            view,
+            metrics: { ...report.metrics },
+            cameraWitness: report.cameraWitness,
+          }
+          if (visit === 'cold') {
+            await page.evaluate(() => {
+              sessionStorage.removeItem('ac4-release')
+              window.__ac4.watchRelease()
+            })
+            await save()
+            phase = 'release'
+            visit = 'hot'
+            await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 45000 })
+            const receipt = await page.evaluate(() => JSON.parse(sessionStorage.getItem('ac4-release')))
+            report.navigations.cold.release = receipt
+            report.navigations.cold.explicitRelease = explicitRelease(receipt)
+            const origin = await page.evaluate(() => performance.timeOrigin)
+            if (origin === snap.timeOrigin) throw Error('Warm navigation did not create a new document')
+            phase = 'load'
+            aimed = false
+            stable = null
+            deadline = Date.now() + (cfg.smokeTimeoutMs ?? 60000)
+            continue
+          }
+        }
+        if (!reloadPair && cfg.sampleOrbit && route === 'overview') {
           phase = 'orbit'
           report.orbit = { dispatchMs: [] }
           await sampleOrbit(page, report.orbit, {
@@ -400,6 +530,22 @@ for (const { label, name } of entries) {
             timeout: 12000,
             screenshot: join(dir, label + '-fixed.png'),
           })
+          if (
+            site.expectedPlacements != null &&
+            [report.orbit.before, report.orbit.midpoint, report.orbit.after].some(
+              (v) => v?.placements !== site.expectedPlacements,
+            )
+          )
+            throw Error('Mounted placement count changed during orbit')
+          const atStart = report.orbit.before.dataset.vegetation
+            ? formalCoverage(JSON.parse(report.orbit.before.dataset.vegetation))
+            : report.orbit.legacyCoverageBefore
+          if (
+            cfg.requiredRing === 'near' &&
+            site.nearTarget != null &&
+            !atStart.some((r) => r.mesh === site.nearTarget && r.near === site.nearCount && r.nearDrawn > 0)
+          )
+            throw Error('Expected near colour draw missing at orbit start')
         }
         report.success = true
         break
@@ -414,6 +560,11 @@ for (const { label, name } of entries) {
       phase = 'release'
       report.release = await captureRelease(page, 8000)
       report.explicitRelease = explicitRelease(report.release)
+      if (reloadPair && report.navigations.hot)
+        Object.assign(report.navigations.hot, {
+          release: report.release,
+          explicitRelease: report.explicitRelease,
+        })
     }
     if (!report.success && !report.failure)
       report.failure = 'Required camera, scene, settled coverage or colour draw missing at deadline'

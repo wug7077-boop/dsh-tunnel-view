@@ -50,12 +50,15 @@
       "Wutong_Terrain_田东+林场(Wutong_Sat)": 74299,
       "Wutong_Terrain_Mesh008(Wutong_Sat.001)": 71,
       "右侧林带_种植面(草地_近似灰绿)": 60
-    }
+    },
+    "expectedPlacements": 3669,
+    "nearTarget": "Wutong_Terrain_Mesh008(Wutong_Sat.001)",
+    "nearCount": 48
   },
   "new": {
-    "profile": "ac4-ee6bd28-copy",
-    "commit": "ee6bd28",
-    "artifactSha256": "73e48ce87149e5acddf6c87cde2e1b804e1eb50f053f32e13cdfbe518f31bade",
+    "profile": "ac4-040ee59-copy",
+    "commit": "040ee59f7042b1d40a3f88af6ce0b618073d3bc7",
+    "artifactSha256": "4d07fa545b259102901c7df0605662cdb3cafb964c54a440efe9bc4d3803962e",
     "artifact": "scene-viewport.js",
     "terrainSha256": "9aea5b9c9662000f4dbf7a546dcd0f85f6f88978a7c04c71a26e180f5c90ef67",
     "inputSha256": "c9fe91355b012b0d52609ce05cefa7d3dae3e49d693675e51796c3dcf1d73a5b",
@@ -68,13 +71,13 @@
       1716538
     ],
     "legacy": false,
-    "overview": "http://127.0.0.1:33017/twin/scene-overview",
-    "triple": "http://127.0.0.1:33017/twin/scene-triple",
+    "overview": "http://127.0.0.1:49001/twin/scene-overview",
+    "triple": "http://127.0.0.1:49001/twin/scene-triple",
     "proofs": [
       {
         "kind": "client",
         "path": "/twin/formal-scene/assets/scene-viewport.js",
-        "sha256": "73e48ce87149e5acddf6c87cde2e1b804e1eb50f053f32e13cdfbe518f31bade"
+        "sha256": "4d07fa545b259102901c7df0605662cdb3cafb964c54a440efe9bc4d3803962e"
       },
       {
         "kind": "terrain",
@@ -105,17 +108,20 @@
     "expectedMounted": 3675,
     "catalogSourceSha256": "d00b2ef41e72d3f53da5bc3512657550342dd210b56e5b606b69be69142eba88",
     "expectedSlots": {
-      "1718299": 743,
+      "1716538": 60,
       "1718181": 0,
+      "1718299": 743,
       "1718566": 49,
       "1718567": 74299,
-      "1718569": 71,
-      "1716538": 60
-    }
+      "1718569": 71
+    },
+    "expectedPlacements": 3675,
+    "nearTarget": 1718569,
+    "nearCount": 48
   },
   "freshProcessPerGroup": true,
   "gpuBusyFile": "/sys/class/drm/card1/device/gpu_busy_percent",
-  "smokeTimeoutMs": 185000,
+  "smokeTimeoutMs": 220000,
   "requiredRing": "near",
   "overrideCamera": true,
   "camera": {
@@ -129,7 +135,9 @@
       -1.209,
       128.5,
       29.712
-    ]
+    ],
+    "fov": 45
   },
-  "sampleOrbit": true
+  "sampleOrbit": true,
+  "capturePlacementMembers": true
 }

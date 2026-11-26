@@ -2,7 +2,7 @@
 
 脚本在已部署的两个本机 DSH profile 上驱动正式页面。旧仓依据为 `febf821b4` 的 `.scratch/forest-model-performance/evidence/retest-20261016-quiet-01/benchmark.mjs`、`implementation/measure.js` 和 `find-runtime.js`。运行前协调 GPU 时段。两个 profile 在专用 DSH_HOME 中各用独立可写目录、PostgreSQL 副本、对象存储副本和端口。旧仓 profile 需同时重定向 Prisma、MinIO、WS、诊断日志和前端 webRoot，关闭运维配置跟随。每组 Chromium 使用临时浏览器上下文。
 
-本轮模型 1 与 9757 组合的专用配置及两处镜头见[原空间六覆盖与近树观察](#原空间六覆盖与近树观察)。
+模型 1 与 9757 的最终配置、复跑命令及同机测量见[45° 等量复测与热导航](#45-等量复测与热导航)。
 
 ## 开始采样
 
@@ -89,7 +89,7 @@ node --test test/seedthree-performance.test.js
 
 ## 原空间六覆盖与近树观察
 
-六面配置见同目录 `verify-seedthree-performance-six.json`。它记录旧隔离入口 febf821b4、新隔离入口 ee6bd28、客户端与模型文件摘要、已启用面的身份和树位。新建部署后按两个 profile 的真实地址、发布产物与签名下载接口调整 proofs。先从旧接口导出全目录，并核对新接口两个版本中的 catalogEffectiveSha256。原目录摘要为 d00b2ef41e72d3f53da5bc3512657550342dd210b56e5b606b69be69142eba88，仅启用两套 redMaple 后为 c9fe91355b012b0d52609ce05cefa7d3dae3e49d693675e51796c3dcf1d73a5b。
+六面配置见同目录 `verify-seedthree-performance-six.json`。它记录旧隔离入口 febf821b4、新隔离入口 040ee59、客户端与模型文件摘要、已启用面的身份和树位。ee6bd28 的历史配置保存在提交 aa2e8e0。新建部署后按两个 profile 的真实地址、发布产物与签名下载接口调整 proofs。先从旧接口导出全目录，并核对新接口两个版本中的 catalogEffectiveSha256。原目录摘要为 d00b2ef41e72d3f53da5bc3512657550342dd210b56e5b606b69be69142eba88，仅启用两套 redMaple 后为 c9fe91355b012b0d52609ce05cefa7d3dae3e49d693675e51796c3dcf1d73a5b。
 
 | 模型 / 版本 | Mesh | glTF 节点 / primitive | 生效树位 |
 | --- | ---: | ---: | ---: |
@@ -136,3 +136,48 @@ node scripts/verify-seedthree-performance-smoke.mjs "$P" "$OUT" abbaab
 桥底旧侧一次六面就绪，五个非空面均见远树着色，静止及拖动 P95 为 466.6、783.4 ms。新侧两次都未形成满场样本。首轮视口进入 error，初版记录缺少该格错误文字。第二轮显示 ready/settled，但仅挂载 3671/3675，模型 9758、9757、9770 分别报告 signal timed out，右侧林带缺失。新三屏三格均 settled，实际挂载 3670、16、1。近景冷导航的三次新侧离页均见显式释放，旧侧两次成功轨迹的离页未见完整释放。
 
 旧工作三屏在 80 秒观察期内有两格取得活动 WebGL 见证，绘图缓冲区均为 456×342，场景图分别有 74、10 个 Mesh。第三格缺测。旧端的 Mesh 计数和新端的业务摆放计数使用各自运行时口径。
+
+## 45° 等量复测与热导航
+
+现场旧实例中实际挂载 3669 个摆放。未过滤的新全线规格有 3675 个摆放，额外六项来自旧模型接口返回 404 的四个验收资产。等量命令按模型、版本和摆放身份校验 1001874、1001875、1001879、1001884、1001885、1001889，在隔离 Chromium 读取正式规格 JSON 时删除这六项。浏览器核对过滤前后全体几何项的 SHA-256。独有资产从当前规格移除，对其 URL 的任何请求都会使该组失败。这六项在 040ee59 共用仍有业务实例引用的 6304，独有下载清单为空。
+
+```sh
+P=scripts/verify-seedthree-performance-six.json
+OUT=/tmp/seedperf-final-rerun
+mkdir -p "$OUT"
+curl -fsS 'http://127.0.0.1:49001/twin/api/formal-scene?layout=layout-overview' > "$OUT/original.json"
+node scripts/verify-seedthree-performance-match.mjs "$P" "$OUT/original.json" "$OUT/matched.json"
+node scripts/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" abbaab
+node scripts/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" old-overview-reload new-overview-reload
+jq '.sampleOrbit=false | .overrideCamera=false | .requiredRing="far" | .camera={"name":"恩上大桥","position":[-240,283,620],"target":[94,82,300],"fov":45}' "$P" > "$OUT/bridge.json"
+node scripts/verify-seedthree-performance-smoke.mjs "$OUT/bridge.json" "$OUT" new-overview new-triple
+```
+
+各次定姿验证实际 FOV 45°、位置与目标或光轴、六面树位、近层 48 株及其颜色提交。旧侧从各 InstancedModelGroup 共用的状态读取已安装成员数，每组只计一次，独立动画部署根另计。新侧读取正式视口的 mountedCount。分段执行可使用 `abbaab 1 1` 和 `abbaab 2 6`，保留原组号，汇总时先按组号还原顺序。
+
+reload 用例在同一个 Chromium profile、上下文和标签页中导航两次。两次文档的 timeOrigin 必须不同。规格覆盖只影响页面读取的 JSON，浏览器使用正常 HTTP 缓存。cacheReceipts 记录缓存命中事件、磁盘缓存、实际网络状态、缓存响应头、传输字节和资源路径。冷页通过 pagehide 报告释放；热页完成里程碑后才安装离页探针。程序首帧来自旧应用加载诊断或新视口 firstFrameAt，地形首绘和近树颜色提交另记采样观察上界，六面首次全部清零和重复稳定时间也分别记录。
+
+交叉核验可以在等量过滤之后，单独回放旧场景的两座桥。输入必须为本轮从旧运行时活动实例索引和锚点导出的 3669 项清单。生成器验证所有模型键与坐标，仅将 9770、9773 从父标签 14259 改用 14260、14261 及其已观察到的位置。其余几何与正式实例保持各自输入。命令将这一次冷近景 A/B 保存在独立运行目录。
+
+```sh
+jq '.old.captureTransforms=true | .new.captureFormalMembers=true' "$P" > "$OUT/replay-deploy.json"
+node scripts/verify-seedthree-performance-match.mjs "$OUT/replay-deploy.json" "$OUT/original.json" "$OUT/replay.json" "$OLD_MEMBERS"
+node scripts/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" old-overview new-overview
+```
+
+旧成员文件的每条记录按数组编码，依次为模型与实例键、场景锚点，可选第三项为旧批次的摆放矩阵。新侧补充核验通过 Three 的 observe 事件读取已挂业务网格的 placements，按共享的摆放对象去重。新成员文件记录身份、位置、旋转与模型变换。未逐顶点核验的材质、裁剪、后处理与界面仍须结合固定截图解释。
+
+### 040ee59 同机结果
+
+旧部署 febf821b4 与新部署 040ee59 均在原空间正式全线上运行。相同的 45° 定姿、1424×805 缓冲区、DPR 1、六个覆盖与目标面 48 株近层均取得见证。全程使用 Chrome 157、AMD Radeon RADV RENOIR 硬件渲染。共三次旧、三次新冷启动，六组均完成固定轨迹。下表为各侧三组中位数。
+
+| 入口 | 程序首帧（秒） | 近树颜色首见（秒） | 满场六面首次清零（秒） | 静止 P95（ms） | 拖动 P95（ms，中位数与范围） |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 旧 | 6.505 | 45.340 | 52.353 | 200.0 | 233.2（200.0–233.2） |
+| 新 | 1.488 | 20.585 | 22.484 | 116.7 | 116.7（116.7–116.8） |
+
+主组 3669 项中有 3667 项身份与位置逐项相同，另两座桥按各自入口摆放。补充冷 A/B 中，回放旧桥后，3669 项身份、XYZ 和按新侧挂载数据重建的摆放矩阵均与旧运行时一致。补充旧、新拖动 P95 分别为 233.3、116.7 ms；近树首见分别为 43.631、20.514 秒。两端接收相同的指针轨迹，起止位姿一致；中点实测位姿有差异。旧 HUD、部分新截图的树冠亮度与轮廓仍有差异。上述数值只覆盖此机、此固定近景和各自正式入口。
+
+每侧另采一对同标签页热导航。旧近树首见冷/热为 43.308/41.342 秒，新为 20.339/23.352 秒。旧热页 49 个模型相关响应中 37 个由磁盘缓存提供；新端 23 个模型响应均声明 `private, no-store`，其他资源有 15 次浏览器缓存事件。两次旧离页均缺少显式释放见证，两次新离页均见活动画布在卸载后丢失上下文并移除。
+
+未过滤的 3675 项新桥底首次满场后，ANGLE 报 Vulkan 设备丢失，发生在主动卸载前。协调者随后在原生布局完成相同桥底的独立满场截图，六面清零、五个非空面均见远层颜色提交。新三屏三格实际挂载 3670、16、1。原桥底两次记录及旧端历史桥底见证仅用于完整性，最终桥底定量样本数为零。

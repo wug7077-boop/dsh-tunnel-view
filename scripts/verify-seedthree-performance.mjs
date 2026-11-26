@@ -217,6 +217,7 @@ async function awaitStudy(page, site, row) {
       if (
         !v ||
         !poseMatches(v, camera) ||
+        (site.expectedPlacements != null && v.placements !== site.expectedPlacements) ||
         (!site.legacy &&
           (v.state !== 'ready' || (site.expectedMounted != null && v.mounted !== site.expectedMounted)))
       ) {
@@ -254,6 +255,8 @@ async function inspectLoad(page, site, row, url) {
         width: view.width,
         height: view.height,
         renderer: view.renderer,
+        optics: view.optics,
+        placements: view.placements,
       }
     row.issues = snapshot.issues
     row.errors = snapshot.errors
@@ -267,6 +270,7 @@ async function inspectLoad(page, site, row, url) {
       if (
         onPose &&
         studyReady(snapshot.rows, f, cfg.requiredRing, site.expectedSlots) &&
+        (site.expectedPlacements == null || view.placements === site.expectedPlacements) &&
         (site.legacy || view.state === 'ready')
       )
         row.studyReadyMs ??= snapshot.ms
@@ -349,7 +353,8 @@ try {
     )
     try {
       await setup(ctx, site)
-      if (cfg.overrideCamera) await installCamera(ctx, site, camera)
+      if (cfg.overrideCamera || site.workloadFilter)
+        await installCamera(ctx, site, cfg.overrideCamera ? camera : null)
       const page = await ctx.newPage()
       page.on('pageerror', (e) => row.errors.push(e.message.slice(0, 300)))
       page.on('response', (r) => {
