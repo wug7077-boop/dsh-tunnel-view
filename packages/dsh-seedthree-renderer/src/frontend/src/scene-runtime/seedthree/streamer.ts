@@ -27,6 +27,7 @@ import { SeedthreeViewportAdmission, type SeedthreeViewportFrame } from './viewp
 import { planTreeBucketRows } from './bucket-rows'
 import {
   createStaticTreeBucketSet,
+  disposeTreeBucketSet,
   buildStaticTreeBucketSetSteps,
   updateStaticTreeBucketSet,
   createFarCardBucket,
@@ -930,9 +931,9 @@ export class SeedthreeStreamer {
   private applyTreeShadowToBucket(bs: TreeBucketSet, tier: SeedthreeChunkTier): void {
     const cast = this.treeShadow?.castTiers.includes(tier) === true
     const receive = this.treeShadow?.receiveTiers.includes(tier) === true
-    if (bs.skeleton) {
-      bs.skeleton.castShadow = cast
-      bs.skeleton.receiveShadow = receive
+    for (const mesh of bs.meshParts) {
+      mesh.castShadow = cast
+      mesh.receiveShadow = receive
     }
     for (const { im } of bs.cards) {
       im.castShadow = cast
@@ -1531,7 +1532,7 @@ export class SeedthreeStreamer {
     for (const state of this.blockState)
       for (const bucket of state.buckets)
         if (bucket) {
-          add(bucket.skeleton)
+          bucket.meshParts.forEach(add)
           bucket.cards.forEach(card => add(card.im))
         }
     for (const entry of [...this.farPools, ...this.outerPools])
@@ -1664,7 +1665,7 @@ export class SeedthreeStreamer {
         im.instanceMatrix.addUpdateRange(row * k * 16, k * 16)
         im.instanceMatrix.needsUpdate = true
       }
-      if (bs.skeleton) hide(bs.skeleton, 1)
+      for (const mesh of bs.meshParts) hide(mesh, 1)
       for (const { im, k } of bs.cards) hide(im, k)
       indices[row] = -1
       lookup?.delete(gi)
@@ -1822,7 +1823,7 @@ export class SeedthreeStreamer {
       }
       // 新候选完整就绪后提交；已有降级材质在复用路径保持，不重复克隆。
       const tmp = new THREE.Group()
-      if (bs.skeleton) tmp.add(bs.skeleton)
+      for (const mesh of bs.meshParts) tmp.add(mesh)
       bs.cards.forEach(c => tmp.add(c.im))
       mats = []
       try {
@@ -1832,10 +1833,7 @@ export class SeedthreeStreamer {
           enableCanopyLighting: tier === 0 || tier === 1,
         })
       } catch (error) {
-        for (const mesh of [bs.skeleton, ...bs.cards.map(card => card.im)]) {
-          mesh?.geometry.dispose()
-          mesh?.dispose()
-        }
+        disposeTreeBucketSet(bs)
         mats.forEach(material => material.dispose())
         throw error
       }
@@ -1856,7 +1854,7 @@ export class SeedthreeStreamer {
     this.applyTreeShadowToBucket(bs, tier)
     const g = this.layers[tier]
     if (!reused) {
-      if (bs.skeleton) g.add(bs.skeleton)
+      for (const mesh of bs.meshParts) g.add(mesh)
       bs.cards.forEach(c => g.add(c.im))
     }
     this.syncFarCardVisibility(tiers, idx)
@@ -1883,24 +1881,8 @@ export class SeedthreeStreamer {
     }
     st.slotIndices[tier] = null
     st.terrainDirty[tier] = false
-    const g = this.layers[tier] ?? this.layers[2]
-    if (bs.skeleton) g.remove(bs.skeleton)
-    bs.cards.forEach(c => g.remove(c.im))
-    // 块桶几何为 per-块 clone → 可释放；材质/贴图共享（exemplar / 卡烘焙）→ 不释放。
-    // （性能评估）：degrade 为每个桶 mesh 新建的标准材质**非共享**——
-    // 此前 detach 只释放几何，桶反复重建会持续积累材质对象（JS heap + renderer
-    // program/properties 缓存），是「运行一段时间后越来越卡」的候选根因。修复：
-    // 按桶记录 degrade 产物并 release；m.dispose() 只释放 program 引用，不触碰共享
-    // 贴图（贴图仍属 exemplar/卡烘焙，随覆盖级生命周期统一释放）。
-    bs.skeleton?.geometry.dispose()
-    bs.cards.forEach(c => c.im.geometry.dispose())
-    // t32（V12 泄漏修复）：必须同时释放 mesh 级实例属性 buffer——three r184 中
-    // `instanceMatrix`/`instanceColor` 的 GPU buffer 只由 `instancedMesh.dispose()`
-    // → `WebGLObjects.onInstancedMeshDispose` → `attributes.remove(instanceMatrix)`
-    // 释放；只 dispose geometry 会遗留实例矩阵 buffer（实测跨层往返净 +2736/20 次、
-    // bufferData 472.74 MB/10 次，而 VAO 平衡）。
-    bs.skeleton?.dispose()
-    bs.cards.forEach(c => c.im.dispose())
+    disposeTreeBucketSet(bs)
+    // 降级材质属于当前块；共享模板贴图随覆盖级租约释放。
     st.mats[tier]?.forEach(m => m.dispose())
     st.mats[tier] = null
   }
