@@ -248,6 +248,10 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 旧仓库 `tunnel-view-dsh` 是历史参考，盘点基线为 `febf821b4`。旧包 `dsh-plugin/cordis.patch.yml` 声明了 69 个注册入口，其中 50 个是功能入口。下表按业务和依赖归组，注册行与实现以该提交的配置和源码为准。
 
+### 植被运行验证
+
+`npm run build` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive 及停用预设。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
+
 ### 每批迁移规则
 
 整轮迁移完成后可删除本节，各批次的交付与验收记录继续保留。

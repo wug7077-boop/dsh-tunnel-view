@@ -1,0 +1,22 @@
+/** 示例与正式最远环共用的白橡树卡配方；改动两端同时生效。 */
+export const REFERENCE_TREE_SEEDS = Object.freeze([31, 78, 125, 172])
+export const REFERENCE_TREE_CONTROLS = Object.freeze({
+  height: 9,
+  branchDensity: 32,
+  leavesPerBranch: 24,
+  leafSize: 0.62,
+  crownShape: 1,
+  trunkThickness: 0.65,
+  gnarliness: 35,
+  trunks: 2,
+})
+export const REFERENCE_TREE_VERTEX =
+  'varying vec2 vUv;varying vec3 vWorld;varying vec3 vLocal;varying vec3 vNormal;void main(){vUv=uv;vec4 local=vec4(position,1.0);vec3 n=normal;\n#ifdef USE_INSTANCING\n local=instanceMatrix*local;n=mat3(instanceMatrix)*n;\n#endif\n vLocal=local.xyz;vWorld=(modelMatrix*local).xyz;vNormal=normalize(mat3(modelMatrix)*n);gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.0);}'
+export const REFERENCE_TREE_FRAGMENT =
+  '\nvarying vec2 vUv;varying vec3 vWorld;varying vec3 vLocal;varying vec3 vNormal;\nuniform sampler2D uMap;uniform vec3 uTint;uniform vec3 uCenter;uniform vec3 uRadius;uniform vec3 uRoot;\nuniform float uLeaf;uniform float uBake;uniform float uMaxHeight;\nvoid main(){vec4 sampleColor=texture2D(uMap,vUv);if(sampleColor.a<.43)discard;vec3 base=sampleColor.rgb*uTint;float naturalLuma=dot(base,vec3(.2126,.7152,.0722));base=mix(base,vec3(naturalLuma*.68,naturalLuma*.85,naturalLuma*.70),.48)*vec3(.78,.77,.92);\n if(uBake>.5&&uBake<1.5){gl_FragColor=vec4(base,1.0);return;}\n if(uBake>1.5){vec3 q=(vLocal-uCenter)/uRadius;vec3 outward=normalize(q+vec3(0,.16,0));vec3 lobe=normalize(sin(vLocal*vec3(1.17,.96,1.08))+vec3(0,.25,.10));vec3 crown=normalize(outward*.72+lobe*.38);vec3 n=normalize(mix(normalize(vNormal),crown,uLeaf*.78));float ao=mix(1.0,.38+.62*smoothstep(.25,.95,length(q)),uLeaf);gl_FragColor=vec4(n*.5+.5,ao);return;}\n vec3 crownN=normalize((vLocal-uCenter)/(uRadius*uRadius)+vec3(0,.10,0));\n vec3 normal=mix(normalize(vNormal),crownN,uLeaf);\n float ao=mix(1.0,.60+.40*smoothstep(.22,.92,vLocal.y/uMaxHeight),uLeaf);\n vec3 color=forestLight(base,groundN(uRoot.xz),normal,ao,mountainShadow(vec3(uRoot.x,ground(uRoot.xz)+1.0,uRoot.z)));\n gl_FragColor=vec4(atmosphere(color,vWorld),1.0);\n #include <colorspace_fragment>\n}'
+export const REFERENCE_CARD_VERTEX =
+  '\nuniform float uSpan;uniform float uTreeHeight;uniform float uSize;\nvarying vec2 vUv;varying vec3 vWorld;varying vec3 vRoot;varying vec2 vCell;varying float vAngle;varying float vShade;\nvoid main(){vec3 root=(instanceMatrix*vec4(0,0,0,1)).xyz;float scale=length(instanceMatrix[0].xyz)*uSize;float angle=-atan(instanceMatrix[0].z,instanceMatrix[0].x);\n vec3 toCamera=normalize(cameraPosition-root);vec3 right=normalize(cross(vec3(0,1,0),toCamera)),up=normalize(cross(toCamera,right));\n float az=atan(toCamera.x,toCamera.z)-angle;float viewId=mod(floor(az/6.2831853*8.0+.5)+80.0,8.0);float elevation=asin(clamp(toCamera.y,-1.0,1.0))*57.29578;float row=clamp(floor((elevation-15.0)/30.0+.5),0.0,2.0);\n float captureElevation=(15.0+row*30.0)*.01745329;float anchorFix=uTreeHeight*.5*scale*(cos(captureElevation)-cos(asin(toCamera.y)));vec3 world=root+vec3(0,uTreeHeight*.5*scale,0)+up*anchorFix+(right*position.x+up*position.y)*uSpan*scale;\n vUv=uv;vWorld=world;vRoot=root;vCell=vec2(viewId,row);vAngle=angle;vShade=fract(sin(root.x*17.31+root.z*11.28)*4134.53);\n gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0);\n}'
+export const REFERENCE_CARD_FRAGMENT =
+  '\nuniform sampler2D uAtlas;uniform sampler2D uNormalAtlas;uniform float uVariation;\nvarying vec2 vUv;varying vec3 vWorld;varying vec3 vRoot;varying vec2 vCell;varying float vAngle;varying float vShade;\nvoid main(){vec2 uv=(vCell+mix(vec2(.004),vec2(.996),vUv))/vec2(8.0,3.0);vec4 texel=texture2D(uAtlas,uv);if(texel.a<.46)discard;\n vec4 na=texture2D(uNormalAtlas,uv);vec3 n=normalize(na.rgb*2.0-1.0);float c=cos(vAngle),ss=sin(vAngle);n=vec3(c*n.x+ss*n.z,n.y,-ss*n.x+c*n.z);\n vec3 base=texel.rgb*(1.0+(vShade-.5)*uVariation*.65);vec3 macro=groundN(vRoot.xz);float visible=mountainShadow(vRoot+vec3(0,3.0,0));\n vec3 color=forestLight(base,macro,n,clamp(na.a,.38,1.0),visible);color=atmosphere(color,vWorld);\n gl_FragColor=vec4(color,1.0);\n #include <colorspace_fragment>\n}'
+export const REFERENCE_FOREST_LIGHT_GLSL =
+  'vec3 forestLight(vec3 albedo,vec3 macroN,vec3 microN,float ao,float vis){float direct=max(dot(microN,uSun),0.0),slope=.76+.24*max(dot(macroN,uSun),0.0);vec3 ambient=vec3(.14,.21,.22)*ao;vec3 daylight=vec3(1.85,1.74,1.40)*direct*vis*slope;float back=pow(max(dot(-microN,uSun),0.0),2.0)*.10;return albedo*(ambient+daylight+vec3(.58,.7,.3)*back);}'
