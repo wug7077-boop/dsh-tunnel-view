@@ -244,7 +244,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
         element?.dispose()
         streamers.forEach(s => s.dispose())
         // A cooperative bake may still be reading its exemplar until its next abort checkpoint.
-        const release = () => refs.reverse().forEach(ref => ref.release())
+        const release = () => refs.splice(0).reverse().forEach(ref => ref.release())
         if (tasks.size) void Promise.allSettled([...tasks]).then(release)
         else release()
       },
@@ -253,19 +253,20 @@ export function mountSeedthreeCover(options: CoverOptions) {
 
   const witnesses = watchFirstDraws(cover, layers, renderer)
   releases.push(witnesses.dispose)
-  let placement = startPlacement()
+  let placement: ReturnType<typeof startPlacement> | null = startPlacement()
+  let lastStats = placement.stats()
   if (config.enabled) {
     scene.add(cover)
     cover.add(...layers)
     if (trees.enabled) releases.push(streamerOptions.quality === 'balanced'
       ? registerNearSourceColorAdjust(renderer, streamerOptions.colorAdjust)
       : registerFarCardLightingOverride(renderer, streamerOptions.lighting))
-    releases.push(bindGpuResourceOwner(renderer.domElement, () => placement.resources()))
+    releases.push(bindGpuResourceOwner(renderer.domElement, () => placement?.resources() ?? []))
   }
   return {
     group: cover,
     update(camera: THREE.Camera, sun: CanopySunFrame | null = null) {
-      if (disposed || !config.enabled) return
+      if (!placement || !config.enabled) return
       mesh.updateWorldMatrix(true, false)
       if (placement.moved()) {
         placement.stop()
@@ -287,21 +288,26 @@ export function mountSeedthreeCover(options: CoverOptions) {
       const currentWind = wind()
       windUniforms.strength.value = currentWind.strength
       windUniforms.time.value = performance.now() * 0.001 * currentWind.speed
+      const current = placement
       runWithSeedthreeWindScope(currentWind, () => {
-        placement.streamers.forEach(s => s.update(eye.x, eye.y, eye.z, forward, screen, sun, frame))
-        placement.element?.update(eye.x, eye.y, eye.z)
+        current.streamers.forEach(s => s.update(eye.x, eye.y, eye.z, forward, screen, sun, frame))
+        current.element?.update(eye.x, eye.y, eye.z)
       })
     },
     setTreeShadow(policy: SeedthreeTreeShadowPolicy | null) {
       treeShadow = policy
-      placement.streamers.forEach(s => s.applyTreeShadowPolicy(policy))
+      placement?.streamers.forEach(s => s.applyTreeShadowPolicy(policy))
     },
-    stats: () => ({ ...placement.stats(), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer) }),
+    stats: () => ({ ...(placement?.stats() ?? lastStats), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer) }),
     dispose() {
       if (disposed) return
       disposed = true
       releases.forEach(release => release())
-      placement.stop()
+      if (placement) {
+        lastStats = placement.stats()
+        placement.stop()
+        placement = null
+      }
       cover.removeFromParent()
     },
   }

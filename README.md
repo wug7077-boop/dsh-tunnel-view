@@ -250,7 +250,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ### 植被运行验证
 
-`npm run build` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive 及停用预设。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
+`npm run build` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive、停用预设，以及三次主动切换镜头的单层像素差异。`VEGETATION_EVIDENCE` 可指定报告和截图目录，Linux Vulkan 验收可设 `VEGETATION_VULKAN=1`。用 `node scripts/verify-vegetation-layout.mjs <terrain.json> <terrain.glb> <旧仓根目录>` 逐面比较两棵代码树对同一份 GLB 算出的全部树位矩阵。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
 
 ### 每批迁移规则
 

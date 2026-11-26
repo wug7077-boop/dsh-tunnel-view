@@ -1,0 +1,440 @@
+{
+  "device": "ANGLE (AMD, Vulkan 1.4.318 (AMD Radeon Graphics (RADV RENOIR) (0x00001636)), radv)",
+  "released": {
+    "identities": [
+      {
+        "meshNodeId": 1718299,
+        "primitive": {
+          "gltfNodeIndex": 50,
+          "gltfMeshIndex": 40,
+          "primitiveIndex": 0
+        },
+        "species": "redMaple",
+        "enabled": false
+      },
+      {
+        "meshNodeId": 1718181,
+        "primitive": {
+          "gltfNodeIndex": 57,
+          "gltfMeshIndex": 47,
+          "primitiveIndex": 0
+        },
+        "species": "redMaple",
+        "enabled": false
+      },
+      {
+        "meshNodeId": 1718566,
+        "primitive": {
+          "gltfNodeIndex": 59,
+          "gltfMeshIndex": 49,
+          "primitiveIndex": 0
+        },
+        "species": "redMaple",
+        "enabled": false
+      },
+      {
+        "meshNodeId": 1718567,
+        "primitive": {
+          "gltfNodeIndex": 64,
+          "gltfMeshIndex": 54,
+          "primitiveIndex": 0
+        },
+        "species": "redMaple",
+        "enabled": false
+      },
+      {
+        "meshNodeId": 1718569,
+        "primitive": {
+          "gltfNodeIndex": 71,
+          "gltfMeshIndex": 61,
+          "primitiveIndex": 1
+        },
+        "species": "redMaple",
+        "enabled": false
+      }
+    ],
+    "stats": [
+      {
+        "farCards": [
+          {
+            "species": "redMaple",
+            "requested": "balanced",
+            "effective": "balanced",
+            "reason": null
+          }
+        ],
+        "slots": 743,
+        "tiers": [
+          {
+            "near": 0,
+            "mid": 0,
+            "far": 743,
+            "hidden": 0
+          }
+        ],
+        "outer": [
+          0
+        ],
+        "pending": 0,
+        "errors": [],
+        "firstDrawMs": {
+          "near": null,
+          "mid": null,
+          "far": 12560.199999928474,
+          "element": null
+        },
+        "farBytes": 44736512,
+        "outerBytes": 0
+      },
+      {
+        "farCards": [],
+        "slots": 0,
+        "tiers": [],
+        "outer": [],
+        "pending": 0,
+        "errors": [],
+        "firstDrawMs": {
+          "near": null,
+          "mid": null,
+          "far": null,
+          "element": null
+        },
+        "farBytes": 44736512,
+        "outerBytes": 0
+      },
+      {
+        "farCards": [
+          {
+            "species": "redMaple",
+            "requested": "balanced",
+            "effective": "balanced",
+            "reason": null
+          }
+        ],
+        "slots": 49,
+        "tiers": [
+          {
+            "near": 0,
+            "mid": 0,
+            "far": 49,
+            "hidden": 0
+          }
+        ],
+        "outer": [
+          0
+        ],
+        "pending": 0,
+        "errors": [],
+        "firstDrawMs": {
+          "near": null,
+          "mid": null,
+          "far": null,
+          "element": null
+        },
+        "farBytes": 44736512,
+        "outerBytes": 0
+      },
+      {
+        "farCards": [
+          {
+            "species": "redMaple",
+            "requested": "balanced",
+            "effective": "balanced",
+            "reason": null
+          }
+        ],
+        "slots": 74299,
+        "tiers": [
+          {
+            "near": 0,
+            "mid": 0,
+            "far": 74299,
+            "hidden": 0
+          }
+        ],
+        "outer": [
+          0
+        ],
+        "pending": 0,
+        "errors": [],
+        "firstDrawMs": {
+          "near": null,
+          "mid": null,
+          "far": 4630.5,
+          "element": null
+        },
+        "farBytes": 44736512,
+        "outerBytes": 0
+      },
+      {
+        "farCards": [
+          {
+            "species": "redMaple",
+            "requested": "balanced",
+            "effective": "balanced",
+            "reason": null
+          }
+        ],
+        "slots": 71,
+        "tiers": [
+          {
+            "near": 0,
+            "mid": 0,
+            "far": 71,
+            "hidden": 0
+          }
+        ],
+        "outer": [
+          0
+        ],
+        "pending": 0,
+        "errors": [],
+        "firstDrawMs": {
+          "near": 7353.399999976158,
+          "mid": 10623.899999976158,
+          "far": 5620.100000023842,
+          "element": 471.7999999523163
+        },
+        "farBytes": 44736512,
+        "outerBytes": 0
+      }
+    ],
+    "receipts": [
+      {
+        "tier": "near",
+        "meshNodeId": 1718569,
+        "target": [
+          -1.2091465465983333,
+          117.5,
+          -8.287670532585025
+        ],
+        "eye": [
+          -1.2091465465983333,
+          132.5,
+          21.712329467414975
+        ],
+        "changed": 63281,
+        "triangles": 3476216,
+        "witnessedMs": 7353.399999976158,
+        "assigned": 48
+      },
+      {
+        "tier": "mid",
+        "meshNodeId": 1718569,
+        "target": [
+          -1.2091465465983333,
+          117.5,
+          -8.287670532585025
+        ],
+        "eye": [
+          -1.2091465465983333,
+          183.5,
+          116.71232946741497
+        ],
+        "changed": 5292,
+        "triangles": 2674272,
+        "witnessedMs": 10623.899999976158,
+        "assigned": 71
+      },
+      {
+        "tier": "far",
+        "meshNodeId": 1718569,
+        "target": [
+          -1.2091465465983333,
+          117.5,
+          -8.287670532585025
+        ],
+        "eye": [
+          -1.2091465465983333,
+          217.5,
+          236.71232946741497
+        ],
+        "changed": 1754,
+        "triangles": 115777,
+        "witnessedMs": 5620.100000023842,
+        "assigned": 71
+      }
+    ]
+  },
+  "initial": [
+    {
+      "farCards": [
+        {
+          "species": "redMaple",
+          "requested": "low",
+          "effective": "low",
+          "reason": null
+        }
+      ],
+      "slots": 12,
+      "tiers": [
+        {
+          "near": 6,
+          "mid": 6,
+          "far": 0,
+          "hidden": 0
+        }
+      ],
+      "outer": [
+        0
+      ],
+      "pending": 0,
+      "errors": [],
+      "firstDrawMs": {
+        "near": 1074.6999999284744,
+        "mid": null,
+        "far": 761.6000000238419,
+        "element": 114.19999992847443
+      },
+      "farBytes": 1048572,
+      "outerBytes": 0
+    },
+    {
+      "farCards": [
+        {
+          "species": "redMaple",
+          "requested": "low",
+          "effective": "low",
+          "reason": null
+        }
+      ],
+      "slots": 12,
+      "tiers": [
+        {
+          "near": 0,
+          "mid": 6,
+          "far": 6,
+          "hidden": 0
+        }
+      ],
+      "outer": [
+        0
+      ],
+      "pending": 0,
+      "errors": [],
+      "firstDrawMs": {
+        "near": null,
+        "mid": null,
+        "far": 761.4000000953674,
+        "element": null
+      },
+      "farBytes": 1048572,
+      "outerBytes": 0
+    }
+  ],
+  "far": [
+    {
+      "farCards": [
+        {
+          "species": "redMaple",
+          "requested": "low",
+          "effective": "low",
+          "reason": null
+        }
+      ],
+      "slots": 12,
+      "tiers": [
+        {
+          "near": 0,
+          "mid": 0,
+          "far": 12,
+          "hidden": 0
+        }
+      ],
+      "outer": [
+        0
+      ],
+      "pending": 0,
+      "errors": [],
+      "firstDrawMs": {
+        "near": 1074.6999999284744,
+        "mid": null,
+        "far": 761.6000000238419,
+        "element": 114.19999992847443
+      },
+      "farBytes": 1048572,
+      "outerBytes": 0
+    },
+    {
+      "farCards": [
+        {
+          "species": "redMaple",
+          "requested": "low",
+          "effective": "low",
+          "reason": null
+        }
+      ],
+      "slots": 12,
+      "tiers": [
+        {
+          "near": 0,
+          "mid": 0,
+          "far": 12,
+          "hidden": 0
+        }
+      ],
+      "outer": [
+        0
+      ],
+      "pending": 0,
+      "errors": [],
+      "firstDrawMs": {
+        "near": null,
+        "mid": null,
+        "far": 761.4000000953674,
+        "element": null
+      },
+      "farBytes": 1048572,
+      "outerBytes": 0
+    }
+  ],
+  "changed": 87811,
+  "materials": [
+    "/seedthree-assets/bark/red_maple_albedo.png",
+    "/seedthree-assets/leaves/red_maple_single_albedo.png",
+    "/seedthree-assets/leaves/white_oak_single_albedo.png",
+    "/seedthree-assets/leaves/grass_tuft.png",
+    "/seedthree-assets/ground/rock_albedo.png",
+    "/seedthree-assets/bark/white_oak_albedo.png"
+  ],
+  "maxMeshTriangles": 23136,
+  "budget": 1048572,
+  "afterOneRelease": 1048572,
+  "afterLastRelease": 0,
+  "restoredTriangles": 168,
+  "restoredPixels": 3303,
+  "retainedWhileOtherAlive": 1048572,
+  "otherViewport": {
+    "farCards": [
+      {
+        "species": "redMaple",
+        "requested": "low",
+        "effective": "low",
+        "reason": null
+      }
+    ],
+    "slots": 12,
+    "tiers": [
+      {
+        "near": 0,
+        "mid": 0,
+        "far": 12,
+        "hidden": 0
+      }
+    ],
+    "outer": [
+      0
+    ],
+    "pending": 0,
+    "errors": [],
+    "firstDrawMs": {
+      "near": null,
+      "mid": null,
+      "far": 255.5,
+      "element": null
+    },
+    "farBytes": 1048572,
+    "outerBytes": 0
+  },
+  "otherAfterRelease": 0
+}
