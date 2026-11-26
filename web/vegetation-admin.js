@@ -6,6 +6,7 @@ const storageKey = 'vegetation-admin-drafts-v1'
 const clone = structuredClone
 let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false
 let drafts = new Map(), bases = new Map()
+let targetFilter = () => true, showAssetCandidates = false, restrictBindingActions = false
 try {
   const saved = JSON.parse(localStorage.getItem(storageKey) || sessionStorage.getItem(storageKey) || '{}')
   drafts = new Map(saved.drafts || [])
@@ -29,6 +30,21 @@ const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 const changed = () => !equal(current(), base())
 const target = x => ({ modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
 const label = x => `${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
+const targetKey = x => JSON.stringify(target(x))
+const visibleTargets = () => targets.filter(targetFilter)
+const selectedBindingTarget = () => visibleTargets().find(x => targetKey(x) === $('allTargets').value)
+const bindingLabel = x => {
+  const id = x.mesh.presetId
+  if (id == null) return '未绑定'
+  const preset = rows().find(row => row.id === id)
+  return `已绑定：${preset ? preset.name : '未知预设'}（${id}）`
+}
+function updateBindingControls() {
+  const selection = selectedBindingTarget()
+  $('bind').disabled = !selection || !rows().some(row => row.id === active)
+  $('unbind').disabled = !selection || selection.mesh.presetId == null
+  for (const button of $('refs').querySelectorAll('[data-target-key]')) button.disabled = restrictBindingActions && (!selection || button.dataset.targetKey !== targetKey(selection))
+}
 function select(id) {
   disposePreview()
   active = id
@@ -110,7 +126,7 @@ function render() {
   $('refs').replaceChildren(); $('targets').replaceChildren()
   refs(active).forEach(x => {
     const box = element('div', null, 'ref'); box.append(element('strong', label(x)))
-    const button = element('button', '复制预设并改绑此面')
+    const button = element('button', '复制预设并改绑此面'); button.dataset.targetKey = targetKey(x)
     button.onclick = () => {
       const name = prompt('新预设名称', current().name + ' 副本')
       if (name) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
@@ -119,12 +135,19 @@ function render() {
     const option = element('option', label(x)); option.value = String(targets.indexOf(x)); $('targets').append(option)
   })
   $('allTargets').replaceChildren()
-  targets.forEach((x, i) => { const option = element('option', label(x) + (x.mesh.presetId != null ? ' · 已绑定' : '')); option.value = String(i); $('allTargets').append(option) })
-  if ([...$('allTargets').options].some(o => o.value === selectedTarget)) $('allTargets').value = selectedTarget
+  const placeholder = element('option', '请选择具体模型面'); placeholder.value = ''
+  $('allTargets').append(placeholder)
+  $('assetCandidates').replaceChildren()
+  if (showAssetCandidates) $('assetCandidates').append(element('p', '此资产行包含以下模型面，请选择具体 primitive：', 'hint'))
+  for (const x of visibleTargets()) {
+    const description = `${label(x)} · ${bindingLabel(x)}`
+    const option = element('option', description); option.value = targetKey(x); $('allTargets').append(option)
+    if (showAssetCandidates) $('assetCandidates').append(element('p', description, 'hint'))
+  }
+  $('allTargets').value = [...$('allTargets').options].some(o => o.value === selectedTarget) ? selectedTarget : ''
   $('openPreview').disabled = !refs(active).length
   $('delete').disabled = !p || refs(active).length > 0
-  $('bind').disabled = !p || !targets.length
-  $('unbind').disabled = !targets.length
+  updateBindingControls()
 }
 function notice(title, lines, action, actionLabel = '确认') {
   $('noticeTitle').textContent = title
@@ -133,12 +156,17 @@ function notice(title, lines, action, actionLabel = '确认') {
   $('apply').onclick = () => { $('notice').close(); action?.() }
   $('notice').showModal()
 }
+function surfaceDefinitions() {
+  const combined = new Map()
+  for (const entry of [...(vocabulary.shaders || []), ...(catalog.surfacePresets || [])]) combined.set(entry.id, entry)
+  return [...combined.values()]
+}
 async function refreshCatalog() {
   const response = await fetch(API)
   if (!response.ok) throw Error(`无法读取植被目录（HTTP ${response.status}）`)
   catalog = await response.json()
   targets = catalog.models.flatMap(model => model.meshes.map(mesh => ({ model, mesh })))
-  editor.configure(vocabulary, catalog.surfacePresets)
+  editor.configure(vocabulary, surfaceDefinitions())
 }
 async function load() {
   const response = await fetch('/twin/api/vegetation/vocabulary')
@@ -212,8 +240,9 @@ $('save').onclick = () => {
     () => mutate({ operation: active === 'new' ? 'create' : 'update', ...(active === 'new' ? {} : { presetId: active }), ...value }), diverged ? '覆盖最新版本' : '确认保存')
 }
 $('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
-$('bind').onclick = () => { const x = targets[Number($('allTargets').value)]; if (x && active !== 'new') mutate({ operation: 'bind', target: target(x), presetId: active }) }
-$('unbind').onclick = () => { const x = targets[Number($('allTargets').value)]; if (x) mutate({ operation: 'bind', target: target(x), presetId: null }) }
+$('allTargets').onchange = updateBindingControls
+$('bind').onclick = () => { const x = selectedBindingTarget(); if (x && active !== 'new') mutate({ operation: 'bind', target: target(x), presetId: active }) }
+$('unbind').onclick = () => { const x = selectedBindingTarget(); if (x && x.mesh.presetId != null) mutate({ operation: 'bind', target: target(x), presetId: null }) }
 $('dismiss').onclick = () => $('notice').close()
 $('admin-menu-toggle').onclick = () => document.body.toggleAttribute('data-menu-open')
 $('templates').onclick = async () => {
@@ -284,7 +313,7 @@ $('openPreview').onclick = async () => {
         $(source + 'Status').textContent = details.join(' · ')
       } })
       previews.push(controller)
-      await controller.update({ renderer: catalog.renderer, model, binding, presetId: p.id, surfacePreset: catalog.surfacePresets?.find(s => s.id === config.surface?.presetId) || null, config, source, camera: $('camera').value })
+      await controller.update({ renderer: catalog.renderer, model, binding, presetId: p.id, surfacePreset: surfaceDefinitions().find(s => s.id === config.surface?.presetId) || null, config, source, camera: $('camera').value })
     }))
   } catch (error) { if (generation === previewGeneration) $('savedStatus').textContent = $('draftStatus').textContent = error.message }
 }
@@ -295,9 +324,24 @@ window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview(
 try {
   await load()
   const q = new URLSearchParams(location.search)
-  const exactPrimitive = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => q.has(key))
-  const match = targets.find(x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (!q.has('assetMeshId') || String(x.mesh.assetMeshId) === q.get('assetMeshId')) && (exactPrimitive ? ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => String(x.mesh[key]) === q.get(key)) : q.has('assetMeshId')))
+  const indexKeys = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']
+  const hasIdentity = q.has('modelId') || q.has('versionId') || q.has('assetMeshId') || indexKeys.some(key => q.has(key)) || q.has('sha256')
+  const hasIndices = indexKeys.every(key => q.has(key))
+  const partialIndices = indexKeys.some(key => q.has(key)) && !hasIndices
+  const matchesScope = x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (!q.has('assetMeshId') || String(x.mesh.assetMeshId) === q.get('assetMeshId'))
+  const candidates = hasIdentity && !partialIndices ? targets.filter(matchesScope) : []
+  const precise = hasIndices ? candidates.filter(x => indexKeys.every(key => String(x.mesh[key]) === q.get(key))) : []
+  const valid = hasIdentity && q.has('modelId') && q.has('versionId') && !partialIndices && (hasIndices ? precise.length === 1 : q.has('assetMeshId') && candidates.length > 0)
+  const match = valid ? (hasIndices ? precise[0] : candidates.length === 1 ? candidates[0] : null) : null
+  if (hasIdentity) {
+    targetFilter = valid ? (q.has('assetMeshId') ? matchesScope : () => true) : () => false
+    showAssetCandidates = valid && q.has('assetMeshId')
+    restrictBindingActions = q.has('assetMeshId') || !valid
+  }
   select(match?.mesh.presetId ?? rows()[0]?.id ?? 'new')
-  if (match) { $('allTargets').value = String(targets.indexOf(match)); document.querySelector('[data-tab="bindings"]').click() }
-  else if (q.has('modelId') || q.has('versionId')) notice('模型面未匹配', ['模型版本、SHA 或 primitive 身份与当前目录不一致，请从资产入口重新选择。'])
+  if (valid) {
+    if (match) $('allTargets').value = targetKey(match)
+    updateBindingControls()
+    document.querySelector('[data-tab="bindings"]').click()
+  } else if (hasIdentity) notice('模型面未匹配', ['模型版本、资产行、SHA 或 primitive 身份与当前目录不一致，请从资产入口重新选择。'])
 } catch (error) { document.querySelector('[data-od-state="error"]').hidden = false; document.querySelector('[data-od-state="error"]').textContent = error.message }

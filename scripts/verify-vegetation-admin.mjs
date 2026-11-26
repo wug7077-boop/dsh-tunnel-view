@@ -14,7 +14,7 @@ source.config.trees.controls = { customUnknown: 17 }
 source.config.surface = { ...source.config.surface, presetId: 'surface-a' }
 const mixPreset = structuredClone(fixture.presets[1]); mixPreset.name = '混交测试'; mixPreset.config.trees.enabled = true
 mixPreset.config.trees.speciesMix = [{ species: 'whiteOak', weight: 1, seed: 1, controls: { mystery: 9 }, lod: {} }, { species: 'redMaple', weight: 2, seed: 2, controls: {}, lod: { mysteryLod: 3 } }]
-let catalog = { revision: 1, presets: [source, mixPreset], models: [{ modelId: 1, versionId: 2, sha256: 'abc', modelName: '测试模型', version: 'v1', glbUrl: '/model.glb', meshes: [{ meshNodeId: 1718569, name: '面 0', gltfNodeIndex: 71, gltfMeshIndex: 3, primitiveIndex: 0, presetId: source.id }, { meshNodeId: 1718570, name: '面 1', gltfNodeIndex: 71, gltfMeshIndex: 3, primitiveIndex: 1, presetId: null }] }], renderer: { apiMajor: 1, version: 'test', moduleUrl: '/renderer.js', textureRoot: '/textures/' }, surfacePresets: [{ id: 'surface-a', name: 'A', type: 'tron', config: {} }] }
+let catalog = { revision: 1, presets: [source, mixPreset], models: [{ modelId: 1, versionId: 2, sha256: 'abc', modelName: '测试模型', version: 'v1', glbUrl: '/model.glb', meshes: [{ meshNodeId: 1718569, name: '面 0', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 0, presetId: source.id }, { meshNodeId: 1718570, name: '面 1', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 1, presetId: null }] }], renderer: { apiMajor: 1, version: 'test', moduleUrl: '/renderer.js', textureRoot: '/textures/' }, surfacePresets: [{ id: 'surface-a', name: 'A', type: 'tron', config: {} }] }
 let calls = [], posts = [], conflictNext = false
 const previewStub = `export function createVegetationPreview({container,onStatus}) { const p={container,disposed:false,update:async x=>{window.previewUpdates.push(structuredClone(x));onStatus({phase:'running',source:x.source,pending:0});},setCamera:c=>window.previewCameras.push(c),dispose:()=>{p.disposed=true;window.previewDisposals++;}}; return p }`
 const browser = await chromium.launch({ headless: true })
@@ -26,7 +26,7 @@ await page.addInitScript(() => { window.previewUpdates = []; window.previewCamer
 await page.route('http://editor.test/**', async route => {
   const request = route.request(), url = new URL(request.url()), path = url.pathname
   calls.push({ path, method: request.method() })
-  if (path === '/twin/api/vegetation/vocabulary') return route.fulfill({ json: { species, schemasBySpecies, shaders: [] } })
+  if (path === '/twin/api/vegetation/vocabulary') return route.fulfill({ json: { species, schemasBySpecies, shaders: [{ id: 'surface-b', name: '词表着色器', type: 'tron', config: { glow: 42 } }, { id: 'surface-a', name: '旧定义', type: 'tron', config: { glow: 1 } }] } })
   if (path === '/twin/api/vegetation/admin') {
     if (request.method() === 'GET') return route.fulfill({ json: catalog })
     const body = request.postDataJSON(); posts.push(body)
@@ -46,9 +46,37 @@ await page.route('http://editor.test/**', async route => {
 })
 const click = async selector => page.locator(selector).click()
 try {
-  await page.goto('http://editor.test/twin/vegetation-config?modelId=1&versionId=2&gltfNodeIndex=71&gltfMeshIndex=3&primitiveIndex=1')
+  const assetUrl = 'http://editor.test/twin/vegetation-config?modelId=1&versionId=2&assetMeshId=1001822'
+  await page.goto(assetUrl)
+  await page.locator('#allTargets option').nth(2).waitFor({ state: 'attached' })
+  const candidates = await page.locator('#assetCandidates').innerText()
+  assert.match(candidates, /71\/61\/0.*已绑定/s); assert.match(candidates, /71\/61\/1.*未绑定/s)
+  assert.equal(await page.locator('#allTargets').inputValue(), '')
+  assert.equal(await page.locator('#bind').isDisabled(), true); assert.equal(await page.locator('#unbind').isDisabled(), true)
+  assert.equal(await page.getByRole('button', { name: '复制预设并改绑此面' }).first().isDisabled(), true)
+  await page.selectOption('#allTargets', { index: 1 }); assert.equal(await page.getByRole('button', { name: '复制预设并改绑此面' }).first().isEnabled(), true)
+  await page.selectOption('#allTargets', { index: 0 }); assert.equal(await page.getByRole('button', { name: '复制预设并改绑此面' }).first().isDisabled(), true)
+  assert.equal(posts.length, 0)
+  await page.selectOption('#allTargets', { index: 2 }); assert.equal(await page.locator('#bind').isEnabled(), true)
+  await click('#bind'); await page.waitForFunction(() => document.querySelector('#assetCandidates').textContent.includes('面 1 · 71/61/1 · 已绑定'))
+  assert.equal(posts.at(-1).target.gltfNodeIndex, 71); assert.equal(posts.at(-1).target.gltfMeshIndex, 61); assert.equal(posts.at(-1).target.primitiveIndex, 1)
+  assert.equal(catalog.models[0].meshes[0].presetId, source.id)
+  await click('#unbind'); await page.waitForFunction(() => document.querySelector('#assetCandidates').textContent.includes('面 1 · 71/61/1 · 未绑定'))
+  assert.equal(posts.at(-1).target.primitiveIndex, 1); assert.equal(posts.at(-1).presetId, null)
+  for (const suffix of ['&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=5', '&gltfNodeIndex=71', '&sha256=incorrect', '&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=0&sha256=incorrect']) {
+    await page.goto(assetUrl + suffix); await page.getByRole('heading', { name: '模型面未匹配' }).waitFor()
+    await click('#dismiss'); assert.equal(await page.locator('#bind').isDisabled(), true); assert.equal(await page.locator('#unbind').isDisabled(), true)
+  }
+  await page.goto(assetUrl + '&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1&sha256=abc')
   await page.locator('#fields input').first().waitFor({ state: 'attached' })
-  assert.equal(await page.locator('#allTargets').inputValue(), '1')
+  assert.equal(JSON.parse(await page.locator('#allTargets').inputValue()).primitiveIndex, 1)
+  await page.goto('http://editor.test/twin/vegetation-config?modelId=1&versionId=2&assetMeshId=1001823&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
+  await page.getByRole('heading', { name: '模型面未匹配' }).waitFor(); await click('#dismiss')
+  assert.equal(await page.locator('#bind').isDisabled(), true)
+  calls = []; posts = []
+  await page.goto('http://editor.test/twin/vegetation-config?modelId=1&versionId=2&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
+  await page.locator('#fields input').first().waitFor({ state: 'attached' })
+  assert.equal(JSON.parse(await page.locator('#allTargets').inputValue()).primitiveIndex, 1)
   assert.equal(calls.filter(x => x.path === '/twin/api/vegetation/admin').length, 1)
   assert.equal(calls.filter(x => x.path.startsWith('/textures/') || x.path.endsWith('/preview.js')).length, 0)
   await click('[data-tab="config"]')
@@ -84,18 +112,19 @@ try {
   await page.locator('#presets button').filter({ hasText: '我的草稿' }).first().click()
   await click('#resources'); await page.getByText(/检测完成/).waitFor(); assert.ok(calls.some(x => x.method === 'HEAD' && x.path.startsWith('/textures/'))); await click('#closeResources')
   await page.getByLabel('预设名称', { exact: true }).fill('预览草稿')
+  await page.getByLabel('表面着色器预设（旧版叠加）').selectOption('surface-b')
   await page.locator('[data-st3-field="trees.enabled"] button').click()
   await page.getByLabel('随机种子', { exact: true }).fill('1234'); await page.getByLabel('随机种子', { exact: true }).press('Tab')
   await click('[data-tab="preview"]'); assert.equal(calls.filter(x => x.path.endsWith('/preview.js')).length, 0)
   await click('#openPreview'); await page.waitForFunction(() => window.previewUpdates.length === 2)
   let updates = await page.evaluate(() => window.previewUpdates)
-  assert.deepEqual(updates.map(x => x.source).sort(), ['draft', 'saved']); assert.ok(updates.every(x => x.presetId === source.id && x.surfacePreset?.id === 'surface-a')); assert.notEqual(updates.find(x => x.source === 'draft').config.trees.seed, updates.find(x => x.source === 'saved').config.trees.seed)
+  assert.deepEqual(updates.map(x => x.source).sort(), ['draft', 'saved']); assert.ok(updates.every(x => x.presetId === source.id)); assert.deepEqual(updates.find(x => x.source === 'draft').surfacePreset, { id: 'surface-b', name: '词表着色器', type: 'tron', config: { glow: 42 } }); assert.deepEqual(updates.find(x => x.source === 'saved').surfacePreset, { id: 'surface-a', name: 'A', type: 'tron', config: {} }); assert.notEqual(updates.find(x => x.source === 'draft').config.trees.seed, updates.find(x => x.source === 'saved').config.trees.seed)
   await page.selectOption('#camera', 'far'); assert.deepEqual(await page.evaluate(() => window.previewCameras), ['far', 'far'])
   await click('[data-tab="config"]'); assert.equal(await page.evaluate(() => window.previewDisposals), 2)
   await page.getByLabel('搜索完整参数').fill('淡出'); assert.ok(await page.locator('.parameter-hits button').count()); await page.locator('.parameter-hits button').first().click()
-  await click('[data-tab="bindings"]'); await page.selectOption('#allTargets', '1'); await click('#bind'); await page.waitForTimeout(300)
+  await click('[data-tab="bindings"]'); await page.selectOption('#allTargets', { index: 2 }); await click('#bind'); await page.waitForTimeout(300)
   assert.equal(posts.at(-1).target.primitiveIndex, 1); assert.equal(posts.at(-1).operation, 'bind')
-  await page.selectOption('#allTargets', '1'); await click('#unbind'); await page.waitForTimeout(300); assert.equal(posts.at(-1).presetId, null)
+  await page.selectOption('#allTargets', { index: 2 }); await click('#unbind'); await page.waitForTimeout(300); assert.equal(posts.at(-1).presetId, null)
   await click('[data-tab="config"]'); await click('#create')
   assert.equal(await page.getByLabel('预设名称', { exact: true }).inputValue(), '')
   await mkdir('/tmp/veg11-editor-evidence', { recursive: true })
