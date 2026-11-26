@@ -77,6 +77,7 @@ export function installProbe() {
     const ext = gl.getExtension('WEBGL_debug_renderer_info')
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : null
   }
+  let firstLegacyFrameMs = null
   function views() {
     const rows = []
     for (const [gl] of contexts) {
@@ -88,12 +89,21 @@ export function installProbe() {
       let terrain = 0,
         mesh = 0,
         covers = 0
+      // Legacy batches share the same groupState on every rendered child mesh.
+      const placementGroups = new Set()
+      let independentPlacements = 0
       if (state)
         state.scene.traverse((o) => {
+          if (o.parent?.name === 'scene-instance-ready' && Array.isArray(o.userData.__twinGlbAnimations))
+            independentPlacements++
+          if (o.isInstancedMesh && o.userData._instancedGroupState)
+            placementGroups.add(o.userData._instancedGroupState)
           if (o.isMesh) mesh++
           if (o.isMesh && /Wutong_Terrain/i.test(o.name)) terrain++
           if (o.name === 'SeedthreeCover') covers++
         })
+      if (state && firstLegacyFrameMs == null)
+        firstLegacyFrameMs = window.__TWIN_LOAD_DIAGNOSTICS__?.summary()?.firstFrameT ?? null
       const position = state?.camera.position.toArray() ?? JSON.parse(c.dataset.cameraPosition || 'null')
       const target = state?.controls?.target?.toArray() ?? JSON.parse(c.dataset.cameraTarget || 'null')
       const triangles = state?.gl.info.render.triangles ?? Number(c.dataset.triangles)
@@ -117,12 +127,26 @@ export function installProbe() {
               shadows: state.gl.shadowMap.enabled,
             }
           : {
+              fov: c.dataset.verticalFov ? Number(c.dataset.verticalFov) : null,
               engine: c.dataset.engine,
               lighting: c.dataset.lighting,
               shadow: c.dataset.shadow,
               fog: c.dataset.fog,
               sky: c.dataset.sky,
             },
+        placementParts: state ? { batches: placementGroups.size, independent: independentPlacements } : null,
+        programFirstFrameMs: state
+          ? firstLegacyFrameMs
+          : c.dataset.firstFrameAt
+            ? Number(c.dataset.firstFrameAt)
+            : null,
+        placements: state
+          ? placementGroups.size || independentPlacements
+            ? [...placementGroups].reduce((sum, g) => sum + g.instanceCount, independentPlacements)
+            : null
+          : c.dataset.mountedCount
+            ? Number(c.dataset.mountedCount)
+            : null,
         position,
         target,
         triangles,
@@ -191,6 +215,26 @@ export function installProbe() {
   window.__ac4 = {
     views,
     resourcesNow,
+    placementMembers(includeMatrices = false) {
+      const members = [],
+        seen = new Set()
+      for (const [gl] of contexts) {
+        const canvas = gl.canvas
+        if (!canvas.isConnected || canvas.closest('.formal-part')) continue
+        const state = legacyStore(canvas)?.getState()
+        state?.scene.traverse((o) => {
+          const group = o.userData._instancedGroupState
+          if (!group || seen.has(group) || !(o.userData._instancedInstanceSlots instanceof Map)) return
+          seen.add(group)
+          for (const [key, index] of o.userData._instancedInstanceSlots) {
+            const row = [key, group.anchors[index]?.toArray() ?? null]
+            if (includeMatrices) row.push(group.placementMatrices[index]?.toArray() ?? null)
+            members.push(row)
+          }
+        })
+      }
+      return members.sort((a, b) => a[0].localeCompare(b[0], 'en'))
+    },
     start() {
       collecting = true
       frameTimes = []
@@ -251,10 +295,20 @@ export function installProbe() {
       }))
     },
     watchRelease() {
+      const armedAtMs = performance.now()
       const before = resourcesNow()
       addEventListener(
         'pagehide',
-        () => sessionStorage.setItem('ac4-release', JSON.stringify({ before, after: resourcesNow() })),
+        () =>
+          sessionStorage.setItem(
+            'ac4-release',
+            JSON.stringify({
+              armedAtMs,
+              pagehideMs: performance.now(),
+              before,
+              after: resourcesNow(),
+            }),
+          ),
         { once: true },
       )
     },

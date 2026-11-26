@@ -73,6 +73,9 @@ test('release requires original contexts and explicit destruction or positive co
   assert.equal(explicitRelease({ before, after: [] }), null)
   assert.equal(explicitRelease({ before, after: [{ created: 11, deleted: 11, lost: false }] }), true)
   assert.equal(explicitRelease({ before, after: [{ created: 11, deleted: 10, lost: true }] }), true)
+  const alreadyLost = { created: 11, deleted: 2, lost: true }
+  assert.equal(explicitRelease({ before: [{ ...alreadyLost, attached: true }], after: [alreadyLost] }), false)
+  assert.equal(explicitRelease({ before: [{ ...alreadyLost, attached: false }], after: [alreadyLost] }), null)
 })
 
 test('missing run never yields an input comparison', () => {
@@ -149,4 +152,89 @@ test('a pending cover resets the stability clock even when tier counts never cha
   assert.equal(missing, null)
   assert.equal(stableWindow(missing, 'same tiers', 14000, true).ms, 14000)
   assert.equal(stableWindow(a, 'changed tiers', 15000, true).ms, 15000)
+})
+
+test('camera acceptance reads the live vertical FOV as well as pose', () => {
+  const camera = { position: [0, 0, 5], target: [0, 0, 0], fov: 45 }
+  const view = { position: camera.position, target: camera.target }
+  assert.equal(poseMatches(view, camera), false)
+  assert.equal(poseMatches({ ...view, optics: { fov: 46 } }, camera), false)
+  assert.equal(poseMatches({ ...view, optics: { fov: 45 } }, camera), true)
+})
+
+test('matched overview removes exactly the approved model/placement pairs and only their exclusive assets', async () => {
+  const { matchedPlacementManifest } = await import('../scripts/verify-seedthree-performance-match.mjs')
+  const ids = [
+    [1001874, 1001871],
+    [1001875, 1001871],
+    [1001879, 1001876],
+    [1001884, 1001881],
+    [1001885, 1001881],
+    [1001889, 1001886],
+  ]
+  const rows = Array.from({ length: 3669 }, (_, i) => ({ placementId: i, assetKey: 'kept' }))
+  rows.push(
+    ...ids.map(([placementId, modelId], i) => ({
+      placementId,
+      modelId,
+      versionId: modelId + 1,
+      assetKey: i ? 'kept' : 'only',
+    })),
+  )
+  const spec = {
+    slots: [{ baseline: { container: { id: 'scene-s0' } }, geometries: rows }],
+    assets: { kept: { url: '/shared' }, only: { url: '/exclusive' } },
+  }
+  const plan = matchedPlacementManifest(spec)
+  assert.deepEqual(plan.exclusivePaths, ['/exclusive'])
+  assert.deepEqual(plan.sharedPaths, ['/shared'])
+  assert.equal(spec.slots[0].geometries.length, 3675)
+  assert.notEqual(plan.before, plan.after)
+  rows.at(-1).modelId = 999
+  assert.throws(() => matchedPlacementManifest(spec), /approved/)
+})
+
+test('bridge replay requires an observed position for every matched member and preserves the source snapshot', async () => {
+  const { matchedPlacementManifest } = await import('../scripts/verify-seedthree-performance-match.mjs')
+  const regular = Array.from({ length: 3667 }, (_, i) => ({
+    modelId: i + 20,
+    tagId: i + 10,
+    position: [i, 0, 0],
+    assetKey: 'a',
+  }))
+  const bridges = [9770, 9773].map((modelId) => ({
+    modelId,
+    versionId: modelId + 10,
+    tagId: 14259,
+    position: [0, 105, 120],
+    assetKey: 'a',
+  }))
+  const extra = [
+    [1001874, 1001871],
+    [1001875, 1001871],
+    [1001879, 1001876],
+    [1001884, 1001881],
+    [1001885, 1001881],
+    [1001889, 1001886],
+  ].map(([placementId, modelId]) => ({ placementId, modelId, versionId: modelId + 1, assetKey: 'a' }))
+  const spec = {
+    slots: [{ baseline: { container: { id: 'scene-s0' } }, geometries: [...regular, ...bridges, ...extra] }],
+    assets: { a: { url: '/shared' } },
+  }
+  const old = [
+    ...regular.map((r) => [r.modelId + ':' + r.tagId, r.position]),
+    ['9770:14260', [-30.125, 105, 320]],
+    ['9773:14261', [30.125, 105, 320]],
+  ]
+  const primary = matchedPlacementManifest(spec)
+  const cross = matchedPlacementManifest(spec, old)
+  assert.equal(cross.before, primary.before)
+  assert.notEqual(cross.after, primary.after)
+  assert.equal(cross.bridgeReplay.length, 2)
+  assert.deepEqual(
+    bridges.map((r) => r.tagId),
+    [14259, 14259],
+  )
+  old[0] = [old[0][0], [12, 0, 0]]
+  assert.throws(() => matchedPlacementManifest(spec, old), /differs after bridge replay/)
 })

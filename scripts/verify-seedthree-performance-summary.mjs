@@ -18,6 +18,7 @@ export function inputFrames({ frameTimes, inputTimes }, moved) {
 }
 export function poseMatches(view, camera) {
   const close = (a, b, epsilon) => a?.length === 3 && b.every((v, i) => Math.abs(v - a[i]) < epsilon)
+  if (camera.fov != null && view?.optics?.fov !== camera.fov) return false
   if (!close(view?.position, camera.position, 0.1)) return false
   if (view.target) return close(view.target, camera.target, 0.1)
   // Legacy R3F stores omit the OrbitControls target. Verify the actual optical axis.
@@ -108,11 +109,14 @@ export function distribution(values) {
 
 export function explicitRelease(observation) {
   if (!observation?.before?.length || observation.before.length !== observation.after?.length) return null
-  return observation.before.every((before, i) => {
-    const after = observation.after[i]
+  const active = observation.before
+    .map((before, i) => ({ before, after: observation.after[i] }))
+    .filter(({ before }) => before.attached !== false || !before.lost)
+  if (!active.length) return null
+  return active.every(({ before, after }) => {
     return (
       before.created > 0 &&
-      (after.lost || (after.created === after.deleted && after.deleted > before.deleted))
+      ((!before.lost && after.lost) || (after.created === after.deleted && after.deleted > before.deleted))
     )
   })
 }

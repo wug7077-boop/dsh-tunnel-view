@@ -83,5 +83,7 @@ export async function sampleOrbit(page, row, { camera, viewport, timeout, screen
   )
   if (row.raw.inputTimes.at(-1) - row.raw.inputTimes[0] < 10000)
     throw Error('Trusted input span below 10 seconds')
+  if (!row.input.count || row.input.p95Ms == null)
+    throw Error('No observed camera movement and complete frame intervals during trusted input')
   if (!row.input.p95Ms) throw Error('No input-period frames with camera movement')
 }
