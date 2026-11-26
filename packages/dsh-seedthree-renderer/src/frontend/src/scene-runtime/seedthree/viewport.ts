@@ -19,6 +19,11 @@ import { referenceOuterRingSourceSpec, REFERENCE_OUTER_RING_VARIANT_COUNT } from
 import { dividePlanting } from './placement'
 import { SeedthreeStreamer, type SeedthreeTreeShadowPolicy } from './streamer'
 import { NEUTRAL_SEEDTHREE_WIND, runWithSeedthreeWindScope, seedthreeWindFor } from './wind-scope'
+import { resolveEffectiveSurface, type SurfacePreset } from '../surface/surface-resolver'
+import { createSurfaceCoordinationMaterial, disposeSurfaceCoordinationMaterial } from '../surface/surface-coordination'
+import { attachSurfaceOutline, createSurfacePresetMaterial } from '../surface/presets'
+import { deriveSurfaceLeafColors, retainSurfaceLeafColors } from '../surface/surface-leaf-color'
+import { SPECIES } from '../../../../vendor/seedthree/src/species/index.js'
 
 export { registerSceneEnvironment } from '../environment/registry'
 export { runWithSeedthreeWindScope, seedthreeWindFor }
@@ -30,6 +35,10 @@ interface CoverOptions {
   scene: THREE.Scene
   mesh: THREE.Mesh
   config: unknown
+  /** The vegetation binding identity used to scope shared surface registries. */
+  presetId?: string | null
+  /** Host-resolved direct or vegetation-referenced shader preset snapshot. */
+  surfacePreset?: SurfacePreset | null
   terrainBend?: () => { x: number; z: number; radius: number } | null
   assetBase?: string
   /** Host supplied canonical texture directory; takes precedence over legacy assetBase. */
@@ -73,6 +82,85 @@ export function mountSeedthreeCover(options: CoverOptions) {
   const releases: Array<() => void> = []
   let disposed = false
   let treeShadow = options.treeShadow ?? null
+
+  if (options.presetId && config.surfaceCoordination.enabled && config.surfaceCoordination.color.source === 'trees') {
+    const leafSource = !trees.enabled
+      ? { entries: [], reason: 'trees-disabled' }
+      : deriveSurfaceLeafColors(
+          (trees.speciesMix.length ? trees.speciesMix : [{ species: trees.species, weight: 1 }])
+            .map(item => ({ key: item.species, weight: item.weight })),
+          key => {
+            const tint = (SPECIES as Record<string, { foliage?: { tint?: number } }>)[key]?.foliage?.tint
+            return typeof tint === 'number' && Number.isFinite(tint) && tint >= 0 && tint <= 0xffffff
+              ? `#${Math.round(tint).toString(16).padStart(6, '0')}`
+              : null
+          },
+        )
+    releases.push(retainSurfaceLeafColors(options.presetId, leafSource
+      ? { entries: leafSource, reason: null }
+      : { entries: [], reason: 'species-missing' }))
+  }
+
+  // A cover decorates the host-owned primitive. Keep the original material and its
+  // textures borrowed; only preset/coordination materials created here belong to it.
+  const surfaceDecision = resolveEffectiveSurface({
+    presetId: options.presetId ?? null,
+    surfacePreset: options.surfacePreset ?? null,
+    config: options.config,
+  })
+  const originalSurfaceMaterial = mesh.material
+  let coordinatedSurfaceMaterial: THREE.Material | THREE.Material[] | null = null
+  let presetSurfaceMaterial: THREE.Material | null = null
+  let detachSurfaceLines: (() => void) | null = null
+  let surfaceReason: string | null = null
+  let surfaceMode: 'original' | 'preset' | 'coordination' = 'original'
+  if (surfaceDecision.kind === 'coordination') {
+    presetSurfaceMaterial = surfaceDecision.base
+      ? createSurfacePresetMaterial(surfaceDecision.base.preset)
+      : null
+    if (surfaceDecision.base?.preset.type === 'outline' || surfaceDecision.base?.preset.type === 'wireframe') {
+      detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.base.preset.config)
+    }
+    const baseMaterial = presetSurfaceMaterial ?? originalSurfaceMaterial
+    coordinatedSurfaceMaterial = createSurfaceCoordinationMaterial(
+      baseMaterial,
+      surfaceDecision.config,
+      { presetId: surfaceDecision.presetId },
+    )
+    if (coordinatedSurfaceMaterial) {
+      mesh.material = coordinatedSurfaceMaterial
+      presetSurfaceMaterial?.dispose()
+      presetSurfaceMaterial = null
+      surfaceMode = 'coordination'
+      if (surfaceDecision.config.contact.enabled) surfaceReason = 'contact-field-unavailable'
+    } else {
+      if (presetSurfaceMaterial) {
+        mesh.material = presetSurfaceMaterial
+        surfaceMode = 'preset'
+      }
+      surfaceReason = 'unsupported-coordination-input'
+    }
+  } else if (surfaceDecision.kind === 'preset') {
+    if (surfaceDecision.surface.preset.type === 'outline') {
+      detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.surface.preset.config)
+      surfaceMode = 'preset'
+    } else {
+      presetSurfaceMaterial = createSurfacePresetMaterial(surfaceDecision.surface.preset)
+      if (presetSurfaceMaterial) {
+        mesh.material = presetSurfaceMaterial
+        surfaceMode = 'preset'
+      } else {
+        surfaceReason = surfaceDecision.surface.preset.type === 'ground'
+          ? 'ground-requires-host-terrain-material'
+          : 'unsupported-surface-preset-type'
+      }
+      if (surfaceDecision.surface.preset.type === 'wireframe') {
+        detachSurfaceLines = attachSurfaceOutline(mesh, surfaceDecision.surface.preset.config)
+      }
+    }
+  } else if (options.presetId) {
+    surfaceReason = 'surface-preset-unresolved'
+  }
 
   function startPlacement() {
     mesh.updateWorldMatrix(true, false)
@@ -339,7 +427,8 @@ export function mountSeedthreeCover(options: CoverOptions) {
       treeShadow = policy
       placement?.streamers.forEach(s => s.applyTreeShadowPolicy(policy))
     },
-    stats: () => ({ ...(placement?.stats() ?? lastStats), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer) }),
+    stats: () => ({ ...(placement?.stats() ?? lastStats), firstDrawMs: witnesses.snapshot(), farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer),
+      surface: { mode: surfaceMode, presetId: options.surfacePreset?.id ?? options.presetId ?? null, reason: surfaceReason } }),
     dispose() {
       if (disposed) return
       disposed = true
@@ -350,6 +439,18 @@ export function mountSeedthreeCover(options: CoverOptions) {
         placement = null
       }
       cover.removeFromParent()
+      if (coordinatedSurfaceMaterial) {
+        if (mesh.material === coordinatedSurfaceMaterial) mesh.material = originalSurfaceMaterial
+        disposeSurfaceCoordinationMaterial(coordinatedSurfaceMaterial)
+        coordinatedSurfaceMaterial = null
+      }
+      if (presetSurfaceMaterial) {
+        if (mesh.material === presetSurfaceMaterial) mesh.material = originalSurfaceMaterial
+        presetSurfaceMaterial.dispose()
+        presetSurfaceMaterial = null
+      }
+      detachSurfaceLines?.()
+      detachSurfaceLines = null
     },
   }
 }

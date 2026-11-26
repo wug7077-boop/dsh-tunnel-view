@@ -10,6 +10,9 @@ import * as THREE from 'three'
 const dir = resolve('packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree')
 const compiled = await build({
   stdin: { contents: `export { mountSeedthreeCover } from './viewport'
+    export * as InternalThree from 'three'
+    export { resolveEffectiveSurface } from '../surface/surface-resolver'
+    export { getSurfaceLeafColors } from '../surface/surface-leaf-color'
     export { SeedthreeStreamer } from './streamer'
     export { assets } from 'fixture:assets'`, resolveDir: dir },
   plugins: [{ name: 'controlled-assets', setup(build) {
@@ -27,7 +30,7 @@ const compiled = await build({
   } }],
   bundle: true, write: false, format: 'esm', platform: 'node', minify: true, logLevel: 'error',
 })
-const { mountSeedthreeCover, SeedthreeStreamer, assets } = await import(
+const { mountSeedthreeCover, SeedthreeStreamer, InternalThree, resolveEffectiveSurface, getSurfaceLeafColors, assets } = await import(
   'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 
 function fixture(t, trees = {}) {
@@ -191,4 +194,74 @@ test('外环图集预算拒绝只结算一次，保留失败原因', async t => 
   await step(3100)
   assert.deepEqual({ attempts, pending: cover.stats().pending }, { attempts: 1, pending: 0 })
   assert.match(cover.stats().errors.join(), /外环纹理预算已满/)
+})
+
+test('协调表面只替换受协调覆盖的材质，dispose 时恢复宿主材质且不释放它', t => {
+  const original = new InternalThree.MeshStandardMaterial()
+  const firstMesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), original)
+  const secondMesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), original)
+  const originalDispose = t.mock.method(original, 'dispose')
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const config = { enabled: true, trees: { enabled: false }, surfaceCoordination: {
+      enabled: true, mode: 'blend', color: { source: 'custom', custom: '#887766' },
+    } }
+  const first = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh: firstMesh, assetBase: '/seedthree-assets', presetId: 'veg-1', config })
+  const second = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh: secondMesh, assetBase: '/seedthree-assets', presetId: 'veg-1', config })
+  assert.notEqual(firstMesh.material, original)
+  assert.notEqual(secondMesh.material, original)
+  assert.equal(first.stats().surface.mode, 'coordination')
+  assert.equal(first.stats().surface.presetId, 'veg-1')
+  first.dispose()
+  assert.equal(firstMesh.material, original)
+  assert.notEqual(secondMesh.material, original, 'disposing one face must not restore another face')
+  second.dispose()
+  assert.equal(secondMesh.material, original)
+  assert.equal(originalDispose.mock.callCount(), 0)
+})
+
+test('未解析的 surface preset 在 stats 中报告原因，不伪装成应用成功', t => {
+  const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), new InternalThree.MeshStandardMaterial())
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, assetBase: '/seedthree-assets', presetId: 'veg-2',
+    config: { enabled: true, trees: { enabled: false } } })
+  assert.deepEqual(cover.stats().surface, { mode: 'original', presetId: 'veg-2', reason: 'surface-preset-unresolved' })
+  cover.dispose()
+})
+
+test('surface resolver returns the host-resolved preset snapshot', () => {
+  const preset = { id: 'surface-1', name: 'Surface', type: 'ground', config: {} }
+  assert.deepEqual(resolveEffectiveSurface({ presetId: 'veg-3', surfacePreset: preset,
+    config: { enabled: true } }), { kind: 'preset', surface: { preset, source: 'seedthree' } })
+})
+
+test('旧 surface shader 预设类型在 cover 中安装私有材质并于卸载恢复宿主材质', t => {
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  for (const type of ['tron', 'hologram', 'cyberpunk', 'minimal', 'wireframe']) {
+    const original = new InternalThree.MeshStandardMaterial()
+    const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), original)
+    const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, assetBase: '/seedthree-assets',
+      config: { enabled: true, trees: { enabled: false } },
+      surfacePreset: { id: `surface-${type}`, name: type, type, config: {} } })
+    assert.ok(mesh.material instanceof InternalThree.ShaderMaterial, `${type} should install its shader material`)
+    assert.equal(cover.stats().surface.mode, 'preset')
+    cover.dispose()
+    assert.equal(mesh.material, original, `${type} should restore the borrowed host material`)
+  }
+})
+
+test('cover 按 presetId 发布物种叶色并在最后一个 cover 卸载时释放注册项', t => {
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const config = { enabled: true, trees: { enabled: true, species: 'whiteOak' },
+    surfaceCoordination: { enabled: true, mode: 'blend', color: { source: 'trees' } } }
+  const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), new InternalThree.MeshStandardMaterial())
+  const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, assetBase: '/seedthree-assets', presetId: 'veg-leaf', config })
+  const source = getSurfaceLeafColors('veg-leaf')
+  assert.equal(source?.entries.length, 1)
+  assert.equal(source?.reason, null)
+  cover.dispose()
+  assert.equal(getSurfaceLeafColors('veg-leaf'), null)
 })
