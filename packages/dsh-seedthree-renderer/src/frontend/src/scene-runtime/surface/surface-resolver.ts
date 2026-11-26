@@ -18,11 +18,11 @@ export function resolveEffectiveSurface(opts: {
   surfacePreset: SurfacePreset | null
   config: unknown
 }): EffectiveSurfaceResolution {
-  const base = opts.surfacePreset
+  const config = normalizeSeedthreePresetConfig(opts.config)
+  const base = opts.surfacePreset && opts.surfacePreset.id === config.surface.presetId
     ? { preset: opts.surfacePreset, source: 'seedthree' as const }
     : null
   if (opts.presetId) {
-    const config = normalizeSeedthreePresetConfig(opts.config)
     const surface = config.surfaceCoordination
     if (config.enabled && surface.enabled && surface.mode !== 'original') {
       return { kind: 'coordination', presetId: opts.presetId, config: surface, base }

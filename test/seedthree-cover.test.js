@@ -225,7 +225,7 @@ test('未解析的 surface preset 在 stats 中报告原因，不伪装成应用
   const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
     capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
   const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, assetBase: '/seedthree-assets', presetId: 'veg-2',
-    config: { enabled: true, trees: { enabled: false } } })
+    config: { enabled: true, surface: { presetId: 'missing' }, trees: { enabled: false } } })
   assert.deepEqual(cover.stats().surface, { mode: 'original', presetId: 'veg-2', reason: 'surface-preset-unresolved' })
   cover.dispose()
 })
@@ -233,7 +233,7 @@ test('未解析的 surface preset 在 stats 中报告原因，不伪装成应用
 test('surface resolver returns the host-resolved preset snapshot', () => {
   const preset = { id: 'surface-1', name: 'Surface', type: 'ground', config: {} }
   assert.deepEqual(resolveEffectiveSurface({ presetId: 'veg-3', surfacePreset: preset,
-    config: { enabled: true } }), { kind: 'preset', surface: { preset, source: 'seedthree' } })
+    config: { enabled: true, surface: { presetId: preset.id } } }), { kind: 'preset', surface: { preset, source: 'seedthree' } })
 })
 
 test('旧 surface shader 预设类型在 cover 中安装私有材质并于卸载恢复宿主材质', t => {
@@ -243,7 +243,7 @@ test('旧 surface shader 预设类型在 cover 中安装私有材质并于卸载
     const original = new InternalThree.MeshStandardMaterial()
     const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), original)
     const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, assetBase: '/seedthree-assets',
-      config: { enabled: true, trees: { enabled: false } },
+      config: { enabled: true, trees: { enabled: false }, surface: { presetId: `surface-${type}` } },
       surfacePreset: { id: `surface-${type}`, name: type, type, config: {} } })
     assert.ok(mesh.material instanceof InternalThree.ShaderMaterial, `${type} should install its shader material`)
     assert.equal(cover.stats().surface.mode, 'preset')
@@ -264,4 +264,35 @@ test('cover 按 presetId 发布物种叶色并在最后一个 cover 卸载时释
   assert.equal(source?.reason, null)
   cover.dispose()
   assert.equal(getSurfaceLeafColors('veg-leaf'), null)
+})
+
+test('异步地表材质使用给定目录，归还中途卸载与正常卸载的纹理', async t => {
+  const received = [], released = []
+  t.mock.method(InternalThree.TextureLoader.prototype, 'loadAsync', async url => {
+    const texture = new InternalThree.Texture()
+    texture.addEventListener('dispose', () => released.push(url))
+    received.push(url)
+    return texture
+  })
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const preset = { id: 'ground-desert', name: '荒漠', type: 'ground', config: { biome: 'desert' } }
+  const original = new InternalThree.MeshStandardMaterial({ side: InternalThree.DoubleSide })
+  const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), original)
+  const options = { renderer, scene: new InternalThree.Scene(), mesh, textureRoot: '/textures/', presetId: 'veg',
+    surfacePreset: preset, config: { enabled: true, trees: { enabled: false }, surface: { presetId: preset.id } } }
+  for (const cancel of [false, true]) {
+    const cover = mountSeedthreeCover(options)
+    if (cancel) cover.dispose()
+    await setImmediate()
+    if (!cancel) {
+      assert.equal(cover.stats().surface.mode, 'preset')
+      assert.equal(mesh.material.name, 'GroundTerrainMaterial')
+      assert.equal(mesh.material.side, original.side)
+      cover.dispose()
+    }
+    assert.equal(mesh.material, original)
+    assert.ok(received.includes('/textures/ground/desert_ground_albedo.png'))
+    assert.deepEqual([...released].sort(), [...received].sort())
+  }
 })
