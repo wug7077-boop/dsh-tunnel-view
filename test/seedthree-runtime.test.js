@@ -5,7 +5,7 @@ import { build } from 'esbuild'
 
 const modules = {
   engine: ['assignSlotsToSpecies', 'acquireSeedthreeExemplar', 'releaseSeedthreeExemplar', 'seedthreeExemplarCacheKey', 'updateFarCardRows'],
-  streamer: ['assignTreeTiers'],
+  streamer: ['assignTreeTiers', 'SeedthreeStreamer', '__testResetBucketBudgetFrame'],
   bindings: ['tagSeedthreePrimitives', 'resolveSeedthreeBindings'],
   '../forest/terrain': ['createTerrainHeightSampler', 'createTerrainSurfaceSampler'],
   'far-cards/budget': ['reserveFarCardBytes', 'farCardBudgetStats'],
@@ -113,4 +113,35 @@ test('分片取消回收后可重试，风与两个 renderer 的在途预算相�
     throw new Error('draw')
   }), /draw/)
   assert.deepEqual(runtime.getSeedthreeWind(), before)
+})
+
+test('暂停视口的分片候选不阻塞其它视口，当恢复时仍可完成', () => {
+  function streamer(count, x) {
+    const ex = new THREE.Group()
+    const source = new THREE.InstancedMesh(new THREE.PlaneGeometry(), new THREE.MeshStandardMaterial(), count)
+    ex.add(source)
+    return new runtime.SeedthreeStreamer({
+      slots: [new THREE.Matrix4().makeTranslation(x, 0, 0)], chunks: [{ idx: [0], cx: x, cz: 0, r: 1 }],
+      exemplars: [ex, ex, ex], farCard: null, layers: [new THREE.Group(),new THREE.Group(),new THREE.Group()],
+      seed: 1, nearRadius: 50, middleRadius: 100, farRadius: 150,
+    })
+  }
+  const paused = streamer(4096, 0), active = streamer(1, 15)
+  try {
+    runtime.__testResetBucketBudgetFrame()
+    paused.update(0, 0, 0)
+    assert.equal(paused.builtCount, 0)
+    assert.ok(paused.pendingCount > 0)
+    runtime.__testResetBucketBudgetFrame()
+    active.update(0, 0, 0)
+    assert.equal(active.builtCount, 1)
+    for (let i = 0; i < 100 && paused.pendingCount; i++) {
+      runtime.__testResetBucketBudgetFrame()
+      paused.update(0, 0, 0)
+    }
+    assert.equal(paused.builtCount, 1)
+  } finally {
+    paused.dispose()
+    active.dispose()
+  }
 })

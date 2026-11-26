@@ -170,9 +170,14 @@ function pumpBucketQueue(owner: SeedthreeStreamer): void {
     )
   }
   while (bucketQueue.length > 0 && bucketUsed < BUCKET_BUDGET_PER_SLICE) {
-    // 已准备的候选只在其owner接收本帧输入后续泵；保留队首优先级和预算，等owner更新。
-    if (bucketQueue[0]!.continuing && bucketQueue[0]!.owner !== owner) return
-    const task = bucketQueue.shift()!
+    // A paused canvas may have a partially built candidate at the front. Keep
+    // that candidate for its next update and let the active owner use this slice.
+    let next = 0
+    if (bucketQueue[0]!.continuing && bucketQueue[0]!.owner !== owner) {
+      next = bucketQueue.findIndex(task => task.owner === owner)
+      if (next < 0) return
+    }
+    const task = bucketQueue.splice(next, 1)[0]!
     // 只按实际拆建计预算：sig 命中早退 / 空态任务零成本消化，不挤占时间片；
     // 预算判定放循环头——实建达到预算即停，不会超建
     if (task.owner.buildBucketTask(task.bi, task.tier)) {
