@@ -46,3 +46,16 @@ cmp fixtures/vegetation/scene-s0.json /tmp/vegetation-export.json
 | 9757 / 9764 单模型视图 | `9e28e2ce7e8ad53c2018a1a0eedb970d1b77b79315f0761e3678f0b76d1accca` | `9c872c4a31bc4cfe0e7a4a1d8133ca5c25c898f04794e112835d0399a710acc0` |
 
 `provenance.catalogSourceSha256` 取原始文件字节。对完整目录的共享 presets 仅更改启用清单所指定的两个布尔值，以 `JSON.stringify(catalog, null, 2) + '\n'` 的 UTF-8 字节计算 `catalogEffectiveSha256`。每个单模型响应去除 provenance 后以相同序列化规则得到 `effectiveSha256`，恢复原始预设即可核对 `sourceSha256`。顶层 sha256 单独标识 GLB。`snapshotFile` 同时接受新多模型目录和旧 v1 单模型文件；保留的 `terrain.json` 用于验证原单模型输入及其摘要兼容。
+
+## 植被编辑器词表
+
+`editor-v1.json` 固定旧工作台的 20 种物种、各自的字段描述、空白预设和可选表面着色器。物种及字段来自旧实例的 `seedthree/species` 和 `seedthree/schema/:key`，包含旧服务对 LOD 最大值的修订。表面预设来自旧实例的 `shaders` 读取接口，保留材质类型和配置。空白预设直接取自旧工作台使用的 `DEFAULT_SEEDTHREE_PRESET_CONFIG`，树形和 LOD 的覆盖字典均为空。
+
+以下命令在本仓执行。第二个参数指向旧仓源码，复现此版本时使用提交 `febf821b4fd16f0f3168cd770b911662d2f5b6cc` 并连接相应的本地旧实例。先导出副本，再比较结果。
+
+```sh
+node scripts/export-vegetation-vocabulary.mjs http://127.0.0.1:3080 /path/to/tunnel-view-dsh /tmp/editor-v1.json
+cmp /tmp/editor-v1.json fixtures/vegetation/editor-v1.json
+```
+
+当前文件 SHA-256 为 `dac98eed594fc3d2a9b2656371843a667e10a2c6385846603d38d00741ea9fb4`。植被插件的受保护接口 `GET /twin/api/vegetation/vocabulary` 提供此文件，普通编辑无需加载 Three 或渲染插件。
