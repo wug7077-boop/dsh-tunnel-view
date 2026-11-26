@@ -1,43 +1,296 @@
 // Issue #11: layout derived from the registered legacy-editor-review Open Design prototype.
-const $ = id => document.getElementById(id), editor = window.vegEditor;
-const API = '/twin/api/vegetation/admin', storageKey = 'vegetation-admin-drafts-v1';
-let catalog, vocabulary, active, blank, drafts = new Map(), bases = new Map(), preview, previewGeneration = 0, targets = [];
-try { const saved = JSON.parse(sessionStorage.getItem(storageKey) || '{}'); drafts = new Map(saved.drafts || []); bases = new Map(saved.bases || []); } catch {}
-const clone = structuredClone;
-const persist = () => { try { sessionStorage.setItem(storageKey, JSON.stringify({drafts:[...drafts], bases:[...bases]})); } catch {} };
-const el = (tag, value, cls) => { const n=document.createElement(tag); if(value != null)n.textContent=value; if(cls)n.className=cls; return n; };
-const rows = () => catalog.presets;
-const refs = id => targets.filter(x => x.mesh.presetId === id);
-const current = () => drafts.get(active);
-const base = () => bases.get(active);
-const changed = () => JSON.stringify(current()) !== JSON.stringify(base());
-const target = x => ({modelId:x.model.modelId,versionId:x.model.versionId,sha256:x.model.sha256,gltfNodeIndex:x.mesh.gltfNodeIndex,gltfMeshIndex:x.mesh.gltfMeshIndex,primitiveIndex:x.mesh.primitiveIndex});
-const label = x => `${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`;
-function select(id) { dispose(); active=id; const row=rows().find(x=>x.id===id); if(!drafts.has(id)){const v=row?{name:row.name,config:clone(row.config)}:clone(blank); drafts.set(id,v); bases.set(id,clone(v));} persist(); render(); }
-function applyChanges(raw, before, after) {
- if (JSON.stringify(before) === JSON.stringify(after)) return raw;
- if (!before || !after || typeof before !== 'object' || typeof after !== 'object' || Array.isArray(before) || Array.isArray(after)) return clone(after);
- const result = raw && typeof raw === 'object' && !Array.isArray(raw) ? {...raw} : {};
- for (const k of Object.keys(after)) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) result[k]=applyChanges(result[k],before[k],after[k]);
- return result;
+const $ = id => document.getElementById(id)
+const editor = window.vegEditor
+const API = '/twin/api/vegetation/admin'
+const storageKey = 'vegetation-admin-drafts-v1'
+const clone = structuredClone
+let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false
+let drafts = new Map(), bases = new Map()
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || sessionStorage.getItem(storageKey) || '{}')
+  drafts = new Map(saved.drafts || [])
+  bases = new Map(saved.bases || [])
+} catch { /* a damaged local draft cannot prevent the editor from opening */ }
+const persist = () => {
+  try { localStorage.setItem(storageKey, JSON.stringify({ drafts: [...drafts], bases: [...bases] })) }
+  catch { $('dirty').textContent += ' · 无法在浏览器保存草稿' }
 }
-function status(){ $('dirty').textContent=changed()?'草稿 · 未保存':active==='new'?'新建草稿 · 尚未保存':'已保存'; persist(); }
-function list(){ $('presets').replaceChildren(); $('pick').replaceChildren(); for(const p of rows()) {const count=refs(p.id).length; if(!p.name.toLowerCase().includes($('search').value.toLowerCase()) || ($('unbound').checked&&count))continue; const b=el('button',null,'preset'); b.append(el('strong',p.name),el('small',`${p.config.enabled?'已启用':'已停用'} · ${count} 个绑定面`)); if(active===p.id)b.setAttribute('aria-current','true'); b.onclick=()=>select(p.id); $('presets').append(b); const o=el('option',p.name); o.value=String(p.id); o.selected=active===p.id; $('pick').append(o); } }
-function renderEditor(){ const raw=current(), prepared={...raw,config:editor.prepare(raw.config)}; editor.draw($('fields'),String(active),prepared,updated=>{drafts.set(active,{name:updated.name,config:applyChanges(raw.config,prepared.config,updated.config)}); status(); renderEditor();}); }
-function render(){ if(!current())return; list(); status(); const p=rows().find(x=>x.id===active); $('title').textContent=p?.name || '新建空白预设'; $('kind').textContent=p?`${p.config.enabled?'已启用':'已停用'} · ${refs(active).length} 个绑定面`:'未保存'; renderEditor(); $('refs').replaceChildren(); $('targets').replaceChildren(); refs(active).forEach(x=>{const box=el('div',null,'ref'); box.append(el('strong',label(x))); const b=el('button','复制预设并改绑此面'); b.onclick=()=>{const name=prompt('新预设名称',current().name+' 副本'); if(name) mutate({operation:'fork-and-bind',target:target(x),presetId:active,name,config:current().config},true);};box.append(b);$('refs').append(box); const o=el('option',label(x));o.value=String(targets.indexOf(x));$('targets').append(o);}); $('allTargets').replaceChildren(); targets.forEach((x,i)=>{const o=el('option',label(x)+(x.mesh.presetId?' · 已绑定':''));o.value=String(i);$('allTargets').append(o);}); $('openPreview').disabled=!refs(active).length; $('delete').disabled=!p || refs(active).length>0; }
-function notice(title,lines,action){ $('noticeTitle').textContent=title; $('noticeBody').replaceChildren(...lines.map(x=>el('p',x,'hint'))); $('apply').hidden=!action; $('apply').onclick=()=>{$('notice').close();action?.();}; $('notice').showModal(); }
-async function load(){ const [a,v]=await Promise.all([fetch(API),fetch('/twin/api/vegetation/vocabulary')]); if(!a.ok||!v.ok)throw Error('无法读取植被目录或词表'); catalog=await a.json(); vocabulary=await v.json(); editor.configure(vocabulary,catalog.surfacePresets); targets=catalog.models.flatMap(model=>model.meshes.map(mesh=>({model,mesh}))); blank={name:'',config:clone(vocabulary.defaultConfig || editor.initial())}; }
-async function mutate(body, switchToNew=false){try{ const response=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,expectRevision:catalog.revision})}); const result=await response.json(); if(!response.ok){ if(response.status===409){await load(); notice('修订冲突',[result.message,'草稿已保留。请检查最新目录后重试。']); render();return;} throw Error(result.message||`HTTP ${response.status}`); } const previous=active; await load(); if(body.operation==='update'||body.operation==='create'){drafts.delete(previous);bases.delete(previous);} if(body.operation==='delete'){drafts.delete(previous);bases.delete(previous);} select(switchToNew||body.operation==='create'?result.presetId:body.operation==='delete'?(rows()[0]?.id ?? 'new'):previous); }catch(e){notice('操作失败',[e.message,'草稿已保留。']);} }
-function dispose(){previewGeneration++;if(preview){preview.dispose();preview=null;} $('previewCanvas').replaceChildren();}
-$('search').oninput=list; $('unbound').onchange=list; $('pick').onchange=()=>{const p=rows().find(x=>String(x.id)===$('pick').value);if(p)select(p.id);};
-$('create').onclick=()=>select('new'); $('copy').onclick=()=>{const copy=clone(current());copy.name=(copy.name||'未命名')+' 副本';drafts.set('new',copy);bases.set('new',clone(blank));select('new');};
-$('undo').onclick=()=>{if(confirm('撤销当前草稿的所有修改？')){drafts.set(active,clone(base()));render();}};
-$('summary').onclick=()=>{const a={...base(),config:editor.prepare(base().config)},b={...current(),config:editor.prepare(current().config)}; const diff=editor.diff(b,a);notice('草稿变更',diff.length?diff.map(x=>`${x.label}：${JSON.stringify(x.before)} → ${JSON.stringify(x.after)}`):['当前没有变更。']);};
-$('save').onclick=()=>{const value=current(), error=editor.validate({...value,config:editor.prepare(value.config)}); if(error)return notice('检查输入',[error]); notice(active==='new'?'保存新预设':'保存共享预设',[`此修改将影响 ${refs(active).length} 个绑定面。`,...refs(active).map(label)],()=>mutate({operation:active==='new'?'create':'update',...(active==='new'?{}:{presetId:active}),...value}));};
-$('delete').onclick=()=>notice('删除预设',[current().name],()=>mutate({operation:'delete',presetId:active}));
-$('bind').onclick=()=>{const x=targets[Number($('allTargets').value)];if(x&&active!=='new')mutate({operation:'bind',target:target(x),presetId:active});}; $('unbind').onclick=()=>{const x=targets[Number($('allTargets').value)];if(x)mutate({operation:'bind',target:target(x),presetId:null});};
-$('dismiss').onclick=()=>$('notice').close(); $('admin-menu-toggle').onclick=()=>document.body.toggleAttribute('data-menu-open');
-document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{if(b.dataset.tab!=='preview')dispose();document.querySelectorAll('[data-tab]').forEach(x=>{x.setAttribute('aria-pressed',String(x===b));$(x.dataset.tab).hidden=x!==b;});});
-$('openPreview').onclick=async()=>{const x=targets[Number($('targets').value)],p=rows().find(y=>y.id===active);if(!x||!p)return;try{dispose();const generation=previewGeneration;$('previewMsg').textContent='正在加载预览…';const {createVegetationPreview}=await import('/twin/vegetation-config/preview.js');if(generation!==previewGeneration)return;preview=createVegetationPreview({container:$('previewCanvas'),onStatus:s=>{$('previewMsg').textContent=s.error || `${s.phase} · ${s.source || ''} · 待处理 ${s.pending ?? 0}`;}});const source=$('previewSource').value;const config=clone(source==='saved'?p.config:current().config);await preview.update({renderer:catalog.renderer,model:{modelId:x.model.modelId,versionId:x.model.versionId,sha256:x.model.sha256,glbUrl:x.model.glbUrl},binding:{meshNodeId:x.mesh.meshNodeId,gltfNodeIndex:x.mesh.gltfNodeIndex,gltfMeshIndex:x.mesh.gltfMeshIndex,primitiveIndex:x.mesh.primitiveIndex},presetId:p.id,surfacePreset:catalog.surfacePresets?.find(s=>s.id===config.surface?.presetId) || null,config,source,camera:$('camera').value});}catch(e){$('previewMsg').textContent=e.message;}}; $('camera').onchange=()=>preview?.setCamera($('camera').value);
-window.addEventListener('beforeunload',e=>{if([...drafts.keys()].some(k=>JSON.stringify(drafts.get(k))!==JSON.stringify(bases.get(k)))){e.preventDefault();e.returnValue='';}});window.addEventListener('pagehide',dispose);
-try{await load(); const q=new URLSearchParams(location.search); const match=targets.find(x=>String(x.model.modelId)===q.get('modelId')&&String(x.model.versionId)===q.get('versionId')&&(!q.has('sha256')||x.model.sha256===q.get('sha256'))&&(q.has('assetMeshId')?String(x.mesh.assetMeshId)===q.get('assetMeshId'):['gltfNodeIndex','gltfMeshIndex','primitiveIndex'].every(k=>q.has(k)&&String(x.mesh[k])===q.get(k))));select(match?.mesh.presetId ?? rows()[0]?.id ?? 'new');if(match){$('allTargets').value=String(targets.indexOf(match));document.querySelector('[data-tab="bindings"]').click();}}catch(e){document.querySelector('[data-od-state="error"]').hidden=false;document.querySelector('[data-od-state="error"]').textContent=e.message;}
+const element = (tag, text, className) => {
+  const node = document.createElement(tag)
+  if (text != null) node.textContent = text
+  if (className) node.className = className
+  return node
+}
+const rows = () => catalog.presets
+const refs = id => targets.filter(x => x.mesh.presetId === id)
+const current = () => drafts.get(active)
+const base = () => bases.get(active)
+const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const changed = () => !equal(current(), base())
+const target = x => ({ modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
+const label = x => `${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
+function select(id) {
+  disposePreview()
+  active = id
+  const row = rows().find(x => x.id === id)
+  if (!drafts.has(id) || !bases.has(id)) {
+    const value = row ? { name: row.name, config: clone(row.config) } : clone(blank)
+    drafts.set(id, value)
+    bases.set(id, clone(value))
+  }
+  persist()
+  render()
+}
+// Apply only edits made to the displayed normalized form, retaining sparse and unknown raw fields.
+function applyChanges(raw, before, after) {
+  if (equal(before, after)) return raw
+  if (Array.isArray(before) && Array.isArray(after)) {
+    const original = Array.isArray(raw) ? raw : []
+    if (before.length === after.length) return after.map((value, i) => applyChanges(original[i], before[i], value))
+    return after.map(value => {
+      const index = before.indexOf(value)
+      return index < 0 ? clone(value) : original[index]
+    })
+  }
+  if (!before || !after || typeof before !== 'object' || typeof after !== 'object' || Array.isArray(before) || Array.isArray(after)) return clone(after)
+  const result = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {}
+  for (const key of Object.keys(after)) if (!equal(before[key], after[key])) result[key] = applyChanges(result[key], before[key], after[key])
+  return result
+}
+function revertPath(record, baseline, path) {
+  if (path === 'presetName') return { ...record, name: baseline.name }
+  const result = clone(record)
+  const keys = path.split('.')
+  let dest = result.config, source = baseline.config
+  for (const key of keys.slice(0, -1)) {
+    if (dest == null) return result
+    source = source?.[key]
+    dest = dest[key]
+  }
+  const key = keys.at(-1)
+  if (dest == null) return result
+  if (source != null && Object.hasOwn(source, key)) dest[key] = clone(source[key])
+  else if (Array.isArray(dest)) dest.splice(Number(key), 1)
+  else delete dest[key]
+  return result
+}
+function status() {
+  $('dirty').textContent = changed() ? '草稿 · 未保存' : active === 'new' ? '新建草稿 · 尚未保存' : '已保存'
+  persist()
+}
+function list() {
+  $('presets').replaceChildren(); $('pick').replaceChildren()
+  for (const p of rows()) {
+    const count = refs(p.id).length
+    if (!p.name.toLowerCase().includes($('search').value.toLowerCase()) || ($('unbound').checked && count)) continue
+    const button = element('button', null, 'preset')
+    button.append(element('strong', p.name), element('small', `${p.config.enabled ? '已启用' : '已停用'} · ${count} 个绑定面`))
+    if (active === p.id) button.setAttribute('aria-current', 'true')
+    button.onclick = () => select(p.id)
+    $('presets').append(button)
+    const option = element('option', p.name); option.value = String(p.id); option.selected = active === p.id
+    $('pick').append(option)
+  }
+}
+function renderEditor() {
+  const raw = current(), prepared = { ...raw, config: editor.prepare(raw.config) }
+  editor.draw($('fields'), String(active), prepared, updated => {
+    drafts.set(active, { name: updated.name, config: applyChanges(raw.config, prepared.config, updated.config) })
+    status(); renderEditor()
+  })
+}
+function render() {
+  if (!current()) return
+  list(); status()
+  const p = rows().find(x => x.id === active)
+  $('title').textContent = p?.name || '新建空白预设'
+  $('kind').textContent = p ? `${p.config.enabled ? '已启用' : '已停用'} · ${refs(active).length} 个绑定面` : '未保存'
+  renderEditor()
+  const selectedTarget = $('allTargets').value
+  $('refs').replaceChildren(); $('targets').replaceChildren()
+  refs(active).forEach(x => {
+    const box = element('div', null, 'ref'); box.append(element('strong', label(x)))
+    const button = element('button', '复制预设并改绑此面')
+    button.onclick = () => {
+      const name = prompt('新预设名称', current().name + ' 副本')
+      if (name) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
+    }
+    box.append(button); $('refs').append(box)
+    const option = element('option', label(x)); option.value = String(targets.indexOf(x)); $('targets').append(option)
+  })
+  $('allTargets').replaceChildren()
+  targets.forEach((x, i) => { const option = element('option', label(x) + (x.mesh.presetId != null ? ' · 已绑定' : '')); option.value = String(i); $('allTargets').append(option) })
+  if ([...$('allTargets').options].some(o => o.value === selectedTarget)) $('allTargets').value = selectedTarget
+  $('openPreview').disabled = !refs(active).length
+  $('delete').disabled = !p || refs(active).length > 0
+  $('bind').disabled = !p || !targets.length
+  $('unbind').disabled = !targets.length
+}
+function notice(title, lines, action, actionLabel = '确认') {
+  $('noticeTitle').textContent = title
+  $('noticeBody').replaceChildren(...lines.map(line => element('p', line, 'hint')))
+  $('apply').hidden = !action; $('apply').textContent = actionLabel
+  $('apply').onclick = () => { $('notice').close(); action?.() }
+  $('notice').showModal()
+}
+async function refreshCatalog() {
+  const response = await fetch(API)
+  if (!response.ok) throw Error(`无法读取植被目录（HTTP ${response.status}）`)
+  catalog = await response.json()
+  targets = catalog.models.flatMap(model => model.meshes.map(mesh => ({ model, mesh })))
+  editor.configure(vocabulary, catalog.surfacePresets)
+}
+async function load() {
+  const response = await fetch('/twin/api/vegetation/vocabulary')
+  if (!response.ok) throw Error(`无法读取植被词表（HTTP ${response.status}）`)
+  vocabulary = await response.json()
+  blank = { name: '', config: clone(vocabulary.defaultConfig || editor.initial()) }
+  await refreshCatalog()
+}
+async function mutate(body, switchToNew = false) {
+  if (writing) return
+  writing = true
+  document.querySelector('.layout').inert = true
+  try {
+    const response = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, expectRevision: catalog.revision }) })
+    const result = await response.json()
+    if (!response.ok) {
+      if (response.status === 409) {
+        await refreshCatalog(); render()
+        notice('修订冲突', [result.message, '服务器目录已刷新，草稿和原始基线均已保留。请检查变更后再次保存。'])
+        return
+      }
+      throw Error(result.message || `HTTP ${response.status}`)
+    }
+    const previous = active
+    await refreshCatalog()
+    if (['update', 'create', 'delete'].includes(body.operation)) { drafts.delete(previous); bases.delete(previous) }
+    select(switchToNew || body.operation === 'create' ? result.presetId : body.operation === 'delete' ? (rows()[0]?.id ?? 'new') : previous)
+  } catch (error) { notice('操作失败', [error.message, '草稿已保留。']) }
+  finally { writing = false; document.querySelector('.layout').inert = false }
+}
+function disposePreview() {
+  previewGeneration++
+  for (const preview of previews) preview.dispose()
+  previews = []
+  $('savedCanvas').replaceChildren(); $('draftCanvas').replaceChildren()
+}
+function replaceNew(value) {
+  if (drafts.has('new') && !equal(drafts.get('new'), bases.get('new')) && !confirm('替换现有未保存的新建草稿？')) return
+  drafts.set('new', clone(value)); bases.set('new', clone(blank)); select('new')
+}
+$('search').oninput = list; $('unbound').onchange = list
+$('pick').onchange = () => { const p = rows().find(x => String(x.id) === $('pick').value); if (p) select(p.id) }
+$('create').onclick = () => replaceNew(blank)
+$('copy').onclick = () => { const copy = clone(current()); copy.name = (copy.name || '未命名') + ' 副本'; replaceNew(copy) }
+$('undo').onclick = () => { if (confirm('撤销当前草稿的所有修改？')) { drafts.set(active, clone(base())); render() } }
+function showChanges() {
+  const changes = editor.diff(current(), base())
+  $('noticeTitle').textContent = '草稿变更'
+  $('noticeBody').replaceChildren()
+  if (!changes.length) $('noticeBody').append(element('p', '当前没有变更。', 'hint'))
+  for (const change of changes) {
+    const item = element('div', null, 'change-item')
+    item.append(element('span', `${change.label}：${JSON.stringify(change.before) ?? '未设置'} → ${JSON.stringify(change.after) ?? '未设置'}`))
+    const button = element('button', '撤销此项'); button.dataset.path = change.path
+    button.onclick = () => { drafts.set(active, revertPath(current(), base(), change.path)); render(); showChanges() }
+    item.append(button); $('noticeBody').append(item)
+  }
+  $('apply').hidden = true
+  if (!$('notice').open) $('notice').showModal()
+}
+$('summary').onclick = showChanges
+$('save').onclick = () => {
+  const value = current(), error = editor.validate({ ...value, config: editor.prepare(value.config) })
+  if (error) return notice('检查输入', [error])
+  const saved = rows().find(x => x.id === active)
+  if (active !== 'new' && !saved) return notice('预设已删除', ['服务器中已找不到此预设。草稿仍保留，可复制草稿后另存。'])
+  const diverged = saved && !equal({ name: saved.name, config: saved.config }, base())
+  const lines = [`此修改将影响 ${refs(active).length} 个绑定面。`, ...refs(active).map(label)]
+  if (diverged) lines.unshift('服务器版本自草稿建立以来已变化。继续将用当前草稿覆盖最新共享预设。')
+  notice(diverged ? '确认覆盖最新版本' : active === 'new' ? '保存新预设' : '保存共享预设', lines,
+    () => mutate({ operation: active === 'new' ? 'create' : 'update', ...(active === 'new' ? {} : { presetId: active }), ...value }), diverged ? '覆盖最新版本' : '确认保存')
+}
+$('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
+$('bind').onclick = () => { const x = targets[Number($('allTargets').value)]; if (x && active !== 'new') mutate({ operation: 'bind', target: target(x), presetId: active }) }
+$('unbind').onclick = () => { const x = targets[Number($('allTargets').value)]; if (x) mutate({ operation: 'bind', target: target(x), presetId: null }) }
+$('dismiss').onclick = () => $('notice').close()
+$('admin-menu-toggle').onclick = () => document.body.toggleAttribute('data-menu-open')
+$('templates').onclick = async () => {
+  $('templatesDialog').showModal(); $('templateList').textContent = '正在读取已保存配置…'
+  try {
+    await refreshCatalog(); render(); $('templateList').replaceChildren()
+    if (!rows().length) $('templateList').textContent = '暂无模板。'
+    for (const p of rows()) {
+      const item = element('div', null, 'template-item')
+      item.append(element('strong', p.name), element('span', ` · ${refs(p.id).length} 个绑定面`))
+      const copy = element('button', '复制已保存模板')
+      copy.onclick = () => { $('templatesDialog').close(); replaceNew({ name: p.name + ' 副本', config: clone(p.config) }) }
+      item.append(copy); $('templateList').append(item)
+    }
+  } catch (error) { $('templateList').textContent = error.message }
+}
+$('closeTemplates').onclick = () => $('templatesDialog').close()
+$('resources').onclick = async () => {
+  probeAbort?.abort(); probeAbort = new AbortController()
+  const signal = probeAbort.signal, items = editor.resources(current().config)
+  $('resourcesDialog').showModal(); $('resourcesList').replaceChildren()
+  const root = catalog.renderer?.textureRoot
+  if (!root) { $('resourcesStatus').textContent = '渲染器不可用，无法检测资源；仍可编辑和保存。'; return }
+  let baseUrl
+  try { baseUrl = new URL(root.endsWith('/') ? root : root + '/', location.origin); if (baseUrl.origin !== location.origin) throw Error() }
+  catch { $('resourcesStatus').textContent = '渲染器资源地址无效。'; return }
+  $('resourcesStatus').textContent = `正在检测 ${items.length} 项资源…`
+  const list = items.map(item => { const node = element('div', null, 'resource-item'); node.append(element('strong', `${item.owner} · ${item.required ? '必需' : '可选'} · 检测中`), element('small', item.path)); $('resourcesList').append(node); return node })
+  let next = 0, missing = 0
+  await Promise.all(Array.from({ length: Math.min(6, items.length) }, async () => {
+    while (next < items.length && !signal.aborted) {
+      const i = next++, item = items[i]
+      let ok = false
+      try { ok = (await fetch(new URL(item.path, baseUrl), { method: 'HEAD', signal })).ok } catch { /* reported below */ }
+      if (signal.aborted) return
+      if (!ok && item.required) missing++
+      list[i].firstChild.textContent = `${item.owner} · ${item.required ? '必需' : '可选'} · ${ok ? '已就位' : '不可用'}`
+    }
+  }))
+  if (!signal.aborted) $('resourcesStatus').textContent = `检测完成：${items.length} 项，${missing} 项必需资源不可用。`
+}
+$('closeResources').onclick = () => { probeAbort?.abort(); $('resourcesDialog').close() }
+$('resourcesDialog').addEventListener('cancel', () => probeAbort?.abort())
+document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => {
+  if (button.dataset.tab !== 'preview') disposePreview()
+  document.querySelectorAll('[data-tab]').forEach(x => { x.setAttribute('aria-pressed', String(x === button)); $(x.dataset.tab).hidden = x !== button })
+})
+$('openPreview').onclick = async () => {
+  const x = targets[Number($('targets').value)], p = rows().find(row => row.id === active)
+  if (!x || !p) return
+  disposePreview()
+  const generation = previewGeneration
+  $('savedStatus').textContent = $('draftStatus').textContent = '正在加载预览…'
+  try {
+    const { createVegetationPreview } = await import('/twin/vegetation-config/preview.js')
+    if (generation !== previewGeneration) return
+    const model = { modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, glbUrl: x.model.glbUrl }
+    const binding = { meshNodeId: x.mesh.meshNodeId, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex }
+    const snapshots = [['saved', clone(p.config)], ['draft', clone(current().config)]]
+    await Promise.all(snapshots.map(async ([source, config]) => {
+      const controller = createVegetationPreview({ container: $(source + 'Canvas'), onStatus: status => {
+        if (generation === previewGeneration) $(source + 'Status').textContent = status.error || `${status.phase} · ${source === 'saved' ? '已保存' : '草稿'} · 待处理 ${status.pending ?? 0}`
+      } })
+      previews.push(controller)
+      await controller.update({ renderer: catalog.renderer, model, binding, presetId: p.id, surfacePreset: catalog.surfacePresets?.find(s => s.id === config.surface?.presetId) || null, config, source, camera: $('camera').value })
+    }))
+  } catch (error) { if (generation === previewGeneration) $('savedStatus').textContent = $('draftStatus').textContent = error.message }
+}
+$('camera').onchange = () => previews.forEach(preview => preview.setCamera($('camera').value))
+$('targets').onchange = disposePreview
+window.addEventListener('beforeunload', event => { if ([...drafts.keys()].some(key => !equal(drafts.get(key), bases.get(key)))) { event.preventDefault(); event.returnValue = '' } })
+window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview() })
+try {
+  await load()
+  const q = new URLSearchParams(location.search)
+  const match = targets.find(x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (q.has('assetMeshId') ? String(x.mesh.assetMeshId) === q.get('assetMeshId') : ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => q.has(key) && String(x.mesh[key]) === q.get(key))))
+  select(match?.mesh.presetId ?? rows()[0]?.id ?? 'new')
+  if (match) { $('allTargets').value = String(targets.indexOf(match)); document.querySelector('[data-tab="bindings"]').click() }
+  else if (q.has('modelId') || q.has('versionId')) notice('模型面未匹配', ['模型版本、SHA 或 primitive 身份与当前目录不一致，请从资产入口重新选择。'])
+} catch (error) { document.querySelector('[data-od-state="error"]').hidden = false; document.querySelector('[data-od-state="error"]').textContent = error.message }

@@ -5,13 +5,12 @@ import {PlacementPanel} from 'legacy/PlacementPanel';
 import {TreeMixEditor} from 'legacy/TreeMixEditor';
 import {ElementConfigPanel} from 'legacy/ElementConfigPanel';
 import {SurfaceCoordinationPanel} from 'legacy/SurfaceCoordinationPanel';
-import {ELEMENT_META} from 'legacy/element-meta';
+import {ELEMENT_META, SPECIES_TEXTURE_SETS} from 'legacy/element-meta';
 import {resolveElementScalePatch} from 'legacy/element-scale-patch';
 import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeChanges} from 'legacy/seedthreeWorkbenchModel';
 import {presetSaveBlockingReason} from 'legacy/seedthreeViewModel';
 import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig} from '@shared/types/seedthree-config';
 let species = [], schemas = {}, shaders = [], options = [];
-const textureCoverage = {};
 const isObject = v => v && typeof v==='object' && !Array.isArray(v);
 function overlay(before,after) {
   if(!isObject(before)||!isObject(after))return after;
@@ -73,13 +72,23 @@ function Editor({record,onChange}){
     <label className="field">搜索完整参数<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="例如：树冠、淡出、尺寸"/></label>
     {search&&<div className="parameter-hits">{targets.filter(x=>(x.label+' '+x.fieldPath).toLowerCase().includes(search)).map(x=><button key={x.id} onClick={()=>jump(x)}>{x.label}<small>{x.fieldPath}{x.unavailableReason?' · '+x.unavailableReason:''}</small></button>)}{!targets.some(x=>(x.label+' '+x.fieldPath).toLowerCase().includes(search))&&<small>无匹配参数</small>}</div>}
     <div className="element-nav" aria-label="植被元素">{SEEDTHREE_EDITOR_META.map(meta=><button key={meta.key} type="button" disabled={element===meta.key} aria-current={element===meta.key?"true":undefined} onClick={()=>setElement(meta.key)}>{meta.label}</button>)}</div>
-    {element==="trees" && textureCoverage[activeTree.species]?.missing.length>0 && <p className="hint" role="status">{schemas[activeTree.species]?.name}的配置可编辑。当前渲染包缺少此物种的部分原版贴图。</p>}
     <div ref={area} className="legacy-panel">{editor}</div>
   </div>;
 }
 let root;
 window.vegEditor = {
   configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); },
+  resources:(config)=>{
+    const trees=config.trees || {}, mix=trees.speciesMix || [];
+    const speciesKeys=mix.length ? mix.map(row=>row.species) : [trees.species];
+    const items=[];
+    for(const key of new Set(speciesKeys)){
+      const groups=SPECIES_TEXTURE_SETS[key];
+      if(groups) for(const [group,paths] of Object.entries(groups)) for(const path of paths) items.push({path,required:group!=='optional',owner:key});
+    }
+    for(const key of ['grass','shrubs','rocks','fallenLimbs']) if(config[key]?.enabled) for(const item of ELEMENT_META[key].textures) items.push({...item,owner:key});
+    return items.filter((item,index)=>items.findIndex(x=>x.path===item.path)===index);
+  },
   initial:()=>structuredClone(DEFAULT_SEEDTHREE_PRESET_CONFIG),
   prepare:prepareConfig,
   diff:(current,base)=>collectSeedthreeChanges(current.config,base.config,{presetName:current.name,baselineName:base.name}),
