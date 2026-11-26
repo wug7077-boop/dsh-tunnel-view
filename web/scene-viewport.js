@@ -231,9 +231,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   const shadows = createSceneShadows(renderer, scene)
   installEnvironment(baseline)
   shadows.configure(shadow, lighting.castsShadow, bounds)
-  const forestAssets = new Set(Object.values(run.vegetationInputs ?? {}).filter(input =>
-    input.presets.some(preset => preset.config.enabled && input.meshes.some(row => row.presetId === preset.id))
-  ).map(input => input.sha256))
+  const forestAssets = new Set(run.geometries?.filter(row => row.vegetationEnabled).map(row => row.assetKey))
   const forest = formal && forestAssets.size ? createFormalVegetation({
     inputs: run.vegetationInputs, signal: lifetime.signal, scene, renderer, camera, draw,
     report: message => run.onVegetationIssue?.(message),

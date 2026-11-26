@@ -121,17 +121,23 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const vegetationInputs: Record<string, VegetationView> = {}
       if (vegetation) {
         const inputs = new Map<string, VegetationView | null>()
+        const enabled = new Set<string>()
         for (const slot of slots) {
           const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
             if (!vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
             const key = geometry.modelId + '/' + geometry.versionId
-            if (!inputs.has(key)) inputs.set(key, vegetation.resolve(geometry.modelId, geometry.versionId))
+            if (!inputs.has(key)) {
+              const value = vegetation.resolve(geometry.modelId, geometry.versionId)
+              inputs.set(key, value)
+              if (value?.presets.some(preset => preset.config.enabled && value.meshes.some(mesh => mesh.presetId === preset.id))) enabled.add(key)
+            }
             const input = inputs.get(key)
             if (!input) continue
             if (input.sha256 === geometry.assetKey) {
               vegetationInputs[key] = input
               geometry.vegetationBound = true
+              geometry.vegetationEnabled = enabled.has(key)
             } else if (!mismatches.has(key)) {
               slot.issues.push({ modelId: geometry.modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
               mismatches.add(key)

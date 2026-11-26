@@ -31,6 +31,7 @@ export interface SceneAsset {
   transform: { upAxis: string; forwardAxis: string; scale: number; offset?: SceneVector }
   terrainPattern?: string
   vegetationBound?: boolean
+  vegetationEnabled?: boolean
 }
 
 export interface SceneAssets {

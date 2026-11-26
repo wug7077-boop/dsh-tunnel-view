@@ -20,7 +20,8 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } })
-  const input = { modelId: 9757, versionId: 9764, sha256: 'matching' }
+  const input = { modelId: 9757, versionId: 9764, sha256: 'matching',
+    meshes: [{ presetId: 'redMaple' }], presets: [{ id: 'redMaple', config: { enabled: true } }] }
   const rows = ['matching', 'matching', 'other'].map(assetKey =>
     ({ modelId: input.modelId, versionId: input.versionId, assetKey, url: '/test', bytes: 100 }))
   ctx.provide(sceneAssetsService, { resolve: async () => [{ assets: rows, issues: [] }] })
@@ -33,7 +34,11 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
   assert.equal(reads, 1)
   assert.deepEqual(vegetationInputs['9757/9764'], input)
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationBound), [true, true, undefined])
+  assert.deepEqual(slots[0].geometries.map(row => row.vegetationEnabled), [true, true, undefined])
   assert.ok(slots[0].issues.some(row => row.modelId === 9757 && row.message.includes('摘要')))
+  input.presets[0].config.enabled = false
+  const disabled = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
+  assert.deepEqual((await disabled.json()).slots[0].geometries.map(row => row.vegetationEnabled), [false, false, undefined])
 })
 
 test('Cordis 加载包入口，卸载时释放只读路由', async () => {
