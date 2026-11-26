@@ -6,6 +6,7 @@ import { registerProtectedResource } from './web-resource.js'
 import { vegetationPath, vegetationService } from './vegetation-contract.js'
 import { openVegetationStore } from './vegetation-store.js'
 import { registerVegetationManagement } from './vegetation-management.js'
+import { registerVegetationAdminPages } from './vegetation-admin-pages.js'
 import { registerVegetationVocabulary } from './vegetation-vocabulary.js'
 
 export const name = 'dsh-tunnel-vegetation'
@@ -25,6 +26,7 @@ export function apply(ctx: Context, config?: Config): void {
   if (stateFile !== ':memory:' && !isAbsolute(stateFile)) throw new Error('vegetation.stateFile 需要绝对路径。')
   const service = openVegetationStore(stateFile, file, config?.acceptanceEnablePresetIds ?? [])
   ctx.effect(() => service.close)
+  registerVegetationAdminPages(ctx)
   registerVegetationVocabulary(ctx)
   registerVegetationManagement(ctx,service)
   ctx.provide(vegetationService, service)
