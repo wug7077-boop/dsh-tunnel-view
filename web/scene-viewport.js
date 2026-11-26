@@ -225,6 +225,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let terrain
   let backgroundFrame
   let interactive = false
+  let awaitingRestoredFrame = false
   let disposed = false
   let pointerStart
   let keepInFrame = formal && run.autoFrame
@@ -272,6 +273,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     canvas.dataset.fog = JSON.stringify(fog.evidence())
     canvas.dataset.lighting = JSON.stringify(lighting.evidence())
     canvas.dataset.lightCount = String(scene.children.filter(node => node.isLight).length)
+    if (awaitingRestoredFrame && !renderer.getContext().isContextLost()) {
+      awaitingRestoredFrame = false
+      controls.enabled = true
+      canvas.dataset.contextState = 'restored'
+      run.onContextState?.('restored')
+    }
   }
 
   function resize() {
@@ -299,14 +306,18 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   function contextLost(event) {
     event.preventDefault()
     if (forest && interactive) {
+      awaitingRestoredFrame = false
+      controls.enabled = false
+      pointerStart = undefined
       canvas.dataset.contextState = 'lost'
+      run.onContextState?.('lost')
       return
     }
     lifetime.abort(new Error('3D 视口已中断，请重新验证。'))
     onContextLost()
   }
   function startPick(event) {
-    pointerStart = interactive && event.button === 0 ? [event.clientX, event.clientY] : undefined
+    pointerStart = interactive && controls.enabled && event.button === 0 ? [event.clientX, event.clientY] : undefined
   }
 
   function selectPick(event) {
@@ -332,7 +343,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   canvas.addEventListener('webglcontextlost', contextLost)
   canvas.addEventListener('webglcontextrestored', () => {
     if (canvas.dataset.contextState !== 'lost') return
-    canvas.dataset.contextState = 'restored'
+    awaitingRestoredFrame = true
     lighting.invalidateShadow()
     draw()
   }, { signal: lifetime.signal })

@@ -94,6 +94,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
       textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },
     onVegetationIssue: message => issues.push(message),
     onPick: hooks.onPick,
+    onContextState: hooks.onContextState,
     assetBuffer: async () => new ArrayBuffer(0),
   }, assert.fail)
   const { canvas } = host
@@ -211,17 +212,26 @@ test('隐藏页面或收起的格有待执行森林帧时，输入仍可立即�
 })
 
 test('上下文恢复主动绘制并恢复连续帧，销毁取消待处理的拖动和刷新', async t => {
-  const { canvas, move, refresh, frames, instance } = await mountViewport(t)
+  const states = []
+  const { canvas, move, refresh, frames, instance } = await mountViewport(t, { enabled: true }, {
+    onContextState: state => states.push(state),
+  })
   const before = canvas.poses.length
   move(10)
   canvas.contextLost = true
   canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
   refresh()
+  assert.deepEqual(states, ['lost'])
   assert.equal(frames.size, 0)
   assert.equal(canvas.poses.length, before)
+  // 即便浏览器发出恢复事件，仍失效的上下文不能把当前格恢复为就绪。
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.deepEqual(states, ['lost'])
+  assert.equal(canvas.dataset.contextState, 'lost')
   canvas.contextLost = false
   canvas.dispatchEvent(new Event('webglcontextrestored'))
   assert.equal(canvas.dataset.contextState, 'restored')
+  assert.deepEqual(states, ['lost', 'restored'])
   assert.equal(canvas.poses.length, before + 1)
   assert.notDeepEqual(canvas.poses.at(-1), canvas.poses.at(-2))
   move(20)
