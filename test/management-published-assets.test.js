@@ -55,17 +55,22 @@ test('published asset service exposes exact primitive identities from stored GLB
         fileToken: 'published', createdAt: now, transform: { upAxis: 'y', forwardAxis: 'z', scale: 1 } },
     ],
   }))
-  const inventory = await sceneAssets(openCatalog(dataDir), () => undefined).listPublishedModels()
+  const catalog = openCatalog(dataDir)
+  let opens = 0
+  const service = sceneAssets({ ...catalog, openAsset(resource) { opens++; return catalog.openAsset(resource) } }, () => undefined)
+  const [inventory, second] = await Promise.all([service.listPublishedModels(), service.listPublishedModels()])
+  assert.deepEqual(second, inventory)
+  assert.equal(opens, 1)
   assert.equal(inventory.length, 1)
   assert.deepEqual(inventory[0], {
     modelId: 1, modelName: 'Oak', versionId: 11, version: 'v2', sha256: 'confirmed-sha',
     filePath: 'glb/11', fileSize: bytes.length, glbUrl: '/twin/api/model-versions/assets/11',
     meshes: [
-      { assetMeshId: 4, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
+      { assetMeshId: 31, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
         primitiveIndex: 0, vertexCount: 5, triangleCount: 3 },
-      { assetMeshId: 4, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
+      { assetMeshId: 31, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
         primitiveIndex: 1, vertexCount: 4, triangleCount: 2 },
-      { assetMeshId: 4, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
+      { assetMeshId: 31, name: 'Canopy', glbNodePath: 'Canopy', gltfNodeIndex: 3, gltfMeshIndex: 4,
         primitiveIndex: 2, vertexCount: 6, triangleCount: 0 },
     ],
   })

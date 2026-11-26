@@ -45,7 +45,7 @@ export interface SceneAssets {
 }
 
 export interface PublishedScenePrimitive {
-  assetMeshId: number
+  assetMeshId?: number
   name: string
   glbNodePath: string
   gltfNodeIndex: number

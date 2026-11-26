@@ -1,30 +1,17 @@
 import type { TunnelLineSnapshots } from '../linear-span-query.js'
 import type { SceneAssetInput, SceneAssetQuery, SceneAssets } from '../scene-assets-contract.js'
-import { createWriteStream } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { inspectGlb } from './assets.js'
+import { inspectGlbStream } from './assets.js'
 import { locateAnchor, spaceAncestors } from './spaces.js'
 import type { Catalog, Placement, Resource, State } from './store.js'
 
 const resourceBase = '/twin/api/model-versions/assets/'
 
-async function primitivesFor(catalog: Catalog, resource: Resource, meshes: NonNullable<Resource['meshes']>) {
-  let sourceMeshes = meshes
-  if (!sourceMeshes.length || sourceMeshes.some(mesh => !Array.isArray(mesh.primitives))) {
-    const directory = await mkdtemp(join(tmpdir(), 'dsh-published-model-'))
-    const file = join(directory, 'model.glb')
-    try {
-      await pipeline(await catalog.openAsset(resource), createWriteStream(file, { flags: 'wx', mode: 0o600 }))
-      sourceMeshes = (await inspectGlb(file, resource.fileSize)).meshes
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
-  }
-  return sourceMeshes.flatMap(mesh => (mesh.primitives ?? []).map(primitive => ({
-    assetMeshId: mesh.id,
+type Meshes = NonNullable<Resource['meshes']>
+
+function publishedPrimitives(inspected: Meshes, rows: Meshes) {
+  const byPath = new Map(rows.map(row => [row.nodePath, row]))
+  return inspected.flatMap(mesh => (mesh.primitives ?? []).map(primitive => ({
+    assetMeshId: byPath.get(mesh.nodePath)?.id,
     name: mesh.name,
     glbNodePath: mesh.glbNodePath,
     ...primitive,
@@ -80,6 +67,20 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
 }
 
 export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapshots | undefined): SceneAssets {
+  const legacyMeshes = new Map<string, Promise<Meshes>>()
+  async function readMeshes(resource: Resource) {
+    const rows = resource.meshes ?? []
+    if (rows.length && rows.every(row => Array.isArray(row.primitives))) return rows
+    const key = resource.sha256!
+    let pending = legacyMeshes.get(key)
+    if (!pending) {
+      pending = catalog.openAsset(resource).then(stream => inspectGlbStream(stream, resource.fileSize))
+        .then(result => result.meshes)
+        .catch(error => { legacyMeshes.delete(key); throw error })
+      legacyMeshes.set(key, pending)
+    }
+    return pending
+  }
   return {
     async listSpaces() {
       return (await catalog.read()).spaces.map(({ id, name, parentId }) => ({ id, name, parentId }))
@@ -96,9 +97,12 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
         const model = models.get(resource.modelId)
         return model?.currentVersionId === resource.id && Boolean(resource.sha256) && !resource.uploadToken
       })
-      return Promise.all(published.map(async resource => {
+      const active = new Set(published.map(row => row.sha256))
+      for (const key of legacyMeshes.keys()) if (!active.has(key)) legacyMeshes.delete(key)
+      const inventory = []
+      for (const resource of published) {
         const model = models.get(resource.modelId)!
-        return {
+        inventory.push({
           modelId: model.id,
           modelName: model.name,
           versionId: resource.id,
@@ -107,9 +111,10 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
           filePath: resource.objectKey ?? 'glb/' + resource.id,
           fileSize: resource.fileSize,
           glbUrl: resourceBase + resource.id,
-          meshes: await primitivesFor(catalog, resource, resource.meshes ?? []),
-        }
-      }))
+          meshes: publishedPrimitives(await readMeshes(resource), resource.meshes ?? []),
+        })
+      }
+      return inventory
     },
   }
 }
