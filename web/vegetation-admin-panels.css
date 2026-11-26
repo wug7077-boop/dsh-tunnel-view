@@ -1,0 +1,2170 @@
+/**
+ * SeedThree 植被页 · 域样式表（方案 §8.1 #1；C-057「TwinStage 深海工程台」）。
+ *
+ * 本文件是**本域唯一域样式入口**：`frontend/src/admin/domains/seedthree/**` 下所有组件引用的
+ * `.st3-*` 类名，规则一律定义在此（t9 样式收口：类名 ↔ 规则闭合，组件内不再承载静态视觉）。
+ *
+ * 硬约束：
+ * 1. **token 单一来源** = `vendor/porcelain/main.css`（css-style-kit 白瓷快照，C-057）；
+ *    本文件**不定义**任何 `--admin-*` / `--st-*` 主题层（不新建第二套全局主题），
+ *    颜色/间距/圆角/阴影一律 `var(--*)` 消费 kit token。
+ * 2. **零外部资源**：不引入任何外部样式表、外链字体/图片（全部规则自包含）。
+ * 3. **不新建全局导航/顶栏**（设计稿 `.st-sidebar` / `.st-topbar` 属壳层，由
+ *    `components/Layout.tsx` + `shell.css` 承载）。
+ * 4. 三档由根节点 `data-tier` 驱动（`workspace-tier.ts` 按**内容容器**宽度测量），
+ *    不使用 `@media (max-width)` 作为主判据（§10.2 第 5 条）。
+ * 5. **交互态齐备**（C-057 §4）：`:hover` / `:focus-visible` / `:disabled` / 选中态
+ *    （`.is-active`、`[aria-selected='true']`、`[aria-pressed='true']`、`[data-active='true']`）
+ *    逐类落地；**不得**出现 `outline: none` / `outline: 0`（保留可见焦点环）。
+ *
+ * 尺寸分层依据规范 §2/§3：间距 4 / 8 / 12 / 16 / 24；控件圆角 8–10px、容器 14–16px；
+ * 字号分层 10–11（辅助）/ 12（字段）/ 13–15（分区标题）。
+ * 主色 = kit `--color-primary`（与 admin `ConfigProvider` 的 `colorPrimary` 同源，
+ * `theme/porcelainAntd.ts` 桥；避免同一后台出现两套主色）。
+ *
+ * **语义色登记（2026-10-06 白瓷化复检后收口为空）**：t9 时期登记的字面色偏离
+ * （警示/危险/成功/深色预览底等）已全部换 kit 语义 token——
+ * 成功 = `--color-success` 组、警示 = `--color-warning` 组、危险 = `--color-danger` 组、
+ * 元素预览底 = `--gradient-card-ice`（kit 冰白渐变，与 pageShell 预规件同源）、
+ * 预览图标 = `--color-success-mark`；独立卡片阴影 = `--depth-shadow`（kit 批准 token，
+ * 与 `.base-card` 同源）。本文件规则内不再保留任何字面 hex。
+ */
+
+/* ── 页面根：内容容器（data-tier 由 JS 按内容宽度写入） ── */
+.st3-page {
+  min-width: 0;
+  color: var(--ink);
+}
+
+/* ── 页头（设计稿 .st-page-head） ── */
+.st3-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.st3-page-head-main {
+  min-width: 0;
+}
+
+.st3-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 7px;
+  color: var(--color-primary);
+  font-size: 11px;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.st3-kicker::before {
+  width: 18px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--color-primary);
+  content: '';
+}
+
+.st3-page-desc {
+  margin: 6px 0 0;
+  max-width: 68ch;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.st3-page-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ── 三屏页签（设计稿 .st-mode-tabs） ── */
+.st3-mode-tabs {
+  display: flex;
+  gap: 7px;
+  margin-bottom: 14px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+}
+
+.st3-mode-tab {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.st3-mode-tab-label {
+  white-space: nowrap;
+}
+
+.st3-mode-tab:hover:not(:disabled) {
+  background: var(--page);
+}
+
+.st3-mode-tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-mode-tab.is-active,
+.st3-mode-tab[aria-selected='true'] {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.st3-mode-tab:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.st3-count {
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--page);
+  color: var(--muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.st3-tab-reason {
+  color: var(--color-warning);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+/* ── 屏体（设计稿 .st-screen；hidden 由 React 落地，与可访问性一致） ── */
+.st3-screen[hidden] {
+  display: none;
+}
+
+.st3-screen {
+  min-width: 0;
+}
+
+/* ── 三档响应式根栅格（§10；[data-tier] 为唯一主判据） ── */
+.st3-screens {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+
+.st3-page[data-tier='wide'] .st3-screens {
+  grid-template-columns: 232px minmax(360px, 1fr) 336px;
+  align-items: start;
+}
+
+.st3-page[data-tier='mid'] .st3-screens {
+  grid-template-columns: 232px minmax(0, 1fr);
+  align-items: start;
+}
+
+.st3-page[data-tier='mid'] .st3-detail-slot {
+  grid-column: 1 / -1;
+}
+
+.st3-page[data-tier='narrow'] .st3-screens {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+/* 窄档：元素栏与详情栏不参与并排（列级显隐由 ElementWorkspace 的 hidden 属性精确控制，
+   视觉与可访问性一致；此处只收敛最小宽度，不接管 display） */
+.st3-page[data-tier='narrow'] .st3-element-rail,
+.st3-page[data-tier='narrow'] .st3-detail-slot {
+  min-width: 0;
+}
+
+.st3-page[data-tier='narrow'] .st3-page-head {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.st3-page[data-tier='narrow'] .st3-page-actions {
+  margin-left: 0;
+}
+
+.st3-page[data-tier='narrow'] .st3-mode-tabs {
+  overflow-x: auto;
+}
+
+.st3-narrow-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ── 工作区三栏：元素栏 / 配置区 / 详情栏（设计稿 .st-editor-grid 的三个列） ── */
+.st3-rail-slot,
+.st3-config-editor,
+.st3-detail-slot {
+  min-width: 0;
+}
+
+/* 列级显隐：非当前列在 DOM 上带 hidden（t9 起纯 CSS 落地，不再依赖行内 display） */
+.st3-rail-slot[hidden],
+.st3-config-editor[hidden],
+.st3-detail-slot[hidden] {
+  display: none;
+}
+
+.st3-config-editor {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+.st3-config-body {
+  padding: 14px;
+}
+
+/* ── 元素栏（设计稿 .st-element-rail / .st-panel-title / .st-element-btn） ── */
+.st3-element-rail {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+.st3-panel-title {
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.st3-panel-title small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.st3-rail-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.st3-element-list {
+  display: grid;
+  gap: 5px;
+  padding: 9px;
+}
+
+.st3-element-btn {
+  display: flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st3-element-btn:hover:not(:disabled) {
+  background: var(--page);
+}
+
+.st3-element-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-element-btn.is-active,
+.st3-element-btn[aria-pressed='true'] {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.st3-element-btn:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.st3-element-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st3-element-badge {
+  color: var(--color-warning);
+  font-size: 11px;
+}
+
+.st3-element-state {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.st3-rail-note {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+/* ── 窄档分步导航（.st3-step-nav / .st3-step-actions） ── */
+.st3-step-nav {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.st3-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* ── 分节面板通用件（配置视图 / 标题行 / 开关行） ── */
+.st3-config-view {
+  min-width: 0;
+}
+
+.st3-config-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.st3-config-heading h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.st3-config-heading p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.st3-config-heading-main {
+  min-width: 0;
+}
+
+.st3-switch-label {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.st3-control-note {
+  margin: 0;
+}
+
+.st3-element-disabled-note {
+  margin-top: 0;
+}
+
+.st3-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st3-switch-row.is-top {
+  margin-top: 8px;
+}
+
+/* 左对齐变体（开关紧跟文案，不拉开到两端：元素参数面板与树木启用开关的既有排布） */
+.st3-switch-row.is-inline {
+  justify-content: flex-start;
+}
+
+.st3-switch-row > span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 开关行内的字段名不带下边距（与开关同一行） */
+.st3-switch-row .st3-field-label {
+  margin-bottom: 0;
+}
+
+.st3-warn {
+  color: var(--color-warning);
+}
+
+/* ── 树木：物种与种子行 / 词表说明 ── */
+.st3-species-row {
+  margin-bottom: 12px;
+  padding: 11px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: var(--page);
+}
+
+.st3-species-field {
+  display: block;
+  min-width: 150px;
+}
+
+.st3-species-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.st3-species-select {
+  width: 180px;
+}
+
+.st3-species-seed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st3-seed-slider {
+  width: 140px;
+  margin: 0 4px;
+}
+
+.st3-species-mix-entry {
+  margin-top: 8px;
+}
+
+.st3-species-note {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ── 树木：五组页签与面板（设计稿 .st-config-groups / .st-group-panel） ── */
+.st3-config-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--line);
+}
+
+.st3-group-tab {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.st3-group-tab:hover:not(:disabled) {
+  border-color: var(--color-border-brand);
+  color: var(--color-primary);
+}
+
+.st3-group-tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-group-tab.is-active,
+.st3-group-tab[aria-selected='true'] {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.st3-group-tab:disabled {
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.st3-group-tab-label {
+  white-space: nowrap;
+}
+
+.st3-tab-row {
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.st3-group-panel {
+  padding-top: 4px;
+}
+
+.st3-group-panel[hidden] {
+  display: none;
+}
+
+/* ── 控件网格与控件行（词表驱动控件；数字行 = 名称 + 实时值 + 滑条 + 数值框） ── */
+.st3-control-grid {
+  display: grid;
+  gap: 10px;
+}
+
+/* 双列变体（树木五个分组面板）：设计稿 .st-control-grid = repeat(2, minmax(0, 1fr)) */
+.st3-control-grid.is-two-col {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st3-control {
+  min-width: 0;
+}
+
+/* 距离行（树木显示精度与范围）：行距更紧、名称定宽、禁用态配色由 data-disabled 键控 */
+.st3-control.is-ring {
+  margin-bottom: 6px;
+}
+
+.st3-control-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.st3-control-name {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.st3-control-name.is-ring {
+  width: 132px;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.st3-control[data-disabled='true'] .st3-control-name {
+  color: var(--faint);
+}
+
+.st3-control-value {
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.st3-control-value-out {
+  width: 44px;
+  text-align: right;
+}
+
+.st3-control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st3-control-error {
+  margin-top: 2px;
+  color: var(--color-danger);
+  font-size: 11px;
+}
+
+/* 第三方控件（antd Slider / InputNumber）的结构性尺寸：以类钩子承载，避免行内样式 */
+.st3-control-slider {
+  flex: 1;
+  min-width: 60px;
+  margin: 0 2px;
+}
+
+.st3-control-input {
+  width: 90px;
+}
+
+.st3-control-input.is-ring {
+  width: 78px;
+}
+
+.st3-control-input.is-wide {
+  width: 96px;
+}
+
+/* 词表下拉 / 颜色控件（占满控件列宽） */
+.st3-control-select {
+  width: 100%;
+}
+
+.st3-control-color {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.st3-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.st3-inline-actions-note {
+  align-self: center;
+}
+
+/* ── 混交编辑器（设计稿 .st-species-row 的多行形态） ── */
+.st3-mix-editor {
+  display: grid;
+  gap: 6px;
+}
+
+.st3-mix-row {
+  margin-bottom: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  cursor: pointer;
+}
+
+.st3-species-row.st3-mix-row:hover {
+  border-color: var(--color-border-brand);
+}
+
+.st3-species-row.st3-mix-row:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-mix-row.is-active,
+.st3-mix-row[data-active='true'] {
+  border-color: var(--color-border-brand);
+  background: var(--color-primary-subtle);
+}
+
+.st3-mix-row-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.st3-mix-species-select {
+  width: 170px;
+}
+
+.st3-mix-weight-input {
+  width: 72px;
+}
+
+.st3-mix-seed-input {
+  width: 84px;
+}
+
+.st3-inline-actions.is-top {
+  margin-top: 8px;
+  margin-bottom: 0;
+}
+
+/* 分布方式两态控件（2026-09-28 随机混交）：视觉全复用 .st3-btn / .is-primary，仅容器排布 */
+.st3-mix-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st3-mix-index {
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.st3-mix-row-note {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* ── 放置与显示范围 + 树木显示精度与范围（设计稿 .st-lod-block） ── */
+.st3-placement-panel {
+  min-width: 0;
+}
+
+.st3-lod-block {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.st3-lod-block.is-farcard {
+  margin-top: 8px;
+}
+
+.st3-lod-title {
+  margin-bottom: 6px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.st3-lod-select {
+  width: 100%;
+}
+
+.st3-lod-hint {
+  margin: 4px 0 8px;
+}
+
+.st3-lod-foot {
+  margin-top: 4px;
+}
+
+.st3-lod-collapse {
+  margin-top: 6px;
+}
+
+.st3-lod-steps {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.st3-farcard-field {
+  display: block;
+  min-width: 0;
+}
+
+.st3-farcard-select {
+  width: 100%;
+}
+
+.st3-farcard-note {
+  margin-top: 4px;
+}
+
+.st3-placement-note {
+  margin-top: 0;
+}
+
+/* ── 元素详情栏（设计稿 .st-detail-rail） ── */
+.st3-detail-rail {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+.st3-detail-preview {
+  display: grid;
+  height: 130px;
+  place-items: center;
+  /* 元素预览底：kit 冰白渐变（与 pageShell 预规件 .page-shell-model-preview 同源材质；
+     原 t9 深色 navy 渐变随 2026-10-06 白瓷化复检退役，kit token 面无字面 hex） */
+  background: var(--gradient-card-ice);
+  color: var(--color-success-mark);
+  font-size: 44px;
+}
+
+.st3-detail-body {
+  padding: 13px;
+}
+
+.st3-detail-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.st3-detail-copy {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.st3-detail-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.st3-detail-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.st3-detail-line > span:first-child {
+  color: var(--muted);
+}
+
+.st3-detail-line > span:last-child {
+  color: var(--ink);
+}
+
+.st3-status {
+  font-weight: 600;
+}
+
+.st3-status.is-ok {
+  color: var(--color-success);
+}
+
+.st3-status.is-pending {
+  color: var(--color-warning);
+}
+
+.st3-detail-section {
+  margin-top: 8px;
+}
+
+.st3-detail-probing {
+  margin-left: 8px;
+}
+
+.st3-detail-warn {
+  margin-top: 6px;
+  color: var(--color-warning);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.st3-asset-list {
+  max-height: 220px;
+  overflow: auto;
+}
+
+.st3-asset-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.st3-asset-row > code {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st3-asset-role {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.st3-asset-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.st3-asset-state[data-state='checking'] {
+  color: var(--muted);
+}
+
+.st3-asset-state[data-state='ok'] {
+  color: var(--color-success);
+}
+
+.st3-asset-state[data-state='missing'] {
+  color: var(--color-danger);
+}
+
+/* ── 预设级全局条（设计稿 .st-global-strip） ── */
+.st3-global-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+.st3-strip-field {
+  display: block;
+  min-width: 0;
+}
+
+.st3-strip-field.is-wide {
+  min-width: 200px;
+}
+
+.st3-strip-select {
+  width: 220px;
+}
+
+.st3-strip-note {
+  flex-basis: 100%;
+  color: var(--color-warning);
+  font-size: 11px;
+}
+
+.st3-strip-note .st3-btn {
+  margin-left: 8px;
+  min-height: 28px;
+}
+
+.st3-input {
+  width: 200px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+
+.st3-input:hover:not(:disabled) {
+  border-color: var(--color-border-brand);
+}
+
+.st3-input:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-input:disabled {
+  background: var(--page);
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+/* ── 绑定条包装与保存行（设计稿 .st-binding-bar / .st-save-row 容器位） ── */
+.st3-binding-bar-wrap {
+  margin-top: 12px;
+}
+
+.st3-binding-bar {
+  min-width: 0;
+}
+
+.st3-binding-bar.is-collapsed {
+  overflow-x: auto;
+}
+
+.st3-save-row-wrap {
+  margin-top: 12px;
+}
+
+.st3-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.st3-save-hint {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.st3-save-hint-text {
+  color: var(--muted);
+}
+
+.st3-save-block {
+  color: var(--color-warning);
+}
+
+/* ── 按钮（设计稿 .st-btn；主操作用 kit 语义主色 --color-primary） ── */
+.st3-btn {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.st3-btn:hover:not(:disabled) {
+  border-color: var(--color-border-brand);
+  background: var(--page);
+}
+
+.st3-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-btn.is-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--white);
+  font-weight: 600;
+}
+
+.st3-btn.is-primary:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: var(--gradient-primary-button-hover);
+}
+
+.st3-btn.is-danger {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+
+.st3-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.st3-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ── 字段（设计稿 .st-field-label / .st-hint） ── */
+.st3-field-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.st3-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ── 屏体包装与状态条（t5 装配层的类钩子；规则集中在此，组件内不承载静态视觉） ── */
+.st3-preset-screen,
+.st3-env-screen,
+.st3-library-screen {
+  min-width: 0;
+}
+
+.st3-inline-alert {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.st3-dirtybar {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--page);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 地表协调独立配置块：沿用预设页卡片与字段层级，不建立第二套导航。 */
+.st3-surface-card {
+  margin-top: 12px;
+}
+
+.st3-surface-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.st3-surface-field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.st3-surface-field .ant-select,
+.st3-surface-field .ant-input-number {
+  width: 100%;
+}
+
+.st3-surface-field input[type='color'] {
+  width: 100%;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+}
+
+.st3-surface-pending {
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+
+/* ── 环境屏（设计稿 data-screen-panel="environment"：.st-env-panel / .st-env-grid / .st-env-card） ── */
+.st3-env-panel {
+  min-width: 0;
+}
+
+.st3-env-grid {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st3-env-card {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+.st3-env-card.is-wide {
+  grid-column: 1 / -1;
+}
+
+.st3-env-card.is-takeover {
+  margin-bottom: 12px;
+}
+
+.st3-env-card-head {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.st3-env-card-body {
+  padding: 12px 14px;
+}
+
+.st3-env-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st3-env-switch-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.st3-env-hint {
+  margin: 0 0 10px;
+}
+
+.st3-env-hint.is-tight {
+  margin: 0;
+}
+
+.st3-env-snapshot-slot {
+  margin-top: 10px;
+}
+
+.st3-env-row {
+  margin-bottom: 10px;
+}
+
+.st3-env-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.st3-env-slider {
+  flex: 1;
+  min-width: 60px;
+  margin: 0;
+}
+
+.st3-env-number {
+  width: 88px;
+}
+
+.st3-env-biome {
+  margin-bottom: 10px;
+}
+
+/* 生境词表为空：明确说明（不冒充可选集合） */
+.st3-env-biome-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.st3-env-select {
+  width: 100%;
+  min-width: 140px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  font: inherit;
+  font-size: 11px;
+}
+
+.st3-env-select:hover:not(:disabled) {
+  border-color: var(--color-border-brand);
+}
+
+.st3-env-select:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.st3-env-select:disabled {
+  background: var(--page);
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+.st3-env-inline {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.st3-env-effect {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.st3-env-effect-label {
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.st3-env-snapshot-drawer {
+  min-width: 0;
+}
+
+/* ── 环境版本快照抽屉（SLOT-13；t9 收口：静态视觉由类规则承载） ── */
+.st3-snapshot-note {
+  margin: 0 0 12px;
+}
+
+.st3-snapshot-alert {
+  margin-bottom: 12px;
+}
+
+.st3-snapshot-loading {
+  padding: 32px 0;
+  text-align: center;
+}
+
+.st3-snapshot-loading-text {
+  margin-top: 10px;
+}
+
+.st3-snapshot-retry {
+  margin-top: 10px;
+}
+
+.st3-snapshot-refresh {
+  text-align: center;
+}
+
+.st3-snapshot-list {
+  min-width: 0;
+}
+
+/* ── 模板库（设计稿 data-screen-panel="library"：.st-library-tools / .st-preset-table） ── */
+.st3-library-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.st3-library-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+/* 提示条 / 三态块（刷新中 / 失败 / 空集 / 加载中） */
+.st3-library-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.st3-library-bar.is-warn {
+  color: var(--color-warning);
+}
+
+.st3-library-bar-retry {
+  margin-left: 8px;
+}
+
+.st3-library-loading {
+  padding: 20px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.st3-library-failed {
+  padding: 16px;
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.st3-library-failed-actions {
+  margin-top: 8px;
+}
+
+.st3-library-empty {
+  padding: 16px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.st3-library-empty-hint {
+  margin-top: 4px;
+}
+
+/* 模板库滚动容器：行多时锁定高度（视口 ~60% 上限 560px）内部滚动，不再把整页撑高；
+   表头 sticky 吸顶（配合配色保持表头可读）。 */
+.st3-library-scroll {
+  overflow: auto;
+  max-height: min(560px, 60vh);
+}
+
+.st3-preset-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--page);
+}
+
+.st3-preset-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.st3-preset-table th,
+.st3-preset-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.st3-preset-table th {
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.st3-preset-table tbody tr:hover {
+  background: var(--page);
+}
+
+.st3-table-col-actions {
+  text-align: right;
+}
+
+.st3-table-col-updated {
+  white-space: nowrap;
+}
+
+.st3-preset-name {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.st3-preset-sub {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.st3-table-actions {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.st3-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--page);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.st3-tag.is-editing {
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.st3-tag.is-enabled {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.st3-tag.is-disabled {
+  background: var(--page);
+  color: var(--muted);
+}
+
+/* 紧凑按钮与危险按钮的「数据驱动」形态（避免组件内条件行内样式） */
+.st3-btn.is-compact {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  font-size: 11px;
+}
+
+.st3-btn[data-danger='true'] {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger);
+}
+
+.st3-btn[data-danger='true']:hover:not(:disabled) {
+  border-color: var(--color-danger);
+}
+
+/* 行内提示（shader 失败 / 物种失败 / 预设失败等统一形态）
+ * 说明：`.st3-presets-failed` / `.st3-env-failed` / `.st3-species-failed` / `.st3-snapshots-failed`
+ * 在页面里是 **data-testid**（不是类名）——按 testid 名写同名类规则会永不生效，故已删除；
+ * 真正的容器是 `.st3-inline-alert`。 */
+.st3-inline-alert .st3-btn {
+  margin-left: 8px;
+}
+
+/* 模板库工具条标题（设计稿 .st-library-tools 内的页面级标题） */
+.st3-library-title {
+  color: var(--ink);
+  font-size: 15px;
+}
+
+/* 初始加载态（首屏未就绪：不渲染假空态） */
+.st3-loading {
+  display: block;
+  margin: 100px auto;
+}
+
+/* 删除确认框内的影响清单（VAL-04/VAL-05；清单可局部滚动） */
+.st3-delete-warn {
+  color: var(--color-warning);
+}
+
+.st3-delete-warn.is-head {
+  margin-bottom: 4px;
+}
+
+.st3-delete-refs {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.st3-delete-note {
+  margin-top: 8px;
+}
+
+/* 模板库工具条（页面级头部：标题 + 说明 + 新建入口） */
+.st3-library-tools-title {
+  min-width: 0;
+}
+
+.st3-preset-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.st3-preset-table th,
+.st3-preset-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.st3-preset-table th {
+  color: var(--muted);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.st3-preset-table tbody tr:hover {
+  background: var(--page);
+}
+
+.st3-preset-name {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.st3-preset-sub {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.st3-table-actions {
+  display: flex;
+  gap: 5px;
+  justify-content: flex-end;
+}
+
+.st3-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--page);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ── 三档覆盖：分节面板（配置区 / 元素栏 / 详情栏 / 环境卡片网格 / 模板库表格） ──
+   说明：本节选择器以 `.st3-screens[data-tier]` / `.st3-env-panel[data-tier]`（分节面板自身根）与
+   `.st3-page[data-tier]`（壳层根，t2 口径）为键，使三档覆盖**不依赖行内计算**也能成立；
+   组件侧保留的 tier 行内栅格仅作为与既有用例对齐的冗余值（取值与本表逐字一致）。 */
+.st3-screens[data-tier='wide'] {
+  grid-template-columns: 232px minmax(360px, 1fr) 336px;
+}
+
+.st3-screens[data-tier='mid'] {
+  grid-template-columns: 232px minmax(0, 1fr);
+}
+
+.st3-screens[data-tier='mid'] .st3-detail-slot {
+  grid-column: 1 / -1;
+}
+
+.st3-screens[data-tier='narrow'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st3-screens[data-tier='narrow'] [data-pane] {
+  min-width: 0;
+}
+
+/* 窄档被隐藏的列在 DOM 上同时带 hidden（视觉与可访问性一致） */
+.st3-screens[data-tier='narrow'] [data-pane][hidden] {
+  display: none;
+}
+
+.st3-screens[data-tier='narrow'] .st3-control-grid.is-two-col,
+.st3-page[data-tier='narrow'] .st3-control-grid.is-two-col {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st3-page[data-tier='narrow'] .st3-config-heading,
+.st3-page[data-tier='narrow'] .st3-save-row,
+.st3-page[data-tier='narrow'] .st3-global-strip,
+.st3-page[data-tier='narrow'] .st3-library-tools {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.st3-page[data-tier='narrow'] .st3-config-groups,
+.st3-page[data-tier='narrow'] .st3-inline-actions {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+.st3-page[data-tier='narrow'] .st3-env-grid,
+.st3-env-panel[data-tier='narrow'] .st3-env-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st3-page[data-tier='narrow'] .st3-env-inline,
+.st3-env-panel[data-tier='narrow'] .st3-env-inline {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st3-page[data-tier='mid'] .st3-env-inline,
+.st3-env-panel[data-tier='mid'] .st3-env-inline {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st3-page[data-tier='mid'] .st3-env-grid,
+.st3-env-panel[data-tier='mid'] .st3-env-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.st3-page[data-tier='mid'] .st3-preset-table,
+.st3-page[data-tier='narrow'] .st3-preset-table {
+  min-width: 0;
+}
+
+.st3-page[data-tier='narrow'] .st3-preset-table th:nth-child(4),
+.st3-page[data-tier='narrow'] .st3-preset-table td:nth-child(4) {
+  display: none;
+}
+
+/* ═══ I-02 工作台改版样式增量（2026-10-12，协调者自 I-02.style-additions.css 提案合并；提案文件含逐段说明） ═══ */
+/* ── 1. 工具行（.workspace-toolbar 落位）：三屏页签 + 参数搜索同行 ── */
+[data-st3-toolbar] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+[data-st3-toolbar] .st3-mode-tabs {
+  margin-bottom: 0;
+}
+
+[data-st3-search-slot] {
+  position: relative;
+  width: 300px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+[data-st3-search-results] {
+  position: absolute;
+  inset: calc(100% + var(--space-2)) 0 auto;
+  z-index: 30;
+  max-height: 380px;
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+[data-st3-search-reason] {
+  display: block;
+  width: 100%;
+  color: var(--color-warning);
+}
+
+/* ── 2. 工作台三档栅格（§2.2：内容容器分档；替代旧 232/360/336 三栏） ── */
+.st3-page[data-tier='wide'] .st3-screens {
+  grid-template-columns: 208px minmax(0, 1fr) 276px;
+  gap: var(--space-5);
+}
+
+.st3-page[data-tier='mid'] .st3-screens {
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+.st3-page[data-tier='narrow'] .st3-screens {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* 模板库：wide/mid 仅预设栏 + 表格主体两列；取消占位的右摘要空列（§2.2） */
+.st3-page[data-tier='wide'] .st3-screens[data-mode='library'],
+.st3-page[data-tier='mid'] .st3-screens[data-mode='library'] {
+  grid-template-columns: 208px minmax(0, 1fr);
+}
+
+/* mid：摘要移到编辑列下方（第二列内部两卡并排，辅助说明占整行） */
+.st3-page[data-tier='mid'] [data-st3-inspector-slot] {
+  grid-column: 2;
+}
+
+[data-st3-inspector] {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.st3-page[data-tier='mid'] [data-st3-inspector] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.st3-page[data-tier='mid'] [data-st3-inspector-card='help'] {
+  grid-column: 1 / -1;
+}
+
+/* 编辑列 / 摘要列 / 预设栏列的最小宽度收敛（窄档自然换行，不出横向滚动主流程） */
+[data-st3-editor-col],
+[data-st3-inspector-slot],
+[data-st3-rail-slot] {
+  min-width: 0;
+}
+
+/* ── 3. 左列预设栏（.preset-rail 落位）：复用 .st3-element-rail 卡片 ── */
+.st3-element-rail[data-st3-preset-rail] {
+  position: sticky;
+  top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+}
+
+[data-st3-rail-body] {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+[data-st3-rail-body][hidden] {
+  display: none;
+}
+
+[data-st3-rail-tools] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+[data-st3-rail-tools] .st3-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+[data-st3-rail-tools] .st3-btn {
+  flex-shrink: 0;
+}
+
+[data-st3-preset-rail] .st3-element-btn {
+  flex-wrap: wrap;
+}
+
+[data-st3-preset-rail] .st3-element-btn small {
+  flex-basis: 100%;
+  text-align: left;
+}
+
+[data-st3-preset-rail] .st3-element-state[data-dirty='true'] {
+  background: var(--color-warning);
+}
+
+[data-st3-preset-rail] .st3-rail-note[data-state='failed'],
+[data-st3-preset-rail] .st3-rail-note[data-state='dirty'] {
+  color: var(--color-warning);
+}
+
+[data-st3-rail-footer] {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+/* ── 4. 横向元素导航（.element-tabs 落位）：工作区单卡顶部导航条 ── */
+[data-element-workbench] {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-element-workbench] > .st3-step-nav {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  background: var(--gradient-card-ice);
+}
+
+[data-st3-element-nav] .st3-group-tab {
+  flex: 1 0 auto;
+  justify-content: center;
+}
+
+[data-st3-element-nav] .st3-element-state[data-enabled='false'] {
+  background: var(--faint);
+}
+
+[data-element-workbench] > .st3-rail-note {
+  padding: var(--space-2) var(--space-4) 0;
+}
+
+[data-element-workbench] > .st3-config-body {
+  padding-top: 0;
+}
+
+/* 旧详情附录（renderDetail 过渡位；I-04 改挂资源抽屉后自然消失） */
+[data-element-workbench] > .st3-detail-slot {
+  margin: 0 var(--space-4) var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+/* ── 5. 右摘要（.inspector 落位）：范围示意 + 改动与保存 + 辅助说明 ── */
+[data-st3-inspector-card] .st3-env-card-body {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: stretch;
+}
+
+[data-st3-inspector-card] .st3-btn {
+  justify-content: center;
+}
+
+[data-st3-dirty-total] {
+  align-items: baseline;
+}
+
+[data-st3-dirty-total] strong {
+  font-size: var(--font-size-xl);
+  font-weight: 500;
+}
+
+/* 范围示意（.ring-visual）：kit 冰白渐变底 + 语义 token 着色；非等比例，仅辅助理解 */
+[data-st3-ring] {
+  padding: var(--space-2);
+  border-radius: var(--radius-lg);
+  background: var(--gradient-card-ice);
+}
+
+[data-st3-ring] svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+[data-st3-ring] [data-st3-ring='far'] {
+  fill: var(--color-success-soft);
+  stroke: var(--color-success-border);
+  stroke-dasharray: 4 4;
+}
+
+[data-st3-ring] [data-st3-ring='middle'] {
+  fill: var(--color-info-soft);
+  stroke: var(--color-info-border);
+  stroke-dasharray: 4 4;
+}
+
+[data-st3-ring] [data-st3-ring='near'] {
+  fill: var(--color-primary-soft);
+  stroke: var(--color-primary);
+}
+
+[data-st3-ring] [data-st3-ring-legend] {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+[data-st3-ring] p {
+  margin: var(--space-2) 0 0;
+  text-align: center;
+}
+
+/* ── 6. 保存条（.save-dock 落位）：内容滚动区内底部 sticky，宽度限定域内容区 ── */
+.st3-page .st3-save-row-wrap {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--white);
+  box-shadow: var(--depth-shadow);
+}
+
+[data-st3-save-actions] {
+  flex-shrink: 0;
+  margin-bottom: 0;
+}
+
+/* ── 7. 变更抽屉：分组聚合 + 前后值 ── */
+[data-st3-changes-drawer] .ant-drawer-body [data-st3-change-group] {
+  margin-top: var(--space-3);
+}
+
+[data-st3-change-path] {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+[data-st3-change-values] {
+  flex-shrink: 0;
+  max-width: 55%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+[data-st3-change-values] [data-st3-change-after] {
+  color: var(--color-success);
+}
+
+/* ── 8. 参数抽屉 / 资源抽屉：分区与 JSON 核对视图 ── */
+[data-st3-param-section] {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+[data-st3-param-section] summary {
+  cursor: pointer;
+}
+
+[data-st3-json-pre] {
+  max-height: 460px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-3);
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--page);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+[data-st3-resource-section] + [data-st3-resource-section] {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* ── 9. 三档微调（仅排布，不分档判据）：窄档工具行与保存条保持可达 ── */
+.st3-page[data-tier='narrow'] [data-st3-toolbar] {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+.st3-page[data-tier='narrow'] [data-st3-search-slot] {
+  width: 100%;
+}
+
+.st3-page[data-tier='narrow'] [data-st3-inspector-slot] {
+  grid-column: auto;
+}
+
+.st3-page[data-tier='narrow'] .st3-save-row {
+  align-items: stretch;
+  flex-direction: column;
+}
+
+/* 正式页尚未装配预设栏与摘要时，三屏编辑主体占完整内容宽度。 */
+.st3-page[data-tier] .st3-screens[data-st3-has-sidebars='false'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 焦点环（C-057 §4）：新增交互点全部依赖 .st3-btn / .st3-input / .st3-group-tab /
+   .st3-element-btn 的既有 :focus-visible 规则，本提案不新增控件形态、不移除焦点环。 */
+
+/* ═══ I-03 参数任务化与显式分组样式增量（2026-10-12，协调者自 I-03.style-additions.css 提案合并） ═══ */
+[data-st3-nav='placement-topics'],
+[data-st3-nav='environment-sections'] {
+  margin-bottom: var(--space-4);
+}
+
+/* ── 2. PlacementPanel 四任务分区（显式 data-section；hidden 由组件受控驱动） ── */
+.st3-placement-panel > [data-section] {
+  min-width: 0;
+}
+
+/* 兼容模式（未受控）四分区连排时的分区分隔；受控态仅一分区可见，规则不生效 */
+.st3-placement-panel > [data-section] + [data-section] {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+/* ── 3. EnvPanel 分类面板（.environment-tabs 落位；接管卡常驻在网格之外） ── */
+.st3-env-panel > .st3-env-grid {
+  margin-top: var(--space-4);
+}
+
+/* ── 4. 参数锚点行（data-st3-field）的程序化聚焦指示：focusField 命中后给可见焦点。
+      焦点环与全域一致（outline: 2px solid var(--color-primary)）；不用 :focus-visible——
+      程序化 focus() 在多数浏览器不触发 :focus-visible，锚点行必须始终给出指示 */
+[data-st3-field]:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+/* SeedThreeLodControls 宿主区块（非 I-03 写面组件的降级定位目标）同享焦点指示 */
+[data-st3-field-host]:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: var(--space-1);
+  border-radius: var(--radius-md);
+}
+
+/* ── I-04 环境预设目录 / 反向引用 / 当前预设卡（EnvironmentPresetLibrary /
+   EnvironmentBindingRefs / 环境屏当前预设条） ───────────────────────────── */
+/* 材质 = kit `.base-card`（C-057 接入规范：声明 `data-surface="card"` 的元素消费批准卡片
+   材质，卡面渐变/边框/阴影由 .base-card 提供）⇒ 本规则只保留布局与内边距；手写 background
+   会把 .base-card 的卡面渐变覆盖为纯色，运行面审计读成 fill-missing。 */
+.st3-env-library,
+.st3-env-binding-refs,
+.st3-env-current {
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+}
+
+.st3-env-preset-search {
+  width: 200px;
+}
+
+.st3-env-name-input {
+  width: 260px;
+}
+
+.st3-env-preset-list,
+.st3-env-binding-refs-list {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.st3-env-preset-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+
+.st3-env-preset-item.is-active {
+  border-color: var(--color-primary);
+  background: var(--white);
+}
+
+.st3-env-preset-select {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.st3-env-preset-name {
+  font-weight: 600;
+}
+
+.st3-env-preset-time {
+  font-size: 12px;
+}
+
+.st3-env-preset-rename,
+.st3-env-preset-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.st3-env-binding-refs-list > li {
+  padding: 4px 0;
+}
