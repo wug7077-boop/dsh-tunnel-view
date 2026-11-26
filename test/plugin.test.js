@@ -10,6 +10,31 @@ import * as formalPlugin from 'dsh-tunnel-view/formal-scene'
 import { sceneAssetsService } from 'dsh-tunnel-view/scene-assets-contract'
 import * as verificationPlugin from 'dsh-tunnel-view/scene-verification'
 import * as environmentPlugin from 'dsh-tunnel-view/environment'
+import { vegetationService } from 'dsh-tunnel-view/vegetation-contract'
+
+test('正式场景按实际版本和内容摘要装配普通林带模型', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } })
+  const input = { modelId: 9757, versionId: 9764, sha256: 'matching' }
+  const rows = ['matching', 'matching', 'other'].map(assetKey =>
+    ({ modelId: input.modelId, versionId: input.versionId, assetKey, url: '/test', bytes: 100 }))
+  ctx.provide(sceneAssetsService, { resolve: async () => [{ assets: rows, issues: [] }] })
+  let reads = 0
+  ctx.provide(vegetationService, { hasBindings: () => true, resolve() { reads++; return input } })
+  await ctx.plugin(formalPlugin).await()
+  const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
+  assert.equal(response.status, 200)
+  const { slots, vegetationInputs } = await response.json()
+  assert.equal(reads, 1)
+  assert.deepEqual(vegetationInputs['9757/9764'], input)
+  assert.deepEqual(slots[0].geometries.map(row => row.vegetationBound), [true, true, undefined])
+  assert.ok(slots[0].issues.some(row => row.modelId === 9757 && row.message.includes('摘要')))
+})
 
 test('Cordis 加载包入口，卸载时释放只读路由', async () => {
   const ctx = new Context()

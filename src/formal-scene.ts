@@ -120,19 +120,21 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const vegetation = ctx.get(vegetationService) as SceneVegetationService | undefined
       const vegetationInputs: Record<string, VegetationView> = {}
       if (vegetation) {
-        const inspected = new Set<string>()
+        const inputs = new Map<string, VegetationView | null>()
         for (const slot of slots) {
+          const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
-            if (!geometry.terrainPattern) continue
             const key = geometry.modelId + '/' + geometry.versionId
-            if (vegetationInputs[key]?.sha256 === geometry.assetKey) continue
-            const identity = key + '/' + geometry.assetKey
-            if (inspected.has(identity)) continue
-            inspected.add(identity)
-            const input = vegetation.resolve(geometry.modelId, geometry.versionId)
+            if (!inputs.has(key)) inputs.set(key, vegetation.resolve(geometry.modelId, geometry.versionId))
+            const input = inputs.get(key)
             if (!input) continue
-            if (input.sha256 === geometry.assetKey) vegetationInputs[key] = input
-            else slot.issues.push({ modelId: geometry.modelId, message: '植被绑定引用的地形摘要与当前资产不一致。' })
+            if (input.sha256 === geometry.assetKey) {
+              vegetationInputs[key] = input
+              geometry.vegetationBound = true
+            } else if (!mismatches.has(key)) {
+              slot.issues.push({ modelId: geometry.modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
+              mismatches.add(key)
+            }
           }
         }
       }
