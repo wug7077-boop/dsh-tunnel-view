@@ -9,6 +9,8 @@ import {
   order,
   percentile,
   poseMatches,
+  studyReady,
+  stableWindow,
 } from '../scripts/verify-seedthree-performance-summary.mjs'
 
 test('old alternating schedule, nearest indexed percentile, no dropping outliers or missing group', () => {
@@ -111,7 +113,40 @@ test('formal receipt distinguishes a drawn frame at zero from null, queued work 
   const state = (queued) => forestState(formalCoverage({ covers, queued }), [1, 2, 1718181], 3, [1718181])
   assert.deepEqual(state(0), { covered: true, near: true, far: true })
   assert.equal(state(1).far, false)
+  const missingTier = formalCoverage({ covers: [{ ...planted, tiers: null }], queued: 0 })[0]
+  assert.equal(missingTier.near, null)
+  assert.equal(missingTier.far, null)
   covers[0].firstDrawMs = { near: null, far: null }
   assert.equal(state(0).far, false)
-  assert.equal(formalCoverage({ covers, queued: 0 })[0].nearDrawn, 0)
+  assert.equal(formalCoverage({ covers, queued: 0 })[0].nearDrawn, null)
+})
+
+test('the bridge needs all nonempty far draws, the near view needs a drawn near tree and every cover settled', () => {
+  const row = { slots: 48, near: 0, far: 48, nearDrawn: null, farDrawn: 1, pending: 0, quality: 'balanced' }
+  const rows = [
+    { ...row, mesh: 1 },
+    { ...row, mesh: 2 },
+    { ...row, mesh: 3, slots: 0, far: 0, quality: null, farDrawn: null },
+  ]
+  const run = (ring, counts) => studyReady(rows, forestState(rows, [1, 2, 3], 3, [3]), ring, counts)
+  assert.equal(run('far'), true)
+  assert.equal(run('near'), false)
+  rows[0] = { ...rows[0], near: 48, nearDrawn: 1, far: 0, farDrawn: null }
+  assert.equal(run('near', { 1: 48, 2: 48, 3: 0 }), true)
+  assert.equal(run('near', { 1: 47, 2: 48, 3: 0 }), false)
+  assert.equal(run('far'), false)
+  rows[2].pending = null
+  assert.equal(run('near'), false)
+  rows[2].pending = 0
+  rows[1].errors = ['asset missing']
+  assert.equal(run('near'), false)
+})
+
+test('a pending cover resets the stability clock even when tier counts never change', () => {
+  const a = stableWindow(null, 'same tiers', 10000, true)
+  assert.equal(stableWindow(a, 'same tiers', 11000, true), a)
+  const missing = stableWindow(a, 'same tiers', 12000, false)
+  assert.equal(missing, null)
+  assert.equal(stableWindow(missing, 'same tiers', 14000, true).ms, 14000)
+  assert.equal(stableWindow(a, 'changed tiers', 15000, true).ms, 15000)
 })
