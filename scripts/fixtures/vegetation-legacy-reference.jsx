@@ -15,6 +15,8 @@ import { PaneContext } from 'legacy/scene-runtime/container/paneContext'
 import { SceneEnvironmentContext } from 'legacy/scene-runtime/environment/SceneEnvironmentContext'
 import { registerSceneEnvironment } from 'legacy/scene-runtime/environment/registry'
 import { DEFAULT_SCENE_ENVIRONMENT_CONFIG } from 'legacy/shared/types/scene-environment'
+import { seedthreeFarCardStatusSnapshot } from 'legacy/shared/ws/seedthree-far-card-status'
+import { farCardUsedBytes, outerRingUsedBytesOf } from 'legacy/scene-runtime/seedthree/engine'
 
 async function selectPrimitive(binding) {
   const gltf = await new GLTFLoader().loadAsync('/terrain.glb')
@@ -73,7 +75,7 @@ function layersFor(scene, mesh, item) {
   return [groups[['near', 'mid', 'far'].indexOf(item.layer)]].filter(Boolean)
 }
 
-function snapshot(scene, mesh, item) {
+function snapshot(scene, mesh, item, renderer) {
   const cover = scene.getObjectByName('SeedthreeCover')
   const streamers = cover?.userData.streamers ?? []
   const populatedRows = []
@@ -89,6 +91,10 @@ function snapshot(scene, mesh, item) {
   return {
     slots: window.__SEEDTHREE_MULTI__?.[mesh.name]?.slots ?? 0,
     tiers: streamers.map(s => s.counts()), outer: streamers.map(s => s.outerCount()),
+    farCards: seedthreeFarCardStatusSnapshot().filter(s => s.meshId === mesh.uuid)
+      .map(({ species, requested, effective, state, pending, reason, sourceLod }) =>
+        ({ species, requested, effective, state, pending, reason, sourceLod })),
+    farBytes: farCardUsedBytes(renderer), outerBytes: outerRingUsedBytesOf(renderer),
     pendingBuckets: streamers.reduce((sum, s) => sum + s.pendingCount, 0), populatedRows,
     materialMode: mesh.userData._materialMode ?? null,
     material: [mesh.material].flat().map(m => ({ type: m.type, name: m.name })),
@@ -174,7 +180,7 @@ window.prepareLegacy = async binding => {
         <MaterialRenderer><SeedThreeRenderer /><GroundTerrainRenderer /></MaterialRenderer>
       </SceneEnvironmentContext.Provider>
     </PaneContext.Provider></QueryClientProvider>)
-    window.legacyStats = () => snapshot(scene, mesh, item)
+    window.legacyStats = () => snapshot(scene, mesh, item, renderer)
     window.legacyCapture = () => capture(renderer, scene, camera, mesh, original, item)
     window.stopLegacy = () => { root.unmount(); runtime.unregister(); query.clear() }
     const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info')

@@ -131,6 +131,7 @@ try {
           if (kind === 'surface') return ['shader', 'ground', 'coordination', 'overlay'].includes(s.materialMode)
           if (!s.populatedRows.length) return false
           if (kind === 'element') return true
+          if (!s.farCards.length || s.farCards.some(card => card.pending || card.state === 'pending')) return false
           if (kind === 'outer') return s.outer.some(n => n > 0)
           return s.tiers.length > 0 && s.tiers.every(t => t[layer] > 0)
         }, { layer: item.layer, kind: item.kind }, { timeout, polling: 250 })
