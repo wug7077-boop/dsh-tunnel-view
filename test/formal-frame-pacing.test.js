@@ -74,7 +74,8 @@ async function mountViewport(t, config = { enabled: true }) {
   instance = createSceneContainerInstance(host, {
     id: 'run', baseline: { slot: { id: 'slot', containerId: 'view' }, container: { id: 'view' },
       camera: { position: [0, 0, 4], target: [0, 0, 0] }, model },
-    geometries: [{ ...model, assetKey: 'ground', modelId: 1, versionId: 2, vegetationBound: true,
+    geometries: [{ ...model, assetKey: 'ground', modelId: 1, versionId: 2, vegetationBound: Boolean(config),
+      vegetationEnabled: config?.enabled === true,
       transform: { upAxis: 'y', forwardAxis: 'z' } }],
     vegetationInputs: config && { '1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
       presets: [{ id: 'trees', config }] } },
