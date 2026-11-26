@@ -35,19 +35,25 @@ export function formalCoverage(payload) {
     throw Error('Malformed formal vegetation receipt')
   const drawn = (ms) => Number.isFinite(ms) && ms >= 0
   return payload.covers.map((cover) => {
-    const tiers = cover.tiers ?? []
-    const total = (key) => tiers.reduce((sum, t) => sum + t[key], 0)
+    const tiers = cover.tiers
+    const total = (key) =>
+      Array.isArray(tiers) &&
+      (tiers.length || cover.slots === 0) &&
+      tiers.every((t) => Number.isSafeInteger(t[key]) && t[key] >= 0)
+        ? tiers.reduce((sum, t) => sum + t[key], 0)
+        : null
     const cards = cover.farCards ?? []
     return {
       mesh: cover.meshNodeId,
       slots: cover.slots,
       near: total('near'),
       far: total('far'),
-      pending: Number.isSafeInteger(cover.pending) ? cover.pending + payload.queued : null,
-      errors: cover.errors,
+      pending:
+        Number.isSafeInteger(cover.pending) && cover.pending >= 0 ? cover.pending + payload.queued : null,
+      errors: Array.isArray(cover.errors) ? cover.errors : ['Missing formal error receipt'],
       firstDrawMs: cover.firstDrawMs,
-      nearDrawn: drawn(cover.firstDrawMs?.near) ? 1 : 0,
-      farDrawn: drawn(cover.firstDrawMs?.far) ? 1 : 0,
+      nearDrawn: drawn(cover.firstDrawMs?.near) ? 1 : null,
+      farDrawn: drawn(cover.firstDrawMs?.far) ? 1 : null,
       quality:
         cards.length && cards.every((c) => c.effective) ? cards.map((c) => c.effective).join(',') : null,
     }
@@ -58,7 +64,7 @@ export function forestState(rows, expectedMeshes, coverObjects, expectedEmptyMes
   const expected = new Set(expectedMeshes),
     empty = new Set(expectedEmptyMeshes)
   const planted = rows.filter((r) => r.slots > 0)
-  const drawn = rows.filter((r) => r.far > 0)
+  const drawn = planted.filter((r) => r.far > 0)
   const covered =
     expected.size >= 2 &&
     rows.length === expected.size &&
@@ -76,6 +82,22 @@ export function forestState(rows, expectedMeshes, coverObjects, expectedEmptyMes
       drawn.length > 0 &&
       drawn.every((r) => r.farDrawn > 0),
   }
+}
+
+// Per-camera acceptance. The known empty cover participates in settling, never in the draw quorum.
+export function studyReady(rows, state, ring, expectedSlots) {
+  if (!state.covered || !rows.every((r) => r.pending === 0 && !r.errors?.length)) return false
+  const planted = rows.filter((r) => r.slots > 0)
+  if (expectedSlots && !rows.every((r) => r.slots === expectedSlots[r.mesh])) return false
+  if (!planted.every((r) => r.quality)) return false
+  if (ring === 'near') return state.near
+  const far = state.far && planted.every((r) => r.far > 0 && r.farDrawn > 0)
+  return ring === 'far' ? far : far && state.near
+}
+
+export function stableWindow(previous, signature, ms, ready) {
+  if (!ready) return null
+  return previous?.signature === signature ? previous : { signature, ms }
 }
 
 export function distribution(values) {
@@ -116,6 +138,11 @@ export function inputComparison(report) {
     report.config.old.sceneFingerprint !== report.config.new.sceneFingerprint
   )
     reasons.push('matching placement and environment fingerprint missing')
+  if (
+    !report.config.old.opticsFingerprint ||
+    report.config.old.opticsFingerprint !== report.config.new.opticsFingerprint
+  )
+    reasons.push('matching formal projection and image evidence missing')
   const renderers = new Set()
   for (const row of report.groups) {
     const first = row.before
@@ -138,10 +165,14 @@ export function inputComparison(report) {
     )
       reasons.push(row.label + ' load view mismatch')
     if (
-      !row.cold.nearMs ||
-      !row.cold.farStableMs ||
-      !row.hot.farStableMs ||
-      !row.hot.nearMs ||
+      [row.cold, row.hot].some(
+        (load) =>
+          load.studyReadyMs == null ||
+          (report.config.requiredRing !== 'far' && load.nearMs == null) ||
+          (report.config.requiredRing !== 'near' && load.farStableMs == null) ||
+          load.failure ||
+          load.forestFailure,
+      ) ||
       !row.input?.p95Ms ||
       row.failure ||
       row.errors.length ||

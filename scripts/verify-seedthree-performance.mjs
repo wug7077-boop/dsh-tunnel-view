@@ -1,5 +1,6 @@
+import { sampleOrbit, mainView, readViews, drag, isMoved } from './verify-seedthree-performance-orbit.mjs'
 // Usage and input contract: verify-seedthree-performance.md
-import { launch, setup } from './verify-seedthree-performance-browser.mjs'
+import { launch, setup, installCamera, captureRelease } from './verify-seedthree-performance-browser.mjs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import os from 'node:os'
@@ -11,7 +12,8 @@ import {
   inputComparison,
   forestState,
   formalCoverage,
-  inputFrames,
+  studyReady,
+  stableWindow,
   order,
   poseMatches,
 } from './verify-seedthree-performance-summary.mjs'
@@ -21,7 +23,7 @@ if (!file || !output)
   throw Error('Usage: node scripts/verify-seedthree-performance.mjs PROFILE.json OUTPUT_DIR')
 const cfg = JSON.parse(await readFile(file, 'utf8'))
 
-const camera = { name: '恩上大桥', position: [-240, 283, 620], target: [94, 82, 300] }
+const camera = cfg.camera ?? { name: '恩上大桥', position: [-240, 283, 620], target: [94, 82, 300] }
 const viewport = { width: 1424, height: 805 }
 const timeout = cfg.timeoutMs ?? 90000
 for (const key of ['old', 'new']) {
@@ -73,6 +75,7 @@ for (const name of [
   'verify-seedthree-performance.mjs',
   'verify-seedthree-performance-probe.mjs',
   'verify-seedthree-performance-browser.mjs',
+  'verify-seedthree-performance-orbit.mjs',
   'verify-seedthree-performance-summary.mjs',
 ])
   report.toolSha256[name] = hash(await readFile(new URL(name, import.meta.url)))
@@ -112,9 +115,6 @@ async function until(read, test, deadline = Date.now() + timeout) {
       ).slice(0, 900),
   )
 }
-const readViews = (page) => page.evaluate(() => window.__ac4.views())
-const mainView = (views) => views.find((v) => v.terrain > 0 && v.mounted > 0 && v.triangles > 0)
-const isMoved = (a, b) => !!a && !!b && a.some((v, i) => Math.abs(v - b[i]) > 0.01)
 const safePath = (url) => {
   try {
     return new URL(url).pathname
@@ -171,15 +171,66 @@ async function aim(page, canvas, legacy) {
     Date.now() + 8000,
   )
 }
-async function drag(page, canvas) {
-  const point = await canvas.evaluate((c) => {
-    const r = c.getBoundingClientRect(),
-      x = (Math.max(0, r.left) + Math.min(innerWidth, r.right)) / 2,
-      y = (Math.max(0, r.top) + Math.min(innerHeight, r.bottom)) / 2
-    return { x, y, hit: document.elementFromPoint(x, y) === c }
-  })
-  if (!point.hit) throw Error('Scene canvas is occluded at input point')
-  return point
+async function snapshotPage(page, site) {
+  const snap = await page.evaluate(() => ({
+    ms: performance.now(),
+    views: window.__ac4.views(),
+    rows: window.__ac4.coverage(),
+    adapter: window.ac4ReadCoverCount?.() ?? null,
+    issues: [...document.querySelectorAll('.formal-part details li')].map((el) => el.textContent),
+    errors: [...document.querySelectorAll('.formal-part[data-state="error"] .formal-error')].map(
+      (el) => el.textContent,
+    ),
+  }))
+  const view = mainView(snap.views)
+  if (view?.dataset.vegetation) {
+    const receipt = JSON.parse(view.dataset.vegetation)
+    snap.rows = formalCoverage(receipt)
+    snap.adapter = receipt.covers.length
+  }
+  snap.state = forestState(
+    snap.rows,
+    site.expectedMeshes,
+    snap.adapter ?? view?.coverObjects,
+    site.expectedEmptyMeshes,
+  )
+  return snap
+}
+function assertScene(snap) {
+  const messages = [...snap.issues, ...snap.errors]
+  if (messages.length) throw Error(messages.join(' | '))
+}
+async function awaitStudy(page, site, row) {
+  let stable = null
+  await until(
+    async () => {
+      const snap = await snapshotPage(page, site)
+      row.beforeOrbit = {
+        ms: snap.ms,
+        coverage: snap.rows,
+        state: snap.state,
+        issues: snap.issues,
+        errors: snap.errors,
+      }
+      assertScene(snap)
+      const v = mainView(snap.views)
+      if (
+        !v ||
+        !poseMatches(v, camera) ||
+        (!site.legacy &&
+          (v.state !== 'ready' || (site.expectedMounted != null && v.mounted !== site.expectedMounted)))
+      ) {
+        stable = null
+        return false
+      }
+      if (!site.expectedMeshes.length) return true
+      const signature = JSON.stringify(snap.rows.map((r) => [r.mesh, r.slots, r.near, r.far, r.quality]))
+      const ready = studyReady(snap.rows, snap.state, cfg.requiredRing, site.expectedSlots)
+      stable = stableWindow(stable, signature, snap.ms, ready)
+      return stable && snap.ms - stable.ms >= 1000
+    },
+    (ready) => ready,
+  )
 }
 async function inspectLoad(page, site, row, url) {
   await page.goto(url, { waitUntil: 'commit', timeout })
@@ -187,17 +238,12 @@ async function inspectLoad(page, site, row, url) {
     const welcome = page.getByRole('button', { name: '继续', exact: true })
     if (await welcome.isVisible()) await welcome.click({ timeout: 2000 })
   }
-  const read = async () =>
-    page.evaluate(() => {
-      const views = window.__ac4.views(),
-        rows = window.__ac4.coverage()
-      return { ms: performance.now(), views, rows, adapter: window.ac4ReadCoverCount?.() ?? null }
-    })
+  const readSnapshot = () => snapshotPage(page, site)
   let stable = null
   const start = Date.now()
   let snapshot
   do {
-    snapshot = await read()
+    snapshot = await readSnapshot()
     const view = mainView(snapshot.views)
     row.lastViews = snapshot.views
     if (view && !row.firstView)
@@ -209,23 +255,23 @@ async function inspectLoad(page, site, row, url) {
         height: view.height,
         renderer: view.renderer,
       }
-    if (view?.dataset.vegetation) {
-      const receipt = JSON.parse(view.dataset.vegetation)
-      snapshot.rows = formalCoverage(receipt)
-      snapshot.adapter = receipt.covers.length
-    }
+    row.issues = snapshot.issues
+    row.errors = snapshot.errors
+    assertScene(snapshot)
     row.coverage = snapshot.rows
     if (view) {
       row.subjectDrawnMs ??= snapshot.ms
-      const f = forestState(
-        snapshot.rows,
-        site.expectedMeshes,
-        snapshot.adapter ?? view.coverObjects,
-        site.expectedEmptyMeshes,
+      const f = snapshot.state
+      const onPose = poseMatches(view, camera)
+      if (onPose && f.near) row.nearMs ??= snapshot.ms
+      if (
+        onPose &&
+        studyReady(snapshot.rows, f, cfg.requiredRing, site.expectedSlots) &&
+        (site.legacy || view.state === 'ready')
       )
-      if (f.near) row.nearMs ??= snapshot.ms
+        row.studyReadyMs ??= snapshot.ms
       const signature = JSON.stringify(snapshot.rows)
-      if (f.far) {
+      if (onPose && studyReady(snapshot.rows, f, 'far', site.expectedSlots)) {
         if (stable?.signature !== signature) stable = { signature, ms: snapshot.ms }
         if (snapshot.ms - stable.ms >= 1000) row.farStableMs ??= snapshot.ms
       } else stable = null
@@ -233,7 +279,7 @@ async function inspectLoad(page, site, row, url) {
         const c = page.locator('[data-ac4-canvas="' + view.canvas + '"]')
         const welcome = page.getByRole('button', { name: '继续', exact: true })
         if (site.legacy && (await welcome.isVisible())) await welcome.click({ timeout: 2000 }).catch(() => {})
-        const p = await drag(page, c).catch(() => null)
+        const p = await drag(c).catch(() => null)
         if (p) {
           await page.mouse.move(p.x, p.y)
           await page.mouse.down()
@@ -242,92 +288,40 @@ async function inspectLoad(page, site, row, url) {
           } finally {
             await page.mouse.up()
           }
-          const after = await read()
-          if (isMoved(view.position, mainView(after.views)?.position)) row.subjectInteractiveMs = after.ms
+          const after = await readSnapshot()
+          if (isMoved(view.position, mainView(after.views)?.position)) {
+            row.subjectInteractiveMs = after.ms
+            if (site.expectedMeshes.length) await aim(page, c, site.legacy)
+          }
         }
       }
-      if (row.subjectInteractiveMs && (!site.expectedMeshes.length || (row.nearMs && row.farStableMs))) break
+      if (
+        row.subjectInteractiveMs &&
+        (!site.expectedMeshes.length ||
+          (row.studyReadyMs != null && (cfg.requiredRing === 'near' || row.farStableMs != null)))
+      )
+        break
     }
     await sleep(200)
   } while (Date.now() - start < timeout)
-  if (site.expectedMeshes.length && (!row.nearMs || !row.farStableMs))
+  if (
+    site.expectedMeshes.length &&
+    (row.studyReadyMs == null ||
+      (row.nearMs == null && cfg.requiredRing !== 'far') ||
+      (row.farStableMs == null && cfg.requiredRing !== 'near'))
+  )
     row.forestFailure = 'Near or stable far draw witness missing'
   if (!mainView(snapshot.views)) throw Error('Terrain and submitted model triangles were not witnessed')
   if (!row.subjectInteractiveMs) throw Error('No camera response to a trusted input')
 }
-async function measure(page, site, row, label) {
-  const view = mainView(await readViews(page))
-  const canvas = page.locator('[data-ac4-canvas="' + view.canvas + '"]')
-  row.before = mainView(await aim(page, canvas, site.legacy))
-  await sleep(5000)
-  row.before = mainView(await readViews(page))
-  if (
-    !poseMatches(row.before, camera) ||
-    row.before.width !== viewport.width ||
-    row.before.height !== viewport.height
-  )
-    throw Error('Camera or drawing buffer drifted during warmup')
-  await page.screenshot({ path: join(dir, label + '-quality.png'), timeout: timeout })
-  const point = await drag(page, canvas)
-  const cdp = await page.context().newCDPSession(page)
-  const send = (type, params) => cdp.send('Input.dispatchMouseEvent', { type, ...params })
-  const { x, y } = point
-  await page.evaluate(() => window.__ac4.start())
-  const start = performance.now()
-  let pressed = false
-  try {
-    await sleep(500)
-    await send('mouseMoved', { x, y })
-    await send('mousePressed', { x, y, button: 'left', buttons: 1, clickCount: 1 })
-    pressed = true
-    const origin = performance.now(),
-      pending = []
-    for (let i = 1; i <= 64; i++) {
-      await sleep(Math.max(0, origin + i * 180 - performance.now()))
-      const theta = (2 * Math.PI * i) / 32
-      row.dispatchMs.push(performance.now() - start)
-      const sent = send('mouseMoved', {
-        x: x + 35 * Math.sin(theta),
-        y: y + 10 * (1 - Math.cos(theta)),
-        button: 'left',
-        buttons: 1,
-      })
-      sent.catch(() => {})
-      pending.push(sent)
-      if (i === 16) {
-        row.midpoint = readViews(page).then(mainView)
-        row.midpoint.catch(() => {})
-      }
-    }
-    await Promise.all(pending)
-    row.midpoint = await row.midpoint
-  } finally {
-    if (pressed) await send('mouseReleased', { x, y, button: 'left', buttons: 0, clickCount: 1 })
-    await cdp.detach()
-  }
-  await sleep(Math.max(0, start + 15000 - performance.now()))
-  row.raw = await page.evaluate(() => window.__ac4.stop())
-  row.after = mainView(await readViews(page))
-  row.input = inputFrames(
-    row.raw,
-    isMoved(row.before.position, row.midpoint?.position) || isMoved(row.before.position, row.after?.position),
-  )
-  if (row.raw.inputTimes.at(-1) - row.raw.inputTimes[0] < 10000)
-    throw Error('Trusted input span below 10 seconds')
-  if (!row.input.p95Ms) throw Error('No input-period frames with camera movement')
-}
-async function release(page, row) {
-  await page.evaluate(() => {
-    sessionStorage.removeItem('ac4-release')
-    window.__ac4.watchRelease()
-  })
-  const sink = new URL('/__ac4_release__', page.url()).href
-  await page.route(sink, (r) => r.fulfill({ contentType: 'text/html', body: 'done' }))
-  await page.goto(sink, { waitUntil: 'domcontentloaded', timeout })
-  row.release = await page.evaluate(() => JSON.parse(sessionStorage.getItem('ac4-release')))
-}
 function loadRow() {
-  return { subjectDrawnMs: null, subjectInteractiveMs: null, nearMs: null, farStableMs: null }
+  return {
+    subjectDrawnMs: null,
+    subjectInteractiveMs: null,
+    nearMs: null,
+    farStableMs: null,
+    studyReadyMs: null,
+  }
 }
 let browser
 try {
@@ -355,6 +349,7 @@ try {
     )
     try {
       await setup(ctx, site)
+      if (cfg.overrideCamera) await installCamera(ctx, site, camera)
       const page = await ctx.newPage()
       page.on('pageerror', (e) => row.errors.push(e.message.slice(0, 300)))
       page.on('response', (r) => {
@@ -375,9 +370,17 @@ try {
           () => readViews(page),
           (vs) => !!mainView(vs),
         )
-        await measure(page, site, row, label)
+        const v = mainView(await readViews(page))
+        await aim(page, page.locator('[data-ac4-canvas="' + v.canvas + '"]'), site.legacy)
+        await awaitStudy(page, site, row)
+        await sampleOrbit(page, row, {
+          camera,
+          viewport,
+          timeout,
+          screenshot: join(dir, label + '-quality.png'),
+        })
       } else row.failure = row.hot.failure
-      await release(page, row)
+      row.release = await captureRelease(page, timeout)
       row.explicitRelease = explicitRelease(row.release)
     } catch (e) {
       row.failure ??= e.message
@@ -411,7 +414,7 @@ try {
       )
       await page.screenshot({ path: join(dir, side + '-triple.png') })
       result.ready = true
-      await release(page, result)
+      result.release = await captureRelease(page, timeout)
     } catch (e) {
       result.failure ??= e.message
     } finally {

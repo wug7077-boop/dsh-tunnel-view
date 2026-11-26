@@ -105,6 +105,24 @@ export function installProbe() {
         cssWidth: c.clientWidth,
         cssHeight: c.clientHeight,
         renderer: gpuName(gl),
+        optics: state
+          ? {
+              fov: state.camera.fov,
+              near: state.camera.near,
+              far: state.camera.far,
+              aspect: state.camera.aspect,
+              dpr: state.gl.getPixelRatio(),
+              toneMapping: state.gl.toneMapping,
+              exposure: state.gl.toneMappingExposure,
+              shadows: state.gl.shadowMap.enabled,
+            }
+          : {
+              engine: c.dataset.engine,
+              lighting: c.dataset.lighting,
+              shadow: c.dataset.shadow,
+              fog: c.dataset.fog,
+              sky: c.dataset.sky,
+            },
         position,
         target,
         triangles,
@@ -122,7 +140,8 @@ export function installProbe() {
   }
   let frameTimes = [],
     inputTimes = [],
-    collecting = false
+    collecting = false,
+    nextFrame = null
   const input = (event) => {
     if (collecting && event.isTrusted && event.buttons === 1) inputTimes.push(performance.now())
   }
@@ -130,7 +149,7 @@ export function installProbe() {
   function tick(now) {
     if (collecting) {
       frameTimes.push(now)
-      requestAnimationFrame(tick)
+      nextFrame = requestAnimationFrame(tick)
     }
   }
   const resourcesNow = () =>
@@ -140,6 +159,35 @@ export function installProbe() {
       attached: gl.canvas.isConnected,
       lost: gl.isContextLost(),
     }))
+  // Watch the legacy renderer's colour callback. Layer membership is set by
+  // SeedthreeStreamer. Neither a populated bucket nor a queued draw is sufficient.
+  const layerWitnesses = new WeakMap()
+  const watching = new WeakSet()
+  function witnessLayer(group) {
+    let witness = layerWitnesses.get(group)
+    if (!witness) {
+      witness = { firstMs: null, instances: null }
+      layerWitnesses.set(group, witness)
+    }
+    if (witness.firstMs !== null) return witness
+    group.traverseVisible((object) => {
+      if (!object.isInstancedMesh || !object.count || watching.has(object)) return
+      watching.add(object)
+      const original = object.onAfterRender
+      object.onAfterRender = function (renderer, scene, camera, geometry, material, ...rest) {
+        original.call(this, renderer, scene, camera, geometry, material, ...rest)
+        if (!scene.overrideMaterial && material.colorWrite && object.count > 0) {
+          if (witness.firstMs === null) {
+            witness.firstMs = performance.now()
+            witness.instances = object.count
+          }
+          object.onAfterRender = original
+          watching.delete(object)
+        }
+      }
+    })
+    return witness
+  }
   window.__ac4 = {
     views,
     resourcesNow,
@@ -147,10 +195,11 @@ export function installProbe() {
       collecting = true
       frameTimes = []
       inputTimes = []
-      requestAnimationFrame(tick)
+      nextFrame = requestAnimationFrame(tick)
     },
     stop() {
       collecting = false
+      cancelAnimationFrame(nextFrame)
       return { frameTimes, inputTimes }
     },
     coverage() {
@@ -158,7 +207,6 @@ export function installProbe() {
       if (typeof window.ac4ReadCoverage === 'function') return window.ac4ReadCoverage()
       const multi = window.__SEEDTHREE_MULTI__ || {}
       if (!Object.keys(multi).length) return []
-      // Render-list witnesses avoid accepting merely allocated LOD buckets.
       // The renderer attaches covers to the scene, not to their terrain mesh.
       // Match only unambiguous streamer slot totals to the legacy debug rows.
       const bySlots = new Map()
@@ -166,38 +214,39 @@ export function installProbe() {
         if (!gl.canvas.isConnected) continue
         const state = legacyStore(gl.canvas)?.getState()
         if (!state) continue
-        const byLayer = new Map()
         state.scene.traverse((root) => {
-          if (root.name !== 'SeedthreeCover' || !root.userData.streamers) return
-          const slots = root.userData.streamers.reduce((n, streamer) => n + streamer.slotCount, 0)
-          const draws = { near: 0, far: 0 }
-          bySlots.set(slots, bySlots.has(slots) ? null : draws)
+          const streamers = root.userData.streamers
+          if (root.name !== 'SeedthreeCover' || !streamers) return
+          const slots = streamers.reduce((n, streamer) => n + streamer.slotCount, 0)
           const layers = root.userData.layers ?? []
-          if (layers.length === 3) {
-            byLayer.set(layers[0].group, { draws, tier: 'near' })
-            byLayer.set(layers[2].group, { draws, tier: 'far' })
+          if (layers.length !== 3) return
+          const tiers = streamers.map((s) => s.counts())
+          const proof = {
+            pending: streamers.reduce((n, s) => n + s.pendingCount, 0),
+            built: streamers.reduce((n, s) => n + s.builtCount, 0),
+            near: witnessLayer(layers[0].group),
+            far: witnessLayer(layers[2].group),
+            nearCount: tiers.reduce((n, t) => n + t.near, 0),
+            farCount: tiers.reduce((n, t) => n + t.far, 0),
           }
+          bySlots.set(slots, bySlots.has(slots) ? null : proof)
         })
-        const list = state.gl.renderLists.get(state.scene, 0)
-        for (const item of [...list.opaque, ...list.transparent, ...(list.transmissive ?? [])]) {
-          if (!item.object.isInstancedMesh || !item.object.count) continue
-          let ancestor = item.object
-          while (ancestor && !byLayer.has(ancestor)) ancestor = ancestor.parent
-          const owner = byLayer.get(ancestor)
-          if (owner) owner.draws[owner.tier] += item.object.count
-        }
       }
       const quality = Object.values(window.__SEEDTHREE_FAR_CARD__ || {})
       return Object.entries(multi).map(([mesh, row]) => ({
         mesh,
         slots: row.slots,
-        near: row.frame?.tiers?.[0],
-        far: row.frame?.tiers?.[2],
-        pending: row.frame?.pending,
-        built: row.frame?.built,
+        near: bySlots.get(row.slots)?.nearCount ?? null,
+        far: bySlots.get(row.slots)?.farCount ?? null,
+        pending: bySlots.get(row.slots)?.pending ?? null,
+        built: bySlots.get(row.slots)?.built ?? null,
         species: row.species,
-        nearDrawn: bySlots.get(row.slots)?.near ?? null,
-        farDrawn: bySlots.get(row.slots)?.far ?? null,
+        nearDrawn: bySlots.get(row.slots)?.near.instances ?? null,
+        farDrawn: bySlots.get(row.slots)?.far.instances ?? null,
+        drawDocumentMs: {
+          near: bySlots.get(row.slots)?.near.firstMs ?? null,
+          far: bySlots.get(row.slots)?.far.firstMs ?? null,
+        },
         quality: quality.find((q) => q.mesh === mesh)?.effective ?? null,
       }))
     },

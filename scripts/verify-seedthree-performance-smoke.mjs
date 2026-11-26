@@ -1,21 +1,75 @@
+import { sampleOrbit } from './verify-seedthree-performance-orbit.mjs'
 // A fresh browser for each route. Persist evidence in the driver as events arrive;
 // a killed renderer cannot subsequently answer an evaluate or save its screenshot.
 import { readFile, mkdir, writeFile, appendFile } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { loadavg, cpus, release } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { launch, setup } from './verify-seedthree-performance-browser.mjs'
-import { formalCoverage, forestState, poseMatches } from './verify-seedthree-performance-summary.mjs'
+import { launch, setup, installCamera, captureRelease } from './verify-seedthree-performance-browser.mjs'
+import {
+  formalCoverage,
+  forestState,
+  poseMatches,
+  studyReady,
+  stableWindow,
+  order,
+  distribution,
+  explicitRelease,
+} from './verify-seedthree-performance-summary.mjs'
 
 const [manifest, output, ...cases] = process.argv.slice(2)
 if (!manifest || !output)
   throw Error('Pass manifest, output directory and optional new-overview/new-triple/old-overview cases')
 const cfg = JSON.parse(await readFile(manifest, 'utf8'))
+if (
+  !cfg.old?.profile ||
+  !cfg.new?.profile ||
+  cfg.old.profile === cfg.new.profile ||
+  new URL(cfg.old.overview).origin === new URL(cfg.new.overview).origin
+)
+  throw Error('Use two independent local deployments')
+for (const site of [cfg.old, cfg.new])
+  for (const endpoint of [site.overview, site.triple]) {
+    const url = new URL(endpoint)
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.searchParams.has('token'))
+      throw Error('Use local routes and authEnv for credentials')
+  }
 const dir = join(output, 'smoke-' + randomUUID())
 await mkdir(dir, { recursive: true, mode: 0o700 })
 console.log(dir)
-for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-overview']) {
-  const [side, route, variant] = label.split('-'),
+const alternating = cases.join(' ') === 'abbaab'
+if (alternating && (!cfg.sampleOrbit || !['near', 'far'].includes(cfg.requiredRing)))
+  throw Error('ABBAAB needs a fixed-camera orbit study')
+const entries = alternating
+  ? order.map((side, i) => ({ label: i + 1 + '-' + side + '-overview', name: side + '-overview' }))
+  : (cases.length ? cases : ['new-overview', 'new-triple', 'old-overview']).map((name) => ({
+      label: name,
+      name,
+    }))
+const run = {
+  id: dir.split('/').at(-1),
+  protocol: alternating ? 'ABBAAB fixed 5s + orbit 15s' : 'formal smoke',
+  started: new Date().toISOString(),
+  camera: cfg.camera,
+  requiredRing: cfg.requiredRing,
+  config: cfg,
+  groups: [],
+  cpu: cpus()[0]?.model,
+  kernel: release(),
+  toolSha256: {},
+  manifestSha256: createHash('sha256')
+    .update(await readFile(manifest))
+    .digest('hex'),
+}
+for (const name of ['smoke', 'browser', 'probe', 'orbit', 'summary']) {
+  const filename = 'verify-seedthree-performance-' + name + '.mjs'
+  run.toolSha256[filename] = createHash('sha256')
+    .update(await readFile(new URL(filename, import.meta.url)))
+    .digest('hex')
+}
+for (const { label, name } of entries) {
+  const [side, route, variant] = name.split('-'),
     site = cfg[side],
     url = new URL(site[route])
   const disabled = variant === 'disabled'
@@ -36,20 +90,41 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
     errors: [],
     httpErrors: [],
     cameraWitness: false,
+    contextEvents: [],
     last: null,
     success: false,
   }
+  report.loadBefore = {
+    load: loadavg(),
+    gpu: cfg.gpuBusyFile
+      ? await readFile(cfg.gpuBusyFile, 'utf8')
+          .then((v) => Number(v.trim()))
+          .catch(() => null)
+      : null,
+    mem: (await readFile('/proc/meminfo', 'utf8').catch(() => ''))
+      .split('\n')
+      .filter((s) => /^(MemAvailable|SwapFree):/.test(s)),
+  }
   const browser = await launch()
+  report.browser = browser.version()
+  report.metrics = {
+    coldSubjectDrawnMs: null,
+    coldNearMs: null,
+    coldStableStudyMs: null,
+    hotSubjectDrawnMs: null,
+  }
   const save = () => writeFile(join(dir, label + '.json'), JSON.stringify(report, null, 2))
   const stream = join(dir, label + '.jsonl')
   const start = Date.now()
-  const hardLimit = (cfg.smokeTimeoutMs ?? 60000) + 15000
+  let phase = 'load'
+  const hardLimit = (cfg.smokeTimeoutMs ?? 60000) + (cfg.sampleOrbit ? 45000 : 15000)
   const guard = setTimeout(() => {
     report.watchdogMs = Date.now() - start
     record('watchdog', { hardLimit })
     void browser.close().catch(() => {})
   }, hardLimit)
   const writes = []
+
   // The host sampler keeps working when a synchronous renderer job blocks Runtime.evaluate.
   const monitor = setInterval(async () => {
     try {
@@ -57,7 +132,8 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
         .split('\n')
         .filter((s) => /^(MemAvailable|SwapFree):/.test(s))
       const busy = cfg.gpuBusyFile ? Number((await readFile(cfg.gpuBusyFile, 'utf8')).trim()) : null
-      record('host', { meminfo, gpuBusyPercent: busy })
+      const load = loadavg()
+      record('host', { meminfo, load, gpuBusyPercent: busy })
     } catch {}
   }, 2000)
   function record(type, data) {
@@ -72,41 +148,43 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
     await browserCDP.send('Target.setDiscoverTargets', { discover: true })
     const ctx = await browser.newContext({ viewport: { width: 1424, height: 805 }, deviceScaleFactor: 1 })
     await setup(ctx, site)
+    const camera = cfg.camera ?? { name: '恩上大桥', position: [-240, 283, 620], target: [94, 82, 300] }
+    if (cfg.overrideCamera && route === 'overview') await installCamera(ctx, site, camera)
     if (disabled) {
       const path = new URL('/twin/api/formal-scene?layout=layout-overview', url).href
       await ctx.route(path, async (route) => {
         try {
           const response = await route.fetch()
           const spec = await response.json()
-          const input = spec.vegetationInputs['1/9779']
-          const provenance = input.provenance
-          const normalized = () => {
-            const { provenance: ignored, ...rest } = input
-            return createHash('sha256')
-              .update(JSON.stringify(rest, null, 2) + '\n')
-              .digest('hex')
-          }
-          const before = normalized()
-          if (
-            before !== provenance.effectiveSha256 ||
-            !Array.isArray(provenance.enabledPresetIds) ||
-            provenance.enabledPresetIds.length !== 2
-          )
-            throw Error('Unverified enabled input')
-          const changed = []
-          for (const preset of input.presets)
-            if (provenance.enabledPresetIds.includes(preset.id) && preset.config.enabled === true) {
-              preset.config.enabled = false
-              changed.push(preset.id)
+          const models = {}
+          for (const [key, input] of Object.entries(spec.vegetationInputs)) {
+            const { provenance, ...payload } = input
+            const normalized = () =>
+              createHash('sha256')
+                .update(JSON.stringify(payload, null, 2) + '\n')
+                .digest('hex')
+            const before = normalized()
+            if (before !== provenance.effectiveSha256 || provenance.enabledPresetIds?.length !== 2)
+              throw Error('Unverified enabled input ' + key)
+            const changed = []
+            for (const preset of payload.presets) {
+              if (provenance.enabledPresetIds.includes(preset.id) && preset.config.enabled) {
+                preset.config.enabled = false
+                changed.push(preset.id)
+              }
             }
-          const after = normalized()
-          if (changed.length !== 2 || after !== provenance.sourceSha256)
-            throw Error('Disabled response differs from the source snapshot')
-          input.provenance = { ...provenance, effectiveSha256: after, enabledPresetIds: [] }
+            const after = normalized()
+            if (changed.length !== 2 || after !== provenance.sourceSha256)
+              throw Error('Disabled response differs from the source snapshot ' + key)
+            input.provenance = { ...provenance, effectiveSha256: after, enabledPresetIds: [] }
+            if (provenance.catalogSourceSha256)
+              input.provenance.catalogEffectiveSha256 = provenance.catalogSourceSha256
+            models[key] = { before, after, changed }
+          }
+          if (!models['1/9779']) throw Error('Missing terrain input')
           report.inputOverride = {
-            before,
-            after,
-            changed,
+            ...models['1/9779'],
+            models,
             expectedGeometries: spec.slots[0].geometries.length,
           }
           await route.fulfill({ response, json: spec })
@@ -117,6 +195,59 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
       })
     }
     const page = await ctx.newPage()
+    await page.exposeBinding('ac4ContextEvent', (_source, receipt) => {
+      const event = { ...receipt, phase }
+      report.contextEvents.push(event)
+      record('webgl-context', event)
+      if (event.name === 'webglcontextlost' && phase !== 'release')
+        report.errors.push('WebGL context lost during ' + phase)
+    })
+    await page.exposeBinding('ac4FormalIssue', (_source, event) => {
+      record('formal-issue', event)
+      report.errors.push([event.slot, event.message, ...event.issues].filter(Boolean).join(' · '))
+    })
+    await page.addInitScript(() => {
+      if (location.pathname.startsWith('/twin/scene-')) {
+        const last = new WeakMap()
+        const observer = new MutationObserver((records) => {
+          for (const change of records) {
+            const part = change.target.closest?.('.formal-part')
+            if (!part) continue
+            if (change.type === 'childList' && !change.target.closest('.formal-error,details')) continue
+            const message = part.querySelector('.formal-error')?.textContent ?? ''
+            const issues = Array.from(part.querySelectorAll('details li'), (li) => li.textContent)
+            if (part.dataset.state !== 'error' && !issues.length) continue
+            const signature = JSON.stringify([message, issues])
+            if (last.get(part) === signature) continue
+            last.set(part, signature)
+            void window.ac4FormalIssue({ ms: performance.now(), ...part.dataset, message, issues })
+          }
+        })
+        observer.observe(document, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ['data-state'],
+        })
+      }
+      for (const name of ['webglcontextlost', 'webglcontextrestored'])
+        addEventListener(
+          name,
+          (event) => {
+            void window.ac4ContextEvent({
+              name,
+              ms: performance.now(),
+              message: event.statusMessage ?? null,
+              slot: event.target.closest?.('.formal-part')?.dataset.slot,
+            })
+          },
+          true,
+        )
+    })
+    page.on('console', (message) => {
+      if (['warning', 'error'].includes(message.type()))
+        record('console', { kind: message.type(), text: message.text().slice(0, 600) })
+    })
     page.on('crash', () => record('page.crash', {}))
     page.on('pageerror', (e) => {
       report.errors.push(e.message.slice(0, 200))
@@ -150,6 +281,7 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
     const deadline = Date.now() + (cfg.smokeTimeoutMs ?? 60000)
     await page.goto(url.href, { waitUntil: 'commit', timeout: 30000 })
     let aimed = false
+    let stable = null
     while (Date.now() < deadline && !report.crashes.length) {
       const snap = await page.evaluate(() => {
         const views = window.__ac4.views().map(({ dataset, ...v }) => ({
@@ -158,7 +290,11 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
         }))
         return {
           now: performance.now(),
-          slots: [...document.querySelectorAll('.formal-part')].map((el) => ({ ...el.dataset })),
+          slots: [...document.querySelectorAll('.formal-part')].map((el) => ({
+            ...el.dataset,
+            message: el.querySelector('.formal-error')?.textContent ?? null,
+            issues: [...el.querySelectorAll('details li')].map((li) => li.textContent),
+          })),
           views,
           legacy: window.__ac4.coverage(),
         }
@@ -173,7 +309,7 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
           .isEnabled({ timeout: 100 })
           .catch(() => false))
       ) {
-        await page.getByRole('combobox', { name: '取景预设' }).selectOption({ label: '恩上大桥' })
+        await page.getByRole('combobox', { name: '取景预设' }).selectOption({ label: camera.name })
         aimed = true
       }
       const coverage = view?.veg ? formalCoverage(view.veg) : snap.legacy
@@ -183,7 +319,7 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
         view?.veg?.covers?.length ?? view?.coverObjects,
         site.expectedEmptyMeshes,
       )
-      report.cameraWitness = poseMatches(view, { position: [-240, 283, 620], target: [94, 82, 300] })
+      report.cameraWitness = poseMatches(view, camera)
       const meminfo = (await readFile('/proc/meminfo', 'utf8').catch(() => ''))
         .split('\n')
         .filter((s) => /^(MemAvailable|SwapFree):/.test(s))
@@ -198,6 +334,17 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
         pending: [...paths.values()].slice(-20),
       }
       record('snapshot', report.last)
+      if (view?.triangles > 0 && report.cameraWitness) {
+        report.metrics.coldSubjectDrawnMs ??= snap.now
+        if (state.near) report.metrics.coldNearMs ??= snap.now
+      }
+      const errors = snap.slots.filter((s) => s.state === 'error' || s.issues.length)
+      if (errors.length) {
+        report.failure = errors.map((s) => s.slot + ' ' + s.message + ' ' + s.issues.join(' ')).join(' | ')
+        await save()
+        console.log(label, report.failure)
+        break
+      }
       if (
         disabled &&
         report.inputOverride &&
@@ -229,12 +376,31 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
           }
         }
       }
+      const signature = JSON.stringify(coverage.map((r) => [r.mesh, r.slots, r.near, r.far, r.quality]))
+      const ready = report.cameraWitness && studyReady(coverage, state, cfg.requiredRing, site.expectedSlots)
+      stable = stableWindow(stable, signature, snap.now, ready)
       if (
         route === 'triple'
           ? snap.views.length === 3 &&
-            snap.views.every((v) => v.state === 'ready' && v.mounted > 0 && v.triangles > 0)
-          : report.cameraWitness && view?.triangles > 0 && state.covered && state.near && state.far
+            snap.views.every((v) => (site.legacy || v.state === 'ready') && v.mounted > 0 && v.triangles > 0)
+          : stable &&
+            snap.now - stable.ms >= 1000 &&
+            view?.triangles > 0 &&
+            (site.legacy ||
+              (view.state === 'ready' &&
+                (site.expectedMounted == null || view.mounted === site.expectedMounted)))
       ) {
+        if (route === 'overview') report.metrics.coldStableStudyMs = snap.now
+        if (cfg.sampleOrbit && route === 'overview') {
+          phase = 'orbit'
+          report.orbit = { dispatchMs: [] }
+          await sampleOrbit(page, report.orbit, {
+            camera,
+            viewport: { width: 1424, height: 805 },
+            timeout: 12000,
+            screenshot: join(dir, label + '-fixed.png'),
+          })
+        }
         report.success = true
         break
       }
@@ -244,7 +410,15 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
       await page
         .screenshot({ path: join(dir, label + '.png'), timeout: 5000 })
         .catch((e) => report.errors.push(e.message.split('\n')[0]))
+    if (report.success) {
+      phase = 'release'
+      report.release = await captureRelease(page, 8000)
+      report.explicitRelease = explicitRelease(report.release)
+    }
+    if (!report.success && !report.failure)
+      report.failure = 'Required camera, scene, settled coverage or colour draw missing at deadline'
   } catch (e) {
+    report.success = false
     report.failure = e.message.split('\n')[0]
   } finally {
     clearTimeout(guard)
@@ -256,6 +430,29 @@ for (const label of cases.length ? cases : ['new-overview', 'new-triple', 'old-o
       !report.crashes.length && !report.errors.length && !report.httpErrors.length && !report.watchdogMs
     report.ended = new Date().toISOString()
     await save()
+    run.groups.push({
+      label,
+      side,
+      success: report.success,
+      failure: report.failure ?? null,
+      errors: report.errors,
+      httpErrors: report.httpErrors,
+      stationaryP95Ms: report.success ? (report.orbit?.stationary?.p95Ms ?? null) : null,
+      inputP95Ms: report.success ? (report.orbit?.input?.p95Ms ?? null) : null,
+      explicitRelease: report.explicitRelease ?? null,
+    })
+    run.summary = Object.fromEntries(
+      ['old', 'new'].map((side) => [
+        side,
+        Object.fromEntries(
+          ['stationaryP95Ms', 'inputP95Ms'].map((key) => [
+            key,
+            distribution(run.groups.filter((g) => g.side === side).map((g) => g[key])),
+          ]),
+        ),
+      ]),
+    )
+    await writeFile(join(dir, 'run.json'), JSON.stringify(run, null, 2))
   }
   console.log(
     label,
