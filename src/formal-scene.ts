@@ -124,6 +124,7 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
         for (const slot of slots) {
           const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
+            if (!vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
             const key = geometry.modelId + '/' + geometry.versionId
             if (!inputs.has(key)) inputs.set(key, vegetation.resolve(geometry.modelId, geometry.versionId))
             const input = inputs.get(key)
