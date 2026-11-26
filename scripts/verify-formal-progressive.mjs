@@ -47,15 +47,9 @@ try {
     let scenario = 'normal'
     const finishDownload = Promise.withResolvers()
     await page.addInitScript(() => {
-      const timeout = AbortSignal.timeout.bind(AbortSignal)
-      AbortSignal.timeout = ms => {
-        if (window.injectTimeout && ms === 90000) {
-          const controller = new AbortController()
-          window.expireSlot = () => controller.abort(new DOMException('fixture slot deadline', 'TimeoutError'))
-          return controller.signal
-        }
-        return timeout(ms)
-      }
+      const schedule = window.setTimeout.bind(window)
+      window.setTimeout = (callback, ms, ...args) =>
+        schedule(callback, window.injectTimeout && [60000, 500, 1500].includes(ms) ? 50 : ms, ...args)
     })
     page.on('pageerror', error => errors.push(error.message))
     page.on('console', message => {
@@ -149,14 +143,14 @@ try {
         const pendingTail = page.waitForRequest(address + '/models/tail')
         await refresh()
         await pendingTail
-        await page.evaluate(() => window.expireSlot())
-        await page.waitForSelector('.formal-part[data-state="error"]')
-        assert.equal(await parts.locator('canvas').count(), 0)
-        assert.equal(await page.locator('select').isDisabled(), true)
+        await page.waitForSelector('.formal-part[data-state="ready"] details:not([hidden])')
+        assert.match(await parts.first().locator('details').textContent(), /背景.*无进度.*3 次/)
+        assert.equal((await snapshot())[0].mountedCount, '1')
+        assert.equal(await page.locator('select').isEnabled(), true)
         finishDownload.resolve()
         scenario = 'recover'
         await refresh()
-        await page.waitForSelector('.formal-part[data-state="ready"]')
+        await page.waitForFunction(() => document.querySelector('.formal-part[data-state="ready"] details')?.hidden)
         assert.equal((await snapshot())[0].mountedCount, '1')
         assert.deepEqual(errors, [])
       }

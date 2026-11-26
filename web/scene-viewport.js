@@ -12,6 +12,7 @@ import { createSceneClouds } from './scene-clouds.js'
 import { loadFormalModels } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagSeedthreePrimitives } from '../frontend/src/scene-runtime/seedthree/bindings.ts'
+export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalTerrain } from './formal-scene-terrain.js'
 
 function translucentColor(hex, opacity) {
@@ -472,19 +473,26 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       }
     },
     async mount() {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(formal ? 90000 : 30000)])
+      const signal = formal ? lifetime.signal : AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
       if (formal) {
         model = new Group()
         placement.add(model)
+        // 下载按字节进度和尝试次数限时；各次解析与绘制从实际开始时单独计时。
+        const phaseSignal = () => AbortSignal.any([signal, AbortSignal.timeout(90000)])
         const report = await loadFormalModels(model, run.geometries, async (key, current) => {
-          return parseGlb(await run.assetBuffer(key, current), current, gltf => {
+          const bytes = await run.assetBuffer(key, current)
+          return parseGlb(bytes, phaseSignal(), gltf => {
             if (forestAssets.has(key)) tagSeedthreePrimitives(gltf)
             run.onGltfParsed?.(gltf)
           })
-        }, signal, disposeModel, (asset, current, terrainMeshes) => attachFormalAsset(asset, current, terrainMeshes, signal))
-        if (!report.count) throw new Error('没有可绘制的模型。' + (report.failures[0]?.message ?? '请检查场景资产。'))
+        }, signal, disposeModel, (asset, current, terrainMeshes) =>
+          attachFormalAsset(asset, current, terrainMeshes, phaseSignal()))
+        if (!report.count) {
+          const failure = report.failures[0]
+          throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
+        }
         if (!interactive) throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')
-        await ambience.configure(baseline.ambience, signal)
+        await ambience.configure(baseline.ambience, phaseSignal())
         signal.throwIfAborted()
         canvas.dataset.modelId = baseline.model.id
         canvas.dataset.allReadyAt = String(performance.now())
