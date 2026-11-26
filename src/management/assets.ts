@@ -129,7 +129,23 @@ export async function inspectGlb(file: string, size: number) {
           if (!definition || !Array.isArray(definition.primitives)) return failure(422, 'GLB 网格索引无效。')
           const boundingBox = meshBounds(definition.primitives, accessors, matrix)
           if (boundingBox) extend(bounds, boundingBox)
-          meshes.push({ id: index + 1, name, nodePath, glbNodePath: nodePath, primitiveCount: definition.primitives.length, boundingBox })
+          const primitives = definition.primitives.map((value, primitiveIndex) => {
+            const primitive = record(value)
+            const attributes = record(primitive.attributes)
+            const positionIndex = attributes.POSITION
+            const position = typeof positionIndex === 'number' ? record(accessors[positionIndex]) : {}
+            const indexAccessor = typeof primitive.indices === 'number' ? record(accessors[primitive.indices]) : undefined
+            const vertexCount = typeof position.count === 'number' && Number.isSafeInteger(position.count) && position.count > 0
+              ? position.count : 0
+            const elementCount = typeof indexAccessor?.count === 'number' && Number.isSafeInteger(indexAccessor.count) && indexAccessor.count >= 0
+              ? indexAccessor.count : vertexCount
+            const mode = typeof primitive.mode === 'number' ? primitive.mode : 4
+            const triangleCount = mode === 4 ? Math.floor(elementCount / 3)
+              : mode === 5 || mode === 6 ? Math.max(0, elementCount - 2) : 0
+            return { gltfNodeIndex: index, gltfMeshIndex: node.mesh as number, primitiveIndex, vertexCount, triangleCount }
+          })
+          meshes.push({ id: index + 1, name, nodePath, glbNodePath: nodePath,
+            primitiveCount: definition.primitives.length, primitives, boundingBox })
         }
         if (Array.isArray(node.children)) walk(node.children, nodePath + '/', depth + 1, matrix)
       }

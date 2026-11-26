@@ -40,4 +40,30 @@ export interface SceneAssets {
     assets: SceneAsset[]
     issues: { modelId?: number; placementId?: number; message: string }[]
   }[]>
+  /** Optional inventory of confirmed, currently published management GLBs. */
+  listPublishedModels?(): Promise<PublishedSceneModel[]>
+}
+
+export interface PublishedScenePrimitive {
+  assetMeshId: number
+  name: string
+  glbNodePath: string
+  gltfNodeIndex: number
+  gltfMeshIndex: number
+  primitiveIndex: number
+  vertexCount: number
+  triangleCount: number
+}
+
+export interface PublishedSceneModel {
+  modelId: number
+  modelName: string
+  versionId: number
+  version: string
+  sha256: string
+  filePath: string
+  fileSize: number
+  /** Protected same-origin URL served by the management asset handler. */
+  glbUrl: string
+  meshes: PublishedScenePrimitive[]
 }

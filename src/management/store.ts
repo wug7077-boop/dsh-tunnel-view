@@ -26,6 +26,8 @@ export interface Model {
 export interface Mesh {
   id: number; name: string; nodePath: string; glbNodePath: string; primitiveCount: number
   boundingBox?: { min: Vector; max: Vector }
+  primitives?: { gltfNodeIndex: number; gltfMeshIndex: number; primitiveIndex: number;
+    vertexCount: number; triangleCount: number }[]
 }
 export interface Resource {
   id: number; modelId: number; version: string; notes: string | null; fileSize: number; sha256?: string
