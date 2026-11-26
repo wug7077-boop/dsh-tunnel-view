@@ -249,10 +249,11 @@ test('上下文恢复主动绘制并恢复连续帧，销毁取消待处理的�
 
 test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每个视口的同步对象', async t => {
   let busy = true
-  const created = [], deleted = []
+  const created = [], deleted = [], transmissive = []
   const { canvas, refresh, instance } = await mountViewport(t, {
     enabled: true,
     onCoverMount({ renderer }) {
+      renderer.renderLists = { get: () => ({ transmissive }) }
       Object.assign(renderer.getContext(), {
         SYNC_GPU_COMMANDS_COMPLETE: 1, CONDITION_SATISFIED: 2, TIMEOUT_EXPIRED: 3,
         fenceSync() { const fence = {}; created.push(fence); return fence },
@@ -266,6 +267,10 @@ test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每�
       })
     },
   })
+  refresh()
+  refresh()
+  assert.equal(created.length, 0, '森林单通道帧应沿用原来的连续绘制')
+  transmissive.push({})
   refresh()
   const initial = canvas.poses.length
   assert.equal(created.length, 1)

@@ -139,8 +139,9 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     },
     afterDraw() {
       if (!covers.length) return
-      // 一帧含阴影、玻璃透射和主色遍。等 GPU 执行完这些命令再提交下一帧。
-      if (gl.fenceSync && !gl.isContextLost()) {
+      // r184 在透射列表非空时会额外重画整场不透明物体，包括远卡的深度、颜色两遍。
+      // 按本帧实际入镜的透射物体限流，普通近景保持连续提交。
+      if (gl.fenceSync && !gl.isContextLost() && renderer.renderLists.get(scene, 0).transmissive.length) {
         fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
         if (fence) gl.flush()
       }
