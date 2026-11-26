@@ -73,9 +73,9 @@ export async function inspectPreviewGroups({ kind, resources }) {
   return evidence
 }
 
-export async function capturePreviewBuffer() {
+export async function capturePreviewBuffer(pane = 'draft') {
   const { Scene } = await import('three')
-  const canvas = document.querySelector('#draftCanvas canvas')
+  const canvas = document.getElementById(pane + 'Canvas').querySelector('canvas')
   return new Promise((resolve, reject) => {
     const previous = Object.getOwnPropertyDescriptor(Scene.prototype, 'onAfterRender')
     const original = Scene.prototype.onAfterRender

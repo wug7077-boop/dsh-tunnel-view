@@ -10,6 +10,7 @@ import { chromium } from 'playwright'
 import { assertLoopbackUrl } from './verify-seedthree-packages-lib.mjs'
 import { installProbe } from './verify-seedthree-performance-probe.mjs'
 import { percentile } from './verify-seedthree-performance-summary.mjs'
+import { capturePreviewBuffer } from './verify-vegetation-admin-preview-color-probe.mjs'
 
 const { values } = parseArgs({ options: {
   base: { type: 'string' }, host: { type: 'string' }, renderer: { type: 'string' },
@@ -33,6 +34,13 @@ const exec = promisify(execFile)
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 await mkdir(values.evidence, { recursive: true })
 const directory = await mkdtemp(join(values.evidence, values.renderer ? 'renderer-' : 'unavailable-'))
+async function writeFramebuffer(page, pane, label) {
+  const { data, ...frame } = await page.evaluate(capturePreviewBuffer, pane)
+  const bytes = Buffer.from(data.split(',')[1], 'base64')
+  const file = label + '-' + pane + '-buffer.png'
+  await writeFile(join(directory, file), bytes)
+  return { ...frame, file, sha256: sha(bytes) }
+}
 const report = { base, pagePath, started: new Date().toISOString(), cases: [], archives: {}, assets: {},
   requests: [], pageErrors: [], gpu: null, success: false }
 const save = () => writeFile(join(directory, 'report.json'), JSON.stringify(report, null, 2) + '\n')
@@ -228,7 +236,7 @@ try {
           const receipt = await capture(tier, source)
           assert.ok(receipt.changedPixels > 0 && receipt.colorDrawCalls > 0, 'Layer did not contribute to the target color buffer.')
           if (tier === 'near') assert.ok(receipt.populatedRows.includes(48), 'Missing color draw for 48 populated near tree rows.')
-          results[source] = { snapshot, receipt }
+          results[source] = { snapshot, receipt, framebuffer: await writeFramebuffer(page, source, tier) }
         }
         if (!report.gpu) report.gpu = await page.locator('#savedCanvas canvas').evaluate(canvas => {
           const gl = canvas.getContext('webgl2'), debug = gl.getExtension('WEBGL_debug_renderer_info')
@@ -286,7 +294,7 @@ try {
       const current = await waitRunning('near')
       const receipt = await capture('near', 'draft')
       assert.ok(receipt.changedPixels > 0 && receipt.populatedRows.includes(48))
-      return { restored: current.draftCanvas, receipt }
+      return { restored: current.draftCanvas, receipt, framebuffer: await writeFramebuffer(page, 'draft', 'restored') }
     })
     await step('separate disabled draft and enabled saved cover', async () => {
       await tab('config')
@@ -297,7 +305,8 @@ try {
       assert.equal(current.draftCanvas.slots, 0)
       const saved = await capture('near', 'saved')
       assert.ok(saved.populatedRows.includes(48))
-      return { draft: current.draftCanvas, saved }
+      return { draft: current.draftCanvas, saved, disabled: await writeFramebuffer(page, 'draft', 'disabled'),
+        enabled: await writeFramebuffer(page, 'saved', 'enabled') }
     })
     await step('leave during a verified-model request', async () => {
       await tab('config')
