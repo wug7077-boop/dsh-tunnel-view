@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
+const output = process.env.VEGETATION_EVIDENCE
+if (output) await mkdir(output, { recursive: true })
 const [snapshot, glb] = process.argv.slice(2)
 if (Boolean(snapshot) !== Boolean(glb)) throw new Error('Pass both the AC1 terrain.json and its released GLB.')
 const root = new URL('../', import.meta.url)
@@ -36,11 +39,20 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 let browser
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
-    args: ['--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] })
+    args: [...(process.env.VEGETATION_VULKAN === '1' ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native'] : []),
+      '--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] })
   const page = await browser.newPage()
   const errors = []
+  await page.exposeFunction('capture', async (name, url) => {
+    if (output && /^[a-z-]+$/.test(name)) await writeFile(join(output, name + '.png'), Buffer.from(url.split(',')[1], 'base64'))
+  })
   page.on('pageerror', error => errors.push(error.message))
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      errors.push(message.text())
+      console.error(message.text().slice(0, 1200))
+    } else if (message.text().startsWith('[vegetation]')) console.error(message.text())
+  })
   await page.goto('http://127.0.0.1:' + server.address().port)
   await page.waitForFunction(() => typeof window.verify === 'function')
   const result = await page.evaluate(async real => {
@@ -64,7 +76,9 @@ try {
   assert.equal(result.otherAfterRelease, 0)
   assert.ok(result.initial.some(s => s.firstDrawMs.near !== null))
   assert.ok(result.initial.some(s => s.firstDrawMs.element !== null))
-  console.log(JSON.stringify(result, null, 2))
+  const report = JSON.stringify(result, null, 2)
+  if (output) await writeFile(join(output, 'report.json'), report + '\n')
+  console.log(report)
 } finally {
   await browser?.close()
   server.closeAllConnections()

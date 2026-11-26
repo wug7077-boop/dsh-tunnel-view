@@ -40,14 +40,20 @@ function pixels() {
   gl.readPixels(0, 0, 384, 256, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
   return rgba
 }
-async function settle(covers, timeout = 180000, viewRenderer = renderer, viewScene = scene) {
+async function settle(covers, timeout = 180000, viewRenderer = renderer, viewScene = scene, ready = () => true) {
   const deadline = performance.now() + timeout
   let settledFrames = 0
+  let lastReport = 0
   while (performance.now() < deadline) {
     for (const cover of covers) cover.update(camera)
     viewRenderer.render(viewScene, camera)
     const stats = covers.map(c => c.stats())
-    if (stats.every(s => s.pending === 0)) settledFrames++
+    if (performance.now() - lastReport > 10000) {
+      console.info('[vegetation]', JSON.stringify(stats.map(s => ({ slots: s.slots, pending: s.pending, firstDrawMs: s.firstDrawMs, errors: s.errors }))))
+      lastReport = performance.now()
+    }
+    if (stats.every(s => s.pending === 0) && ready(stats)) settledFrames++
+    else settledFrames = 0
     if (settledFrames >= 12) return stats
     await frame()
   }
@@ -64,22 +70,50 @@ async function realBindings() {
   if (dormant.some(c => c.stats().slots || c.group.parent)) throw Error('Disabled preset mounted')
   dormant.forEach(c => c.dispose())
   const identities = bindings.map(b => ({ meshNodeId: b.meshNodeId, primitive: b.mesh.userData.seedthreePrimitive, species: b.config.trees.species, enabled: b.config.enabled }))
-  const selected = [1718299, 1718569].map(id => bindings.find(binding => binding.meshNodeId === id))
+  const selected = bindings
+  gltf.scene.updateMatrixWorld(true)
+  const terrainGroup = new THREE.Group()
+  scene.add(terrainGroup)
+  for (const binding of selected) {
+    const surface = new THREE.Mesh(binding.mesh.geometry, binding.mesh.material)
+    surface.matrixAutoUpdate = false
+    surface.matrix.copy(binding.mesh.matrixWorld)
+    terrainGroup.add(surface)
+  }
   const enabled = selected.map(b => mountSeedthreeCover({ ...coverOptions, ...b, config: { ...b.config, enabled: true } }))
-  const bounds = new THREE.Box3().setFromObject(selected[1].mesh)
+  const index = selected.findIndex(b => b.meshNodeId === 1718569)
+  const bounds = new THREE.Box3().setFromObject(selected[index].mesh)
   const target = bounds.getCenter(new THREE.Vector3())
-  camera.position.copy(target).add(new THREE.Vector3(0, 16, 38))
-  camera.lookAt(target)
-  const stats = await settle(enabled)
-  const image = pixels()
-  const triangles = renderer.info.render.triangles
-  enabled.forEach(cover => cover.group.visible = false)
-  const background = pixels()
-  let changed = 0
-  for (let i = 0; i < image.length; i += 4) if (image[i] !== background[i] || image[i+1] !== background[i+1]) changed++
+  target.y += 5
+  const receipts = []
+  let stats
+  for (const [tier, delta] of [['near',[0,15,30]], ['mid',[0,66,125]], ['far',[0,100,245]]]) {
+    camera.position.copy(target).add(new THREE.Vector3(...delta))
+    camera.lookAt(target)
+    const tierIndex = ['near','mid','far'].indexOf(tier)
+    stats = await settle(enabled, 120000, renderer, scene, rows =>
+      rows[index].firstDrawMs[tier] !== null && rows[index].tiers[0]?.[tier] > 0)
+    // Only this tier on the target primitive is toggled in this pair; all
+    // other covers and real terrain surfaces keep exactly the same settings.
+    const layer = enabled[index].group.children.find(obj => obj.name === 'S3Layer_LOD' + tierIndex)
+    const image = pixels()
+    const triangles = renderer.info.render.triangles
+    await window.capture('released-' + tier, renderer.domElement.toDataURL('image/png'))
+    layer.visible = false
+    const withoutLayer = pixels()
+    layer.visible = true
+    let changed = 0
+    for (let i = 0; i < image.length; i += 4) {
+      if (image[i] !== withoutLayer[i] || image[i+1] !== withoutLayer[i+1] || image[i+2] !== withoutLayer[i+2]) changed++
+    }
+    if (!changed) throw Error('No color pixels for released ' + tier + ' layer')
+    receipts.push({ tier, meshNodeId: 1718569, target: target.toArray(), eye: camera.position.toArray(), changed, triangles,
+      witnessedMs: stats[index].firstDrawMs[tier], assigned: stats[index].tiers[0][tier] })
+  }
   enabled.forEach(cover => cover.dispose())
-  if (!changed || !triangles || !stats.every(s => s.slots > 0 && s.farCards.length)) throw Error('Released terrain produced no trees: ' + JSON.stringify(stats))
-  return { identities, stats, changed, triangles }
+  terrainGroup.removeFromParent()
+  if (!stats.every((s,i) => selected[i].meshNodeId === 1718181 ? s.slots === 0 : s.slots > 0 && s.farCards.length)) throw Error('Released slots or cards unavailable')
+  return { identities, stats, receipts }
 
 }
 
@@ -107,6 +141,7 @@ window.verify = async real => {
   a.group.visible = true
   b.group.visible = true
   const after = pixels()
+  await window.capture('isolated-near-elements', renderer.domElement.toDataURL('image/png'))
   let changed = 0
   for (let i = 0; i < after.length; i += 4)
     if (Math.abs(after[i]-before[i]) + Math.abs(after[i+1]-before[i+1]) + Math.abs(after[i+2]-before[i+2]) > 6) changed++
@@ -134,6 +169,7 @@ window.verify = async real => {
   await settle([b])
   const restoredTriangles = renderer.info.render.triangles
   const restoredImage = pixels()
+  await window.capture('isolated-restored-far', renderer.domElement.toDataURL('image/png'))
   b.group.visible = false
   const withoutCover = pixels()
   let restoredPixels = 0
