@@ -10,16 +10,17 @@ import { chromium } from 'playwright'
 import { assertLoopbackUrl } from './verify-seedthree-packages-lib.mjs'
 import { previewCases, referenceEnvironment, referenceOffsets, referenceSize, referenceTarget } from './verify-vegetation-admin-preview-cases.mjs'
 import { capturePreviewBuffer, diagnosePreviewGeometry, inspectPreviewGroups } from './verify-vegetation-admin-preview-color-probe.mjs'
-import { installPreviewLightProbe, measurePreviewSun } from './verify-vegetation-admin-preview-light-probe.mjs'
+import { installPreviewLightProbe, measurePreviewSun, verifyPreviewLightIsolation } from './verify-vegetation-admin-preview-light-probe.mjs'
 
 const { values } = parseArgs({ options: {
   base: { type: 'string' }, host: { type: 'string' }, renderer: { type: 'string' }, 'texture-proof': { type: 'string' },
   'reference-inputs': { type: 'string' }, 'focus-reference': { type: 'string' },
   phase: { type: 'string', default: 'assets' }, only: { type: 'string' }, evidence: { type: 'string', default: '/tmp/vegetation-admin-matrix' },
-  timeout: { type: 'string', default: '180000' }, diagnose: { type: 'boolean' }, 'sun-probe': { type: 'boolean' }, help: { type: 'boolean' },
+  timeout: { type: 'string', default: '180000' }, diagnose: { type: 'boolean' }, 'sun-probe': { type: 'boolean' },
+  'verify-sun': { type: 'boolean' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host || !values.renderer || !values['texture-proof']) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--reference-inputs manifest.json] [--focus-reference diagnostic-report.json] [--diagnose] [--evidence DIRECTORY]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--reference-inputs manifest.json] [--focus-reference diagnostic-report.json] [--diagnose] [--sun-probe|--verify-sun] [--evidence DIRECTORY]')
   console.log('assets uses a GPU-disabled browser to read the installed editor vocabulary and verify HTTP bytes. Other phases run one cold draft preview at a time, without changing the saved catalog.')
   process.exit(values.help ? 0 : 2)
 }
@@ -196,7 +197,7 @@ try {
         await page.goto(base + pagePath, { waitUntil: 'domcontentloaded' })
         await page.locator('#presets button').first().waitFor()
         await page.locator('[data-tab="preview"]').click()
-        if (values['sun-probe'] && item.kind === 'outer') await page.evaluate(installPreviewLightProbe)
+        if ((values['sun-probe'] || values['verify-sun']) && item.kind === 'outer') await page.evaluate(installPreviewLightProbe, 'draft')
         const input = { renderer: catalog.renderer, model: { modelId: model.modelId, versionId: model.versionId,
           glbUrl: model.glbUrl, sha256: model.sha256 }, binding, source: 'draft', camera: item.camera, presetId: preset.id,
           surfacePreset: item.surfacePreset ?? null, environment: referenceEnvironment, config: item.config }
@@ -204,7 +205,7 @@ try {
           const { createVegetationPreview } = await import(previewPath)
           const container = document.getElementById('draftCanvas')
           Object.assign(container.style, { width: size.width + 'px', height: size.height + 'px', minHeight: '0' })
-          window.matrixPreview = createVegetationPreview({ container, dependencies: window.matrixLight?.dependencies })
+          window.matrixPreview = createVegetationPreview({ container, dependencies: window.matrixLights?.draft?.dependencies })
           return window.matrixPreview.update(input)
         }, { input, previewPath, size: referenceSize })
         assert.equal(initial.phase, 'running', initial.error)
@@ -250,7 +251,7 @@ try {
         result.receipt = await measure()
         if (expectedGroups.length) result.groups = await groups()
         if (values['sun-probe'] && item.kind === 'outer') {
-          const { images, ...light } = await page.evaluate(measurePreviewSun, referenceEnvironment)
+          const { images, ...light } = await page.evaluate(measurePreviewSun, { environment: referenceEnvironment, registryControl: true })
           result.sun = light
           for (const [label, data] of Object.entries(images))
             await writeFile(join(dir, item.id + '-sun-' + label + '.png'), Buffer.from(data.split(',')[1], 'base64'))
@@ -283,6 +284,10 @@ try {
         const { data, ...frame } = await page.evaluate(capturePreviewBuffer)
         result.framebuffer = { ...frame, file: item.id + '-buffer.png' }
         await writeFile(join(dir, result.framebuffer.file), Buffer.from(data.split(',')[1], 'base64'))
+        if (values['verify-sun'] && item.kind === 'outer') {
+          result.lightingIsolation = {}
+          await verifyPreviewLightIsolation({ page, input, previewPath, size: referenceSize, dir, timeout, evidence: result.lightingIsolation })
+        }
         if (item.kind === 'species') {
           assert.equal(result.snapshot.slots, 71)
           assert.equal(result.snapshot.tiers.length, 1)
