@@ -10,6 +10,7 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
   let runtime
   let runtimePromise
   let lastEvidence = -Infinity
+  let cameraDrawPending = false
   let retryingDraw = false
   let stopped = false
   const message = error => report(error instanceof Error ? error.message : String(error))
@@ -36,6 +37,7 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
       if (covers.length) {
         try {
           draw()
+          cameraDrawPending = false
           retryingDraw = false
         } catch (error) {
           if (renderer.getContext().isContextLost()) return
@@ -44,6 +46,11 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
             clear()
             canvas.dataset.vegetation = JSON.stringify({ queued: 0, covers: [], error: String(error) })
             message(error)
+            if (cameraDrawPending) {
+              // Finish the deferred camera draw with the failed covers removed.
+              cameraDrawPending = false
+              try { draw() } catch (sceneError) { message(sceneError) }
+            }
             return
           }
           retryingDraw = true
@@ -56,6 +63,12 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
   signal.addEventListener('abort', clear, { once: true })
 
   return {
+    drawOnCameraChange() {
+      // A queued mount can fail without drawing. Hidden slots may not receive a refresh.
+      cameraDrawPending = frame !== undefined && covers.length > 0 && !canvas.ownerDocument.hidden
+        && canvas.clientWidth > 0 && canvas.clientHeight > 0
+      if (!cameraDrawPending) draw()
+    },
     async attach({ root, modelId, versionId }) {
       const input = inputs[modelId + '/' + versionId]
       if (!input || signal.aborted || stopped) return
