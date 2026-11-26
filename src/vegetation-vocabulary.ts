@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { registerProtectedResource } from './web-resource.js'
 
-interface SurfacePreset {
+export interface SurfacePreset {
   id: string
   name: string
   type: string
