@@ -86,10 +86,15 @@ function mountAsset(parent, parsed, items) {
   return asset
 }
 
-// 优先接纳地形；未绑定地形的格按目录顺序寻找首个可见业务资产。
+function loadPriority(items) {
+  const first = items[0]
+  if (first.terrainPattern) return 0
+  if (first.vegetationBound === true && items.some(row => row.vegetationEnabled === true)) return 1
+  return 2
+}
+
 export async function loadFormalModels(parent, entries, load, signal, release, onMounted) {
-  const assets = grouped(entries).sort((a, b) =>
-    Number(b.some(row => row.terrainPattern)) - Number(a.some(row => row.terrainPattern)))
+  const assets = grouped(entries).sort((a, b) => loadPriority(a) - loadPriority(b))
   const report = { count: 0, focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
   let cursor = 0
 

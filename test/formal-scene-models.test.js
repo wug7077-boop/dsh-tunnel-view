@@ -125,3 +125,20 @@ test('同一哈希下普通、植被绑定和地形各自成批，绑定的同�
     [[2, 3], 0, 7, 8, true], [[4], 0, 7, 9, true],
   ])
 })
+
+test('地形先绘制，启用的林带随后接纳；停用时保留目录顺序和实例拾取身份', async () => {
+  for (const enabled of [true, false]) {
+    const root = new Group()
+    const forest = { modelId: 9757, versionId: 9764, vegetationBound: true, vegetationEnabled: enabled }
+    const entries = [row('building', 1), { ...row('disabled', 2), vegetationBound: true, vegetationEnabled: false },
+      row('terrain', 3, 'surface'), row('bridge', 4), ...[5, 6].map(id => ({ ...row('forest', id), ...forest }))]
+    const requests = []
+    await loadFormalModels(root, entries, async key => { requests.push(key); return mesh() },
+      new AbortController().signal, assert.fail, () => true)
+    assert.deepEqual(requests, enabled ? ['terrain', 'forest', 'building', 'disabled', 'bridge']
+      : ['terrain', 'building', 'disabled', 'bridge', 'forest'])
+    const [hit] = new Raycaster(new Vector3(6, 0, 3), new Vector3(0, 0, -1)).intersectObject(root)
+    assert.equal(hit.instanceId, 1)
+    assert.deepEqual(hit.object.userData.placements[hit.instanceId], entries.at(-1))
+  }
+})
