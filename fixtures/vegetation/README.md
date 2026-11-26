@@ -45,7 +45,7 @@ cmp fixtures/vegetation/scene-s0.json /tmp/vegetation-export.json
 | 1 / 9779 单模型视图 | `469933526a3a85e788571930366ed8b34281bf67be3bc33505c46fffdc8b067b` | `24171ba661d01899a780acb21125a40a1b69cbace8d27ada00c6fb01bb456bbc` |
 | 9757 / 9764 单模型视图 | `9e28e2ce7e8ad53c2018a1a0eedb970d1b77b79315f0761e3678f0b76d1accca` | `9c872c4a31bc4cfe0e7a4a1d8133ca5c25c898f04794e112835d0399a710acc0` |
 
-`provenance.catalogSourceSha256` 取原始文件字节。对完整目录的共享 presets 仅更改启用清单所指定的两个布尔值，以 `JSON.stringify(catalog, null, 2) + '\n'` 的 UTF-8 字节计算 `catalogEffectiveSha256`。每个单模型响应去除 provenance 后以相同序列化规则得到 `effectiveSha256`，恢复原始预设即可核对 `sourceSha256`。顶层 sha256 单独标识 GLB。`snapshotFile` 同时接受新多模型目录和旧 v1 单模型文件；保留的 `terrain.json` 用于验证原单模型输入及其摘要兼容。
+表中各值对应初装目录。原始目录字节决定 `provenance.catalogSourceSha256`。对保存的目录应用当前 profile 的启用覆盖后，以 `JSON.stringify(catalog, null, 2) + '\n'` 的 UTF-8 字节计算 `catalogEffectiveSha256`。单模型的 `effectiveSha256` 使用同一序列化规则，输入是模型、绑定与预设快照；`provenance` 和按需附加的地表定义 `surfacePresets` 均是响应附属字段。导入版本的 `sourceSha256` 取该版本在初装文件中的快照摘要；后来从资产服务纳入的模型以发布 GLB 的 SHA-256 标识来源。修改预设或绑定后的当前修订可从管理目录和导出接口读取。
 
 ## 植被编辑器词表
 
