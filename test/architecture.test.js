@@ -9,6 +9,8 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
   const root = mkdtempSync(join(tmpdir(), 'tunnel-architecture-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   for (const [file, source] of Object.entries({
+    '../web/scene-viewport.js': 'import "./adapter.js"',
+    '../web/adapter.js': 'import "dsh-seedthree-renderer"',
     'index.ts': '\nimport "./scene-reader.js"',
     'scene-reader.ts': 'export { environmentService } from "dsh-tunnel-view/environment"',
     'scene-environment-plugin.ts': 'export { registrar } from "./env-helpers.js"',
@@ -24,6 +26,7 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
     writeFileSync(target, source)
   }
   const { violations } = checkArchitecture(root)
+  assert.ok(violations.some(({ chain }) => chain.join(' ') === 'web/scene-viewport.js web/adapter.js dsh-seedthree-renderer'))
   assert.ok(violations.some(({ chain, line }) => line === 2 &&
     chain.join(' ') === 'src/index.ts src/scene-reader.ts src/scene-environment-plugin.ts'))
   assert.ok(violations.some(({ chain }) =>

@@ -24,12 +24,12 @@ if (snapshot) {
 const code = await build({ entryPoints: [fileURLToPath(new URL('./fixtures/vegetation-harness.js', import.meta.url))],
   bundle: true, write: false, minify: true, format: 'esm', external: ['/seedthree-viewport.js'] })
 files.set('/harness.js', ['application/javascript', code.outputFiles[0].contents])
-files.set('/seedthree-viewport.js', ['application/javascript', await readFile(new URL('dist/web/seedthree-viewport.js', root))])
+files.set('/seedthree-viewport.js', ['application/javascript', await readFile(new URL('packages/dsh-seedthree-renderer/dist/public/renderer.js', root))])
 files.set('/', ['text/html', '<!doctype html><link rel="icon" href="data:,"><script type="module" src="/harness.js"></script>'])
 const server = createServer(async (req, res) => {
   let file = files.get(req.url)
   if (!file && /^\/seedthree-assets\/(bark|leaves|ground)\/[a-z0-9_]+\.png$/.test(req.url)) {
-    const data = await readFile(new URL('web' + req.url, root)).catch(() => null)
+    const data = await readFile(new URL('packages/dsh-seedthree-renderer/assets/textures' + req.url.replace('/seedthree-assets', ''), root)).catch(() => null)
     if (data) file = ['image/png', data]
   }
   res.writeHead(file ? 200 : 404, { 'content-type': file?.[0] ?? 'text/plain' })

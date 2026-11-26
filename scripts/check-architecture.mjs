@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, posix, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -10,6 +10,8 @@ const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 const boundaries = [
+  { from: [main, formal, 'web/scene-viewport.js'], rule: '宿主通过服务发现渲染器，构建时独立于森林实现。',
+    rejects: target => /(^|\/)(dsh-seedthree-renderer|seedthree)(\/|$)/.test(target) },
   { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
     rejects: target => target === environment },
   { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',
@@ -36,13 +38,14 @@ function moduleId(from, specifier) {
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'
   if (specifier === 'dsh-tunnel-view') return main
   if (!specifier.startsWith('.')) return specifier
-  return posix.join(posix.dirname(from), specifier).replace(/\.js$/, '.ts')
+  const target = posix.join(posix.dirname(from), specifier)
+  return target.startsWith('src/') ? target.replace(/\.js$/, '.ts') : target
 }
 
 export function checkArchitecture(root) {
-  const sourceRoot = join(root, 'src')
-  const files = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.ts'))
+  const files = ['src', 'web', 'frontend/src'].map(dir => join(root, dir)).filter(existsSync)
+    .flatMap(dir => readdirSync(dir, { recursive: true, withFileTypes: true }))
+    .filter(entry => entry.isFile() && /\.[jt]sx?$/.test(entry.name))
   const dependencies = new Map(files.map(entry => {
     const path = join(entry.parentPath, entry.name)
     const module = relative(root, path).split('\\').join('/')
@@ -78,5 +81,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error(`${from}:${line} → ${path.join(' → ')}\n  ${rule}`)
   }
   if (violations.length) process.exitCode = 1
-  else console.log(`架构检查通过，已检查 ${modules} 个服务端源码模块。`)
+  else console.log(`架构检查通过，已检查 ${modules} 个源码模块。`)
 }

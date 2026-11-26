@@ -1,0 +1,62 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import type { Context } from '@deepseek-ai/cordis'
+import { apiMajor, seedThreeRenderer, type SeedThreeRendererService } from './contract.js'
+
+interface ProtectedWebServer {
+  register(route: {
+    kind: 'prefix'
+    path: string
+    auth: 'required'
+    resource(request: Request): Promise<Response>
+  }): () => void
+}
+
+const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+const versionedPrefix = `/seedthree/${packageJson.version}`
+const description = Object.freeze({
+  apiMajor,
+  version: packageJson.version,
+  moduleUrl: `${versionedPrefix}/renderer.js`,
+  textureRoot: `${versionedPrefix}/seedthree-assets/`,
+})
+
+export function describe() {
+  return description
+}
+
+export const name = 'dsh-seedthree-renderer'
+export const inject = ['webServer']
+
+export function apply(ctx: Context): void {
+  const service: SeedThreeRendererService = { describe }
+  ctx.provide(seedThreeRenderer, service)
+  ctx.effect(() => {
+    const server = ctx.get('webServer') as ProtectedWebServer
+    return server.register({ kind: 'prefix', path: versionedPrefix, auth: 'required', async resource(request) {
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } })
+      }
+      const pathname = new URL(request.url).pathname
+      if (!pathname.startsWith(versionedPrefix + '/')) return new Response(null, { status: 404 })
+      const suffix = pathname.slice(versionedPrefix.length + 1)
+      const isModule = suffix === 'renderer.js'
+      const isTexture = /^seedthree-assets\/(bark|leaves|ground)\/[a-z0-9_]+\.png$/.test(suffix)
+      if (!isModule && !isTexture) {
+        return new Response(null, { status: 404 })
+      }
+      try {
+        const file = fileURLToPath(new URL('./public/' + suffix, import.meta.url))
+        const body = new Uint8Array(await readFile(file))
+        const contentType = isModule ? 'application/javascript; charset=utf-8' : 'image/png'
+        return new Response(body, {
+          headers: { 'content-type': contentType, 'cache-control': isModule ? 'no-store' : 'private, max-age=31536000, immutable' },
+        })
+      } catch {
+        return new Response(null, { status: 404 })
+      }
+    } })
+  })
+}
+
+export default { name, inject, apply }

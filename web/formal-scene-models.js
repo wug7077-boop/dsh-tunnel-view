@@ -1,5 +1,6 @@
 import { Box3, Euler, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
+import { gltfPrimitiveOf } from './gltf-primitive-identity.js'
 
 const axes = { x: [1, 0, 0], nx: [-1, 0, 0], y: [0, 1, 0], ny: [0, -1, 0], z: [0, 0, 1], nz: [0, 0, -1] }
 const axis = value => String(value).replace('+', '').replace('-', 'n').toLowerCase()
@@ -59,8 +60,9 @@ function mountAsset(parent, parsed, items) {
     for (const source of meshes) {
       const mesh = new InstancedMesh(source.geometry, source.material, items.length)
       mesh.name = source.name
-      if (source.userData.seedthreePrimitive !== undefined) {
-        mesh.userData.seedthreePrimitive = source.userData.seedthreePrimitive
+      const primitive = gltfPrimitiveOf(source.userData)
+      if (primitive !== undefined) {
+        mesh.userData.gltfPrimitive = primitive
       }
       mesh.userData.placements = items
       for (let i = 0; i < items.length; i++) {
@@ -76,7 +78,15 @@ function mountAsset(parent, parsed, items) {
       group.matrixAutoUpdate = false
       group.matrix.copy(targetMatrices[i])
       const copy = i === items.length - 1 ? parsed : clone(parsed)
-      copy.traverse(mesh => { if (mesh.isMesh) mesh.userData.placements = [items[i]] })
+      copy.traverse(mesh => {
+        if (!mesh.isMesh) return
+        const primitive = gltfPrimitiveOf(mesh.userData)
+        if (primitive !== undefined) {
+          mesh.userData.gltfPrimitive = primitive
+        }
+        delete mesh.userData.seedthreePrimitive
+        mesh.userData.placements = [items[i]]
+      })
       group.add(copy)
       asset.add(group)
     }

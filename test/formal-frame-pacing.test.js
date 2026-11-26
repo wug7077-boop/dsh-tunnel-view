@@ -16,6 +16,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context)
 } })
 after(() => hooks.deregister())
+const viewportCleanups = new WeakMap()
 
 export * from 'three'
 export class WebGLRenderer {
@@ -23,6 +24,7 @@ export class WebGLRenderer {
     ownerDocument: new EventTarget(), dataset: {}, style: {}, clientWidth: 320, clientHeight: 240,
     poses: [], getRootNode() { return this.ownerDocument },
     setAttribute() {}, setPointerCapture() {}, releasePointerCapture() {}, remove() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 320, height: 240 } },
   })
   info = { render: { triangles: 0 } }
   shadowMap = {}
@@ -43,24 +45,33 @@ export class WebGLRenderer {
 }
 export const resolveSeedthreeBindings = (root, input) => ({ bindings: input.presets, diagnostics: [] })
 export const prioritizeSeedthreeBindings = rows => rows
-export const mountSeedthreeCover = ({ config }) => config.mountCover?.() ?? { update() {}, dispose() {}, stats: () => ({}) }
+export const mountSeedthreeCover = ({ config, renderer, ...options }) => {
+  config.onCoverMount?.({ renderer, ...options })
+  return config.mountCover?.({ renderer, ...options }) ?? { update() {}, dispose() {}, stats: () => ({}) }
+}
 
-async function mountViewport(t, config = { enabled: true }) {
+async function mountViewport(t, config = { enabled: true }, hooks = {}) {
   const { createSceneContainerInstance } = await import(viewport)
   const frames = new Map()
   let sequence = 0
   let instance
+  let cleanup = viewportCleanups.get(t)
+  if (!cleanup) {
+    cleanup = []
+    viewportCleanups.set(t, cleanup)
+    t.after(() => {
+      for (const dispose of cleanup) dispose()
+      delete globalThis.window
+      delete globalThis.ResizeObserver
+      delete globalThis.requestAnimationFrame
+      delete globalThis.cancelAnimationFrame
+    })
+  }
   globalThis.window = { devicePixelRatio: 1 }
   globalThis.ResizeObserver = class { observe() {} disconnect() {} }
   globalThis.requestAnimationFrame = fn => { frames.set(++sequence, fn); return sequence }
   globalThis.cancelAnimationFrame = id => frames.delete(id)
-  t.after(() => {
-    instance?.dispose()
-    delete globalThis.window
-    delete globalThis.ResizeObserver
-    delete globalThis.requestAnimationFrame
-    delete globalThis.cancelAnimationFrame
-  })
+  cleanup.push(() => instance?.dispose())
   function refresh() {
     for (const [id, fn] of [...frames]) if (frames.delete(id)) fn()
   }
@@ -79,7 +90,10 @@ async function mountViewport(t, config = { enabled: true }) {
       transform: { upAxis: 'y', forwardAxis: 'z' } }],
     vegetationInputs: config && { '1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
       presets: [{ id: 'trees', config }] } },
+    vegetationRenderer: { apiMajor: 1, version: 'test', moduleUrl: '/twin/formal-scene/assets/seedthree-viewport.js',
+      textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },
     onVegetationIssue: message => issues.push(message),
+    onPick: hooks.onPick,
     assetBuffer: async () => new ArrayBuffer(0),
   }, assert.fail)
   const { canvas } = host
@@ -116,6 +130,27 @@ test('正式森林连续刷新与同周期轨道拖动只提交一次整场绘�
   ])
   assert.notDeepEqual(poses.at(-3), start)
   assert.ok(poses.at(-2).every((value, i) => Math.abs(value - start[i]) < 1e-10))
+})
+
+test('主体首绘后才挂载植被，多视口状态隔离且拾取保留发布身份', async t => {
+  const picks = []
+  const first = await mountViewport(t, {
+    enabled: true,
+    onCoverMount: ({ renderer }) => assert.equal(renderer.domElement.dataset.firstFrameModel, '1'),
+  })
+  const second = await mountViewport(t, { enabled: true }, { onPick: hit => picks.push(hit) })
+  assert.notEqual(first.canvas, second.canvas)
+  assert.equal(JSON.parse(first.canvas.dataset.vegetation).covers.length, 1)
+  assert.equal(JSON.parse(second.canvas.dataset.vegetation).covers.length, 1)
+  for (const type of ['pointerdown', 'pointerup']) {
+    second.canvas.dispatchEvent(Object.assign(new Event(type), {
+      pointerId: 1, pointerType: 'mouse', button: 0, clientX: 160, clientY: 120,
+    }))
+  }
+  assert.equal(picks.length, 1)
+  assert.equal(picks[0].modelId, 1)
+  assert.equal(picks[0].versionId, 2)
+  assert.equal(first.canvas.dataset.pickedModel, undefined)
 })
 
 test('等待森林帧的拖动遇到连续异常后仍绘出新镜头，后续输入直接绘制', async t => {

@@ -30,7 +30,8 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
   await ctx.plugin(formalPlugin).await()
   const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
   assert.equal(response.status, 200)
-  const { slots, vegetationInputs } = await response.json()
+  const { slots, vegetationInputs, vegetationRenderer } = await response.json()
+  assert.equal(vegetationRenderer, null)
   assert.equal(reads, 1)
   assert.deepEqual(vegetationInputs['9757/9764'], input)
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationBound), [true, true, undefined])
@@ -47,7 +48,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
   ctx.provide('webServer', {
     register(route) {
       const management = ['/twin/api/meta-models', '/twin/api/models', '/twin/api/model-versions', '/twin/api/tags', '/twin/api/spaces']
-      assert.equal(route.kind, management.includes(route.path) ? 'prefix' : 'exact')
+      assert.equal(route.kind, [...management, '/twin/formal-scene/assets/seedthree-assets'].includes(route.path) ? 'prefix' : 'exact')
       assert.equal(route.auth, 'required')
       assert.ok(!routes.has(route.path), `路由重复注册 ${route.path}`)
       routes.set(route.path, route.resource ?? route.handler)
@@ -82,10 +83,21 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.equal(routes.has('/twin/scene-verification'), false)
     assert.equal(routes.has('/twin/api/scene-stage'), false)
     assert.equal(routes.has('/twin/formal-scene/assets/scene-viewport.js'), true)
-    assert.ok(routes.has('/twin/formal-scene/assets/seedthree-viewport.js'))
-    const bark = await routes.get('/twin/formal-scene/assets/seedthree-assets/bark/red_maple_albedo.png')()
-    assert.equal(bark.headers.get('content-type'), 'image/png')
-    assert.equal(Buffer.from(await bark.arrayBuffer()).readUInt32BE(), 0x89504e47)
+    const moduleRoute = routes.get('/twin/formal-scene/assets/seedthree-viewport.js')
+    const textureRoot = '/twin/formal-scene/assets/seedthree-assets'
+    const texture = suffix => routes.get(textureRoot)(new Request('http://localhost' + textureRoot + suffix))
+    assert.equal((await moduleRoute()).status, 404)
+    let desc = { apiMajor: 1, version: '1.3.0', moduleUrl: '/renderer/1.3.0/main.js', textureRoot: '/renderer/1.3.0/images/' }
+    const removeRenderer = ctx.provide('seedThreeRenderer', { describe() { return desc } })
+    assert.equal((await moduleRoute()).headers.get('location'), desc.moduleUrl)
+    const bark = await texture('/bark/red_maple_albedo.png')
+    assert.equal(bark.status, 307)
+    assert.equal(bark.headers.get('location'), '/renderer/1.3.0/images/bark/red_maple_albedo.png')
+    assert.equal((await texture('/unrelated.js')).status, 404)
+    desc = { ...desc, apiMajor: 2 }
+    assert.equal((await moduleRoute()).status, 404)
+    removeRenderer()
+    assert.equal((await texture('/bark/red_maple_albedo.png')).status, 404)
     assert.equal(routes.has('/twin/scene-verification/assets/scene-viewport.js'), false)
     assert.doesNotMatch(await (await routes.get('/twin/line-query')()).text(), /href="\/twin\/scene-verification"/)
     const presetsPath = '/twin/api/environment-presets'

@@ -9,7 +9,7 @@ npm ci
 npm test
 ```
 
-`npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。单独构建请运行 `npm run build`。
+`npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。用 `npm run build` 构建大屏，独立森林插件在 `packages/dsh-seedthree-renderer` 下分别执行 `npm ci` 和 `npm pack`。
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
@@ -246,11 +246,11 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ## 植被运行验证
 
-在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation`，全线和作业三屏会按各容器实际选中的模型版本读取植被绑定。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。此时地形和中间绿化带共六个面参与种植，其中一个竖直封口面有零个树位。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
+在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。此时地形和中间绿化带共六个面参与种植，其中一个竖直封口面有零个树位。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
 
 正式大屏会先绘制主体并开放交互，其他模型和森林继续加载。复测时检查各槽位的资产问题、装配数量和植被颜色绘制记录；缺少右侧林带的运行不能用来评估完整森林。固定桥底与近树镜头的冷启动和拖动测试见[正式入口性能复跑说明](scripts/verify-seedthree-performance.md)。
 
-`npm run build` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive、停用预设，以及三次主动切换镜头的单层像素差异。`VEGETATION_EVIDENCE` 可指定报告和截图目录，Linux Vulkan 验收可设 `VEGETATION_VULKAN=1`。用 `node scripts/verify-vegetation-layout.mjs <terrain.json> <terrain.glb> <旧仓根目录>` 逐面比较两棵代码树对同一份 GLB 算出的全部树位矩阵。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
+`npm run build:vegetation` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive、停用预设，以及三次主动切换镜头的单层像素差异。`VEGETATION_EVIDENCE` 可指定报告和截图目录，Linux Vulkan 验收可设 `VEGETATION_VULKAN=1`。用 `node scripts/verify-vegetation-layout.mjs <terrain.json> <terrain.glb> <旧仓根目录>` 逐面比较两棵代码树对同一份 GLB 算出的全部树位矩阵。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
 
 ## 迁移清单
 
@@ -318,6 +318,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | 插件解耦 01 · 场景验证 | 已完成 | 验证大屏、容器目录和执行回执独立装配。正式容器的空间及环境绑定使用显式路径，沿用原有数据。 | 隔离 DSH 验证单独装配、组合装配和旧配置。浏览器核对无环境插件时两次真实模型运行、验证大屏、正式绑定及正式两种大屏。 |
 | 插件解耦 02 · 资产与空间 | 已完成 | 元模型、模型版本、Mesh、空间和摆放由独立插件维护。正式场景按布局查询定位后的资源，存储结构由资产插件管理。 | 35 项自动测试通过。独立 DSH 浏览器核对真实 GLB 发布、元模型批量实例、坐标变换和资源下载，组合实例读取正式视口资源。 |
 | 插件解耦 03 · 正式场景 | 已完成 | 正式容器、空间绑定、全线大屏和作业三屏随正式场景插件启停。通过公开服务装配资产和环境，保持原页面地址和绑定文件格式。 | 36 项自动测试通过。隔离 DSH 核对显式装配和旧组合配置，浏览器验证正式两种大屏、空间绑定和验证分屏回归。 |
+| 插件解耦 04 · 独立森林渲染 | 本地拆包验收 | 从已验收基线 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d` 分离森林浏览器模块、贴图和发行版本。 | [职责、装配和验证记录](docs/adr/0001-seedthree-renderer.md) · [工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8) |
 
 ### 批次 02 交付范围
 

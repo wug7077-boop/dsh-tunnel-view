@@ -14,7 +14,7 @@ const modules = {
   'wind-scope': ['getSeedthreeWind', 'runWithSeedthreeWindScope'],
 }
 const source = Object.entries(modules).map(([module, names]) =>
-  `export { ${names.join(', ')} } from './frontend/src/scene-runtime/seedthree/${module}'`).join('\n')
+  `export { ${names.join(', ')} } from './packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/${module}'`).join('\n')
 const compiled = await build({ stdin: { contents: source, resolveDir: process.cwd() }, bundle: true, write: false,
   format: 'esm', platform: 'node', logLevel: 'error', minify: true })
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
@@ -72,11 +72,19 @@ test('多 primitive 绑定只命中对应发布面，保留停用预设并诊断
   const associations = new Map([[group, { nodes: 71, meshes: 8 }]])
   meshes.forEach((m, i) => associations.set(m, { meshes: 8, primitives: i }))
   runtime.tagSeedthreePrimitives({ scene: root, parser: { associations } })
+  meshes.forEach(mesh => {
+    const expected = { gltfNodeIndex: 71, gltfMeshIndex: 8, primitiveIndex: meshes.indexOf(mesh) }
+    assert.deepEqual(mesh.userData.gltfPrimitive, expected)
+    assert.deepEqual(mesh.userData.seedthreePrimitive, expected)
+  })
   const asset = { modelId: 1, versionId: 9779 }
   const input = { ...asset, presets: [{ id: 'trees', config: { enabled: false } }],
     meshes: [0,1,2].map(i => ({ meshNodeId: i, gltfNodeIndex: 71, gltfMeshIndex: 8, primitiveIndex: i, presetId: i ? 'trees' : null })) }
   const result = runtime.resolveSeedthreeBindings(root, input, asset)
   assert.deepEqual(result.bindings.map(b => b.mesh), [meshes[1]])
+  assert.deepEqual(meshes[1].userData.gltfPrimitive, { gltfNodeIndex: 71, gltfMeshIndex: 8, primitiveIndex: 1 })
+  for (const mesh of meshes) delete mesh.userData.gltfPrimitive
+  assert.deepEqual(runtime.resolveSeedthreeBindings(root, input, asset).bindings.map(b => b.mesh), [meshes[1]])
   assert.equal(result.bindings[0].config.enabled, false)
   assert.match(result.diagnostics[0], /71\/8\/2/)
 })

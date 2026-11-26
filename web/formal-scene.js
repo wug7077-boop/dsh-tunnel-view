@@ -69,7 +69,7 @@ function addCameraSelect(spec, slotId) {
   return select
 }
 
-async function mountSlot(spec, assetBuffer, signal, vegetationInputs) {
+async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetationRenderer) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
@@ -123,6 +123,7 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs) {
     instance = createSceneContainerInstance(host, {
       ...spec,
       vegetationInputs,
+      vegetationRenderer,
       onVegetationIssue(message) { report([{ name: '植被', message }]) },
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
       assetBuffer,
@@ -169,7 +170,8 @@ async function loadScene(signal) {
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
-      await Promise.all(data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data.vegetationInputs)))
+      await Promise.all(data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime,
+        data.vegetationInputs, data.vegetationRenderer)))
     } finally { assetBuffer.clear() }
   } catch (error) {
     if (signal.aborted) return

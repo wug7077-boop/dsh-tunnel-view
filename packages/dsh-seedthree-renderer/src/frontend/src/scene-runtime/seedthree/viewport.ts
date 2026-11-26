@@ -32,6 +32,8 @@ interface CoverOptions {
   config: unknown
   terrainBend?: () => { x: number; z: number; radius: number } | null
   assetBase?: string
+  /** Host supplied canonical texture directory; takes precedence over legacy assetBase. */
+  textureRoot?: string
   sunLight?: THREE.DirectionalLight | null
   treeShadow?: SeedthreeTreeShadowPolicy | null
   wind?: () => typeof NEUTRAL_SEEDTHREE_WIND
@@ -49,7 +51,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
   const { trees } = config
   const windUniforms = createWindUniforms()
   const wind = options.wind ?? (() => seedthreeWindFor(renderer))
-  const assetBase = (options.assetBase ?? new URL('./seedthree-assets/', import.meta.url).href).replace(/\/+$/, '')
+  const assetBase = (options.textureRoot ?? options.assetBase ?? new URL('./seedthree-assets/', import.meta.url).href).replace(/\/+$/, '')
   const cover = new THREE.Group()
   cover.name = 'SeedthreeCover'
   cover.userData.excludeFromAutoFraming = true

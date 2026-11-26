@@ -64,12 +64,23 @@ async function realBindings() {
   const input = await (await fetch('/input.json')).json()
   const gltf = await new GLTFLoader().loadAsync('/terrain.glb')
   tagSeedthreePrimitives(gltf)
+  gltf.scene.traverse(mesh => {
+    if (!mesh.isMesh) return
+    const legacy = mesh.userData.seedthreePrimitive
+    if (!legacy) return
+    mesh.userData.gltfPrimitive = {
+      gltfNodeIndex: legacy.gltfNodeIndex,
+      gltfMeshIndex: legacy.gltfMeshIndex,
+      primitiveIndex: legacy.primitiveIndex,
+    }
+    delete mesh.userData.seedthreePrimitive
+  })
   const { bindings, diagnostics } = resolveSeedthreeBindings(gltf.scene, input, { modelId: 1, versionId: 9779 })
   if (diagnostics.length || bindings.length !== 5) throw Error(JSON.stringify(diagnostics))
   const dormant = bindings.map(b => mountSeedthreeCover({ ...coverOptions, ...b }))
   if (dormant.some(c => c.stats().slots || c.group.parent)) throw Error('Disabled preset mounted')
   dormant.forEach(c => c.dispose())
-  const identities = bindings.map(b => ({ meshNodeId: b.meshNodeId, primitive: b.mesh.userData.seedthreePrimitive, species: b.config.trees.species, enabled: b.config.enabled }))
+  const identities = bindings.map(b => ({ meshNodeId: b.meshNodeId, primitive: b.mesh.userData.gltfPrimitive, species: b.config.trees.species, enabled: b.config.enabled }))
   const selected = bindings
   gltf.scene.updateMatrixWorld(true)
   const terrainGroup = new THREE.Group()

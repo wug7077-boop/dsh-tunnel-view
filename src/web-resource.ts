@@ -16,9 +16,10 @@ export function registerProtectedResource(
   ctx: Context,
   path: string,
   resource: (request: Request) => Promise<Response>,
+  kind: Route['kind'] = 'exact',
 ): () => void {
   const webServer = ctx.get('webServer') as WebServer
-  return webServer.register({ kind: 'exact', path, auth: 'required', resource })
+  return webServer.register({ kind, path, auth: 'required', resource })
 }
 
 type WebHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>

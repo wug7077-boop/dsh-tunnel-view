@@ -8,6 +8,7 @@ import { VerificationError } from './scene-baseline.js'
 import { environmentContainers, fixture, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationService, type SceneVegetationService, type VegetationView } from './vegetation-contract.js'
+import { vegetationRenderer } from './vegetation-renderer.js'
 
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
@@ -145,7 +146,8 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
           }
         }
       }
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs },
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs,
+        vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {
       return Response.json({ error: error instanceof VerificationError ? error.message : '无法装配原场景，请检查模型库。' },

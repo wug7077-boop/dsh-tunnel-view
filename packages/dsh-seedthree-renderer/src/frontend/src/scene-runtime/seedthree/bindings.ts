@@ -27,8 +27,13 @@ export function tagSeedthreePrimitives(gltf: { scene: Object3D; parser: {
     if (primitive?.meshes == null || primitive.primitives == null) return
     let node: Object3D | null = obj
     while (node && associations.get(node)?.nodes == null) node = node.parent
-    if (node) obj.userData.seedthreePrimitive = {
-      gltfNodeIndex: associations.get(node)!.nodes!, gltfMeshIndex: primitive.meshes, primitiveIndex: primitive.primitives,
+    if (node) {
+      const identity = {
+        gltfNodeIndex: associations.get(node)!.nodes!, gltfMeshIndex: primitive.meshes, primitiveIndex: primitive.primitives,
+      }
+      obj.userData.gltfPrimitive = identity
+      // Legacy browser callers still read this field; new hosts use gltfPrimitive only.
+      obj.userData.seedthreePrimitive = identity
     }
   })
 }
@@ -42,7 +47,7 @@ export function resolveSeedthreeBindings(root: Object3D, input: BindingInput, as
   const keyOf = (p: GltfPrimitive) => [p.gltfNodeIndex, p.gltfMeshIndex, p.primitiveIndex].join('/')
   const hosts = new Map<string, Mesh[]>()
   root.traverse(obj => {
-    const identity = obj.userData.seedthreePrimitive
+    const identity = obj.userData.gltfPrimitive ?? obj.userData.seedthreePrimitive
     if (!(obj as Mesh).isMesh || !identity) return
     const key = keyOf(identity)
     if (!hosts.has(key)) hosts.set(key, [])

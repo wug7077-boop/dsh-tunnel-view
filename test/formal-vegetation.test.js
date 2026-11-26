@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createFormalVegetation } from '../web/formal-vegetation.js'
 
+const vegetationRenderer = { apiMajor: 1, version: '1.2.3', moduleUrl: '/vegetation.js', textureRoot: '/vegetation-assets/' }
+
 function fixture(load, enabled = true, hooks = {}) {
   const controller = new AbortController()
   const canvas = new EventTarget()
@@ -9,7 +11,9 @@ function fixture(load, enabled = true, hooks = {}) {
   const record = { id: 'maple', config: { enabled } }
   const input = { meshes: [{ presetId: record.id }], presets: [record] }
   const vegetation = createFormalVegetation({
-    inputs: { '1/9779': input }, signal: controller.signal, camera: {}, scene: {},
+    inputs: { '1/9779': input }, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
+      ? hooks.vegetationRenderer : vegetationRenderer,
+    signal: controller.signal, camera: {}, scene: {},
     renderer: { domElement: canvas, getContext: () => ({ isContextLost: () => false }) },
     options: () => ({}), load, report: assert.fail, draw: () => {
       vegetation.beforeDraw()
@@ -22,6 +26,40 @@ function fixture(load, enabled = true, hooks = {}) {
 test('停用的真实预设不加载运行时', async () => {
   const view = fixture(assert.fail, false)
   await view.attach()
+  view.controller.abort()
+})
+
+test('服务端未提供渲染器或显式禁用时不加载模块', async () => {
+  for (const descriptor of [undefined, null]) {
+    const view = fixture(assert.fail, true, { vegetationRenderer: descriptor })
+    await view.attach()
+    view.controller.abort()
+  }
+})
+
+test('不兼容的 API major 不加载模块并报告诊断', async () => {
+  const errors = []
+  const view = fixture(assert.fail, true, {
+    vegetationRenderer: { ...vegetationRenderer, apiMajor: 2 },
+    report: message => errors.push(message),
+  })
+  await view.attach()
+  assert.deepEqual(errors, ['植被渲染模块版本或地址不兼容。'])
+  view.controller.abort()
+})
+
+test('模块版本不符时不排入覆盖，且纹理根按正式 run 描述符传入', async () => {
+  const errors = []
+  let mounted = false
+  const view = fixture(async () => ({
+    apiMajor: 1, version: 'different',
+    resolveSeedthreeBindings: () => ({ bindings: [{ mesh: {}, config: { enabled: true } }], diagnostics: [] }),
+    prioritizeSeedthreeBindings: rows => rows,
+    mountSeedthreeCover: () => { mounted = true },
+  }), true, { report: message => errors.push(message) })
+  await view.attach()
+  assert.deepEqual(errors, ['植被渲染模块版本与正式场景不匹配。'])
+  assert.equal(mounted, false)
   view.controller.abort()
 })
 
@@ -45,8 +83,9 @@ test('每帧只挂一块，首绘来自运行时，卸载取消下一帧并释�
   const view = fixture(async () => ({
     resolveSeedthreeBindings: () => ({ bindings, diagnostics: [] }),
     prioritizeSeedthreeBindings: rows => rows,
-    mountSeedthreeCover: () => {
+    mountSeedthreeCover: options => {
       mounted++
+      assert.equal(options.assetBase, vegetationRenderer.textureRoot)
       return { update() {}, stats: () => ({ firstDrawMs: { near: null } }), dispose() { released++ } }
     },
   }))

@@ -1,0 +1,26 @@
+{
+  "name": "dsh-seedthree-renderer",
+  "version": "1.0.0",
+  "description": "Standalone SeedThree scene renderer for DSH hosts",
+  "type": "module",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./contract": { "types": "./dist/contract.d.ts", "default": "./dist/contract.js" },
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["dist", "licenses", "package.json", "cordis.patch.yml"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build.mjs",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": { "@deepseek-ai/cordis": "^4.0.5" },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.0.5",
+    "@types/node": "24.19.1",
+    "esbuild": "0.25.12",
+    "lil-gui": "0.21.0",
+    "three": "0.184.0",
+    "typescript": "5.9.3"
+  }
+}

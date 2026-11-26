@@ -7,7 +7,7 @@ import * as THREE from 'three'
 
 // Exercise the production cover, sampler, placement and streamer. Only asset acquisition
 // crosses the fixture boundary so budget/bake failures need neither a GPU nor a timer.
-const dir = resolve('frontend/src/scene-runtime/seedthree')
+const dir = resolve('packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree')
 const compiled = await build({
   stdin: { contents: `export { mountSeedthreeCover } from './viewport'
     export { SeedthreeStreamer } from './streamer'

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { loadFormalModels } from '../web/formal-scene-models.js'
+import { gltfPrimitiveOf, tagGltfPrimitiveIdentities } from '../web/gltf-primitive-identity.js'
 
 function row(key, id, terrainPattern) {
   return { assetKey: key, name: key, placementId: id, position: [id, 0, 0], rotation: [0, 0, 0],
@@ -79,12 +80,29 @@ test('相同哈希的发布版本有独立挂载根，实例批次保留来源�
   }, new AbortController().signal, assert.fail, asset => {
     mounts.push(asset.userData)
     asset.traverse(node => {
-      if (node.isMesh) assert.deepEqual(node.userData.seedthreePrimitive, { mesh: 2, primitive: 1 })
+      if (node.isMesh) {
+        assert.deepEqual(node.userData.gltfPrimitive, { mesh: 2, primitive: 1 })
+        assert.equal(node.userData.seedthreePrimitive, undefined)
+      }
     })
     return true
   })
   assert.deepEqual(mounts, [{ assetKey: 'shared', modelId: 7, versionId: 8 }, { assetKey: 'shared', modelId: 7, versionId: 9 }])
   assert.equal(root.children[0].children[0].isInstancedMesh, true)
+})
+
+test('GLTF 标记只写通用身份，读取端兼容旧绑定', () => {
+  const root = new Group()
+  const node = new Group()
+  const primitive = mesh()
+  root.add(node)
+  node.add(primitive)
+  const associations = new Map([[node, { nodes: 4 }], [primitive, { meshes: 2, primitives: 1 }]])
+  tagGltfPrimitiveIdentities({ scene: root, parser: { associations } })
+  assert.deepEqual(primitive.userData.gltfPrimitive,
+    { gltfNodeIndex: 4, gltfMeshIndex: 2, primitiveIndex: 1 })
+  assert.equal(primitive.userData.seedthreePrimitive, undefined)
+  assert.deepEqual(gltfPrimitiveOf({ seedthreePrimitive: { legacy: true } }), { legacy: true })
 })
 
 test('同哈希普通摆放跨模型版本只解析一次，射线命中仍对应原始发布身份', async () => {

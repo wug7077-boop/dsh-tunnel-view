@@ -1,8 +1,6 @@
-const viewportModule = '/twin/formal-scene/assets/seedthree-viewport.js'
-
 // Keep forest generation off the critical GLB parse and first-draw path.
-export function createFormalVegetation({ inputs, signal, camera, renderer, scene, draw, options, report,
-  load = () => import(viewportModule) }) {
+export function createFormalVegetation({ inputs, vegetationRenderer, signal, camera, renderer, scene, draw, options, report,
+  load = moduleUrl => import(moduleUrl) }) {
   const covers = []
   const queue = []
   const canvas = renderer.domElement
@@ -13,7 +11,20 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
   let cameraDrawPending = false
   let retryingDraw = false
   let stopped = false
+  let descriptorIssue
   const message = error => report(error instanceof Error ? error.message : String(error))
+
+  function compatibleDescriptor() {
+    if (!vegetationRenderer) return false
+    if (vegetationRenderer.apiMajor !== 1 || typeof vegetationRenderer.moduleUrl !== 'string'
+        || !vegetationRenderer.moduleUrl || typeof vegetationRenderer.version !== 'string'
+        || typeof vegetationRenderer.textureRoot !== 'string') {
+      descriptorIssue ??= '植被渲染模块版本或地址不兼容。'
+      report(descriptorIssue)
+      return false
+    }
+    return true
+  }
 
   function clear() {
     if (frame !== undefined) cancelAnimationFrame(frame)
@@ -30,7 +41,8 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
       const binding = queue.shift()
       if (binding) {
         try {
-          const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config, scene, renderer, ...options() })
+          const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config, scene, renderer,
+            ...options(), assetBase: vegetationRenderer.textureRoot })
           covers.push({ meshNodeId: binding.meshNodeId, cover })
         } catch (error) { message(error) }
       }
@@ -71,13 +83,19 @@ export function createFormalVegetation({ inputs, signal, camera, renderer, scene
     },
     async attach({ root, modelId, versionId }) {
       const input = inputs[modelId + '/' + versionId]
-      if (!input || signal.aborted || stopped) return
+      if (!input || signal.aborted || stopped || !compatibleDescriptor()) return
       const bound = new Set(input.meshes.map(row => row.presetId))
       if (!input.presets.some(row => row.config.enabled && bound.has(row.id))) return
       try {
-        runtimePromise ??= load()
+        runtimePromise ??= load(vegetationRenderer.moduleUrl)
         runtime = await runtimePromise
         if (signal.aborted || stopped) return
+        if ((runtime.apiMajor !== undefined && runtime.apiMajor !== vegetationRenderer.apiMajor)
+            || (runtime.version !== undefined && runtime.version !== vegetationRenderer.version)) {
+          descriptorIssue ??= '植被渲染模块版本与正式场景不匹配。'
+          report(descriptorIssue)
+          return
+        }
         const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })
         diagnostics.forEach(report)
         const enabled = bindings.filter(row => row.config.enabled)

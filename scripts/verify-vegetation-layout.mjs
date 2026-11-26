@@ -44,11 +44,12 @@ const nodes = model.nodes.map(n => {
 model.nodes.forEach((n, i) => n.children?.forEach(j => nodes[i].add(nodes[j])))
 
 async function placementAPI(repo) {
-  const scene = resolve(repo, 'frontend/src/scene-runtime')
+  // The pinned legacy checkout intentionally keeps its original repository layout.
+  const scene = resolve(repo, repo === root ? 'packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime' : 'frontend/src/scene-runtime')
   const source = `export { generateSlotsPoisson } from ${JSON.stringify(scene + '/seedthree/engine.ts')};
     export { measureTerrainExtent, createTerrainHeightSampler } from ${JSON.stringify(scene + '/forest/terrain.ts')}`
   const buildResult = await build({ stdin: { contents: source, resolveDir: repo }, logLevel: 'error',
-    alias: { '@shared': resolve(repo, 'frontend/src/shared') }, platform: 'node', bundle: true, format: 'esm', write: false, minify: true })
+    alias: { '@shared': resolve(repo, repo === root ? 'packages/dsh-seedthree-renderer/src/frontend/src/shared' : 'frontend/src/shared') }, platform: 'node', bundle: true, format: 'esm', write: false, minify: true })
   return import('data:text/javascript;base64,' + Buffer.from(buildResult.outputFiles[0].contents).toString('base64'))
 }
 const [original, current] = await Promise.all([placementAPI(resolve(legacyRepo)), placementAPI(root)])

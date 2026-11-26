@@ -11,7 +11,7 @@ import { createSceneAmbience } from './scene-ambience.js'
 import { createSceneClouds } from './scene-clouds.js'
 import { loadFormalModels } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
-import { tagSeedthreePrimitives } from '../frontend/src/scene-runtime/seedthree/bindings.ts'
+import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalTerrain } from './formal-scene-terrain.js'
 
@@ -233,7 +233,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   shadows.configure(shadow, lighting.castsShadow, bounds)
   const forestAssets = new Set(run.geometries?.filter(row => row.vegetationEnabled).map(row => row.assetKey))
   const forest = formal && forestAssets.size ? createFormalVegetation({
-    inputs: run.vegetationInputs, signal: lifetime.signal, scene, renderer, camera, draw,
+    inputs: run.vegetationInputs, vegetationRenderer: run.vegetationRenderer,
+    signal: lifetime.signal, scene, renderer, camera, draw,
     report: message => run.onVegetationIssue?.(message),
     options: () => ({
       sunLight: lighting.sun, wind: () => wind, terrainBend: () => terrain?.bend() ?? null,
@@ -481,7 +482,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         const report = await loadFormalModels(model, run.geometries, async (key, current) => {
           const bytes = await run.assetBuffer(key, current)
           return parseGlb(bytes, phaseSignal(), gltf => {
-            if (forestAssets.has(key)) tagSeedthreePrimitives(gltf)
+            if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
             run.onGltfParsed?.(gltf)
           })
         }, signal, disposeModel, (asset, current, terrainMeshes) =>

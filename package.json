@@ -1,6 +1,6 @@
 {
   "name": "dsh-tunnel-view",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "DSH 隧道业务插件",
   "type": "module",
@@ -46,6 +46,7 @@
   },
   "files": [
     "dist",
+    "!dist/web/seedthree-viewport.js",
     "web",
     "!web/scene-viewport.js",
     "!web/scene-shadows.js",
@@ -69,8 +70,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs && npm run build:vegetation",
-    "build:vegetation": "esbuild frontend/src/scene-runtime/seedthree/viewport.ts --bundle --minify --format=esm --target=es2022 --outfile=dist/web/seedthree-viewport.js",
+    "build": "tsc -p tsconfig.json && esbuild web/scene-viewport.js --bundle --minify --format=esm --target=es2022 --outfile=dist/web/scene-viewport.js && node scripts/build-management.mjs",
+    "build:vegetation": "npm --prefix packages/dsh-seedthree-renderer run build",
     "verify:vegetation": "node scripts/verify-vegetation.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
     "test": "npm run check:architecture && npm run build && node --test",
