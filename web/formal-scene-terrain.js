@@ -99,6 +99,7 @@ export function createFormalTerrain(root, config, center) {
       const bend = ((x - origin.value.x) ** 2 + (z - origin.value.y) ** 2) / (2 * radius.value)
       return shadowTarget.set(x, Math.max(gaze.y, bounds.min.y - bend), z)
     },
+    bend() { return active.value ? { x: origin.value.x, z: origin.value.y, radius: radius.value } : null },
     dispose() { for (const material of depthMaterials.values()) material.dispose() },
   }
 }

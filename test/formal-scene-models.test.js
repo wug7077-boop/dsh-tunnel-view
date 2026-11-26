@@ -83,6 +83,6 @@ test('相同哈希的发布版本有独立挂载根，实例批次保留来源�
     })
     return true
   })
-  assert.deepEqual(mounts, [{ modelId: 7, versionId: 8 }, { modelId: 7, versionId: 9 }])
+  assert.deepEqual(mounts, [{ assetKey: 'shared', modelId: 7, versionId: 8 }, { assetKey: 'shared', modelId: 7, versionId: 9 }])
   assert.equal(root.children[0].children[0].isInstancedMesh, true)
 })

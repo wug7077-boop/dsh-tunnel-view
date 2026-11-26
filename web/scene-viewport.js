@@ -10,6 +10,8 @@ import { createSceneSky } from './scene-sky.js'
 import { createSceneAmbience } from './scene-ambience.js'
 import { createSceneClouds } from './scene-clouds.js'
 import { loadFormalModels } from './formal-scene-models.js'
+import { createFormalVegetation } from './formal-vegetation.js'
+import { tagSeedthreePrimitives } from '../frontend/src/scene-runtime/seedthree/bindings.ts'
 import { createFormalTerrain } from './formal-scene-terrain.js'
 
 function translucentColor(hex, opacity) {
@@ -50,6 +52,8 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
     get castsShadow() { return sun?.castShadow === true },
+    sun,
+    sunFrame: sun && { direction: offset.clone().normalize().toArray(), color: sun.color.toArray(), intensity: sun.intensity },
     invalidateShadow() { if (sun?.castShadow) sun.shadow.needsUpdate = true },
     dispose() {
       for (const light of [fill, sky, sun, sun?.target]) if (light) scene.remove(light)
@@ -153,7 +157,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let shadow
   let vignette
   let cloudConfig
+  let wind
   function installEnvironment(environment) {
+    wind = environment?.wind ?? { strength: 0, speed: 1 }
     lighting?.dispose()
     const background = environment?.background
     scene.background = !background || background.mode === 'color' ? new Color(background?.color ?? '#243746') : null
@@ -222,6 +228,17 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   const shadows = createSceneShadows(renderer, scene)
   installEnvironment(baseline)
   shadows.configure(shadow, lighting.castsShadow, bounds)
+  const forestAssets = new Set(Object.values(run.vegetationInputs ?? {}).filter(input =>
+    input.presets.some(preset => preset.config.enabled && input.meshes.some(row => row.presetId === preset.id))
+  ).map(input => input.sha256))
+  const forest = formal && forestAssets.size ? createFormalVegetation({
+    inputs: run.vegetationInputs, signal: lifetime.signal, scene, renderer, camera, draw,
+    report: message => run.onVegetationIssue?.(message),
+    options: () => ({
+      sunLight: lighting.sun, wind: () => wind, terrainBend: () => terrain?.bend() ?? null,
+      treeShadow: { castTiers: lighting.castsShadow ? [0] : [], receiveTiers: shadow?.canvasEnabled && shadow.modelReceiveShadow ? [0, 1] : [] },
+    }),
+  }) : null
 
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return
@@ -239,7 +256,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     shadows.beforeDraw()
     sky.beforeDraw()
     clouds.beforeDraw()
+    forest?.beforeDraw(lighting.sunFrame)
     renderer.render(scene, camera)
+    forest?.afterDraw()
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
@@ -277,6 +296,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   function contextLost(event) {
     event.preventDefault()
+    if (forest && interactive) {
+      canvas.dataset.contextState = 'lost'
+      return
+    }
     lifetime.abort(new Error('3D 视口已中断，请重新验证。'))
     onContextLost()
   }
@@ -305,6 +328,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     canvas.addEventListener('pointerup', selectPick)
   }
   canvas.addEventListener('webglcontextlost', contextLost)
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (canvas.dataset.contextState !== 'lost') return
+    canvas.dataset.contextState = 'restored'
+    lighting.invalidateShadow()
+    draw()
+  }, { signal: lifetime.signal })
   const stopAutoFrame = () => { keepInFrame = false }
   controls.addEventListener('start', stopAutoFrame)
   controls.addEventListener('change', draw)
@@ -386,6 +415,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
     recordBounds()
     const notifyTerrain = () => {
+      if (terrainMeshes && forestAssets.has(asset.userData.assetKey)) void forest.attach({
+        root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
+      })
       if (terrainMeshes) run.onTerrainMounted?.({
         root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
         scene, renderer, camera, signal: lifetime.signal, draw,
@@ -448,7 +480,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         model = new Group()
         placement.add(model)
         const report = await loadFormalModels(model, run.geometries, async (key, current) => {
-          return parseGlb(await run.assetBuffer(key, current), current, run.onGltfParsed)
+          return parseGlb(await run.assetBuffer(key, current), current, gltf => {
+            if (forestAssets.has(key)) tagSeedthreePrimitives(gltf)
+            run.onGltfParsed?.(gltf)
+          })
         }, signal, disposeModel, (asset, current, terrainMeshes) => attachFormalAsset(asset, current, terrainMeshes, signal))
         if (!report.count) throw new Error('没有可绘制的模型。' + (report.failures[0]?.message ?? '请检查场景资产。'))
         if (!interactive) throw new Error('初始镜头未绘制模型三角面，请核对模型摆放和基线镜头。')

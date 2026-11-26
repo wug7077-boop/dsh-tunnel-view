@@ -35,6 +35,7 @@ function grouped(values) {
 
 function mountAsset(parent, parsed, items) {
   const asset = new Group()
+  asset.userData.assetKey = items[0].assetKey
   asset.userData.modelId = items[0].modelId
   asset.userData.versionId = items[0].versionId
   parsed.updateMatrixWorld(true)
