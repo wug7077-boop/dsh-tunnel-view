@@ -177,7 +177,7 @@ try {
   }, { tier, source, previewPath })
   await step('ordinary edit stays off the renderer download path', async () => {
     await page.locator('#search').fill(preset.name)
-    await page.locator('#presets button').filter({ hasText: preset.name }).click()
+    await page.locator('#presets button').filter({ has: page.getByText(preset.name, { exact: true }) }).click()
     await checkbox.setChecked(!preset.config.enabled)
     await checkbox.setChecked(preset.config.enabled)
     const heavy = report.requests.filter(({ path }) => path === previewPath || path === glbPath ||
