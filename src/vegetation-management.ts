@@ -80,7 +80,7 @@ function editValues(input: Record<string, unknown>) {
     bad('请核对近、中、远景范围。')
   if (card?.farFade) {
     const fade = record(card.farFade)
-    if (fade.enabled === true) {
+    if (fade.enabled === true && fade.autoDistance !== true) {
       const dist = record(fade.distance)
       if (
         !number(dist.start) ||
@@ -88,6 +88,7 @@ function editValues(input: Record<string, unknown>) {
         !number(dist.end) ||
         dist.end <= dist.start ||
         !number(fade.grain) ||
+        !Number.isInteger(fade.grain) ||
         fade.grain < 8 ||
         fade.grain > 500
       )

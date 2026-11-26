@@ -80,4 +80,9 @@ test('管理事务按修订和发布面核对，重启后保留草稿字段和�
   const exported = await (await routes.get(path + '/export').resource(new Request(url + '/export'))).json()
   assert.equal(exported.revision, 6)
   assert.deepEqual(exported.vegetationPresets.find(p => p.id === copied.presetId).config, config)
+  const fade = config.trees.farCard.farFade = { enabled: true, autoDistance: false, grain: 8.5, distance: { start: 5, end: 15 } }
+  assert.equal((await post(6, create)).status, 400)
+  fade.autoDistance = true
+  fade.distance.end = 0
+  assert.equal((await post(6, create)).status, 200)
 })
