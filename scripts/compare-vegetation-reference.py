@@ -75,12 +75,18 @@ def compare(directory, row, candidate, manifest, output):
     for key in ("eye", "target", "fov"):
         require(row["view"][key] == pose[key], f"{case} camera {key} mismatch")
     old_path = directory / (case + ".png")
-    new_path = new_dir / (case + ".png")
-    a, screenshot = rgb(old_path), rgb(new_path)
+    screenshot_path = new_dir / (case + ".png")
+    a, screenshot = rgb(old_path), rgb(screenshot_path)
     hidden = rgb(directory / (case + "-hidden.png"))
     h, w = a.shape[:2]
     require((new["receipt"]["width"], new["receipt"]["height"]) == (w, h), f"{case} drawing-buffer size mismatch")
-    b, crop = canvas_region(screenshot, w, h)
+    registered, crop = canvas_region(screenshot, w, h)
+    frame = new.get("framebuffer")
+    new_path = screenshot_path
+    if frame:
+        require(frame["file"] == case + "-buffer.png", f"{case} invalid framebuffer filename")
+        new_path = new_dir / frame["file"]
+    b = rgb(new_path) if frame else registered
     require(a.shape == b.shape == hidden.shape and
             (w, h) == (inputs["size"]["width"], inputs["size"]["height"]), f"{case} PNG size mismatch")
     # The sensor is RGB8. A separate target-off image lets the report isolate errors
@@ -105,6 +111,8 @@ def compare(directory, row, candidate, manifest, output):
         "legacyPngSha256": digest(old_path), "candidatePngSha256": digest(new_path),
         "hostSha256": proof["hostSha256"], "rendererSha256": proof["rendererSha256"],
         "pose": pose, "size": [w, h], "pixels": w*h, "candidateScreenshotRegion": crop,
+        "candidateSource": "framebuffer" if frame else "registered DOM screenshot",
+        "candidateDomVsBufferChangedPixels": int(np.count_nonzero(np.any(b != registered, axis=2))) if frame else None,
         "identicalPixels": int(np.count_nonzero(peak == 0)),
         "changedPixels": int(np.count_nonzero(peak)), "above8": int(np.count_nonzero(peak > 8)),
         "above32": int(np.count_nonzero(peak > 32)),

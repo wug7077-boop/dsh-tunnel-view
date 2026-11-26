@@ -149,6 +149,34 @@ function capture(renderer, scene, camera, mesh, original, item) {
   return { image, baseline, changedPixels, unstablePixels, colorDraws }
 }
 
+// Diagnose a submitted batch with no visible color. Project one nearest populated
+// instance of each batch from its real geometry, instance matrix and world matrix.
+function batchBounds(scene, mesh, item, camera) {
+  const rows = []
+  for (const subject of layersFor(scene, mesh, item)) subject.traverseVisible(object => {
+    if (!object.isInstancedMesh) return
+    const geometry = object.geometry
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    const matrix = new THREE.Matrix4(), center = new THREE.Vector3()
+    const localCenter = geometry.boundingBox.getCenter(new THREE.Vector3())
+    let nearest = Infinity, instance = null
+    for (let i = 0; i < object.count; i++) {
+      object.getMatrixAt(i, matrix)
+      if (matrix.getMaxScaleOnAxis() < 1e-8) continue
+      matrix.premultiply(object.matrixWorld)
+      center.copy(localCenter).applyMatrix4(matrix)
+      const distance = center.distanceToSquared(camera.position)
+      if (distance >= nearest) continue
+      nearest = distance
+      instance = { center: center.toArray(), ndc: center.clone().project(camera).toArray(), row: i }
+    }
+    rows.push({ name: object.name, vertices: geometry.attributes.position.count,
+      bounds: [geometry.boundingBox.min.toArray(), geometry.boundingBox.max.toArray()], instance,
+      materials: [object.material].flat().map(m => ({ type: m.type, side: m.side, alphaTest: m.alphaTest })) })
+  })
+  return rows
+}
+
 window.prepareLegacy = async binding => {
   const mesh = await selectPrimitive(binding)
   const target = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3())
@@ -182,6 +210,7 @@ window.prepareLegacy = async binding => {
     </PaneContext.Provider></QueryClientProvider>)
     window.legacyStats = () => snapshot(scene, mesh, item, renderer)
     window.legacyCapture = () => capture(renderer, scene, camera, mesh, original, item)
+    window.legacyBatchBounds = () => batchBounds(scene, mesh, item, camera)
     window.stopLegacy = () => { root.unmount(); runtime.unregister(); query.clear() }
     const gl = renderer.getContext(), debug = gl.getExtension('WEBGL_debug_renderer_info')
     return { target: target.toArray(), eye: camera.position.toArray(), fov: camera.fov,

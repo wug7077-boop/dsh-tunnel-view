@@ -143,6 +143,7 @@ try {
         row.snapshot = await page.evaluate(() => window.legacyStats())
         const { image, baseline, ...receipt } = await page.evaluate(() => window.legacyCapture())
         row.receipt = receipt
+        if (!receipt.changedPixels) row.batches = await page.evaluate(() => window.legacyBatchBounds())
         for (const [suffix, url] of [['', image], ['-hidden', baseline]]) {
           await writeFile(join(dir, item.id + suffix + '.png'), Buffer.from(url.split(',')[1], 'base64'))
         }
