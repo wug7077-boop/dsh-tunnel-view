@@ -20,7 +20,8 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } })
-  const input = { modelId: 9757, versionId: 9764, sha256: 'matching',
+  const surfacePreset = { id: 'surface-soil', name: '土壤表面', type: 'shader', config: { color: '#665544' } }
+  const input = { modelId: 9757, versionId: 9764, sha256: 'matching', surfacePresets: [surfacePreset],
     meshes: [{ presetId: 'redMaple' }], presets: [{ id: 'redMaple', config: { enabled: true } }] }
   const rows = ['matching', 'matching', 'other'].map(assetKey =>
     ({ modelId: input.modelId, versionId: input.versionId, assetKey, url: '/test', bytes: 100 }))
@@ -30,10 +31,11 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
   await ctx.plugin(formalPlugin).await()
   const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
   assert.equal(response.status, 200)
-  const { slots, vegetationInputs, vegetationRenderer } = await response.json()
+  const { slots, vegetationInputs, vegetationRenderer, surfacePresets } = await response.json()
   assert.equal(vegetationRenderer, null)
   assert.equal(reads, 1)
   assert.deepEqual(vegetationInputs['9757/9764'], input)
+  assert.deepEqual(surfacePresets, [surfacePreset])
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationBound), [true, true, undefined])
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationEnabled), [true, true, undefined])
   assert.ok(slots[0].issues.some(row => row.modelId === 9757 && row.message.includes('摘要')))

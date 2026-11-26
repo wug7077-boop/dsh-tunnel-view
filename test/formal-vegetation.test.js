@@ -8,19 +8,22 @@ function fixture(load, enabled = true, hooks = {}) {
   const controller = new AbortController()
   const canvas = new EventTarget()
   canvas.dataset = {}
-  const record = { id: 'maple', config: { enabled } }
-  const input = { meshes: [{ presetId: record.id }], presets: [record] }
+  const record = { id: 'maple', config: { enabled, surface: { presetId: 'soil' } } }
+  const input = hooks.input ?? { sha256: 'matching', meshes: [{ presetId: record.id }], presets: [record],
+    surfacePresets: [{ id: 'soil', name: '土壤着色', type: 'shader', config: { color: '#665544' } }] }
+  const root = hooks.root ?? {}
+  const { input: _input, root: _root, surfacePresets, ...adapterHooks } = hooks
   const vegetation = createFormalVegetation({
-    inputs: { '1/9779': input }, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
+    inputs: { '1/9779': input }, surfacePresets, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
       ? hooks.vegetationRenderer : vegetationRenderer,
     signal: controller.signal, camera: {}, scene: {},
     renderer: { domElement: canvas, getContext: () => ({ isContextLost: () => false }) },
     options: () => ({}), load, report: assert.fail, draw: () => {
       vegetation.beforeDraw()
       vegetation.afterDraw()
-    }, ...hooks,
+    }, ...adapterHooks,
   })
-  return { controller, canvas, attach: () => vegetation.attach({ root: {}, modelId: 1, versionId: 9779 }) }
+  return { controller, canvas, attach: () => vegetation.attach({ root, modelId: 1, versionId: 9779 }) }
 }
 
 test('停用的真实预设不加载运行时', async () => {
@@ -45,6 +48,19 @@ test('不兼容的 API major 不加载模块并报告诊断', async () => {
   })
   await view.attach()
   assert.deepEqual(errors, ['植被渲染模块版本或地址不兼容。'])
+  view.controller.abort()
+})
+
+test('当前模型 assetKey 与植被 SHA 不一致时不加载渲染模块', async () => {
+  const errors = []
+  let loaded = false
+  const view = fixture(async () => { loaded = true }, true, {
+    root: { userData: { assetKey: 'different' } },
+    report: message => errors.push(message),
+  })
+  await view.attach()
+  assert.equal(loaded, false)
+  assert.deepEqual(errors, ['植被绑定引用的模型摘要与当前资产不一致。'])
   view.controller.abort()
 })
 
@@ -100,6 +116,32 @@ test('每帧只挂一块，首绘来自运行时，卸载取消下一帧并释�
   view.controller.abort()
   assert.equal(released, 2)
   assert.equal(raf.size, 0)
+})
+
+test('formal viewport passes the binding preset and its referenced surface preset into the renderer', async t => {
+  const raf = new Map()
+  let sequence = 0
+  globalThis.requestAnimationFrame = fn => { raf.set(++sequence, fn); return sequence }
+  globalThis.cancelAnimationFrame = id => raf.delete(id)
+  t.after(() => { delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame })
+  const surfacePreset = { id: 'soil', name: '土壤着色', type: 'shader', config: { color: '#665544' } }
+  const view = fixture(async () => ({
+    resolveSeedthreeBindings: () => ({ bindings: [{ mesh: {}, meshNodeId: 19, presetId: 'maple',
+      config: { enabled: true, surface: { presetId: 'soil' } } }], diagnostics: [] }),
+    prioritizeSeedthreeBindings: rows => rows,
+    mountSeedthreeCover: options => {
+      assert.equal(options.presetId, 'maple')
+      assert.deepEqual(options.surfacePreset, surfacePreset)
+      return { dispose() {} }
+    },
+  }), true, { surfacePresets: [surfacePreset], input: {
+    sha256: 'matching', meshes: [{ presetId: 'maple' }], presets: [{ id: 'maple', config: { enabled: true } }],
+  } })
+  await view.attach()
+  const callback = raf.get(1)
+  raf.delete(1)
+  callback()
+  view.controller.abort()
 })
 
 test('单帧绘制异常可恢复，持续失败时报告并释放覆盖', async t => {

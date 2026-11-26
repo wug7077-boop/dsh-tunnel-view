@@ -295,7 +295,8 @@ window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview(
 try {
   await load()
   const q = new URLSearchParams(location.search)
-  const match = targets.find(x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (q.has('assetMeshId') ? String(x.mesh.assetMeshId) === q.get('assetMeshId') : ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => q.has(key) && String(x.mesh[key]) === q.get(key))))
+  const exactPrimitive = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => q.has(key))
+  const match = targets.find(x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (!q.has('assetMeshId') || String(x.mesh.assetMeshId) === q.get('assetMeshId')) && (exactPrimitive ? ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].every(key => String(x.mesh[key]) === q.get(key)) : q.has('assetMeshId')))
   select(match?.mesh.presetId ?? rows()[0]?.id ?? 'new')
   if (match) { $('allTargets').value = String(targets.indexOf(match)); document.querySelector('[data-tab="bindings"]').click() }
   else if (q.has('modelId') || q.has('versionId')) notice('模型面未匹配', ['模型版本、SHA 或 primitive 身份与当前目录不一致，请从资产入口重新选择。'])

@@ -14,6 +14,7 @@ const pages = [
   { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏' },
   { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
+  { path: '/twin/vegetation-config', file: 'vegetation-admin.html', title: '植被配置' },
   { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
   { path: '/twin/models', file: 'management.html', title: '模型管理' },
   { path: '/twin/tags', file: 'management.html', title: '空间与对象' },
@@ -26,10 +27,12 @@ const adminScopes = {
   verification: { service: 'tunnelVerificationAdmin', home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/' },
   formal: { service: 'tunnelFormalAdmin', home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/' },
   assets: { service: 'tunnelAssetsAdmin', home: '/twin/meta-models', shared: '/twin/assets/static/' },
+  vegetation: { service: 'tunnelVegetationAdmin', home: '/twin/vegetation-config', shared: '/twin/vegetation-config/' },
 } as const
 type Scope = keyof typeof adminScopes
 
 function pageScope(path: string): Scope {
+  if (path.split(/[?#]/, 1)[0] === '/twin/vegetation-config') return 'vegetation'
   if (verificationPaths.has(path)) return 'verification'
   if (formalPaths.has(path)) return 'formal'
   return managementPaths.has(path.split('#')[0]) ? 'assets' : 'main'
@@ -59,8 +62,8 @@ const assets = [
 
 const menuGroups = [
   { title: '线路工程', routes: ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'] },
-  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/scene-containers'] },
-  { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager'] },
+  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/scene-containers', '/twin/vegetation-config'] },
+  { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager', '/twin/vegetation-config?source=mesh'] },
   { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
 ]
 
@@ -71,7 +74,8 @@ function adminMenu(current: string, scopes: Set<Scope>, home: string): string {
     const visible = routes.filter(path => scopes.has(pageScope(path)))
     if (!visible.length) return ''
     const links = visible.map(path => {
-      const name = pages.find(page => page.path === path)?.title ?? '网格目录'
+      const name = path === '/twin/vegetation-config?source=mesh' ? '网格绑定'
+        : pages.find(page => page.path === path)?.title ?? '网格目录'
       return `<a class="admin-menu-link" href="${path}"${target}${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
     }).join('')
     return `<section data-surface="group"><h2>${title}</h2>${links}</section>`
@@ -126,6 +130,7 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   }
   for (const page of pages) {
     if (pageScope(page.path) !== scope) continue
+    if (scope === 'vegetation') continue
     const template = read(page.file).replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path)
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => {
