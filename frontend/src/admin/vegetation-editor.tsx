@@ -62,7 +62,7 @@ function Editor({record,onChange}){
     mixSlot={mixed?<TreeMixEditor rows={mix} speciesOptions={options} activeIndex={index} onActivate={setRow} onPatchRow={patchRow}
       onAdd={()=>{const next=species.find(s=>!mix.some(r=>r.species===s.key));if(next){patchTree({speciesMix:[...mix,{species:next.key,weight:1,seed:t.seed,controls:{},lod:{}}]});setRow(mix.length);}}}
       onRemove={i=>{patchTree({speciesMix:mix.filter((_,n)=>i!==n)});setRow(Math.max(0,i-1));}} onExitMix={exit} mixMode={t.mixMode} onMixModeChange={mixMode=>patchTree({mixMode})}/>:null}/>:
-    element==='surface'?<><p className="hint">当前正式宿主尚未接入地表协调材质。此处可编辑并保留旧参数。</p><SurfaceCoordinationPanel value={cfg.surfaceCoordination} onPatch={patch=>patchConfig({surfaceCoordination:patchSeedthreeSurfaceCoordinationConfig(cfg.surfaceCoordination,patch)})}/></>:
+    element==='surface'?<><SurfaceCoordinationPanel value={cfg.surfaceCoordination} onPatch={patch=>patchConfig({surfaceCoordination:patchSeedthreeSurfaceCoordinationConfig(cfg.surfaceCoordination,patch)})}/></>:
     <ElementConfigPanel key={element} kind={element} meta={ELEMENT_META[element]} value={{...cfg[element],displayRadius:cfg[element].rings.displayRadius}}
       onPatch={({displayRadius,...rest})=>patchConfig({[element]:{...rest,...(displayRadius===undefined?{}:{rings:{displayRadius}})}})}
       onScaleChange={p=>patchConfig({[element]:{scale:resolveElementScalePatch(cfg[element].scale,p)}})}/>;
