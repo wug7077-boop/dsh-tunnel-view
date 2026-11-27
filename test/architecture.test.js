@@ -103,12 +103,11 @@ test('前端无后缀导入、目录入口与别名解析后仍受领域边界�
     [view + ' ' + domain + 'scene-container/panel/index.ts ' + domain + 'other/state.ts', 2],
     // 无后缀导入补全为 .tsx
     [domain + 'meta-model/MetaModelDetail.tsx ' + domain + 'tags/util.tsx', 2],
-    // 存量例外只放行列出的模块
+    // 领域之间没有存量例外；.js 说明符对应到同名 .ts
+    [domain + 'meta-model/MetaModelDetail.tsx ' + domain + 'tags/spaceApi.ts', 1],
+    [domain + 'models/MeshCatalog.tsx ' + domain + 'tags/spaceApi.ts', 1],
     [domain + 'other/Panel.tsx ' + domain + 'tags/spaceApi.ts', 1],
   ]) assert.ok(reported.includes(chain + ' :' + line), chain + ' :' + line)
-  // 列入存量例外的导入仍然放行
-  assert.ok(!reported.some(entry => entry.startsWith(domain + 'models/MeshCatalog.tsx ')))
-  assert.ok(!reported.some(entry => entry.includes('meta-model/MetaModelDetail.tsx ') && entry.includes('tags/spaceApi.ts')))
 })
 
 test('主仓不得引用渲染包私有源码，公开产物与包内白盒脚本除外', t => {
@@ -151,4 +150,22 @@ test('渲染包入口的导入链不回依赖主仓源码', t => {
     source + 'browser.ts ' + source + 'helper.ts web/scene-viewport.js',
     source + 'plugin.ts src/scene-baseline.ts',
   ])
+})
+
+test('五层默认拒绝白名单拦截越层依赖、横向插件互引和未登记的 src 模块', t => {
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/domain-error.ts': 'import { readFile } from "node:fs/promises"\nimport "./workspace-shell.js"',
+    'src/workspace-shell.ts': 'import "./formal-scene.js"',
+    'src/formal-scene.ts': 'import "./line-snapshot.js"\nimport "dsh-tunnel-view/legacy-bundle"',
+    'src/unregistered-feature.ts': 'export const x = 1',
+  }), { strictLayers: true })
+  const reported = violations.map(({ chain }) => chain.join(' '))
+  for (const chain of [
+    'src/domain-error.ts node:fs/promises',
+    'src/domain-error.ts src/workspace-shell.ts',
+    'src/workspace-shell.ts src/formal-scene.ts',
+    'src/formal-scene.ts src/line-snapshot.ts',
+    'src/formal-scene.ts src/legacy-bundle-plugin.ts',
+    'src/unregistered-feature.ts 未登记层级',
+  ]) assert.ok(reported.includes(chain), chain)
 })

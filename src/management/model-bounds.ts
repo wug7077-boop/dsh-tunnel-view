@@ -1,4 +1,4 @@
-import { record } from '../scene-baseline.js'
+import { asRecord } from '../domain-error.js'
 import type { Vector } from './store.js'
 
 export type Matrix = number[]
@@ -42,9 +42,9 @@ export const hasBounds = (box: Bounds) => box.min.every(Number.isFinite) && box.
 export function meshBounds(primitives: unknown[], accessors: unknown[], matrix: Matrix) {
   const bounds = emptyBounds()
   for (const item of primitives) {
-    const index = record(record(item).attributes).POSITION
+    const index = asRecord(asRecord(item).attributes).POSITION
     if (typeof index !== 'number') continue
-    const { min, max } = record(accessors[index])
+    const { min, max } = asRecord(accessors[index])
     if (!numericArray(min, 3) || !numericArray(max, 3)) continue
     for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) {
       const point = [0, 1, 2].map(row => x*matrix[row] + y*matrix[row+4] + z*matrix[row+8] + matrix[row+12]) as Vector

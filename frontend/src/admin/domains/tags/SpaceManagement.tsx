@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { modelApi } from '@shared/api/models'
 import WorkbenchTree from './workbench/WorkbenchTree'
-import { spaceApi, type Anchor, type Kind, type Placement, type Space, type Vector } from './spaceApi'
+import { spaceApi, type Anchor, type Kind, type Placement, type Space, type Vector } from '@shared/api/spaceApi'
 import './spaceManagement.css'
 
 const kindName = { tunnel: '单体隧道', line: '线路', segment: '线段' }

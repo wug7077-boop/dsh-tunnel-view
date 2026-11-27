@@ -14,3 +14,10 @@ export interface ImageAdjustmentsSnapshot {
 export interface ImageAdjustmentsService {
   read(): Promise<ImageAdjustmentsSnapshot>
 }
+
+// 图像调整插件提供；正式大屏按需读取，未装配时为 undefined。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    tunnelImageAdjustments: ImageAdjustmentsService
+  }
+}

@@ -19,6 +19,7 @@ export interface Config {
 }
 
 export function apply(ctx: Context, config?: Config): void {
+  if (ctx.get(vegetationService, false)) throw new Error('植被插件已在当前作用域装配，请勿重复挂载。')
   const file = config?.snapshotFile ?? new URL('../fixtures/vegetation/scene-s0.json', import.meta.url)
   const defaultRoot = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const defaultName = config?.snapshotFile ? 'vegetation-' + createHash('sha256').update(config.snapshotFile).digest('hex').slice(0,16) + '.sqlite' : 'vegetation.sqlite'

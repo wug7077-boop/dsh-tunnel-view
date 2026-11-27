@@ -1,4 +1,4 @@
-import { record } from '../scene-baseline.js'
+import { asRecord } from '../domain-error.js'
 import { confirm, downloadUrl, publish, reserve, versionWire } from './assets.js'
 import { createModel, currentOf, failure, label, metaOf, modelOf, newId, now, positiveId, resourceOf, unique, vector,
   type Catalog, type MetaModel, type Module, type ModuleSelectionRule, type Placement, type State } from './store.js'
@@ -40,8 +40,8 @@ function createInstance(state: State, meta: MetaModel, name: string) {
 }
 
 function checkRule(input: unknown): ModuleSelectionRule {
-  const { schemaVersion, keyword } = record(input)
-  const raw = record(keyword)
+  const { schemaVersion, keyword } = asRecord(input)
+  const raw = asRecord(keyword)
   const { operator } = raw
   if (schemaVersion !== 1 || (operator !== 'contains' && operator !== 'startsWith' && operator !== 'equals')) {
     return failure(400, '请选择有效的网格匹配规则。')
@@ -98,13 +98,13 @@ function replaceModules(state: State, meta: MetaModel, input: Record<string, unk
   const resource = currentOf(state, modelOf(state, meta.modelId))
   if (!Array.isArray(input.expectModules) || input.expectModules.length !== meta.modules.length ||
       meta.modules.some(module => !(input.expectModules as unknown[]).some(value => {
-        const expected = record(value)
+        const expected = asRecord(value)
         return expected.moduleKey === module.moduleKey && expected.revision === module.revision
       }))) failure(409, '模块列表已更新，请刷新后重试。')
   const selected = new Set<string>()
   const keys = new Set<string>()
   meta.modules = input.modules.map(value => {
-    const row = record(value)
+    const row = asRecord(value)
     const moduleKey = label(row.moduleKey, '模块键')
     if (keys.has(moduleKey)) failure(409, '模块键重复。')
     keys.add(moduleKey)

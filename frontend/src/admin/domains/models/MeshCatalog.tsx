@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiClient } from '@shared/api/client'
 import { modelApi } from '@shared/api/models'
-import { spaceApi } from '../tags/spaceApi'
+import { spaceApi } from '@shared/api/spaceApi'
 
 type MeshRow = { id: number; modelId: number; name: string; nodePath: string }
 type VegetationPrimitive = {

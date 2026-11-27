@@ -2,29 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 import { lookupChainage, parseChainageExpression } from './chainage.js'
 import { normalizeCalibration } from './mileage.js'
-import type { LinearBendConfig } from './linear-span-input.js'
-import type { ReferencePointRecord } from './reference-point.js'
-import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
-
-export interface LineDirectoryEntry {
-  lineTagId: number
-  name: string
-  status: 'ready' | 'mileage-unavailable' | 'layout-conflict'
-}
-
-export interface TunnelLineSnapshots {
-  list?(): readonly LineDirectoryEntry[] | Promise<readonly LineDirectoryEntry[]>
-  readReferencePoint?(lineTagId: number, tagId: number): ReferencePointRecord | null | undefined |
-    Promise<ReferencePointRecord | null | undefined>
-  readBendConfig?(lineTagId: number): LinearBendConfig | null | undefined | Promise<LinearBendConfig | null | undefined>
-  read(lineTagId: number): ProjectLinearSpanInput | null | Promise<ProjectLinearSpanInput | null>
-}
-
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    tunnelLineSnapshots: TunnelLineSnapshots
-  }
-}
+import { projectLinearSpans } from './linear-span.js'
+export type { LineDirectoryEntry, TunnelLineSnapshots } from './line-snapshots-contract.js'
 
 const queryPaths = {
   lines: '/twin/api/lines',

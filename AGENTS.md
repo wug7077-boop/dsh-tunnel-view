@@ -10,6 +10,7 @@
 | 单独架构检查 | `npm run check:architecture` |
 | 单独前端与渲染包类型检查 | `npm run check:types` |
 | 单独孤儿模块检查 | `npm run check:dead-modules` |
+| 单独双包共享源码同步检查 | `npm run check:shared-sync` |
 
 ## 文档入口
 

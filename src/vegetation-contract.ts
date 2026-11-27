@@ -82,3 +82,10 @@ export interface SceneVegetationService {
   /** Both identifiers come from the loaded scene asset. Unknown versions have no bindings. */
   resolve(modelId: number, versionId: number): VegetationView | null
 }
+
+// 植被插件提供；正式大屏与植被管理按需读取，未装配时为 undefined。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    tunnelSceneVegetation: SceneVegetationService
+  }
+}

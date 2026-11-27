@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { Client } from 'minio'
 import pg from 'pg'
-import { record } from '../scene-baseline.js'
+import { asRecord } from '../domain-error.js'
 import { failure, type State } from './store.js'
 
 export interface StorageSettings {
@@ -12,8 +12,8 @@ export interface StorageSettings {
 
 export async function readStorageSettings(file: string): Promise<StorageSettings> {
   if (!isAbsolute(file)) return failure(503, '存储配置须使用绝对路径。')
-  const value = record(JSON.parse(await readFile(file, 'utf8')))
-  const objects = record(value.objectStore)
+  const value = asRecord(JSON.parse(await readFile(file, 'utf8')))
+  const objects = asRecord(value.objectStore)
   const { databaseUrl } = value
   const { endPoint, port, useSSL, accessKey, secretKey, bucket } = objects
   if (typeof databaseUrl !== 'string' || !/^postgres(?:ql)?:\/\//.test(databaseUrl) ||

@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { isAbsolute } from 'node:path'
-import { VerificationError } from '../scene-baseline.js'
+import { HttpDomainError } from '../domain-error.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
 import { openRemoteStorage, readStorageSettings } from './storage.js'
 import { acceptAsset, sendAsset } from './assets.js'
@@ -74,7 +74,7 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
         failure(404, '管理接口不存在。')
       } catch (error) {
         if (res.headersSent) { res.end(); return }
-        if (error instanceof VerificationError) return json(error.status, error.message)
+        if (error instanceof HttpDomainError) return json(error.status, error.message)
         json(500, '无法完成管理操作，请检查数据目录及其访问权限。')
       }
     }, 'prefix'))

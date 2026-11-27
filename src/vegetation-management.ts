@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PublishedSceneModel, SceneAssets } from './scene-assets-contract.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
-import { VerificationError, record } from './scene-baseline.js'
+import { HttpDomainError, asRecord } from './domain-error.js'
 import type { VegetationCatalog, VegetationMesh, VegetationPreset } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { openVegetationStore, referencedSurfaces, type CatalogModel } from './vegetation-store.js'
@@ -39,10 +39,10 @@ function adminModels(catalog: VegetationCatalog, published: PublishedSceneModel[
 }
 
 function bad(message: string): never {
-  throw new VerificationError(400, message)
+  throw new HttpDomainError(400, message)
 }
 function changed(message: string): never {
-  throw new VerificationError(409, message)
+  throw new HttpDomainError(409, message)
 }
 function number(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
@@ -50,9 +50,9 @@ function number(value: unknown): value is number {
 function editValues(input: Record<string, unknown>) {
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 180)
     bad('预设名称须为 1 至 180 个字符。')
-  const config = record(input.config),
-    trees = record(config.trees),
-    placement = record(trees.placement)
+  const config = asRecord(input.config),
+    trees = asRecord(config.trees),
+    placement = asRecord(trees.placement)
   if (
     typeof config.enabled !== 'boolean' ||
     typeof trees.enabled !== 'boolean' ||
@@ -65,8 +65,8 @@ function editValues(input: Record<string, unknown>) {
     placement.maxDist < placement.minDist
   )
     bad('请核对树木、种子和最小/最大间距。')
-  const rings = trees.rings === undefined ? undefined : record(trees.rings)
-  const card = trees.farCard === undefined ? undefined : record(trees.farCard)
+  const rings = trees.rings === undefined ? undefined : asRecord(trees.rings)
+  const card = trees.farCard === undefined ? undefined : asRecord(trees.farCard)
   if (
     rings &&
     (!number(rings.farRadius) ||
@@ -79,9 +79,9 @@ function editValues(input: Record<string, unknown>) {
   )
     bad('请核对近、中、远景范围。')
   if (card?.farFade) {
-    const fade = record(card.farFade)
+    const fade = asRecord(card.farFade)
     if (fade.enabled === true && fade.autoDistance !== true) {
-      const dist = record(fade.distance)
+      const dist = asRecord(fade.distance)
       if (
         !number(dist.start) ||
         dist.start < 0 ||
@@ -100,7 +100,7 @@ function editValues(input: Record<string, unknown>) {
 
 function savedPreset(catalog: VegetationCatalog, id: unknown) {
   const preset = catalog.presets.find((row) => row.id === id)
-  if (!preset) throw new VerificationError(404, '植被预设不存在。')
+  if (!preset) throw new HttpDomainError(404, '植被预设不存在。')
   return preset
 }
 
@@ -109,7 +109,7 @@ function targetMesh(
   inventory: PublishedSceneModel[] | undefined,
   input: Record<string, unknown>
 ) {
-  const target = record(input.target)
+  const target = asRecord(input.target)
   if (
     !Number.isSafeInteger(target.modelId) ||
     !Number.isSafeInteger(target.versionId) ||
@@ -201,7 +201,7 @@ function write(
 }
 
 export function registerVegetationManagement(ctx: Context, store: Store) {
-  const published = () => (ctx.get(sceneAssetsService) as SceneAssets | undefined)?.listPublishedModels?.()
+  const published = () => ctx.get(sceneAssetsService)?.listPublishedModels?.()
   const snapshot = async () => {
     const available = await published()
     const { revision, catalog } = store.read()
@@ -224,7 +224,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         }
         if (req.method !== 'POST') {
           res.setHeader('allow', 'GET, POST')
-          throw new VerificationError(405, '不支持的请求方法。')
+          throw new HttpDomainError(405, '不支持的请求方法。')
         }
         const input = await readInput(req, 1024 * 1024)
         const inventory =
@@ -232,10 +232,10 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         const result = store.edit(input.expectRevision, (catalog) => write(catalog, inventory, input))
         res.end(JSON.stringify(result))
       } catch (error) {
-        res.statusCode = error instanceof VerificationError ? error.status : 500
+        res.statusCode = error instanceof HttpDomainError ? error.status : 500
         res.end(
           JSON.stringify({
-            message: error instanceof VerificationError ? error.message : '植被目录读取或保存失败。',
+            message: error instanceof HttpDomainError ? error.message : '植被目录读取或保存失败。',
           })
         )
       }

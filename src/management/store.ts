@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs'
 import { open, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { VerificationError } from '../scene-baseline.js'
+import { HttpDomainError } from '../domain-error.js'
 import { replaceSceneJson } from '../scene-config-write.js'
 import type { RemoteStorage } from './storage.js'
 
@@ -55,7 +55,7 @@ export interface State {
   placements: Placement[]; spaces: Space[]
 }
 
-export const failure = (status: number, message: string): never => { throw new VerificationError(status, message) }
+export const failure = (status: number, message: string): never => { throw new HttpDomainError(status, message) }
 export function unique<T extends { id: number }>(rows: T[], id: number, label: string): T {
   return rows.find(row => row.id === id) ?? failure(404, '找不到' + label + '。')
 }

@@ -292,8 +292,8 @@ function errorResponse(error: unknown) {
 
 export function registerSceneVerification(ctx: Context, config?: SceneVerificationConfig) {
   const prefix = '/twin/api/scene-verification/'
-  const provider = () => ctx.get(environmentService) as SceneEnvironmentService | undefined
-  const stage = () => ctx.get(stageCatalogService) as SceneStageCatalogReader | undefined
+  const provider = () => ctx.get(environmentService)
+  const stage = () => ctx.get(stageCatalogService)
   ctx.effect(() => registerProtectedResource(ctx, prefix + 'source', async request => {
     try {
       const params = new URL(request.url).searchParams

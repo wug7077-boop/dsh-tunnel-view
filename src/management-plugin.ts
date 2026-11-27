@@ -9,6 +9,7 @@ export const inject = ['webServer']
 export type Config = ManagementConfig
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
+  if (ctx.get(sceneAssetsService, false)) throw new Error('资产与空间插件已在当前作用域装配，请勿重复挂载。')
   const catalog = await registerManagement(ctx, config)
   ctx.provide(sceneAssetsService, sceneAssets(catalog, () => ctx.get('tunnelLineSnapshots')))
   registerAdminPages(ctx, 'assets')

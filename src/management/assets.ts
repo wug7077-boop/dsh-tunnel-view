@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { allowOrigin } from '../web-resource.js'
-import { record } from '../scene-baseline.js'
+import { asRecord } from '../domain-error.js'
 import { failure, label, newId, now, type Catalog, type Model, type Resource, type State } from './store.js'
 
 import { compose, emptyBounds, extend, hasBounds, identity, meshBounds, nodeMatrix, type Matrix } from './model-bounds.js'
@@ -109,15 +109,15 @@ export async function inspectGlbStream(source: AsyncIterable<Uint8Array>, size: 
   }
   if (!content || offset !== content.length) return failure(422, 'GLB 模型目录不完整。')
   let doc
-  try { doc = record(JSON.parse(content.toString('utf8'))) }
+  try { doc = asRecord(JSON.parse(content.toString('utf8'))) }
   catch { return failure(422, 'GLB 模型目录无法解析。') }
-  const nodes = Array.isArray(doc.nodes) ? doc.nodes.map(record) : []
-  const definitions = Array.isArray(doc.meshes) ? doc.meshes.map(record) : []
-  const scenes = Array.isArray(doc.scenes) ? doc.scenes.map(record) : []
+  const nodes = Array.isArray(doc.nodes) ? doc.nodes.map(asRecord) : []
+  const definitions = Array.isArray(doc.meshes) ? doc.meshes.map(asRecord) : []
+  const scenes = Array.isArray(doc.scenes) ? doc.scenes.map(asRecord) : []
   const scene = scenes[typeof doc.scene === 'number' ? doc.scene : 0]
   if (nodes.length > 200_000) return failure(422, 'GLB 模型节点数量超过上限。')
   const external = [doc.buffers, doc.images].some(rows => Array.isArray(rows) && rows.some(item => {
-    const uri = record(item).uri
+    const uri = asRecord(item).uri
     return typeof uri === 'string' && !uri.startsWith('data:')
   }))
   if (external) return failure(422, '请上传内嵌缓冲和纹理的 GLB。')
@@ -146,11 +146,11 @@ export async function inspectGlbStream(source: AsyncIterable<Uint8Array>, size: 
         const boundingBox = meshBounds(definition.primitives, accessors, matrix)
         if (boundingBox) extend(bounds, boundingBox)
         const primitives = definition.primitives.map((value, primitiveIndex) => {
-          const primitive = record(value)
-          const attributes = record(primitive.attributes)
+          const primitive = asRecord(value)
+          const attributes = asRecord(primitive.attributes)
           const positionIndex = attributes.POSITION
-          const position = typeof positionIndex === 'number' ? record(accessors[positionIndex]) : {}
-          const indexAccessor = typeof primitive.indices === 'number' ? record(accessors[primitive.indices]) : undefined
+          const position = typeof positionIndex === 'number' ? asRecord(accessors[positionIndex]) : {}
+          const indexAccessor = typeof primitive.indices === 'number' ? asRecord(accessors[primitive.indices]) : undefined
           const vertexCount = typeof position.count === 'number' && Number.isSafeInteger(position.count) && position.count > 0
             ? position.count : 0
           const elementCount = typeof indexAccessor?.count === 'number' && Number.isSafeInteger(indexAccessor.count) && indexAccessor.count >= 0
@@ -169,7 +169,7 @@ export async function inspectGlbStream(source: AsyncIterable<Uint8Array>, size: 
   if (scene && Array.isArray(scene.nodes)) walk(scene.nodes, '', 0, identity)
   if (!meshes.length) return failure(422, 'GLB 默认场景没有可用的网格。')
   const clips = Array.isArray(doc.animations) ? doc.animations.map((animation, index) => {
-    const { name } = record(animation)
+    const { name } = asRecord(animation)
     return { index, name: typeof name === 'string' ? name : '' }
   }) : []
   const metadata = hasBounds(bounds) ? {

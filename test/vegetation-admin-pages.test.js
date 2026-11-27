@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import { registerAdminPages } from '../dist/admin-pages.js'
 import { registerVegetationAdminPages } from '../dist/vegetation-admin-pages.js'
 
 test('vegetation admin pages register protected routes, assembly-aware navigation and shared Three assets', async t => {
@@ -14,7 +15,9 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } })
-  ctx.provide('tunnelMainAdmin', true)
+  const mountPages = scope => ctx.plugin({ name: 'test-' + scope + '-admin-pages', apply: pages => registerAdminPages(pages, scope) })
+  const presets = mountPages('environment')
+  await presets.await()
   const fiber = ctx.plugin({ name: 'test-vegetation-admin-pages', apply: registerVegetationAdminPages })
   await fiber.await()
   t.after(() => ctx.fiber.dispose())
@@ -29,7 +32,8 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
   assert.match(page, /"three\/core":"\/twin\/vegetation-config\/assets\/three\.core\.min\.js"/)
   const meshBinding = await (await get('/twin/vegetation-config')).text()
   assert.match(meshBinding, /href="\/twin\/vegetation-config\?source=mesh"[^>]*>网格绑定/)
-  ctx.provide('tunnelAssetsAdmin', true)
+  const assets = mountPages('assets')
+  await assets.await()
   const withAssets = await (await get('/twin/vegetation-config')).text()
   assert.match(withAssets, /href="\/twin\/models#\/mesh-manager"/)
   assert.equal((await get('/twin/vegetation-config/vegetation-admin.js')).status, 200)
@@ -41,6 +45,9 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
   const denied = await routes.get('/twin/vegetation-config').resource(new Request('http://localhost/twin/vegetation-config', { method: 'POST' }))
   assert.equal(denied.status, 405)
   await fiber.dispose()
+  assert.equal(routes.has('/twin/vegetation-config'), false)
+  await presets.dispose()
+  await assets.dispose()
   assert.equal(routes.size, 0)
 })
 

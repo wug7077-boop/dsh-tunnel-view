@@ -7,9 +7,9 @@ import {ElementConfigPanel} from 'legacy/ElementConfigPanel';
 import {SurfaceCoordinationPanel} from 'legacy/SurfaceCoordinationPanel';
 import {ELEMENT_META, SPECIES_TEXTURE_SETS} from 'legacy/element-meta';
 import {resolveElementScalePatch} from 'legacy/element-scale-patch';
-import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeChanges} from 'legacy/seedthreeWorkbenchModel';
+import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeChanges, type SeedthreeFieldChange} from 'legacy/seedthreeWorkbenchModel';
 import {presetSaveBlockingReason} from 'legacy/seedthreeViewModel';
-import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig} from '@shared/types/seedthree-config';
+import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig,type SeedthreePresetConfig,type SeedthreeSchemaResponse,type SeedthreeSpeciesItem} from '@shared/types/seedthree-config';
 import {applyConfigChanges, createDraftStore, equalValues} from './vegetation-drafts.js';
 let species: Array<{ key: string; name: string }> = [], schemas = {}, shaders: Array<{ id: string; name: string }> = [], options: Array<{ value: string; label: string }> = [];
 let defaults = DEFAULT_SEEDTHREE_PRESET_CONFIG;
@@ -114,13 +114,30 @@ function Editor({record,onChange}){
   </div>;
 }
 let root;
-declare global {
-  interface Window {
-    /** DSH 宿主页面（`web/vegetation-admin.js`）经此调用编辑器；P1 改为显式入口后移除。 */
-    vegEditor: Record<string, (...args: any[]) => any>
-  }
+/** 编辑中的一份预设草稿；config 为服务端原样保存的配置，旧记录可能缺少个别分组。 */
+export interface VegetationPresetDraft { name: string; config: SeedthreePresetConfig }
+/** 植被词表：页面经 `/twin/api/vegetation/vocabulary` 取得后交给 `configure`。 */
+export interface VegetationVocabulary {
+  species: SeedthreeSpeciesItem[]
+  schemasBySpecies: Record<string, SeedthreeSchemaResponse | null | undefined>
+  shaders?: Array<{ id: string; name: string }>
+  defaultConfig?: SeedthreePresetConfig
 }
-window.vegEditor = {
+/** DSH 宿主页面（`web/vegetation-admin.js`）经 ESM 导入使用的编辑器契约。 */
+export interface VegetationEditor {
+  applyConfigChanges: typeof applyConfigChanges
+  createDraftStore: typeof createDraftStore
+  equalValues: typeof equalValues
+  configure(vocabulary: VegetationVocabulary, surfaces: Array<{ id: string; name: string }>): void
+  resources(config: SeedthreePresetConfig): Array<{ path: string; required: boolean; owner: string }>
+  initial(): SeedthreePresetConfig
+  prepare(raw: SeedthreePresetConfig): SeedthreePresetConfig
+  diff(current: VegetationPresetDraft, base: VegetationPresetDraft): SeedthreeFieldChange[]
+  validate(record: VegetationPresetDraft): string | null
+  draw(node: HTMLElement, key: string, record: VegetationPresetDraft,
+    onChange: (record: VegetationPresetDraft, action?: 'restore-first-species') => void): void
+}
+export const vegEditor: VegetationEditor = {
   applyConfigChanges, createDraftStore, equalValues,
   configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); defaults=v.defaultConfig ?? DEFAULT_SEEDTHREE_PRESET_CONFIG; },
   resources:(config)=>{

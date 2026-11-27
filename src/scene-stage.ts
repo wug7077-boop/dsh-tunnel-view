@@ -33,6 +33,18 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
     },
   })
   ctx.provide(stageCatalogService, stage)
+  // 环境插件早于或晚于本插件装配都一样：等它上线再登记容器引用，验证插件停用时登记随之注销。
+  const references = config?.catalogFile ? ctx.inject([environmentService], scope => {
+    scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider({
+      id: 'stage',
+      async listBindings() {
+        const catalog = await stage()
+        return catalog.containers.map(({ id, name, enabled, presetId }) =>
+          ({ id, name, enabled, presetId, revision: catalog.revision, editable: stage.editable }))
+      },
+      saveBinding: stage.saveEnvironment,
+    }))
+  }).await() : undefined
   const resource = (suffix: string, handler: (query: URLSearchParams, catalog: StageCatalog, file: string) => Promise<unknown>) => {
     ctx.effect(() => registerProtectedResource(ctx, prefix + suffix, async request => {
       try {
@@ -50,7 +62,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
     const { slot, container } = stageSelection(catalog, query.get('layoutId'), query.get('slotId'), query.get('containerId'))
     const base = await readBaseline(file)
     const { file: _, ...model } = base.model
-    const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
+    const provider = ctx.get(environmentService)
     const chosen = container.presetId && provider
       ? await provider.resolve(container.presetId, undefined, container.zone, undefined, container.environmentOverride) : undefined
     return {
@@ -87,7 +99,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
         const next = record(input.value)
         if (!current[key].some(item => item.id === next.id)) throw new VerificationError(404, '找不到待保存的场景配置。')
         if (container && next.presetId !== null) {
-          const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
+          const provider = ctx.get(environmentService)
           if (!provider || !(await provider.listOriginals()).presets.some(item => item.id === next.presetId)) {
             throw new VerificationError(400, '所选环境预设不存在。')
           }
@@ -103,4 +115,5 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
       res.end(JSON.stringify({ error: error instanceof VerificationError ? error.message : '无法保存场景配置。' }))
     }
   }))
+  return references
 }

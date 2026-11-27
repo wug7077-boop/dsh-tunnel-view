@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import { record, VerificationError } from './scene-baseline.js'
+import { asRecord, HttpDomainError } from './domain-error.js'
 
 interface Route {
   kind: 'exact' | 'prefix'
@@ -12,14 +12,26 @@ interface WebServer {
   register(route: Route & ({ resource: (request: Request) => Promise<Response> } | { handler: WebHandler })): () => void
 }
 
+// DSH 宿主插件提供；使用本模块的入口都把 webServer 写进了 inject，装配时它必然在线。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    webServer: WebServer
+  }
+}
+
+function host(ctx: Context): WebServer {
+  const webServer = ctx.get('webServer')
+  if (!webServer) throw new Error('当前作用域没有宿主的 webServer 服务，请把它加入插件的 inject。')
+  return webServer
+}
+
 export function registerProtectedResource(
   ctx: Context,
   path: string,
   resource: (request: Request) => Promise<Response>,
   kind: Route['kind'] = 'exact',
 ): () => void {
-  const webServer = ctx.get('webServer') as WebServer
-  return webServer.register({ kind, path, auth: 'required', resource })
+  return host(ctx).register({ kind, path, auth: 'required', resource })
 }
 
 type WebHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
@@ -30,8 +42,7 @@ export function registerProtectedHandler(
   handler: WebHandler,
   kind: Route['kind'] = 'exact',
 ): () => void {
-  const webServer = ctx.get('webServer') as WebServer
-  return webServer.register({ kind, path, auth: 'required', handler })
+  return host(ctx).register({ kind, path, auth: 'required', handler })
 }
 
 export function allowOrigin(request: IncomingMessage) {
@@ -42,13 +53,13 @@ export function allowOrigin(request: IncomingMessage) {
     const url = new URL(origin)
     if (['http:', 'https:'].includes(url.protocol) && url.host === request.headers.host) return
   }
-  throw new VerificationError(403, '请从当前 DSH 页面提交操作。')
+  throw new HttpDomainError(403, '请从当前 DSH 页面提交操作。')
 }
 
 export async function readInput(request: IncomingMessage, limit = 8192) {
   allowOrigin(request)
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
-    throw new VerificationError(415, '请使用 JSON 格式提交请求。')
+    throw new HttpDomainError(415, '请使用 JSON 格式提交请求。')
   }
   const chunks: Buffer[] = []
   let size = 0
@@ -56,13 +67,13 @@ export async function readInput(request: IncomingMessage, limit = 8192) {
     size += chunk.length
     if (size > limit) {
       request.resume()
-      throw new VerificationError(413, '请求内容过长。')
+      throw new HttpDomainError(413, '请求内容过长。')
     }
     chunks.push(chunk)
   }
   try {
-    return record(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    return asRecord(JSON.parse(Buffer.concat(chunks).toString('utf8')))
   } catch {
-    throw new VerificationError(400, '请求的 JSON 格式错误。')
+    throw new HttpDomainError(400, '请求的 JSON 格式错误。')
   }
 }

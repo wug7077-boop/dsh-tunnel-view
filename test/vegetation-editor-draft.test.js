@@ -11,9 +11,9 @@ const compiled = await build({
   alias: { legacy: './frontend/src/admin/domains/seedthree', '@shared': './frontend/src/shared' },
   define: { 'import.meta.env.DEV': 'false' },
 })
-const window = {}
-runInNewContext(compiled.outputFiles[0].text, { window, require: createRequire(import.meta.url), structuredClone })
-const editor = window.vegEditor
+const module = { exports: {} }
+runInNewContext(compiled.outputFiles[0].text, { module, exports: module.exports, require: createRequire(import.meta.url), structuredClone })
+const editor = module.exports.vegEditor
 const record = () => ({ name: '草稿', config: editor.initial() })
 
 function browserStorage() {

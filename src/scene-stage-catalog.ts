@@ -93,3 +93,10 @@ export async function loadStageCatalog(file: string, editableFile?: string) {
     throw new VerificationError(503, '无法读取有效的场景目录。')
   }
 }
+
+// 验证插件提供；场景验证按需读取，未装配时为 undefined。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    tunnelSceneStageCatalog: SceneStageCatalogReader
+  }
+}

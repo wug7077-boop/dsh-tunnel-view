@@ -1,4 +1,4 @@
-import type { TunnelLineSnapshots } from '../linear-span-query.js'
+import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
 import type { SceneAssetInput, SceneAssetQuery, SceneAssets } from '../scene-assets-contract.js'
 import { inspectGlbStream } from './assets.js'
 import { locateAnchor, spaceAncestors } from './spaces.js'

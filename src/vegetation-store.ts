@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { VegetationCatalog, VegetationSnapshot, VegetationView } from './vegetation-contract.js'
-import { VerificationError } from './scene-baseline.js'
+import { HttpDomainError } from './domain-error.js'
 import { vegetationSurfacePreset } from './vegetation-vocabulary.js'
 
 export type CatalogModel = VegetationCatalog['models'][number]
@@ -174,12 +174,12 @@ export function openVegetationStore(file: string, sourceFile: string | URL, enab
     }
 
     function edit(expectRevision: unknown, mutate: (catalog: VegetationCatalog) => string | undefined) {
-      if (!Number.isSafeInteger(expectRevision)) throw new VerificationError(400, '需要有效的 expectRevision。')
+      if (!Number.isSafeInteger(expectRevision)) throw new HttpDomainError(400, '需要有效的 expectRevision。')
       db.exec('BEGIN IMMEDIATE')
       try {
         const row = getState.get()!
         if (Number(row.revision) !== expectRevision)
-          throw new VerificationError(409, '植被目录已更新，请保留草稿并核对最新修订。')
+          throw new HttpDomainError(409, '植被目录已更新，请保留草稿并核对最新修订。')
         const catalog: VegetationCatalog = JSON.parse(String(row.catalog))
         const presetId = mutate(catalog)
         update.run(JSON.stringify(catalog))

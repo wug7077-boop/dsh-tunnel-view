@@ -1,107 +1,140 @@
-import type { Context } from '@deepseek-ai/cordis'
 import { readFileSync } from 'node:fs'
+import type { Context } from '@deepseek-ai/cordis'
+import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
+import { ensureWorkspaceShell } from './workspace-shell.js'
 import { registerLegacyVegetationRoutes } from './vegetation-renderer.js'
 import { registerProtectedResource } from './web-resource.js'
 
-const pages = [
-  { path: '/twin/line-query', file: 'line-query.html', title: '线路与桩号查询' },
-  { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看' },
-  { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看' },
-  { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断' },
-  { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证' },
-  { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏' },
-  { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏' },
-  { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏' },
-  { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
-  { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
-  { path: '/twin/image-adjustments', file: 'image-adjustments.html', title: '图像调整' },
-  { path: '/twin/vegetation-config', file: 'vegetation-admin.html', title: '植被配置' },
-  { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
-  { path: '/twin/models', file: 'management.html', title: '模型管理' },
-  { path: '/twin/tags', file: 'management.html', title: '空间与对象' },
-] as const
-const verificationPaths = new Set<string>(['/twin/scene-verification', '/twin/scene-stage'])
-const formalPaths = new Set<string>(['/twin/scene-overview', '/twin/scene-triple', '/twin/scene-containers'])
-const managementPaths = new Set<string>(['/twin/meta-models', '/twin/models', '/twin/tags'])
-const adminScopes = {
-  main: { service: 'tunnelMainAdmin', home: '/twin/admin', shared: '/twin/admin-assets/' },
-  verification: { service: 'tunnelVerificationAdmin', home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/' },
-  formal: { service: 'tunnelFormalAdmin', home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/' },
-  assets: { service: 'tunnelAssetsAdmin', home: '/twin/meta-models', shared: '/twin/assets/static/' },
-  vegetation: { service: 'tunnelVegetationAdmin', home: '/twin/vegetation-config', shared: '/twin/vegetation-config/' },
-  imageAdjustments: { service: 'tunnelImageAdjustmentsAdmin', home: '/twin/image-adjustments', shared: '/twin/image-adjustments/assets/' },
-} as const
-type Scope = keyof typeof adminScopes
-
-function pageScope(path: string): Scope {
-  if (path === '/twin/image-adjustments') return 'imageAdjustments'
-  if (path.split(/[?#]/, 1)[0] === '/twin/vegetation-config') return 'vegetation'
-  if (verificationPaths.has(path)) return 'verification'
-  if (formalPaths.has(path)) return 'formal'
-  return managementPaths.has(path.split('#')[0]) ? 'assets' : 'main'
-}
-const assets = [
-  ['/twin/line-query/line-query.js', 'line-query.js', 'application/javascript; charset=utf-8'],
-  ['/twin/segment-layout/segment-layout.js', 'segment-layout.js', 'application/javascript; charset=utf-8'],
-  ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js', 'application/javascript; charset=utf-8'],
-  ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js', 'application/javascript; charset=utf-8'],
-  ['/twin/scene-verification/scene-verification.js', 'scene-verification.js', 'application/javascript; charset=utf-8'],
-  ['/twin/scene-verification/scene-verification.css', 'scene-verification.css', 'text/css; charset=utf-8'],
-  ['/twin/scene-stage/scene-stage.js', 'scene-stage.js', 'application/javascript; charset=utf-8'],
-  ['/twin/scene-stage/scene-stage.css', 'scene-stage.css', 'text/css; charset=utf-8'],
-  ['/twin/formal-scene/formal-scene.js', 'formal-scene.js', 'application/javascript; charset=utf-8'],
-  ['/twin/formal-scene/formal-image-settings.js', 'formal-image-settings.js', 'application/javascript; charset=utf-8'],
-  ['/twin/formal-scene/formal-scene.css', 'formal-scene.css', 'text/css; charset=utf-8'],
-  ['/twin/scene-containers/scene-containers.js', 'scene-containers.js', 'application/javascript; charset=utf-8'],
-  ['/twin/scene-containers/scene-containers.css', 'scene-containers.css', 'text/css; charset=utf-8'],
-  ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
-  ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
-  ['/twin/image-adjustments/assets/image-adjustments.js', 'image-adjustments.js', 'application/javascript; charset=utf-8'],
-  ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css', 'text/css; charset=utf-8'],
-  ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
-  ['/twin/admin-assets/workspace-menu.js', 'workspace-menu.js', 'application/javascript; charset=utf-8'],
-  ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
-  ['/twin/admin-assets/management-shell.css', 'management-shell.css', 'text/css; charset=utf-8'],
-  ['/twin/line-query/line-query.css', 'line-query.css', 'text/css; charset=utf-8'],
-  ['/twin/admin-assets/open-design.css', 'open-design.css', 'text/css; charset=utf-8'],
-] as const
-
-const menuGroups = [
-  { title: '线路工程', routes: ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'] },
-  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/image-adjustments', '/twin/scene-containers', '/twin/vegetation-config'] },
-  { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager', '/twin/vegetation-config?source=mesh'] },
-  { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
-]
-
-function adminMenu(current: string, scopes: Set<Scope>, home: string): string {
-  const menuScript = adminScopes[pageScope(current)].shared + 'workspace-menu.js'
-  const groups = menuGroups.map(({ title, routes, newTab }) => {
-    const target = newTab ? ' target="_blank" rel="noopener"' : ''
-    const visible = routes.filter(path => scopes.has(pageScope(path)))
-    if (!visible.length) return ''
-    const links = visible.map(path => {
-      const name = path === '/twin/vegetation-config?source=mesh' ? '网格绑定'
-        : pages.find(page => page.path === path)?.title ?? '网格目录'
-      return `<a class="admin-menu-link" href="${path}"${target}${path === current ? ' aria-current="page"' : ''} data-control-kind="flat">${name}</a>`
-    }).join('')
-    return `<section data-surface="group"><h2>${title}</h2>${links}</section>`
-  }).join('')
-  return `<header class="top admin-topbar" data-surface="layout">
-      <a class="brand admin-brand" href="${home}"><b class="mark" aria-hidden="true">D</b><span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span></a>
-      <button id="admin-menu-toggle" type="button" class="btn" data-control-kind="button" data-variant="secondary"
-        aria-controls="admin-menu" aria-expanded="false">页面导航</button>
-    </header>
-    <aside class="admin-sidebar" data-surface="group">
-      <nav id="admin-menu" aria-label="管理菜单">${groups}</nav>
-    </aside>
-    <script type="module" src="${menuScript}"></script>`
+interface Page extends WorkspaceMenuEntry {
+  file: string
+  /** 模板里面包屑显示的地址，默认就是页面地址。 */
+  route?: string
 }
 
-const sharedPaths = new Set([
-  '/twin/admin-assets/workspace-menu.js', '/twin/admin-assets/open-design.css', '/twin/line-query/line-query.css',
-])
-const read = (file: string) => readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8')
-const readBuilt = (file: string) => readFileSync(new URL('./web/' + file, import.meta.url), 'utf8')
+interface ScopePages {
+  /** 本插件的工作台首页。 */
+  home: string
+  /** 工作台的主入口：在线时各页面的“返回管理”都指向它的首页。 */
+  primary?: boolean
+  /** 本插件提供共享静态资源的路径前缀。 */
+  shared: string
+  pages: Page[]
+  /** 只出现在菜单里、由别的页面承接的快捷入口。 */
+  shortcuts?: WorkspaceMenuEntry[]
+}
+
+type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets'
+
+// 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
+const scopes: Record<Scope, ScopePages> = {
+  // 线路域由主入口自带，工作台首页 /twin/admin 跳到线路查询。
+  line: {
+    home: '/twin/admin', primary: true, shared: '/twin/admin-assets/',
+    pages: [
+      { path: '/twin/line-query', file: 'line-query.html', route: '/twin/admin', title: '线路与桩号查询', group: 'line-engineering', order: 10 },
+      { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看', group: 'line-engineering', order: 20 },
+      { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看', group: 'line-engineering', order: 30 },
+      { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断', group: 'line-engineering', order: 40 },
+    ],
+  },
+  // 环境预设页的模板写的是线路域那组共享资源的地址，所以沿用同一个前缀。
+  environment: {
+    home: '/twin/environment-presets', shared: '/twin/admin-assets/',
+    pages: [{ path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设', group: 'scene-ops', order: 20 }],
+  },
+  verification: {
+    home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/',
+    pages: [
+      { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证', group: 'scene-ops', order: 10 },
+      { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', group: 'stage-screen', order: 10 },
+    ],
+  },
+  imageAdjustments: {
+    home: '/twin/image-adjustments', shared: '/twin/image-adjustments/assets/',
+    pages: [{ path: '/twin/image-adjustments', file: 'image-adjustments.html', title: '图像调整', group: 'scene-ops', order: 30 }],
+  },
+  formal: {
+    home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/',
+    pages: [
+      { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器', group: 'scene-ops', order: 40 },
+      { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏', group: 'stage-screen', order: 20 },
+      { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏', group: 'stage-screen', order: 30 },
+    ],
+  },
+  assets: {
+    home: '/twin/meta-models', shared: '/twin/assets/static/',
+    pages: [
+      { path: '/twin/meta-models', file: 'management.html', title: '元模型管理', group: 'asset-mgmt', order: 10 },
+      { path: '/twin/models', file: 'management.html', title: '模型管理', group: 'asset-mgmt', order: 20 },
+      { path: '/twin/tags', file: 'management.html', title: '空间与对象', group: 'asset-mgmt', order: 30 },
+    ],
+    shortcuts: [{ path: '/twin/models#/mesh-manager', title: '网格目录', group: 'asset-mgmt', order: 40 }],
+  },
+}
+
+// 各作用域自己的脚本与样式，地址与页面模板里写的一致。
+const assets = {
+  line: [
+    ['/twin/line-query/line-query.js', 'line-query.js'],
+    ['/twin/segment-layout/segment-layout.js', 'segment-layout.js'],
+    ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js'],
+    ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js'],
+    ['/twin/admin-assets/layout-csv.js', 'layout-csv.js'],
+    ['/twin/admin-assets/query.js', 'admin-query.js'],
+  ],
+  environment: [
+    ['/twin/environment-presets/environment-presets.js', 'environment-presets.js'],
+    ['/twin/environment-presets/environment-presets.css', 'environment-presets.css'],
+    ['/twin/admin-assets/environment-editor.js', 'environment-editor.js'],
+  ],
+  verification: [
+    ['/twin/scene-verification/scene-verification.js', 'scene-verification.js'],
+    ['/twin/scene-verification/scene-verification.css', 'scene-verification.css'],
+    ['/twin/scene-stage/scene-stage.js', 'scene-stage.js'],
+    ['/twin/scene-stage/scene-stage.css', 'scene-stage.css'],
+    ['/twin/scene-verification/assets/scene-viewport.js', 'scene-viewport.js'],
+    ['/twin/scene-verification/assets/three.module.min.js', 'three.module.min.js'],
+    ['/twin/scene-verification/assets/three.core.min.js', 'three.core.min.js'],
+  ],
+  imageAdjustments: [
+    ['/twin/image-adjustments/assets/image-adjustments.js', 'image-adjustments.js'],
+    ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css'],
+  ],
+  formal: [
+    ['/twin/formal-scene/formal-scene.js', 'formal-scene.js'],
+    ['/twin/formal-scene/formal-image-settings.js', 'formal-image-settings.js'],
+    ['/twin/formal-scene/formal-scene.css', 'formal-scene.css'],
+    ['/twin/formal-scene/assets/admin-query.js', 'admin-query.js'],
+    ['/twin/scene-containers/scene-containers.js', 'scene-containers.js'],
+    ['/twin/scene-containers/scene-containers.css', 'scene-containers.css'],
+    ['/twin/formal-scene/assets/scene-viewport.js', 'scene-viewport.js'],
+    ['/twin/formal-scene/assets/three.module.min.js', 'three.module.min.js'],
+    ['/twin/formal-scene/assets/three.core.min.js', 'three.core.min.js'],
+  ],
+  assets: [
+    ['/twin/admin-assets/management.js', 'management.js'],
+    ['/twin/admin-assets/management.css', 'management.css'],
+    ['/twin/admin-assets/management-shell.css', 'management-shell.css'],
+  ],
+} satisfies Record<Scope, readonly (readonly [string, string])[]>
+
+// 所有管理页共用的菜单脚本与基础样式。线路域和环境预设页沿用模板里写死的原地址，其它作用域各在自己的前缀下提供一份。
+const sharedFiles = [
+  ['/twin/admin-assets/workspace-menu.js', 'workspace-menu.js'],
+  ['/twin/admin-assets/open-design.css', 'open-design.css'],
+  ['/twin/line-query/line-query.css', 'line-query.css'],
+] as const
+function sharedRoute(scope: Scope, file: string): string {
+  const original = sharedFiles.find(([path, name]) => name === file)?.[0]
+  return scope === 'line' || scope === 'environment' ? original! : scopes[scope].shared + file
+}
+
+// 这些是构建产物，其余静态资源取自 web/ 目录。
+const built = new Set(['environment-editor.js', 'management.js', 'management.css', 'scene-viewport.js',
+  'three.module.min.js', 'three.core.min.js'])
+const read = (file: string) => readFileSync(built.has(file) ? new URL('./web/' + file, import.meta.url)
+  : new URL(`../web/${file}`, import.meta.url), 'utf8')
+const typeOf = (file: string) => file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8'
 
 function textRoute(ctx: Context, path: string, contentType: string, body: () => string) {
   return registerProtectedResource(ctx, path, async () => new Response(body(), {
@@ -109,18 +142,30 @@ function textRoute(ctx: Context, path: string, contentType: string, body: () => 
   }))
 }
 
+// 线路域和环境预设页各自登记同一组共享资源，会在宿主上重复注册；
+// 同一根作用域下同一路径只登记一次，最后一个使用方卸载时才移除。
+const sharedUsers = new WeakMap<Context, Map<string, { users: number; remove: () => void }>>()
+
+function sharedAsset(ctx: Context, path: string, contentType: string, body: string) {
+  const routes = sharedUsers.get(ctx.root) ?? new Map()
+  sharedUsers.set(ctx.root, routes)
+  const state = routes.get(path) ?? { users: 0, remove: textRoute(ctx, path, contentType, () => body) }
+  routes.set(path, state)
+  state.users++
+  ctx.effect(() => () => {
+    if (--state.users) return
+    routes.delete(path)
+    state.remove()
+  })
+}
+
 export function registerAdminPages(ctx: Context, scope: Scope): void {
-  const main = scope === 'main'
-  const sharedPrefix = adminScopes[scope].shared
-  ctx.provide(adminScopes[scope].service, true)
-  if (scope === 'formal' || scope === 'verification') {
-    for (const file of ['scene-viewport.js', 'three.module.min.js', 'three.core.min.js']) {
-      const source = readBuilt(file)
-      ctx.effect(() => textRoute(ctx, sharedPrefix + file, 'application/javascript; charset=utf-8', () => source))
-    }
-  }
-  if (scope === 'formal') registerLegacyVegetationRoutes(ctx, sharedPrefix)
-  if (main) {
+  const { home, primary, shared: prefix, pages, shortcuts = [] } = scopes[scope]
+  const shell = ensureWorkspaceShell(ctx)
+  ctx.effect(() => shell.register({ scope, home, primary, entries: [...pages, ...shortcuts] }))
+  // 模板与静态资源在装配时读入内存，请求处理器不再读盘。
+  const text = (path: string, type: string, body: string) => ctx.effect(() => textRoute(ctx, path, type, () => body))
+  if (scope === 'line') {
     for (const path of ['/twin/admin', '/twin/admin/']) {
       ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
         status: 302,
@@ -128,36 +173,15 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
       })))
     }
   }
-  const bundles = main ? ['environment-editor.js'] : scope === 'assets' ? ['management.js', 'management.css'] : []
-  for (const file of bundles) {
-    const body = readBuilt(file)
-    const type = file.endsWith('.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8'
-    ctx.effect(() => textRoute(ctx, '/twin/admin-assets/' + file, type, () => body))
-  }
+  if (scope === 'formal') registerLegacyVegetationRoutes(ctx, prefix)
   for (const page of pages) {
-    if (pageScope(page.path) !== scope) continue
-    if (scope === 'vegetation') continue
     const template = read(page.file).replaceAll('{{admin-title}}', page.title)
-      .replaceAll('{{admin-route}}', page.path === '/twin/line-query' ? '/twin/admin' : page.path)
-    ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => {
-      const scopes = new Set((Object.keys(adminScopes) as Scope[]).filter(key =>
-        key === scope || Boolean(ctx.get(adminScopes[key].service))))
-      const home = adminScopes[scopes.has('main') ? 'main' : scope].home
-      return template.replace('{{admin-menu}}', adminMenu(page.path, scopes, home))
-        .replaceAll('{{admin-home}}', home)
-        .replaceAll('{{verification-enabled}}', String(scopes.has('verification')))
-    }))
+      .replaceAll('{{admin-route}}', page.route ?? page.path)
+    ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
+      .replace('{{admin-menu}}', shell.renderChrome(page.path, sharedRoute(scope, 'workspace-menu.js')))
+      .replaceAll('{{admin-home}}', shell.homePath(page.path))
+      .replaceAll('{{verification-enabled}}', String(shell.has('verification')))))
   }
-  for (const [path, file, type] of assets) {
-    const shared = sharedPaths.has(path)
-    const formalQuery = scope === 'formal' && file === 'admin-query.js'
-    const owner = [...verificationPaths].some(prefix => path.startsWith(prefix + '/')) ? 'verification'
-      : path.startsWith('/twin/formal-scene/') || path.startsWith('/twin/scene-containers/') ? 'formal'
-      : path.startsWith(adminScopes.imageAdjustments.shared) ? 'imageAdjustments'
-      : file === 'management-shell.css' ? 'assets' : 'main'
-    if (!shared && !formalQuery && owner !== scope) continue
-    const route = (shared && !main) || formalQuery ? sharedPrefix + file : path
-    const body = read(file)
-    ctx.effect(() => textRoute(ctx, route, type, () => body))
-  }
+  for (const [path, file] of sharedFiles) sharedAsset(ctx, sharedRoute(scope, file), typeOf(file), read(file))
+  for (const [path, file] of assets[scope]) text(path, typeOf(file), read(file))
 }
