@@ -61,7 +61,13 @@ const rendererRule = '主仓只经公开包导出或 dist/public/renderer.js 产
 const domainPattern = /^frontend\/src\/admin\/domains\/([^/]+)\//
 // 白盒取证脚本按名称放行对渲染包私有源码的引用；新增条目须写明不能迁入渲染包的原因。
 const whiteBox = ['scripts/diagnose-vegetation-bridge.mjs']
-const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/src']
+const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/src', 'e2e']
+// e2e 是黑盒回归：只经 Node 内置模块、Playwright、e2e 内模块与两个包的公开导出协作，读取 tarball 与公开资源靠路径字符串，不靠导入。
+const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与两个包的公开导出，不穿透到主包或渲染包的源码。'
+const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
+  ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
+    'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
+    'vegetation', 'vegetation-contract'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
@@ -102,8 +108,13 @@ function boundaries(modules) {
       rejects: target => vegetationPrivate.includes(target) },
     { from: modules.filter(module => domainPattern.test(module)), rule: '管理页各领域不引用其它领域的内部实现，共用能力放入 frontend/src/shared。',
       rejects: (target, from) => domainPattern.test(target) && domainPattern.exec(target)[1] !== domainPattern.exec(from)?.[1] },
+    { from: modules.filter(module => module.startsWith('e2e/')), rule: e2eRule, direct: true,
+      // 公开导出按原始说明符放行：解析后的目标就是 src/ 里的源码模块，按目标判断会与穿透导入混在一起。
+      rejects: (target, from, specifier) => !specifier.startsWith('node:') && !publicExports.includes(specifier) && !target.startsWith('e2e/') },
     // 只报直接导入方：间接违规必然经由某个直接导入，逐条传递展开反而淹没要改的那一行。
-    { from: modules.filter(module => !module.startsWith(renderer + '/') && !whiteBox.includes(module)), rule: rendererRule, direct: true,
+    // e2e 已由上一条按更严的口径覆盖，这里不再重复报告。
+    { from: modules.filter(module => !module.startsWith(renderer + '/') && !module.startsWith('e2e/') && !whiteBox.includes(module)),
+      rule: rendererRule, direct: true,
       rejects: target => target.startsWith(renderer + '/') && !rendererPublic.includes(target) },
     { from: rendererEntries, rule: '渲染包独立成包，入口的导入链不回依赖主仓源码。',
       rejects: target => /^(src|web|frontend|test|scripts)\//.test(target) },
@@ -148,11 +159,11 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
     .flatMap(dir => readdirSync(dir, { recursive: true, withFileTypes: true }))
     .filter(entry => entry.isFile() && !/\.d\.ts$/.test(entry.name) && /\.(?:[cm]?[jt]sx?)$/.test(entry.name))
     .map(entry => relative(root, join(entry.parentPath, entry.name)).split('\\').join('/'))
-    .filter(module => !/[\\/](?:node_modules|dist)\//.test(module))
+    .filter(module => !/[\\/](?:node_modules|dist)\//.test(module) && !module.startsWith('e2e/artifacts/'))
   const sources = new Map(files.map(module => [module, readFileSync(join(root, module), 'utf8')]))
   const dependencies = new Map([...sources].map(([module, code]) => [module,
     ts.preProcessFile(code, true, true).importedFiles.map(item => ({
-      target: moduleId(root, module, item.fileName), line: code.slice(0, item.pos).split('\n').length,
+      target: moduleId(root, module, item.fileName), line: code.slice(0, item.pos).split('\n').length, specifier: item.fileName,
     }))]))
   const modules = [...dependencies.keys()]
   const violations = []
@@ -189,7 +200,7 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
           if (visited.has(edge.target)) continue
           visited.add(edge.target)
           const next = { chain: [...chain, edge.target], line: line || edge.line }
-          if (rejects(edge.target, chain.at(-1))) violations.push({ ...next, rule })
+          if (rejects(edge.target, chain.at(-1), edge.specifier)) violations.push({ ...next, rule })
           else if (!direct) queue.push(next)
         }
       }
@@ -202,11 +213,13 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
     if (module.startsWith(renderer + '/') || whiteBox.includes(module)) continue
     for (const match of code.matchAll(privateSource)) {
       const line = code.slice(0, match.index).split('\n').length
-      if (reported.has(module + line + rendererRule)) continue
-      reported.add(module + line + rendererRule)
+      // e2e 内的引用归入 e2e 规则，与导入图里的同一条合并。
+      const rule = module.startsWith('e2e/') ? e2eRule : rendererRule
+      if (reported.has(module + line + rule)) continue
+      reported.add(module + line + rule)
       const end = code.indexOf('\n', match.index)
       const text = code.slice(code.lastIndexOf('\n', match.index) + 1, end < 0 ? undefined : end).trim()
-      violations.push({ chain: [module, text], line, rule: rendererRule })
+      violations.push({ chain: [module, text], line, rule })
     }
   }
   return { modules: modules.length, violations }

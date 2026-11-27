@@ -1,0 +1,124 @@
+// 01 双包装配：必备产物、A 显式装配的路由矩阵与资源一致性、验证视口的正式标记、B 兼容入口、C 重复挂载守卫。
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { expect, record, test } from '../harness/assertions.mjs'
+import { guardEntry, guardMessage } from '../harness/dsh-sandbox.mjs'
+import { call, line } from '../harness/seed-minimal.mjs'
+import { runContext } from '../harness/run-context.mjs'
+import { listTarball, readTarEntry } from '../harness/tarball.mjs'
+
+// PR #19 实包验收的清单：九项必备产物须在主包内，三项视口源码不得进入主包的 web/。
+const required = [
+  'dist/web/scene-viewport.js', 'dist/web/verification-viewport.js', 'dist/web/vegetation-editor.js',
+  'dist/workspace-shell.js', 'dist/domain-error.js', 'dist/legacy-bundle-plugin.js',
+  'dist/formal-scene-contract.js', 'dist/line-snapshots-contract.js', 'dist/scene-types.js',
+]
+const forbidden = ['web/viewport-core.js', 'web/verification-viewport.js', 'web/scene-viewport.js']
+const pages = [
+  '/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
+  '/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/scene-containers',
+  '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/scene-verification', '/twin/scene-stage',
+  '/twin/scene-overview', '/twin/scene-triple',
+]
+// 每个装配条目各取一条接口，证明各条目都已生效（渲染入口在资源比对里取）。
+const apis = [
+  '/twin/api/lines', `/twin/api/linear-spans?lineTagId=${line.tagId}`, '/twin/api/meta-models', '/twin/api/models',
+  '/twin/api/spaces', '/twin/api/formal-scene?layout=layout-overview', '/twin/api/formal-scene/containers',
+  '/twin/api/scene-verification/runs', '/twin/api/scene-stage', '/twin/api/environment-presets',
+  '/twin/api/vegetation/admin', '/twin/api/image-adjustments',
+]
+// 先确认正式视口带着这些标记，再断言验证视口一个也没有：标记写错时两边都是零，不会误判通过。
+const markers = {
+  弯曲与首帧地形: /formalBendActive|terrainBend|firstFrameTerrain/g,
+  植被覆盖: /mountSeedthreeCover|seedthreePrimitive|vegetationEnabled/g,
+  图像调整: /imageAdjustmentsError|DisplayBloomTransfer|UnrealBloom/g,
+  正式就绪时序: /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/g,
+  'glTF 图元身份': /gltfPrimitive/g,
+}
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const probe = (origin, paths) => Promise.all(paths.map(async path => {
+  const response = await call(origin, path, { redirect: 'manual' })
+  return { path, status: response.status, location: response.headers.get('location') }
+}))
+const table = rows => rows.map(row => [row.path, row.status])
+
+let context, entries, served
+
+test.beforeAll(async () => {
+  context = await runContext()
+  const lists = await Promise.all(['main', 'renderer'].map(name => listTarball(context.tarballs[name].path)))
+  entries = Object.fromEntries(['main', 'renderer'].map((name, index) =>
+    [name, lists[index].map(entry => entry.replace(/^package\//, ''))]))
+  const manifest = JSON.parse((await readTarEntry(context.tarballs.renderer.path, 'package/package.json')).toString('utf8'))
+  // A 下发的三项资源：验证视口、正式视口与渲染入口。
+  served = await Promise.all([
+    { name: '验证视口', path: '/twin/scene-verification/assets/scene-viewport.js', tarball: 'main', inTarball: 'package/dist/web/verification-viewport.js' },
+    { name: '正式视口', path: '/twin/formal-scene/assets/scene-viewport.js', tarball: 'main', inTarball: 'package/dist/web/scene-viewport.js' },
+    { name: '渲染入口', path: `/seedthree/${manifest.version}/renderer.js`, tarball: 'renderer', inTarball: 'package/dist/public/renderer.js' },
+  ].map(async resource => ({ ...resource, response: await call(context.hosts.a.origin, resource.path),
+    packed: await readTarEntry(context.tarballs[resource.tarball].path, resource.inTarball) })))
+})
+
+test('九项必备产物齐全，三项视口源码不进主包 web/ @packed @smoke', async ({}, testInfo) => {
+  const present = entries.main.filter(entry => required.includes(entry))
+  await record(testInfo, '主包条目', { entries: entries.main.length, webFiles: entries.main.filter(entry => entry.startsWith('web/')).length,
+    required: present, forbidden: entries.main.filter(entry => forbidden.includes(entry)) })
+  expect(present.sort()).toEqual(required.toSorted())
+  expect(entries.main.filter(entry => forbidden.includes(entry))).toEqual([])
+})
+
+test('A 显式装配通过页面与接口路由矩阵，/twin/admin 转到线路查询 @packed @smoke', async ({}, testInfo) => {
+  const rows = await probe(context.hosts.a.origin, [...pages, ...apis])
+  await record(testInfo, 'A 路由矩阵', rows)
+  expect(table(rows)).toEqual([['/twin/admin', 302], ...rows.slice(1).map(({ path }) => [path, 200])])
+  expect(new URL(rows[0].location, context.hosts.a.origin).pathname).toBe('/twin/line-query')
+})
+
+test('A 下发的验证视口、正式视口与渲染入口同包内文件逐字节一致 @packed @smoke', async ({}, testInfo) => {
+  const rows = served.map(resource => ({ name: resource.name, path: resource.path, status: resource.response.status,
+    servedBytes: resource.response.bytes.length, packedBytes: resource.packed.length,
+    servedSha256: sha256(resource.response.bytes), packedSha256: sha256(resource.packed) }))
+  await record(testInfo, '资源比对', rows)
+  for (const row of rows) {
+    expect(row.status, row.path).toBe(200)
+    expect(row.servedSha256, row.path).toBe(row.packedSha256)
+  }
+})
+
+test('验证视口不含正式实现标记，只引用 three @packed @smoke', async ({}, testInfo) => {
+  const [verification, formal] = served.map(resource => resource.response.text)
+  const relativeImports = text => [...new Set([...text.matchAll(/\b(?:from\s*|import\s*)["'](\.{1,2}\/[^"']+)["']/g)]
+    .map(match => match[1]))]
+  const counts = Object.entries(markers).map(([marker, pattern]) =>
+    ({ marker, formal: (formal.match(pattern) ?? []).length, verification: (verification.match(pattern) ?? []).length }))
+  await record(testInfo, '标记核对', { counts, verificationImports: relativeImports(verification) })
+  for (const row of counts) expect(row.formal, row.marker).toBeGreaterThan(0)
+  expect(counts.map(row => row.verification)).toEqual(counts.map(() => 0))
+  expect(relativeImports(verification)).toEqual(['./three.module.min.js'])
+})
+
+test('B legacy-bundle：元模型页与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {
+  const lineDomain = ['/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration',
+    '/twin/line-diagnostics', '/twin/api/lines', '/twin/api/linear-spans']
+  const compatible = ['/twin/meta-models', '/twin/scene-overview']
+  const [absent, present] = await Promise.all([probe(context.hosts.b.origin, lineDomain), probe(context.hosts.b.origin, compatible)])
+  await record(testInfo, 'B 路由矩阵', [...absent, ...present])
+  expect(table(absent)).toEqual(lineDomain.map(path => [path, 404]))
+  expect(table(present)).toEqual(compatible.map(path => [path, 200]))
+})
+
+for (const order of ['core-first', 'assets-first']) {
+  test(`C ${order}：重复挂载被守卫拒绝，冲突项未激活 @packed`, async ({}, testInfo) => {
+    const host = context.hosts['c-' + order]
+    const log = await readFile(host.log, 'utf8')
+    // 冲突项是主插件入口：它独有的线路域不应生效，其余条目照常服务。
+    const [absent, present] = await Promise.all([
+      probe(host.origin, ['/twin/line-query', '/twin/api/lines']), probe(host.origin, ['/twin/meta-models', '/twin/scene-overview'])])
+    await record(testInfo, '守卫核对', { log: log.split('\n').filter(text => text.includes(guardMessage) || text.includes('did not activate')),
+      absent, present })
+    expect(log).toContain(`${guardEntry}: Error: ${guardMessage}`)
+    expect(log).toContain('dsh: warning: 1 entry did not activate')
+    expect(table(absent)).toEqual([['/twin/line-query', 404], ['/twin/api/lines', 404]])
+    expect(table(present)).toEqual([['/twin/meta-models', 200], ['/twin/scene-overview', 200]])
+  })
+}

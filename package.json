@@ -104,6 +104,8 @@
     "check:shared-sync": "node scripts/check-shared-sync.mjs",
     "test": "npm run check:architecture && npm run check:types && npm run check:dead-modules && npm run check:shared-sync && npm run build && npm run build:vegetation && node --test \"test/**/*.test.js\" && npm --prefix packages/dsh-seedthree-renderer test",
     "prepack": "npm run build",
+    "test:e2e:packed": "node e2e/run.mjs packed",
+    "test:e2e:smoke": "node e2e/run.mjs smoke",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",
     "verify:scene-stage": "node scripts/verify-scene-stage.mjs",

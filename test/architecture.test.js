@@ -194,3 +194,29 @@ test('五层默认拒绝白名单拦截越层依赖、横向插件互引和未�
     'src/unregistered-feature.ts 未登记层级',
   ]) assert.ok(reported.includes(chain), chain)
 })
+
+test('e2e 只导入内置模块、playwright、e2e 内模块与包公开导出，不穿透两包源码', t => {
+  const spec = 'e2e/specs/'
+  const privateSource = renderer + 'src/index.js'
+  const urlSource = `export const source = new URL("../../${privateSource}", import.meta.url)`
+  const { violations } = checkArchitecture(fixture(t, {
+    [spec + 'leak.spec.mjs']: ['import { plugin } from "../../src/index.js"', `import { create } from "../../${privateSource}"`,
+      'import ts from "typescript"', 'import { Context } from "@deepseek-ai/cordis"', urlSource].join('\n'),
+    'e2e/harness/tarball.mjs': 'export const read = (tarball, entry) => [tarball, entry]',
+    // 读 tarball 内容与公开资源用于比对靠路径字符串，不是导入，属正常路径。
+    [spec + 'open.spec.mjs']: ['import { readFile } from "node:fs/promises"', 'import { chromium } from "playwright"',
+      'import { expect, test } from "playwright/test"', 'import { read } from "../harness/tarball.mjs"',
+      'import { contract } from "dsh-tunnel-view/formal-scene-contract"', 'import { renderer } from "dsh-seedthree-renderer/contract"',
+      'read("dsh-tunnel-view-1.0.0.tgz", "package/dist/web/scene-viewport.js")'].join('\n'),
+    // 本轮证据不是源码，不参与检查。
+    'e2e/artifacts/run/evidence.js': 'import "../../src/index.js"',
+  }))
+  // 渲染包私有源码的一次导入只报一条。
+  assert.deepEqual(violations.map(({ chain, line }) => [line, chain.join(' ')]), [
+    [1, spec + 'leak.spec.mjs src/index.ts'],
+    [2, spec + 'leak.spec.mjs ' + privateSource],
+    [3, spec + 'leak.spec.mjs typescript'],
+    [4, spec + 'leak.spec.mjs @deepseek-ai/cordis'],
+    [5, spec + 'leak.spec.mjs ' + urlSource],
+  ])
+})
