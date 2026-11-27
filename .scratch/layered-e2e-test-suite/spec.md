@@ -2,7 +2,7 @@
 
 > **本文回答什么问题**：在 `dsh-tunnel-view` 完成 P0～P2 架构解耦后，如何将隔离实包端到端验收脚本与仓库现有零散的 `verify-*.mjs` 整合为规范的「四层测试职责架构 + Test-as-Code 隔离实包 E2E 用例库」，在零污染本地数据、低维护成本的前提下建立可重复回归能力，并为其他项目提供可直接复用的分层测试参考蓝图。
 >
-> **用途**：本页固定两期实施的范围与验收要求。实施票、依赖及进度由 GitHub 工单维护。
+> **用途**：本页固定两期共用的测试分层、范围与分工。一期的逐项通过条件见[实施票 #21](https://github.com/wug7077-boop/dsh-tunnel-view/issues/21)。
 >
 > **盘点基线**：`ea9b6564ad0f7327d6de35421e6527c60241e486`（PR #19 合入后的 `main`）；实包端到端验收原型参见 [PR #19 验收评论](https://github.com/wug7077-boop/dsh-tunnel-view/pull/19#issuecomment-7216777130) 与保留目录 `/tmp/dsh-e2e-00bd7b5/bin/`。
 
@@ -76,7 +76,7 @@ e2e/
 ├── harness/                           # 完全参数化、零硬编码路径与端口的通用沙箱底座
 │   ├── dsh-sandbox.mjs                # git archive/工作树打包 -> npm pack -> mkdtemp -> dsh plugin add -> PGID 进程回收
 │   ├── seed-minimal.mjs               # 自包含极简测试数据（轻量 GLB + 最小线路快照 + 空间节点）
-│   └── assertions.mjs                 # 0 pageerror、0 4xx/5xx 守卫、静态产物 SHA-256 逐字节比对、PNG 像素 Diff
+│   └── assertions.mjs                 # 未捕获异常、预期 HTTP 状态、实包资源 SHA-256 与渲染取证
 ├── specs/                             # 按业务域拆分的正式端到端用例（带 @packed / @smoke / @cross-page / @webgl 标签）
 │   ├── 01-packed-assembly.spec.mjs    # 【一期】打包清单 + 场景 A/B/C 装配矩阵 + 验证视口零正式代码泄漏
 │   ├── 02-workspace-shell.spec.mjs    # 【一期】6 管理页 + 大屏侧栏 DOM/计算样式一致与窄屏抽屉
@@ -91,7 +91,7 @@ e2e/
 ### 3. 两期实施拆分
 
 - **第一期（MVP 隔离实包闭环）**：
-  1. 从 `/tmp/dsh-e2e-00bd7b5/bin/` 提炼 `e2e/harness/{dsh-sandbox.mjs, seed-minimal.mjs, assertions.mjs}`，消除硬编码路径与固定端口（动态分配空闲回环端口、动态清理 `DSH_HOME`、按 `-PGID` 安全回收）。
+  1. 从 PR #19 的临时脚本提炼实包装配、最小种子和断言。运行所需输入全部来自候选检出、两份 tarball 和 README 列出的工具。每轮单独分配 DSH profile、数据根、浏览器目录与回环端口。
   2. 补齐当前仓内真正缺失的 4 个核心 spec：`01-packed-assembly`、`02-workspace-shell`、`04-image-adjustments`、`06-formal-boards`。
   3. 在 `package.json` 增加 `test:e2e:packed` 与 `test:e2e:smoke` 入口；确保 `npm run check:architecture`、`npm run check:dead-modules` 与 `npm test` 不受 `e2e/` 新增影响，依然保持纯 Node 零外部环境通过。
 - **第二期（存量收编与轻索引追溯）**：
@@ -106,7 +106,7 @@ e2e/
 | `start-dsh.sh`、`stop-dsh.sh`、`c-variant.mjs`、`c-repeat.sh`、`google-chrome-muted` | **重构参数化** | 合并为 `e2e/harness/dsh-sandbox.mjs` 与 `playwright.config.mjs` |
 | `e2e-cross-pages.mjs` | **拆解提炼** | 菜单一致性入 `02-workspace-shell`；图像调整入 `04-image-adjustments`；预设引用保护入二期 `03`；植被部分避免与 `verify-vegetation-admin*` 重复 |
 | `e2e-formal-boards.mjs` | **拆解提炼** | 空目录态 + 最小 GLB 渲染 + `BroadcastChannel` 联动与空间绑定同步入 `04` 与 `06` |
-| `finish-environment-editor.mjs`、`explore-veg.mjs`、`dump-menu.mjs`、`probe-gl.mjs` | **直接丢弃** | 属于临时探针与特定中断现场续跑脚本，待一期落地后随 `/tmp/dsh-e2e-00bd7b5/` 一并清除 |
+| `finish-environment-editor.mjs`、`explore-veg.mjs`、`dump-menu.mjs`、`probe-gl.mjs` | **留作历史参考** | 一次性探针和特定中断现场的续跑脚本。临时目录由原验收者管理 |
 
 ---
 
@@ -114,12 +114,12 @@ e2e/
 
 按实施阶段逐项核验。
 
-- **AC1（`npm test` 与静态门禁零退化 · 一期）**：`npm test` 依然无需 DSH CLI 或 Chrome、在纯 Node 环境下全绿通过；`check:architecture` 与 `check:dead-modules` 对 `e2e/` 边界定义明确且不报错、不误删 `e2e/` 模块。
-- **AC2（隔离与幂等性 · 一期）**：连续执行两遍 `npm run test:e2e:packed`，每次均使用独立 `mkdtemp` 临时目录与空闲回环端口；执行前/后扫描 `~/dsh-tunnel-view-data`、`~/.dsh/profiles` 与临时进程/端口，确认零写入、零残留进程。
-- **AC3（一期四个 Spec 全绿与反例拦截能力 · 一期）**：`01-packed-assembly`、`02-workspace-shell`、`04-image-adjustments`、`06-formal-boards` 在 `npm pack` 双实包隔离 DSH + Chrome 下全部通过；人工模拟「验证产物混入 `formal-*` 标记」或「页面注入未捕获 `pageerror`」反例时，对应测试能确定性失败并自动落盘截图/Trace 至 `e2e/artifacts/`。
-- **AC4（可重复筛选执行 · 一期）**：支持按 `@smoke` 与 `@packed` 标签筛选执行，并在 `e2e/artifacts/` 生成结构化报告摘要；一期合入前保留 PR 与本地日志作为验收证据。
+- **AC1（快速门禁）**：现有 `npm test` 在仅有 Node 依赖的 CI 环境通过。架构检查能拦截 E2E 对两包私有源码的导入。孤儿模块检查继续覆盖既有前端构建图。
+- **AC2（隔离与回收）**：对同一候选连续运行两次 `npm run test:e2e:packed`。每轮使用独立的临时目录与回环端口，核对调用者的数据目录和 DSH profile 前后摘要。成功或受控失败后，复核本轮进程退出、端口释放、临时运行目录回收，报告留在沙箱之外。
+- **AC3（四组流程与反例）**：01 装配、02 工作台、04 图像调整、06 正式大屏在真实双包上通过。分别在沙箱内混入正式模块标记、触发浏览器未捕获异常，相应检查须失败。打包或装配阶段保留命令、诊断与日志，已创建页面的浏览器用例另留截图和 Trace。
+- **AC4（筛选与报告）**：`test:e2e:packed` 执行一期四组完整用例。`test:e2e:smoke` 从中选取 A 装配、菜单、图像设置保存和最小模型首帧的正向路径。按用例标记 `@packed`、`@smoke`，报告列出实际选中和执行的用例、结果及证据位置。
 - **AC5（存量脚本收编与轻索引一致 · 二期）**：`03/05/07` 三个 spec 在仅依赖 `seed-minimal` 的隔离 DSH 上稳定通过（不再因缺少模型 `1`/`9758`/`9779` 或外部 `VEGETATION_ADMIN_LOGIN_URL` 中断）；`docs/reference/product-flows.md` 索引的每个文件路径在仓库内真实存在。
-- **AC6（跨项目参考可用性 · 一期/二期）**：配套设计文档中的目录骨架与 `harness` 抽象不绑定 `dsh-tunnel-view` 专属业务逻辑，可供其他 DSH/前端插件仓库直接对照搭建。
+- **AC6（复用说明）**：一期的运行说明给出工具前提、两条命令、失败证据位置，以及更换宿主和最小种子的入口，链接本目录已有的详细设计与离线架构图。二期随收编结果更新流程索引和复用说明。
 
 ---
 

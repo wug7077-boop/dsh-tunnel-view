@@ -613,7 +613,7 @@
             </div>
             <div class="ta-rule-card">
               <strong>铁律 3：静态门禁隔离开</strong>
-              <code class="ta-code">npm test</code>（L0+L1）保持纯 Node 零外部进程；L2 黑盒消费构建产物，禁穿源码 <code class="ta-code">src/</code>。
+              <code class="ta-code">npm test</code>（L0+L1）保持纯 Node 零外部进程；L2 从实包公开入口运行，架构门禁拦截测试直接导入私有源码 <code class="ta-code">src/</code>。
             </div>
           </div>
         </div>
@@ -697,12 +697,12 @@
         },
         S3: {
           title: '3. 按域拆分且去重的 Test-as-Code 用例层',
-          desc: '将临时脚本与盲区整合为 7 个职责正交的 Spec 文件，按 @packed / @smoke / @cross-page / @webgl 打标；与已有 L1 与植被测试严格去重。',
-          meta: 'npx playwright test --grep "@smoke"  |  npm run test:e2e:packed'
+          desc: '一期四组用例都使用双实包。@packed 运行完整回归，@smoke 选取装配、菜单、图像设置与首帧的正向路径。二期再收编三组流程。',
+          meta: 'npm run test:e2e:smoke  |  npm run test:e2e:packed'
         },
         S4: {
           title: '4. 轻索引追溯与自动化证据闭环',
-          desc: '失败即刻保留截图、Console/Network 记录与 Trace 到 e2e/artifacts/；用一页 product-flows.md 把业务 Flow ID 映射到 L1/L2/L3。',
+          desc: '实包安装和 DSH 启动失败时保留命令、诊断与日志。浏览器用例另留截图与 Trace。二期的流程索引关联各层测试。',
           meta: 'docs/reference/product-flows.md  <->  e2e/artifacts/report.json'
         }
       };
@@ -714,9 +714,9 @@
         { name: 'e2e/harness/seed-minimal.mjs', tag: '一期核心', desc: '生成极简合成 GLB 与最小测试目录，解决官方脚本因“没有预置真实模型”而在干净环境中断的问题。' },
         { name: 'e2e/harness/assertions.mjs', tag: '一期核心', desc: '复用 pageerror/4xx/外域请求监视器、静态产物 SHA-256 逐字节校验、官方标记防泄漏扫描与 PNG diff。' },
         { name: 'e2e/specs/01-packed-assembly.spec.mjs', tag: '@packed @smoke', desc: '验证双包清单（9 个 dist 必备、3 个视口源文件禁含）、A/B/C 三种装配场景与验证入口零正式代码泄漏。' },
-        { name: 'e2e/specs/02-workspace-shell.spec.mjs', tag: '@cross-page', desc: '不依赖外部原型，独立验证 6 管理页与大屏的菜单 DOM 逐字节一致、五页侧栏像素一致与 390px 窄屏抽屉。' },
-        { name: 'e2e/specs/04-image-adjustments.spec.mjs', tag: '@smoke @webgl', desc: '补齐历史盲区：SMAA/Bloom 保存回读、过期 409、未知容器 404 以及 BroadcastChannel 驱动大屏 1-2ms 就地生效。' },
-        { name: 'e2e/specs/06-formal-boards.spec.mjs', tag: '@webgl @smoke', desc: '覆盖空目录友好报错、最小模型注入后 WebGL2 真实三角形渲染、视角就地切换与空间绑定保存后三屏同步。' },
+        { name: 'e2e/specs/02-workspace-shell.spec.mjs', tag: '@packed @cross-page', desc: '核对六个管理页与大屏导航的分组、顺序、目标及当前页状态。在 390px 宽度打开抽屉并跟随链接。' },
+        { name: 'e2e/specs/04-image-adjustments.spec.mjs', tag: '@packed @cross-page @webgl', desc: '验证 SMAA/Bloom 的保存、回读、过期修订 409、未知容器 404，以及已打开大屏在原画布上更新。' },
+        { name: 'e2e/specs/06-formal-boards.spec.mjs', tag: '@packed @webgl', desc: '覆盖空目录提示、最小模型注入后 WebGL2 真实三角形渲染、视角就地切换与空间绑定保存后三屏同步。' },
         { name: 'e2e/specs/03·05·07 (二期收编)', tag: '二期规划', desc: '借助最小模型种子收编环境预设预览、ESM 植被工作台（去重合并）与场景验证主链，并退场重复的 scripts/verify-*。' },
         { name: 'docs/reference/product-flows.md', tag: '二期索引', desc: '维护 Flow ID -> L1 单测 -> L2 E2E -> L3 专项的极简映射表，不复制测试步骤正文。' }
       ];

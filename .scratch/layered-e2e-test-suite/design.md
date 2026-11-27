@@ -34,7 +34,7 @@
 
 ### 2.1 Runner 与隔离原则
 
-- 选用仓内已锁版本的 `playwright`（`1.64.1`，支持 `@playwright/test` Runner 或基于共享 Runner harness 封装的原生并发/报告能力；**一期建议直接使用 Playwright Test Runner 或零新增依赖的轻量 Runner 封装，确保 CI 与本地安装依赖兼容**）。
+- 优先复用根仓锁定的 Playwright。L2 运行机另需 DSH CLI 和能创建 WebGL2 上下文的 Chrome 或 Chromium。报告记录实际工具版本。缺少工具或 WebGL2 时明确报告缺项，完整验收须在具备这些前提的环境运行。
 - **循环地址强制守卫**：所有测试基底地址必须校验 `hostname` 属于 `127.0.0.1`、`localhost` 或 `[::1]`，严禁脚本误打外部地址。
 - **静音启动策略**：浏览器统一附加 `--mute-audio`（继承本次 `/tmp/dsh-e2e-00bd7b5/bin/google-chrome-muted` 经验）与可选 SwiftShader / 硬件 WebGL 参数，避免音频测试外放噪音。
 
@@ -52,7 +52,7 @@ export interface SandboxOptions {
   patchEntries: Array<{ id: string; name: string; config?: Record<string, unknown> }>
   /** 可选数据种子初始化回调，只在隔离 mkdtemp dataDir 内写入，绝不触碰 ~/dsh-tunnel-view-data */
   seedData?: (dataDir: string) => Promise<void>
-  /** 启动等待策略：'ready-http' 等监听端口就绪；'guard-fail' 校验守卫单行报错且冲突子包未激活 */
+  /** ready-http 检查服务就绪，guard-fail 检查重复挂载被拒绝且其余服务仍可访问 */
   expectMode?: 'ready-http' | 'guard-fail'
 }
 
@@ -67,7 +67,7 @@ export interface RunningSandbox {
 ```
 
 **关键工程保障**：
-1. **动态空闲端口**：通过 `net.createServer().listen(0, '127.0.0.1')` 获取系统分配端口，彻底消除 `14178/14179/14180` 端口抢占冲突，支持多个测试工作树并行跑验收。
+1. DSH 监听当次分配的回环端口，探活须命中本轮实例。若选取端口后绑定发生竞争，重新分配。
 2. **PGID 安全回收**：沿用本次验证过的 `setsid` + `kill -TERM -- -<pgid>` + 参数串核对（只允许杀匹配本临时 `DSH_HOME` / `--profile` 的进程），并在 `SIGINT`/`SIGTERM`/测试 `finally` 中注册兜底清理。
 3. **打包产物与运行产物闭环比对**：`tarballs` 暴露每份 `.tgz` 与解包产物字节数及 SHA-256，方便断言服务端静态路由下发的 JS 与安装包文件**逐字节一致**。
 
@@ -82,7 +82,7 @@ export interface RunningSandbox {
 
 统一替换各 `verify-*.mjs` 与本次临时脚本里散落的重复检查代码：
 
-- `attachPageMonitors(page, baseOrigin)`：收集 `pageErrors`、`consoleErrors`（统一结构化过滤可选的 `/favicon.ico` 已知项并显式记入报告）、`failedRequests`、`badResponses`（4xx/5xx）与 `externalRequests`（防意外外网访问）。
+- `attachPageMonitors(page, baseOrigin)` 收集未捕获异常、控制台与网络事件。用例按请求核对预期状态（例如旧修订的 409、未知容器的 404），意外的错误响应、请求失败或运行期外部业务请求进入失败报告。
 - `assertServedAssetMatchesFile(responseMeta, installedFilePath)`：逐字节比对 HTTP 下发 JS 与 `profile/node_modules/...` 文件的 SHA-256；支持标记黑名单扫描（例如断言 `verification-viewport.js` 不含 `formal-*`、`seedthree`、`UnrealBloom` 等正式标记）。
 - `diffPngRegion(pngBufferA, pngBufferB, ignoreYBands?)`：提供与本次 `e2e-cross-pages.mjs` 同源的 PNG 逐像素比较能力（例如排除 `management.css` 既有的分组标题行差异或确认相机切换前后画面确实产生渲染像素变化）。
 
@@ -92,8 +92,8 @@ export interface RunningSandbox {
 
 ### 3.1 标签划分
 
-- `@packed`：必装真实 `.tgz` 包并走 `dsh plugin add` 启动，验证包内资产清单与装配互斥逻辑。
-- `@smoke`：5 分钟内的快速主链路冒烟（装配 + 壳层菜单 + 图像调整联动 + 轻量正式大屏首帧）。
+- 所有一期用例标记 `@packed`，共同消费候选的两份真实 `.tgz`。`npm run test:e2e:packed` 执行 01、02、04、06 四组完整回归。
+- 在各组中给代表性正向用例加 `@smoke`。`npm run test:e2e:smoke` 仅执行显式装配、导航、图像设置保存和最小模型首帧。B/C 装配矩阵、冲突和空目录等完整回归由 `packed` 入口执行。
 - `@cross-page`：跨多个管理页面/大屏页面的联合流与 `BroadcastChannel` 实时同步。
 - `@webgl`：需要启用 Chrome WebGL2 / SwiftShader 渲染画布。
 
@@ -101,10 +101,10 @@ export interface RunningSandbox {
 
 | 阶段 | Spec 文件 | 标签 | 核心断言（精选，不与 L1 重复） | 对应替代的旧入口 |
 | --- | --- | --- | --- | --- |
-| **一期** | `01-packed-assembly.spec.mjs` | `@packed @smoke` | 双 `.tgz` 清单（9 个必备 `dist/`、根包 `web/` 禁含 3 个视口源文件）；场景 A 15 页 200；场景 B `legacy-bundle` 线路域全部 404；场景 C 双序（`core-first`/`assets-first`）确定性单行报错拦停冲突子包；验证入口 SHA-256 与 0 正式标记泄漏 | 本次临时脚本 `c-variant` / `c-repeat` / `07-a-viewport-asset-check` |
-| **一期** | `02-workspace-shell.spec.mjs` | `@cross-page @smoke` | 6 管理页 + 正式大屏在去掉 `aria-current` 与 `lineTagId` 后 `#admin-menu` DOM 逐字节一致；五页侧栏截图逐字节一致（`meta-models` 记录既有的字重 500 差异范围）；`390×844` 窄屏抽屉可展开且无横向滚动 | `e2e-cross-pages.mjs`（AC4 段）、减弱对 `verify-open-design.mjs` 外部原型的硬依赖 |
-| **一期** | `04-image-adjustments.spec.mjs` | `@cross-page @smoke @webgl` | `/twin/image-adjustments` UI 保存 SMAA/Bloom → 刷新回读 → `409`/`404` 边界；已打开的 `/twin/scene-overview` 与 `/twin/scene-triple` 经 `BroadcastChannel` 就地重读且不重载页面、不重建 Canvas → 还原状态 | 原 `0` 覆盖的盲区（来自 `e2e-cross-pages` AC6 + `e2e-formal-boards` 联动） |
-| **一期** | `06-formal-boards.spec.mjs` | `@webgl @smoke` | 空目录态展示业务提示「没有可绘制的模型。请检查场景资产。」；用 `seed-minimal` 注入测试模型后，`scene-s0`/`s1` WebGL2 `ready` 且绘制三角形 > 0、视角切换就地生效（前后画布像素差异 > 0）；空间绑定保存后已打开三屏 `scene-s2` 就地转为 `ready` | `e2e-formal-boards.mjs` + 补足 `verify-container-spaces.mjs` 在无真资产环境的空白 |
+| **一期** | `01-packed-assembly.spec.mjs` | `@packed`，正向子集 `@smoke` | 检查必备产物与排除文件。A 显式装配后，比对 HTTP 资源与对应包内文件的 SHA-256，并检查验证视口的正式模块标记。B 的兼容管理页可访问，线路域返回 404。C 两种顺序均报告重复挂载，冲突项未激活，健康页面仍能访问。 | PR #19 双包装配矩阵 |
+| **一期** | `02-workspace-shell.spec.mjs` | `@packed @cross-page`，正向子集 `@smoke` | 六个管理页与正式大屏对照导航的分组、顺序、可见链接与目标。分别核对当前页高亮及线路参数。在 `390×844` 窗口验证抽屉开合、链接可达和无横向溢出。历史截图供诊断。 | PR #19 跨页验收 |
+| **一期** | `04-image-adjustments.spec.mjs` | `@packed @cross-page @webgl`，正向子集 `@smoke` | UI 保存 SMAA/Bloom 后可刷新回读。旧修订返回 409，未知容器返回 404，已存配置保持原值。已打开的总览与三屏在原页面和画布上重读生效。 | PR #19 跨页与大屏验收 |
+| **一期** | `06-formal-boards.spec.mjs` | `@packed @webgl`，正向子集 `@smoke` | 空目录的总览和三屏显示缺少可绘模型的提示。通过公开资产与空间接口注入并绑定最小 GLB 后，s0/s1 报告 WebGL2 就绪且三角形数大于零。切换视角在原画布生效，绑定变更后已打开的三屏 s2 就绪。 | PR #19 正式大屏验收 |
 | **二期** | `03-environment-presets.spec.mjs` | `@cross-page @webgl` | 预设新建/编辑/冲突 409 保留草稿 + 复制 + 绑定 `formal`/`stage` 容器 → 409 引用删除保护 → 解绑 → 删除 + 「在场景中预览」跳转验证（使用 `seed-minimal` 提供默认可绑定容器模型） | `e2e-cross-pages`（AC5）+ 收编 `verify-environment-editor.mjs` |
 | **二期** | `05-vegetation-admin.spec.mjs` | `@cross-page` | `window.vegEditor === undefined` + ESM 命名导出 `vegEditor` 10 方法齐备 + 草稿刷新保留 + 新建/编辑/删除与修订递增 + 窄屏适配 | `e2e-cross-pages`（AC7）与 `verify-vegetation-admin*` 合并去重 |
 | **二期** | `07-scene-verification.spec.mjs` | `@webgl` | 衔接现有 `verify-scene.mjs` 与 `verify-scene-stage.mjs` 的体积云、阴影、雾效、太阳染色及多格切换竞争与删除守卫 | 统一封装 `verify:scene` 与 `verify:scene-stage` 入口 |
@@ -129,7 +129,7 @@ export interface RunningSandbox {
 
 在实施一期 PR 时同步核对：
 1. `scripts/check-architecture.mjs`：`e2e/**` 只允许导入 `node:*`、`playwright`、`e2e/harness/**` 与包公开导出（若需读取包版本/清单），**禁止穿透导入 `src/**` 或 `packages/dsh-seedthree-renderer/src/**`**，守住黑盒原则。
-2. `scripts/check-dead-modules.mjs`：`e2e/**` 明确归属端到端测试域，不纳入运行时入口死代码误报，但需允许对 `e2e/harness/**` 自身孤儿文件的检测（或随 `test/**` 规则处理）。
+2. `scripts/check-dead-modules.mjs` 负责根包和渲染包的前端构建图。E2E 的源码访问边界由架构检查负责。
 3. `package.json`：`npm test` 保持纯 Node 零外部环境通过；新增 `"test:e2e:packed"` 与 `"test:e2e:smoke"` 显式入口。
 
 ---
