@@ -22,8 +22,10 @@ function menu(ctx: Context) {
     ? '<a href="/twin/environment-presets" class="admin-menu-link">环境预设</a>' : ''
   const meshDirectory = ctx.get('tunnelAssetsAdmin')
     ? '<a href="/twin/models#/mesh-manager" class="admin-menu-link">网格目录</a>' : ''
+  const imageAdjustments = ctx.get('tunnelImageAdjustmentsAdmin')
+    ? '<a href="/twin/image-adjustments" class="admin-menu-link">图像调整</a>' : ''
   return `<aside class="admin-sidebar"><nav data-od-slot="nav" aria-label="管理菜单">
-    <section><h2>场景运维</h2>${environment}<a href="${root}" aria-current="page" class="admin-menu-link">植被配置</a></section>
+    <section><h2>场景运维</h2>${environment}${imageAdjustments}<a href="${root}" aria-current="page" class="admin-menu-link">植被配置</a></section>
     <section><h2>资源管理</h2>${meshDirectory}
       <a href="${root}?source=mesh" class="admin-menu-link">网格绑定</a></section>
   </nav></aside>`

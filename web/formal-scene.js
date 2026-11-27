@@ -1,5 +1,6 @@
 import { createBufferLoader, createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
 import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
+import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js'
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
@@ -69,7 +70,7 @@ function addCameraSelect(spec, slotId) {
   return select
 }
 
-async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetationRenderer) {
+async function mountSlot(spec, assetBuffer, signal, data, instances) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
@@ -125,14 +126,17 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetation
   function dispose() {
     signal.removeEventListener('abort', dispose)
     cameras?.removeEventListener('change', changeCamera)
+    instances.delete(instance)
     instance?.dispose()
   }
   try {
     instance = createSceneContainerInstance(host, {
       ...spec,
-      vegetationInputs,
-      vegetationRenderer,
+      vegetationInputs: data.vegetationInputs,
+      vegetationRenderer: data.vegetationRenderer,
+      imageAdjustments: imageSettingsFor(data.imageAdjustments, container.id),
       onVegetationIssue(message) { report([{ name: '植被', message }]) },
+      onImageAdjustmentsIssue(message) { report([{ name: '图像调整', message }]) },
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
       assetBuffer,
       onInteractive: showAvailable,
@@ -156,6 +160,7 @@ async function mountSlot(spec, assetBuffer, signal, vegetationInputs, vegetation
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
+    instances.set(instance, container.id)
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', changeCamera)
     const mounted = await instance.mount()
@@ -186,8 +191,10 @@ async function loadScene(signal) {
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
-      await Promise.all(data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime,
-        data.vegetationInputs, data.vegetationRenderer)))
+      const instances = new Map()
+      const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data, instances))
+      if (data.imageAdjustments !== undefined) watchImageSettings(data.imageAdjustments, instances, lifetime)
+      await Promise.all(mounts)
     } finally { assetBuffer.clear() }
   } catch (error) {
     if (signal.aborted) return

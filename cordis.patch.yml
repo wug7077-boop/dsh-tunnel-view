@@ -1,3 +1,5 @@
 - insert:
     - id: dsh-tunnel-view
       name: dsh-tunnel-view
+    - id: tunnel-image-adjustments
+      name: dsh-tunnel-view/image-adjustments

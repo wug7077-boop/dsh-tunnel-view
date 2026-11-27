@@ -8,8 +8,13 @@ const formal = 'src/formal-scene-plugin.ts'
 const assets = 'src/management-plugin.ts'
 const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
+const imageAdjustments = 'src/image-adjustments-plugin.ts'
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 const boundaries = [
+  { from: [main, formal], rule: '大屏通过只读服务发现图像调整插件。',
+    rejects: target => target === imageAdjustments },
+  { from: [imageAdjustments], rule: '图像调整插件独立提供设置和管理页面。',
+    rejects: target => [main, formal, assets, verification, environment, 'src/formal-scene.ts'].includes(target) },
   { from: [main, formal, 'web/scene-viewport.js'], rule: '宿主通过服务发现渲染器，构建时独立于森林实现。',
     rejects: target => /(^|\/)(dsh-seedthree-renderer|seedthree)(\/|$)/.test(target) },
   { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
@@ -35,6 +40,7 @@ function moduleId(from, specifier) {
   if (specifier === 'dsh-tunnel-view/scene-assets-contract') return 'src/scene-assets-contract.ts'
   if (specifier === 'dsh-tunnel-view/scene-verification') return verification
   if (specifier === 'dsh-tunnel-view/environment') return environment
+  if (specifier === 'dsh-tunnel-view/image-adjustments') return imageAdjustments
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'
   if (specifier === 'dsh-tunnel-view') return main
   if (!specifier.startsWith('.')) return specifier

@@ -11,6 +11,35 @@ import { sceneAssetsService } from 'dsh-tunnel-view/scene-assets-contract'
 import * as verificationPlugin from 'dsh-tunnel-view/scene-verification'
 import * as environmentPlugin from 'dsh-tunnel-view/environment'
 import { vegetationService } from 'dsh-tunnel-view/vegetation-contract'
+import * as imageAdjustmentsPlugin from 'dsh-tunnel-view/image-adjustments'
+
+test('正式容器随图像调整插件装卸显示菜单、发布设置，模型视口始终可用', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } })
+  ctx.provide(sceneAssetsService, { resolve: async queries => queries.map(() => ({ assets: [], issues: [] })) })
+  await ctx.plugin(formalPlugin).await()
+  const get = path => routes.get(path.split('?')[0]).resource(new Request('http://localhost' + path))
+  const layout = () => get('/twin/api/formal-scene?layout=layout-work').then(response => response.json())
+  const menu = () => get('/twin/scene-containers').then(response => response.text())
+  assert.doesNotMatch(await menu(), /href="\/twin\/image-adjustments"/)
+  assert.equal((await layout()).imageAdjustments, undefined)
+  const image = await ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
+  assert.match(await menu(), /href="\/twin\/image-adjustments"/)
+  const active = await layout()
+  assert.equal(active.slots.length, 3)
+  for (const slot of active.slots) {
+    const row = active.imageAdjustments.containers.find(row => row.id === slot.baseline.container.id)
+    assert.ok(row && !row.smaa && !row.bloom)
+  }
+  await image.dispose()
+  assert.doesNotMatch(await menu(), /href="\/twin\/image-adjustments"/)
+  assert.equal((await layout()).imageAdjustments, undefined)
+})
 
 test('正式场景按实际版本和内容摘要装配普通林带模型', async t => {
   const ctx = new Context()

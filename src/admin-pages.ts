@@ -14,6 +14,7 @@ const pages = [
   { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏' },
   { path: '/twin/scene-containers', file: 'scene-containers.html', title: '场景容器' },
   { path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设' },
+  { path: '/twin/image-adjustments', file: 'image-adjustments.html', title: '图像调整' },
   { path: '/twin/vegetation-config', file: 'vegetation-admin.html', title: '植被配置' },
   { path: '/twin/meta-models', file: 'management.html', title: '元模型管理' },
   { path: '/twin/models', file: 'management.html', title: '模型管理' },
@@ -28,10 +29,12 @@ const adminScopes = {
   formal: { service: 'tunnelFormalAdmin', home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/' },
   assets: { service: 'tunnelAssetsAdmin', home: '/twin/meta-models', shared: '/twin/assets/static/' },
   vegetation: { service: 'tunnelVegetationAdmin', home: '/twin/vegetation-config', shared: '/twin/vegetation-config/' },
+  imageAdjustments: { service: 'tunnelImageAdjustmentsAdmin', home: '/twin/image-adjustments', shared: '/twin/image-adjustments/assets/' },
 } as const
 type Scope = keyof typeof adminScopes
 
 function pageScope(path: string): Scope {
+  if (path === '/twin/image-adjustments') return 'imageAdjustments'
   if (path.split(/[?#]/, 1)[0] === '/twin/vegetation-config') return 'vegetation'
   if (verificationPaths.has(path)) return 'verification'
   if (formalPaths.has(path)) return 'formal'
@@ -47,11 +50,14 @@ const assets = [
   ['/twin/scene-stage/scene-stage.js', 'scene-stage.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-stage/scene-stage.css', 'scene-stage.css', 'text/css; charset=utf-8'],
   ['/twin/formal-scene/formal-scene.js', 'formal-scene.js', 'application/javascript; charset=utf-8'],
+  ['/twin/formal-scene/formal-image-settings.js', 'formal-image-settings.js', 'application/javascript; charset=utf-8'],
   ['/twin/formal-scene/formal-scene.css', 'formal-scene.css', 'text/css; charset=utf-8'],
   ['/twin/scene-containers/scene-containers.js', 'scene-containers.js', 'application/javascript; charset=utf-8'],
   ['/twin/scene-containers/scene-containers.css', 'scene-containers.css', 'text/css; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.js', 'environment-presets.js', 'application/javascript; charset=utf-8'],
   ['/twin/environment-presets/environment-presets.css', 'environment-presets.css', 'text/css; charset=utf-8'],
+  ['/twin/image-adjustments/assets/image-adjustments.js', 'image-adjustments.js', 'application/javascript; charset=utf-8'],
+  ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css', 'text/css; charset=utf-8'],
   ['/twin/admin-assets/layout-csv.js', 'layout-csv.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/workspace-menu.js', 'workspace-menu.js', 'application/javascript; charset=utf-8'],
   ['/twin/admin-assets/query.js', 'admin-query.js', 'application/javascript; charset=utf-8'],
@@ -62,7 +68,7 @@ const assets = [
 
 const menuGroups = [
   { title: '线路工程', routes: ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'] },
-  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/scene-containers', '/twin/vegetation-config'] },
+  { title: '场景运维', routes: ['/twin/scene-verification', '/twin/environment-presets', '/twin/image-adjustments', '/twin/scene-containers', '/twin/vegetation-config'] },
   { title: '资源管理', routes: ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/models#/mesh-manager', '/twin/vegetation-config?source=mesh'] },
   { title: '可视化大屏', newTab: true, routes: ['/twin/scene-stage', '/twin/scene-overview', '/twin/scene-triple'] },
 ]
@@ -147,6 +153,7 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
     const formalQuery = scope === 'formal' && file === 'admin-query.js'
     const owner = [...verificationPaths].some(prefix => path.startsWith(prefix + '/')) ? 'verification'
       : path.startsWith('/twin/formal-scene/') || path.startsWith('/twin/scene-containers/') ? 'formal'
+      : path.startsWith(adminScopes.imageAdjustments.shared) ? 'imageAdjustments'
       : file === 'management-shell.css' ? 'assets' : 'main'
     if (!shared && !formalQuery && owner !== scope) continue
     const route = (shared && !main) || formalQuery ? sharedPrefix + file : path

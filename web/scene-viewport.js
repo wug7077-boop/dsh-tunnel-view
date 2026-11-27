@@ -9,6 +9,7 @@ import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
 import { createSceneAmbience } from './scene-ambience.js'
 import { createSceneClouds } from './scene-clouds.js'
+import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
@@ -230,6 +231,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let deferredDraw = false
   let disposed = false
   let pointerStart
+  let imageAdjustmentConfig = run.imageAdjustments
+  const imageAdjustments = createSceneImageAdjustments(renderer, draw, run.onImageAdjustmentsIssue)
+  imageAdjustments.configure(imageAdjustmentConfig)
   let keepInFrame = formal && run.autoFrame
   const shadows = createSceneShadows(renderer, scene)
   const forestAssets = new Set(run.geometries?.filter(row => row.vegetationEnabled).map(row => row.assetKey))
@@ -264,13 +268,13 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     sky.beforeDraw()
     clouds.beforeDraw()
     forest?.beforeDraw(lighting.sunFrame)
-    renderer.render(scene, camera)
+    const sceneTriangles = imageAdjustments.render(scene, camera)
     forest?.afterDraw()
     const shadowFrame = shadows.evidence()
     canvas.dataset.cameraPosition = JSON.stringify(camera.position.toArray())
     canvas.dataset.cameraTarget = JSON.stringify(controls.target.toArray())
     const cloudFrame = clouds.evidence()
-    canvas.dataset.triangles = String(renderer.info.render.triangles - sky.drawnTriangles() - cloudFrame.drawn * 12 - (shadowFrame.receiverDrawn ? 2 : 0))
+    canvas.dataset.triangles = String(sceneTriangles - sky.drawnTriangles() - cloudFrame.drawn * 12 - (shadowFrame.receiverDrawn ? 2 : 0))
     canvas.dataset.cloud = JSON.stringify(cloudFrame)
     canvas.dataset.sky = String(sky.drawnTriangles() > 0)
     canvas.dataset.shadow = JSON.stringify(shadowFrame)
@@ -296,6 +300,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     const { clientWidth: width, clientHeight: height } = host
     if (!width || !height) return
     renderer.setSize(width, height, false)
+    imageAdjustments.resize()
     camera.aspect = width / height
     canvas.dataset.aspect = String(camera.aspect)
     camera.updateProjectionMatrix()
@@ -316,6 +321,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   function contextLost(event) {
     event.preventDefault()
+    imageAdjustments.dispose()
     if (forest && interactive) {
       awaitingRestoredFrame = false
       controls.enabled = false
@@ -355,6 +361,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   canvas.addEventListener('webglcontextrestored', () => {
     if (canvas.dataset.contextState !== 'lost') return
     awaitingRestoredFrame = true
+    imageAdjustments.configure(imageAdjustmentConfig)
     lighting.invalidateShadow()
     draw()
   }, { signal: lifetime.signal })
@@ -482,6 +489,13 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   return {
+    setImageAdjustments(settings) {
+      if (lifetime.signal.aborted) return
+      imageAdjustmentConfig = settings
+      if (renderer.getContext().isContextLost()) return
+      imageAdjustments.configure(settings)
+      draw()
+    },
     async setEnvironment(environment) {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
       await nextFrame(signal)
@@ -584,7 +598,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         }
       }
       if (controls.target.distanceTo(center) > Math.max(1e-6, radius * 1e-5)
-          || !renderer.info.render.triangles || renderer.getContext().isContextLost()) {
+          || Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
         throw new Error('镜头落位时未能核实目标模型，请重新验证。')
       }
       return '「' + baseline.model.name + '」已在目标视口完整入镜。'
@@ -601,6 +615,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       controls.removeEventListener('change', drawOnCameraChange)
       controls.removeEventListener('start', stopAutoFrame)
       controls.dispose()
+      imageAdjustments.dispose()
       terrain?.dispose()
       disposeModel(model)
       shadows.dispose()

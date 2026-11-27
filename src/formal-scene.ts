@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
+import { imageAdjustmentsService, type ImageAdjustmentsService } from './image-adjustments-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { sceneSpaceBindings } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
@@ -111,13 +112,19 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
       const id = new URL(request.url).searchParams.get('layout')
       const layout = fixture.layouts.find(entry => entry.id === id)
       if (!layout) throw new VerificationError(404, '找不到原场景布局。')
-      const [environment, spaceSettings] = await Promise.all([bindings.read(), spaces.read()])
+      const imageProvider = ctx.get(imageAdjustmentsService) as ImageAdjustmentsService | undefined
+      const [environment, spaceSettings, imageAdjustments] = await Promise.all([
+        bindings.read(), spaces.read(), imageProvider?.read().catch(() => null),
+      ])
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService) as SceneEnvironmentService | undefined
       const selection = layout.config.slots.map(slot => selectSlot(slot, spaceSettings.byContainer))
       const resolved = await catalog().resolve(selection.map(row => row.query))
       const slots = await Promise.all(selection.map((row, index) => assemble(row, resolved[index], assets, provider, byId)))
+      if (imageAdjustments === null) {
+        for (const slot of slots) slot.issues.push({ message: '暂时无法读取图像调整，大屏将重试。' })
+      }
       const vegetation = ctx.get(vegetationService) as SceneVegetationService | undefined
       const vegetationInputs: Record<string, VegetationView> = {}
       const surfacePresets = new Map<string, { id: string; name: string; type: string; config: unknown }>()
@@ -151,7 +158,7 @@ export function registerFormalScene(ctx: Context, bindingFile?: string, spaceFil
           }
         }
       }
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs,
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs, imageAdjustments,
         surfacePresets: [...surfacePresets.values()],
         vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })

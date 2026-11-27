@@ -199,6 +199,21 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 浏览器回归在相同全屏镜头下比较太阳投射开启与关闭的像素，并检查大屏和分屏参数表单的选中档位及阴影值。无桌面环境时可在命令前使用 `xvfb-run -a -s '-screen 0 2700x1200x24'`，以覆盖超宽窗口和全屏。
 
+## 图像调整
+
+在管理菜单的「场景运维 → 图像调整」选择正式容器，分别设置 SMAA 抗锯齿和 Bloom 辉光，然后点「保存设置」。SMAA 平滑桥栏、管线等斜边，Bloom 使整幅画面中超过亮度阈值的区域向周围泛光。四个容器分别保存，初始均关闭。同源大屏收到设置页的通知后会原地更新。其他终端上的可见大屏约每 15 秒读取一次设置。切换效果保留模型和镜头。
+
+默认 bundle 包含该插件。自行编排 profile 时，可在 `insert` 中添加以下条目。各实例使用独立的数据库路径。
+
+```yaml
+- id: tunnel-image-adjustments
+  name: dsh-tunnel-view/image-adjustments
+  config:
+    stateFile: /path/to/image-adjustments.sqlite
+```
+
+受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。同源 `POST` 提交 `{containerId, revision, smaa, bloom}`，其他人已保存时返回 HTTP 409。停用插件会移除菜单和设置接口，大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
+
 ## 工作台导航与窄屏布局
 
 管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。

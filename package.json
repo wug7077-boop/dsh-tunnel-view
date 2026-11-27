@@ -1,6 +1,6 @@
 {
   "name": "dsh-tunnel-view",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "private": true,
   "description": "DSH 隧道业务插件",
   "type": "module",
@@ -35,6 +35,14 @@
       "types": "./dist/scene-environment-plugin.d.ts",
       "default": "./dist/scene-environment-plugin.js"
     },
+    "./image-adjustments": {
+      "types": "./dist/image-adjustments-plugin.d.ts",
+      "default": "./dist/image-adjustments-plugin.js"
+    },
+    "./image-adjustments-contract": {
+      "types": "./dist/image-adjustments-contract.d.ts",
+      "default": "./dist/image-adjustments-contract.js"
+    },
     "./vegetation": {
       "types": "./dist/vegetation-plugin.d.ts",
       "default": "./dist/vegetation-plugin.js"
@@ -52,6 +60,7 @@
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",
+    "!web/scene-image-adjustments.js",
     "!web/scene-sky.js",
     "!web/scene-ambience.js",
     "!web/scene-clouds.js",

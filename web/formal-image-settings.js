@@ -1,0 +1,44 @@
+const off = { smaa: false, bloom: false }
+
+export function imageSettingsFor(snapshot, containerId) {
+  return snapshot?.containers.find(row => row.id === containerId) ?? off
+}
+
+// Each layout owns its subscriptions. Updating a viewport preserves its model buffers and camera.
+export function watchImageSettings(initial, instances, signal) {
+  let snapshot = initial
+  let pending
+  async function refresh() {
+    if (signal.aborted || document.hidden) return
+    pending?.abort()
+    const request = new AbortController()
+    pending = request
+    try {
+      const response = await fetch('/twin/api/image-adjustments', {
+        cache: 'no-store', signal: AbortSignal.any([signal, request.signal]),
+      })
+      if (!response.ok && response.status !== 404) return
+      const next = response.ok ? await response.json() : null
+      if (signal.aborted || request.signal.aborted || (next && !Array.isArray(next.containers))) return
+      for (const [instance, id] of instances) {
+        const before = imageSettingsFor(snapshot, id)
+        const after = imageSettingsFor(next, id)
+        if (after.smaa !== before.smaa || after.bloom !== before.bloom) instance.setImageAdjustments(after)
+      }
+      snapshot = next
+    } catch {
+      // A temporary outage leaves the current image on screen until the next refresh.
+    } finally {
+      if (pending === request) pending = undefined
+    }
+  }
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-image-adjustments') : null
+  channel?.addEventListener('message', refresh, { signal })
+  document.addEventListener('visibilitychange', refresh, { signal })
+  const timer = setInterval(refresh, 15000)
+  signal.addEventListener('abort', () => {
+    clearInterval(timer)
+    channel?.close()
+  }, { once: true })
+  void refresh()
+}
