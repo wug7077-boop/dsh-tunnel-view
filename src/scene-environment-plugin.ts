@@ -199,17 +199,18 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
   const originals = () => loadCatalog(file, editableCatalogFile)
   // 各插件登记的容器目录。在线与离线目录分开汇总，同一 id 有在线目录时只认在线的。
   const providers: PresetReferenceProvider[] = []
-  async function bindings(offline: boolean) {
+  async function readProviders(selected: PresetReferenceProvider[]) {
     // 字段顺序沿用预设管理页原先收到的行结构。
-    const rows = await Promise.all(providers.filter(row => Boolean(row.offline) === offline).map(async provider =>
+    const rows = await Promise.all(selected.map(async provider =>
       (await provider.listBindings()).map(({ id, name, enabled, presetId, href, revision, editable }) =>
         ({ id, name, enabled, presetId, ...(href && { href }), kind: provider.id, revision, editable }))))
     return rows.flat()
   }
   async function references(presetId?: string): Promise<PresetReference[]> {
-    const [online, offline] = await Promise.all([bindings(false), bindings(true)])
-    const live = new Set(online.map(row => row.kind))
-    return [...online, ...offline.filter(row => !live.has(row.kind))]
+    const online = providers.filter(row => !row.offline)
+    const live = new Set(online.map(row => row.id))
+    const active = [...online, ...providers.filter(row => row.offline && !live.has(row.id))]
+    return (await readProviders(active))
       .filter(row => presetId === undefined || row.presetId === presetId)
   }
 
@@ -378,7 +379,7 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
       return () => { const index = providers.indexOf(provider); if (index >= 0) providers.splice(index, 1) }
     },
     async listBindings() {
-      return bindings(false)
+      return readProviders(providers.filter(row => !row.offline))
     },
     listReferences(presetId?: string) {
       return references(presetId)

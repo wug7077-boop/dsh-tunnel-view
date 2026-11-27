@@ -156,3 +156,27 @@ test('主入口与 legacy-bundle 按原绑定文件登记只读的离线目录�
     assert.equal((await remove()).status, 200, label)
   }
 })
+
+test('同 id 在线目录存在时不触发被覆盖的离线目录（即使在线目录为空或离线目录不可读）', async t => {
+  const { ctx } = host(t)
+  await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
+  const service = ctx.get(environment.environmentService)
+  let offlineCalled = false
+  service.registerReferenceProvider({
+    id: 'formal', offline: true,
+    async listBindings() {
+      offlineCalled = true
+      throw new Error('不应读取被在线目录覆盖的离线文件')
+    },
+  })
+  const unregister = service.registerReferenceProvider({
+    id: 'formal',
+    async listBindings() { return [] },
+  })
+  assert.deepEqual(await service.listReferences(), [])
+  assert.equal(offlineCalled, false)
+  // 在线目录注销后才回退到离线目录。
+  unregister()
+  await assert.rejects(service.listReferences(), /不应读取被在线目录覆盖的离线文件/)
+  assert.equal(offlineCalled, true)
+})
