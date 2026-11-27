@@ -7,15 +7,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 // Drive the shipped viewport, OrbitControls and forest loop on the CPU. Substitute
 // the GPU renderer and forest assets at their normal module boundaries.
-const viewport = new URL('../web/scene-viewport.js', import.meta.url).href
+const web = new URL('../web/', import.meta.url).href
 const hooks = registerHooks({ resolve(specifier, context, next) {
-  if ((context.parentURL === viewport && specifier === 'three') ||
+  if ((context.parentURL?.startsWith(web) && specifier === 'three') ||
       specifier === '/twin/formal-scene/assets/seedthree-viewport.js') {
     return { url: import.meta.url, shortCircuit: true }
   }
   return next(specifier, context)
 } })
 after(() => hooks.deregister())
+const viewport = new URL('../web/scene-viewport.js', import.meta.url).href
 const viewportCleanups = new WeakMap()
 
 export * from 'three'

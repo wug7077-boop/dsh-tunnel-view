@@ -65,6 +65,8 @@ const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/sr
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
+const seedthreeImplementation = target => /(^|\/)(dsh-seedthree-renderer|seedthree)(\/|$)/.test(target)
+
 function boundaries(modules) {
   return [
     { from: [main, formal], rule: '大屏通过只读服务发现图像调整插件。',
@@ -72,7 +74,10 @@ function boundaries(modules) {
     { from: [imageAdjustments], rule: '图像调整插件独立提供设置和管理页面。',
       rejects: target => [main, formal, assets, verification, environment, 'src/formal-scene.ts'].includes(target) },
     { from: [main, formal, 'web/scene-viewport.js'], rule: '宿主通过服务发现渲染器，构建时独立于森林实现。',
-      rejects: target => /(^|\/)(dsh-seedthree-renderer|seedthree)(\/|$)/.test(target) },
+      rejects: seedthreeImplementation },
+    { from: ['web/viewport-core.js', 'web/verification-viewport.js'],
+      rule: '视口内核与单模型验证入口只含通用视口能力，不得依赖正式场景实现、图像后处理或森林实现。',
+      rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\./.test(target) || seedthreeImplementation(target) },
     { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
       rejects: target => target === environment },
     { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',

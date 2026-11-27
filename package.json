@@ -69,6 +69,8 @@
     "!dist/web/seedthree-viewport.js",
     "web",
     "!web/scene-viewport.js",
+    "!web/verification-viewport.js",
+    "!web/viewport-core.js",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",

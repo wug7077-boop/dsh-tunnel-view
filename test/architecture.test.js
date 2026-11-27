@@ -37,6 +37,31 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
   assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/chainage.ts src/mileage.ts node:fs/promises'))
 })
 
+test('视口内核与单模型验证入口不依赖正式场景实现与森林实现', t => {
+  const kernel = 'web/viewport-core.js '
+  const verification = 'web/verification-viewport.js '
+  const { violations } = checkArchitecture(fixture(t, {
+    'web/viewport-core.js': ['import "./formal-scene-models.js"', 'import "./gltf-primitive-identity.js"',
+      'import "./scene-image-adjustments.js"', 'import "./adapter.js"', 'import "./scene-fog.js"'].join('\n'),
+    'web/adapter.js': 'import "dsh-seedthree-renderer"',
+    'web/scene-fog.js': 'import { Scene } from "three"',
+    'web/verification-viewport.js': ['import "./formal-vegetation.js"', 'import "./viewport-core.js"',
+      'import "./scene-fog.js"'].join('\n'),
+  }))
+  // 直接导入与经适配层、经内核的间接导入都报；基础环境栈与 three 不在禁止之列。
+  assert.deepEqual(violations.map(({ chain }) => chain.join(' ')).sort(), [
+    verification + 'web/formal-vegetation.js',
+    verification + 'web/viewport-core.js web/adapter.js dsh-seedthree-renderer',
+    verification + 'web/viewport-core.js web/formal-scene-models.js',
+    verification + 'web/viewport-core.js web/gltf-primitive-identity.js',
+    verification + 'web/viewport-core.js web/scene-image-adjustments.js',
+    kernel + 'web/adapter.js dsh-seedthree-renderer',
+    kernel + 'web/formal-scene-models.js',
+    kernel + 'web/gltf-primitive-identity.js',
+    kernel + 'web/scene-image-adjustments.js',
+  ])
+})
+
 const renderer = 'packages/dsh-seedthree-renderer/'
 
 function fixture(t, files) {

@@ -39,8 +39,36 @@
 1. **按文件分桶写锁**：本地 JSON 写入由 `serializeFileWrite(filePath, fn)` 按规范化路径分桶串行，跨文件引用完整性操作严格遵守「先全局锁 `serializeSceneWrite`，后文件锁 `serializeFileWrite`」次序，杜绝死锁与并发覆盖。
 2. **异步非阻塞静态资源**：禁止在 HTTP 请求处理器中调用 `readFileSync`。
 3. **高频新域独立建表红线**：PostgreSQL `tunnel_view.catalog`（`id = 1` 单行 JSONB）冻结为仅服务现有静态资产/空间目录，后续新增设备台账、测点绑定、实时状态、联动与批量控制等高频实体必须独立建表（`tunnel_view.<domain>_*`）并采用行级 `revision` 乐观锁，严禁继续写入 `tunnel_view.catalog` 或复用全局 advisory lock `pg_advisory_xact_lock(20261123, 4178)`。
+4. **行级乐观锁 Repository 参考规范**：新域表带 `revision` 列，写入以调用方读到的修订为条件，影响行数为 0 即判定冲突并返回 HTTP 409，由调用方重新读取后重试；读写都由领域自己的 Repository 承担，不经过目录连接池。参考接口：
+
+    ```ts
+    interface RevisionedRepository<Row extends { id: number; revision: number }, Input> {
+      read(id: number): Promise<Row | undefined>
+      /** 按 expectRevision 写入；期间已被他人改写时返回 null，调用方返回 409。 */
+      update(id: number, expectRevision: number, input: Input): Promise<Row | null>
+    }
+    ```
+
+    ```sql
+    UPDATE tunnel_view.<domain>_rows
+    SET revision = revision + 1, body = $3
+    WHERE id = $1 AND revision = $2
+    RETURNING revision, body
+    ```
+
+   现有目录的 `State` 顶级字段冻结为 `schemaVersion`、`nextId`、`templates`、`models`、`resources`、`placements`、`spaces`；锁键与目录表只允许出现在 `src/management/storage.ts`，由 `test/storage-isolation.test.js` 在 `npm test` 中拦截。
+
+### 5. 视口内核与扩展拆分
+
+`web/scene-viewport.js` 原先以 `Array.isArray(run.geometries)` 在单模型验证与正式场景之间分流，同一文件混放通用渲染能力与正式地形、模型合批、植被、图像后处理、拾取，验证入口因此也携带全部正式实现。P2 拆为三层：
+
+1. **纯内核 `web/viewport-core.js`**：`createViewportCore(host, run, onContextLost, options)` 负责 WebGLRenderer、PerspectiveCamera、OrbitControls、ResizeObserver、GLB 解析、基础环境栈、取景、环境切换与上下文丢失恢复。内核不得导入 `formal-*`、`scene-image-adjustments.js`、`gltf-primitive-identity.js` 或任何森林实现，也不含按运行参数分流的双模分支；`check:architecture` 按导入链拦截，`test/architecture.test.js` 附反例。
+2. **入口装配**：`web/scene-viewport.js` 保留为正式场景入口，新增 `web/verification-viewport.js` 为单模型验证入口，两者都导出 `createSceneContainerInstance` 与原有实例方法，HTTP 路径不变（验证作用域继续读 `/twin/scene-verification/assets/scene-viewport.js`，构建产物换成 `verification-viewport.js`）。差异以选项和两个策略注入：`mountModel(signal)` 决定模型怎么装，`frameDistance(view)` 决定镜头取多远。
+3. **ViewportExtension 钩子**：`onInit`、`canDraw`、`beforeDraw`/`afterDraw`、`render`、`onResize`、`onEnvironmentChanged`、`onCameraChange`、`survivesContextLoss`、`onContextLost`/`onContextRestored`、`dispose`。扩展在首帧之前就位，随内核一起释放；正式地形、植被、图像后处理与拾取改为扩展或策略，正式入口的逐帧证据字段保持不变。
+
+扩展约定与钩子表见 [DSH 插件约定 §视口内核与扩展](../reference/plugins.md#视口内核与扩展)。验证产物不得携带正式实现：`test/viewport-core.test.js` 以压缩后仍保留的标识符对照两个构建产物，并断言内核与验证入口源码不含正式场景概念。
 
 ## 后果
 
 - **正面**：新增业务插件与新隧道项目接入成本大幅降低；前端类型错误、架构越界、跨包穿透与共享 Schema 漂移在本地 `npm test` 即时拦截。
-- **代价**：新增 `src/` 文件必须在 `scripts/check-architecture.mjs` 的层级表中声明归属；双包新增共享配置模块须在 `scripts/check-shared-sync.mjs` 登记并双侧同步。
+- **代价**：新增 `src/` 文件必须在 `scripts/check-architecture.mjs` 的层级表中声明归属；双包新增共享配置模块须在 `scripts/check-shared-sync.mjs` 登记并双侧同步；新增视口入口须在视口边界的架构规则与 [`scripts/build-viewport.mjs`](../../scripts/build-viewport.mjs) 的双入口构建里登记。

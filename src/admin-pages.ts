@@ -92,7 +92,7 @@ const assets = {
     ['/twin/scene-verification/scene-verification.css', 'scene-verification.css'],
     ['/twin/scene-stage/scene-stage.js', 'scene-stage.js'],
     ['/twin/scene-stage/scene-stage.css', 'scene-stage.css'],
-    ['/twin/scene-verification/assets/scene-viewport.js', 'scene-viewport.js'],
+    ['/twin/scene-verification/assets/scene-viewport.js', 'verification-viewport.js'],
     ['/twin/scene-verification/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/scene-verification/assets/three.core.min.js', 'three.core.min.js'],
   ],
@@ -131,7 +131,7 @@ function sharedRoute(scope: Scope, file: string): string {
 
 // 这些是构建产物，其余静态资源取自 web/ 目录。
 const built = new Set(['environment-editor.js', 'management.js', 'management.css', 'scene-viewport.js',
-  'three.module.min.js', 'three.core.min.js'])
+  'verification-viewport.js', 'three.module.min.js', 'three.core.min.js'])
 const read = (file: string) => readFileSync(built.has(file) ? new URL('./web/' + file, import.meta.url)
   : new URL(`../web/${file}`, import.meta.url), 'utf8')
 const typeOf = (file: string) => file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8'
