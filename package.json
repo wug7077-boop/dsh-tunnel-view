@@ -11,6 +11,18 @@
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
+    "./legacy-bundle": {
+      "types": "./dist/legacy-bundle-plugin.d.ts",
+      "default": "./dist/legacy-bundle-plugin.js"
+    },
+    "./formal-scene-contract": {
+      "types": "./dist/formal-scene-contract.d.ts",
+      "default": "./dist/formal-scene-contract.js"
+    },
+    "./workspace-shell-contract": {
+      "types": "./dist/workspace-shell-contract.d.ts",
+      "default": "./dist/workspace-shell-contract.js"
+    },
     "./formal-scene": {
       "types": "./dist/formal-scene-plugin.d.ts",
       "default": "./dist/formal-scene-plugin.js"
@@ -57,6 +69,8 @@
     "!dist/web/seedthree-viewport.js",
     "web",
     "!web/scene-viewport.js",
+    "!web/verification-viewport.js",
+    "!web/viewport-core.js",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",
@@ -85,7 +99,10 @@
     "build:vegetation": "npm --prefix packages/dsh-seedthree-renderer run build",
     "verify:vegetation": "node scripts/verify-vegetation.mjs",
     "check:architecture": "node scripts/check-architecture.mjs",
-    "test": "npm run check:architecture && npm run build && npm run build:vegetation && node --test",
+    "check:types": "tsc -p tsconfig.frontend.json --noEmit && tsc -p packages/dsh-seedthree-renderer/tsconfig.frontend.json --noEmit",
+    "check:dead-modules": "node scripts/check-dead-modules.mjs",
+    "check:shared-sync": "node scripts/check-shared-sync.mjs",
+    "test": "npm run check:architecture && npm run check:types && npm run check:dead-modules && npm run check:shared-sync && npm run build && npm run build:vegetation && node --test \"test/**/*.test.js\" && npm --prefix packages/dsh-seedthree-renderer test",
     "prepack": "npm run build",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
     "verify:scene": "node scripts/verify-scene.mjs",

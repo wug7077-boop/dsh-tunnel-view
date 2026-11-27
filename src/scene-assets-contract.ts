@@ -67,3 +67,10 @@ export interface PublishedSceneModel {
   glbUrl: string
   meshes: PublishedScenePrimitive[]
 }
+
+// 资产与空间插件提供；正式大屏、植被等消费方按需读取，未装配时为 undefined。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    tunnelSceneAssets: SceneAssets
+  }
+}

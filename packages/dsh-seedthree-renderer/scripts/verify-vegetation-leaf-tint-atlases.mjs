@@ -1,14 +1,14 @@
 import * as THREE from 'three'
-import { buildAssets } from '../packages/dsh-seedthree-renderer/src/vendor/seedthree/src/api/seedthree.js'
+import { buildAssets } from '../src/vendor/seedthree/src/api/seedthree.js'
 import {
   acquireFarCardAsset, acquireSeedthreeFarCard, bakeTreeCard, degradeSeedthreeMaterials,
   prepareNearSourceCapture, releaseFarCardAsset, releaseSeedthreeFarCard, seedthreeExemplarCacheKey, shouldLoadLeafVariant,
-} from '../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/engine'
+} from '../src/frontend/src/scene-runtime/seedthree/engine'
 import {
   bakeBalancedFarCardAsset, bakeFarCardAsset, LOW_QUALITY_CONTRACT, releaseBakeContext,
-} from '../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/far-cards/baker'
-import { NEAR_SOURCE_CONTRACT } from '../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/far-cards/near-source'
-import { makeFarCardDescriptor } from '../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/far-cards/types'
+} from '../src/frontend/src/scene-runtime/seedthree/far-cards/baker'
+import { NEAR_SOURCE_CONTRACT } from '../src/frontend/src/scene-runtime/seedthree/far-cards/near-source'
+import { makeFarCardDescriptor } from '../src/frontend/src/scene-runtime/seedthree/far-cards/types'
 
 // Compact capture from the renderer source. Three crossed leaves with the production
 // PBR inputs keep software rasterization practical for all 32 balanced capture views.

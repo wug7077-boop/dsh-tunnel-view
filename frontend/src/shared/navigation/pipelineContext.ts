@@ -1,4 +1,4 @@
-import type { PersistedAnimationTarget } from '@twin/dsh-plugin/animation-contract'
+import type { PersistedAnimationTarget } from '@shared/types/animation-contract'
 import { pipelineReturnTarget, withPipelineReturn } from './pipelineReturn'
 
 export interface PipelineRootObjectRef {

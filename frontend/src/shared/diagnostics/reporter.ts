@@ -13,7 +13,7 @@
  *    后删除对应记录、构造时恢复未发送事件进队头（页面刷新后续传）；无 IDB 环境静默退化为
  *    不持久化；持久化异常一律静默，绝不打断上报主链路；dispose 不清库（刷新续传语义）。
  */
-import { redactText } from '../../../../dsh-plugin/src/shared/diagnostics-redaction'
+import { redactText } from './diagnostics-redaction'
 import type { DiagnosticsSink } from './logger'
 import { createIdbPersistence, type DiagnosticsPersistence } from './persistence'
 import type { DiagnosticsEvent } from './types'

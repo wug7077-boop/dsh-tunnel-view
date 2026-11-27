@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { ShaderLib } from 'three'
-import { createTree } from '../packages/dsh-seedthree-renderer/src/vendor/seedthree/src/api/seedthree.js'
+import { createTree } from '../src/vendor/seedthree/src/api/seedthree.js'
 
-const sceneRuntime = './packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree'
+const sceneRuntime = fileURLToPath(new URL('../src/frontend/src/scene-runtime/seedthree', import.meta.url))
 const exportsForTest = [
-  `export { degradeSeedthreeMaterials, prepareNearSourceCapture, seedthreeExemplarCacheKey } from '${sceneRuntime}/engine'`,
-  `export { applyNearSourceCapturePass } from '${sceneRuntime}/far-cards/near-source'`,
-  `export { makeFarCardDescriptor, farCardCacheKey } from '${sceneRuntime}/far-cards/types'`,
+  `export { degradeSeedthreeMaterials, prepareNearSourceCapture, seedthreeExemplarCacheKey } from './engine'`,
+  `export { applyNearSourceCapturePass } from './far-cards/near-source'`,
+  `export { makeFarCardDescriptor, farCardCacheKey } from './far-cards/types'`,
 ]
 const compiled = await build({
-  stdin: { contents: exportsForTest.join('\n'), resolveDir: process.cwd() },
+  stdin: { contents: exportsForTest.join('\n'), resolveDir: sceneRuntime },
   bundle: true, write: false, format: 'esm', platform: 'node', minify: true, logLevel: 'error',
 })
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))

@@ -1,6 +1,6 @@
 // Issue #11: layout derived from the registered legacy-editor-review Open Design prototype.
+import { vegEditor as editor } from '/twin/vegetation-config/vegetation-editor.js'
 const $ = id => document.getElementById(id)
-const editor = window.vegEditor
 const API = '/twin/api/vegetation/admin'
 const clone = structuredClone
 let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false

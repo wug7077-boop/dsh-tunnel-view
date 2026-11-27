@@ -314,7 +314,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
           slots: localSlots, chunks: localChunks, layers, seed: trees.seed + 1 + i, ...trees.rings,
           exemplars: templates.map(t => t?.ex ?? null), farCard: null, allowFarGeometryFallback: !source,
           farCardViewportId: mesh.uuid, slotNormals: normals, showHorizontalCard: trees.showHorizontalCard,
-          lodMetric: streamerOptions.lodMetric, farCardFade: resolveFarCardFadeWindow(streamerOptions.farFade, trees.rings.farRadius),
+          lodMetric: streamerOptions.lodMetric, farCardFade: resolveFarCardFadeWindow(streamerOptions.farFade!, trees.rings.farRadius),
           outerRing: outerState, treeShadow, wind: windUniforms,
           nearCap: mix.length > 1 ? Math.max(4, Math.round(48 / mix.length)) : undefined,
           midCap: mix.length > 1 ? Math.max(8, Math.round(144 / mix.length)) : undefined,
@@ -441,7 +441,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
     scene.add(cover)
     cover.add(...layers)
     if (trees.enabled) releases.push(streamerOptions.quality === 'balanced'
-      ? registerNearSourceColorAdjust(renderer, streamerOptions.colorAdjust)
+      ? registerNearSourceColorAdjust(renderer, streamerOptions.colorAdjust!)
       : registerFarCardLightingOverride(renderer, streamerOptions.lighting))
     releases.push(bindGpuResourceOwner(renderer.domElement, () => placement?.resources() ?? []))
   }

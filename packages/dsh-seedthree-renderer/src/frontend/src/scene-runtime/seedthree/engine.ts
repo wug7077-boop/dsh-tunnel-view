@@ -4578,12 +4578,12 @@ export function ownedSharedSeedGpuBuffers(
     if (!ref.far) {
       const entry = exemplarCache.get(ref.key)
       if (entry?.ex === ref.ex)
-        result.push(...collectOwnedGroupBuffers(entry.ex), ...ownedCacheGpuTextures(entry.ex))
+        result.push(...collectOwnedGroupBuffers(entry!.ex), ...ownedCacheGpuTextures(entry!.ex))
       continue
     }
     const entry = farCardCache.get(ref.key),
       asset = farCardAssetCache.get(ref.key)
-    const card = (entry?.card === ref.ex ? entry.card : ref.ex) as TreeCardSet | null
+    const card = (entry?.card === ref.ex ? entry!.card : ref.ex) as TreeCardSet | null
     if (!card) continue
     result.push(
       ...collectOwnedGroupBuffers(card.cards),

@@ -23,7 +23,7 @@ import {
 import { UploadOutlined, PlusOutlined, LinkOutlined } from '@ant-design/icons'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { metaModelsApi } from '@shared/api/meta-models'
-import { spaceApi, type Anchor } from '../tags/spaceApi'
+import { spaceApi, type Anchor } from '@shared/api/spaceApi'
 import { tagsApi } from '@shared/api/tags'
 import { modelsApi } from '@shared/api/models'
 import { uploadFileWithProgress } from '@shared/utils/upload'

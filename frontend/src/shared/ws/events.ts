@@ -7,7 +7,7 @@ import type {
 import type {
   BatchSceneCommand,
   BatchSceneReceipt,
-} from '../../../../dsh-plugin/src/shared/batch-scene-contract'
+} from './batch-scene-contract'
 
 export const WS_EVENTS = {
   MESH_UPDATED: 'mesh:updated',

@@ -123,8 +123,11 @@ try {
   const inspector = await context.newPage()
   await inspector.goto(base + pagePath, { waitUntil: 'domcontentloaded' })
   await inspector.locator('#presets button').first().waitFor()
-  const resources = await inspector.evaluate(cases => Object.fromEntries(cases.map(row => [row.id,
-    window.vegEditor.resources(row.config).filter(item => row.kind !== 'element' || item.owner === row.id)])), cases)
+  const resources = await inspector.evaluate(async cases => {
+    const { vegEditor } = await import('/twin/vegetation-config/vegetation-editor.js')
+    return Object.fromEntries(cases.map(row => [row.id,
+      vegEditor.resources(row.config).filter(item => row.kind !== 'element' || item.owner === row.id)]))
+  }, cases)
   await inspector.close()
   await writeFile(join(dir, 'inputs.json'), JSON.stringify({ cases, resources, environment: referenceEnvironment, size: referenceSize }, null, 2))
   const textureRoot = catalog.renderer.textureRoot.replace(/\/+$/, '') + '/'

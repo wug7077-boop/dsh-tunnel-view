@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { ensureWorkspaceShell } from './workspace-shell.js'
 import { registerProtectedResource } from './web-resource.js'
 
 const root = '/twin/vegetation-config'
@@ -17,33 +18,18 @@ const routes = [
   ['preview.js', new URL('vegetation-preview.js', hostBuild), 'application/javascript; charset=utf-8'],
 ] as const
 
-function menu(ctx: Context) {
-  const environment = ctx.get('tunnelMainAdmin')
-    ? '<a href="/twin/environment-presets" class="admin-menu-link">环境预设</a>' : ''
-  const meshDirectory = ctx.get('tunnelAssetsAdmin')
-    ? '<a href="/twin/models#/mesh-manager" class="admin-menu-link">网格目录</a>' : ''
-  const imageAdjustments = ctx.get('tunnelImageAdjustmentsAdmin')
-    ? '<a href="/twin/image-adjustments" class="admin-menu-link">图像调整</a>' : ''
-  return `<aside class="admin-sidebar"><nav data-od-slot="nav" aria-label="管理菜单">
-    <section><h2>场景运维</h2>${environment}${imageAdjustments}<a href="${root}" aria-current="page" class="admin-menu-link">植被配置</a></section>
-    <section><h2>资源管理</h2>${meshDirectory}
-      <a href="${root}?source=mesh" class="admin-menu-link">网格绑定</a></section>
-  </nav></aside>`
-}
+// 模板自带的侧边栏换成工作台菜单，其它插件装卸后随之增减；顶栏和窄屏开关沿用页面自己的。
+const html = (menu: string, page: string) => page
+  .replace(/<aside class="admin-sidebar">[\s\S]*?<\/aside>/, menu)
+  .replaceAll('"/twin/vegetation-config/three.module.min.js"', '"/twin/vegetation-config/assets/three.module.min.js"')
+  .replaceAll('"/twin/vegetation-config/three.core.min.js"', '"/twin/vegetation-config/assets/three.core.min.js"')
 
-function html(ctx: Context) {
-  return readFileSync(pageSource, 'utf8')
-    .replace(/<aside class="admin-sidebar">[\s\S]*?<\/aside>/, menu(ctx))
-    .replaceAll('"/twin/vegetation-config/three.module.min.js"', '"/twin/vegetation-config/assets/three.module.min.js"')
-    .replaceAll('"/twin/vegetation-config/three.core.min.js"', '"/twin/vegetation-config/assets/three.core.min.js"')
-}
-
-function response(request: Request, contentType: string, body: () => string) {
+async function response(request: Request, contentType: string, body: () => Promise<string>) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store' } })
   }
   try {
-    return new Response(request.method === 'HEAD' ? null : body(), {
+    return new Response(request.method === 'HEAD' ? null : await body(), {
       headers: { 'content-type': contentType, 'cache-control': 'no-store' },
     })
   } catch {
@@ -53,16 +39,21 @@ function response(request: Request, contentType: string, body: () => string) {
 
 /** Register the protected vegetation editor page and its allow-listed static assets. */
 export function registerVegetationAdminPages(ctx: Context): void {
-  ctx.provide('tunnelVegetationAdmin', true)
-  ctx.effect(() => registerProtectedResource(ctx, root, request => Promise.resolve(
-    response(request, 'text/html; charset=utf-8', () => html(ctx)),
-  )))
+  const shell = ensureWorkspaceShell(ctx)
+  ctx.effect(() => shell.register({
+    scope: 'vegetation', home: root,
+    entries: [
+      { path: root, title: '植被配置', group: 'scene-ops', order: 50 },
+      { path: root + '?source=mesh', title: '网格绑定', group: 'asset-mgmt', order: 50 },
+    ],
+  }))
+  ctx.effect(() => registerProtectedResource(ctx, root, request =>
+    response(request, 'text/html; charset=utf-8', async () => html(shell.renderMenu(root), await readFile(pageSource, 'utf8')))))
   ctx.effect(() => registerProtectedResource(ctx, root + '/', async request => request.method === 'GET' || request.method === 'HEAD'
     ? new Response(null, { status: 302, headers: { location: root, 'cache-control': 'no-store' } })
     : new Response(null, { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store' } })))
   for (const [path, file, type] of routes) {
-    ctx.effect(() => registerProtectedResource(ctx, root + '/' + path, request => Promise.resolve(
-      response(request, type, () => readFileSync(file, 'utf8')),
-    )))
+    ctx.effect(() => registerProtectedResource(ctx, root + '/' + path, request =>
+      response(request, type, () => readFile(file, 'utf8'))))
   }
 }

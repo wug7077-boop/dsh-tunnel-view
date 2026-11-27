@@ -5,7 +5,7 @@ await build({
   outfile: 'dist/web/vegetation-editor.js',
   bundle: true,
   minify: true,
-  format: 'iife',
+  format: 'esm',
   target: 'es2022',
   jsx: 'automatic',
   alias: { legacy: './frontend/src/admin/domains/seedthree', '@shared': './frontend/src/shared' },

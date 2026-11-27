@@ -1,9 +1,9 @@
 import { fromSpace } from './model-bounds.js'
-import { record } from '../scene-baseline.js'
+import { asRecord } from '../domain-error.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from '../linear-span.js'
 import { normalizeCalibration } from '../mileage.js'
 import { parseChainageExpression } from '../chainage.js'
-import type { TunnelLineSnapshots } from '../linear-span-query.js'
+import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
 import { currentOf, failure, finite, label, modelOf, newId, positiveId, requireRevision, resourceOf, unique, vector,
   type Anchor, type Catalog, type Placement, type Space, type SpaceKind, type State, type Vector } from './store.js'
 
@@ -85,7 +85,7 @@ function validateParent(state: State, kind: SpaceKind, parentId: number | null) 
 
 function anchorInput(input: unknown): Anchor | null {
   if (input === null) return null
-  const row = record(input)
+  const row = asRecord(input)
   if (row.kind === 'world') return { kind: 'world', position: vector(row.position), rotation: vector(row.rotation) }
   if (row.kind === 'space') return { kind: 'space', spaceId: positiveId(row.spaceId),
     offset: vector(row.offset), rotation: vector(row.rotation) }
@@ -243,7 +243,7 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
       if (input.reference !== undefined) {
         if (input.reference === null) delete space.reference
         else {
-          const reference = record(input.reference)
+          const reference = asRecord(input.reference)
           space.reference = { position: vector(reference.position), rotation: vector(reference.rotation) }
         }
       }

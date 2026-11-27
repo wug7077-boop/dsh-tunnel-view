@@ -1,6 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 
+// 可选的 SeedThree 渲染插件提供；未装配时为 undefined。
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    seedThreeRenderer: { describe(): RendererDescription }
+  }
+}
+
 interface RendererDescription {
   apiMajor: number
   version: string
@@ -16,7 +23,7 @@ function localPath(value: unknown): value is string {
 /** Resolve at request time so installing, replacing or unloading the optional plugin takes effect. */
 export function vegetationRenderer(ctx: Context): RendererDescription | null {
   try {
-    const service = ctx.get('seedThreeRenderer') as { describe(): RendererDescription } | undefined
+    const service = ctx.get('seedThreeRenderer')
     const description = service?.describe()
     if (!description || description.apiMajor !== 1 || typeof description.version !== 'string' || !description.version.trim()
       || !localPath(description.moduleUrl) || !localPath(description.textureRoot)) return null

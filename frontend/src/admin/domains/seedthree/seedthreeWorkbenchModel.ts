@@ -664,8 +664,11 @@ const LOD_GROUP_CONTROL_KEY_OVERRIDES: ReadonlySet<string> = new Set([
 export interface SeedthreeParameterIndexInput {
   /** 当前预设草稿（归一化 `SeedthreePresetConfig`；页面单点持有） */
   presetDraft: SeedthreePresetConfig
-  /** 当前环境预设草稿（归一化 `SceneEnvironmentConfig`；I-04 起按预设 id 持有） */
-  envDraft: SceneEnvironmentConfig
+  /**
+   * 当前环境预设草稿（归一化 `SceneEnvironmentConfig`；I-04 起按预设 id 持有）。
+   * 未提供时不收录环境参数条目。
+   */
+  envDraft?: SceneEnvironmentConfig
   /**
    * 已缓存词表（species key → `SeedthreeSchemaResponse | null | undefined`）。
    * 只消费页面已取回的 schema——**不在本函数内扇出请求**；未缓存的物种仅产出

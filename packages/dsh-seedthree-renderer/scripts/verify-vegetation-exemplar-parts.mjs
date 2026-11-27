@@ -12,7 +12,7 @@ const species = fixture.cases.filter(item => item.kind === 'species')
 assert.equal(new Set(species.map(item => item.id)).size, 20)
 const { outputFiles } = await build({
   stdin: { contents: `export { createTreesExemplar, prepareNearSourceCapture }
-      from './packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/engine.ts'`,
+      from './src/frontend/src/scene-runtime/seedthree/engine.ts'`,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)) },
   platform: 'node', format: 'esm', bundle: true, write: false, minify: true, logLevel: 'error',
 })

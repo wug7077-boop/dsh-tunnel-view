@@ -5,17 +5,21 @@
 | 层级 | 装配入口或代码位置 | 负责的能力与依赖 |
 | --- | --- | --- |
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
-| 主插件 | `dsh-tunnel-view` | 管理线路查询、导航和预设管理，兼容旧 profile 中内置装配的资产、正式场景及验证。[主入口](../../src/index.ts) |
-| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照。仅依赖 WebServer。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
-| 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment`。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
+| 主插件 | `dsh-tunnel-view` | 管理线路查询与线路页，通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
+| 旧组合兼容插件 | `dsh-tunnel-view/legacy-bundle` | 承接旧组合 profile 的资产、正式场景、预设管理与验证装配（不含线路域），与主插件互斥。[兼容入口](../../src/legacy-bundle-plugin.ts) |
+| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
+| 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
-| 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需使用环境服务。[验证入口](../../src/scene-verification-plugin.ts) |
+| 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
-| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
+| 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录服务 `tunnelFormalContainerDirectory` 契约。 |
+| 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
-| 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名和接口类型，供提供方与消费方引用。 |
+| 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名、接口类型与 `PresetReferenceProvider` 反向引用协议。 |
+| 普通包导出 | `dsh-tunnel-view/image-adjustments-contract` | 提供图像调整只读服务名与快照类型。 |
 
 ## 职责与维护时机
 
@@ -25,7 +29,7 @@
 
 | 模块 | 输入和调用方向 |
 | --- | --- |
-| Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用视口与基础样式，导航按当前装配显示。[页面注册](../../src/admin-pages.ts) · [视口](../../web/scene-viewport.js) |
+| Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用基础样式，导航按当前装配显示。两个场景各用一个视口入口，同建于视口内核。[页面注册](../../src/admin-pages.ts) · [视口内核](../../web/viewport-core.js) · [正式视口](../../web/scene-viewport.js) · [验证视口](../../web/verification-viewport.js) |
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的摆放和模型资源。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
@@ -92,11 +96,72 @@
 
 把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。停用正式场景时，主插件内配置同一环境绑定文件供只读引用检查。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
 
+## 视口内核与扩展
+
+浏览器里的 3D 视口分三层，都在 `web/` 下。
+
+| 部分 | 位置 | 负责的能力 |
+| --- | --- | --- |
+| 视口内核 | [`viewport-core.js`](../../web/viewport-core.js) | WebGL 渲染器、相机与轨道控制、尺寸监听、基础环境栈（阴影、雾、天空、环境声、云）、取景、环境切换、WebGL 上下文丢失与恢复。 |
+| 正式场景入口 | [`scene-viewport.js`](../../web/scene-viewport.js) | 在内核上装配正式地形、模型合批与渐进首帧加载、植被覆盖、图像后处理和模型拾取。 |
+| 单模型验证入口 | [`verification-viewport.js`](../../web/verification-viewport.js) | 只装配内核，按 `modelUrl` 加载单个 GLB 并给出首帧回执。 |
+
+两个入口都导出 `createSceneContainerInstance`，实例方法一致：`mount`、`setEnvironment`、`setCamera`、`focus`、`dispose`，正式入口另有 `setImageAdjustments`。页面仍按原地址 `/twin/scene-verification/assets/scene-viewport.js` 加载验证入口、按 `/twin/formal-scene/assets/scene-viewport.js` 加载正式入口。
+
+内核不认识具体场景，差异由入口以选项注入。`verticalFov`、`logarithmicDepthBuffer`、`autoFrame`、`minFar` 调整渲染与取景。两个策略决定模型怎么装、镜头取多远：`mountModel(signal)` 负责下载、解析并把模型根节点放进 `placement`，返回值即 `mount()` 的结果；`frameDistance(view)` 收到按包围球算出的默认距离，返回实际采用的距离。
+
+逐帧的附加行为写成扩展对象，经 `extensions` 传入。扩展在首帧之前就位，随内核一起释放，钩子均可省略。
+
+| 钩子 | 调用时机与约束 |
+| --- | --- |
+| `onInit(core)` | 就位时调用，早于首帧。在这里读取内核句柄、创建扩展自己的资源。 |
+| `canDraw()` | 每帧绘制前询问。返回 `false` 时本帧推迟，`finishDeferredDraw(signal)` 等到放行后补画。 |
+| `beforeDraw(frame)`、`afterDraw(frame)` | 主通道绘制前后。`frame` 携带 `camera`、`scene`、`renderer`、`canvas`、`controls`、`sunFrame` 和 `lightTarget`；改写 `frame.lightTarget` 即指定本帧灯光的注视点。 |
+| `render(scene, camera, drawScene)` | 包裹主通道。`drawScene()` 执行下一层并返回业务三角数，钩子的返回值记为本帧的业务三角数；多个扩展由外到内嵌套。 |
+| `onResize()` | 渲染尺寸随宿主更新之后。 |
+| `onEnvironmentChanged(environment, core)` | 环境安装完成之后，含 `onInit` 之后的基线环境。 |
+| `onCameraChange(defaultDraw)` | 镜头移动后的重绘请求，由第一个提供该钩子的扩展接管；未提供时内核直接重绘。 |
+| `survivesContextLoss()`、`onContextLost()`、`onContextRestored()` | WebGL 上下文丢失时先调用 `onContextLost`，再询问 `survivesContextLoss`。有扩展返回 `true` 时内核等待恢复，否则中断视口并调用入口的 `onContextLost`；恢复时调用 `onContextRestored` 并补一帧。 |
+| `dispose()` | 内核释放时调用，早于场景和环境栈的释放。 |
+
+新增视口能力的约定：
+
+1. **通用能力进内核，场景行为写扩展或策略。** 内核和验证入口不得导入 `formal-*`、`scene-image-adjustments.js`、`gltf-primitive-identity.js` 或森林实现，`check:architecture` 按导入链拦截。
+2. **内核不按运行参数分流。** 两个场景的差异只出现在各自的入口文件里，内核里不留双模分支，也不认识正式场景的概念。
+3. **扩展只经内核句柄协作。** 扩展不另建渲染器、相机或控制器监听；逐帧用的资源在 `onInit` 里创建，在 `dispose` 里释放。
+4. **验证产物保持精简。** [`test/viewport-core.test.js`](../../test/viewport-core.test.js) 用压缩后仍保留的属性名、着色器 uniform 和 `data-*` 键对照两个构建产物，验证入口不得含正式实现。
+
+## 新域存储
+
+启用 PostgreSQL 存储时，资产与空间目录保存在 `tunnel_view.catalog`：`id = 1` 的单行 JSONB，整份读出、整体写回，写入由 `pg_advisory_xact_lock(20261123, 4178)` 串行化。这把锁和这张表只属于 [`storage.ts`](../../src/management/storage.ts)。目录 `State` 的顶级字段冻结为 `schemaVersion`、`nextId`、`templates`、`models`、`resources`、`placements`、`spaces`，新领域不并入这份 JSONB，也不复用这把全局锁。
+
+写入频繁的新领域在 `tunnel_view` schema 下建自己的表（`tunnel_view.<domain>_*`），由领域自己的 Repository 读写，不经过目录的连接池。每张表带 `revision` 列，写入带调用方读到的修订作为条件；影响行数为 0 即判定为冲突，返回 HTTP 409，由调用方重新读取后提交。
+
+```ts
+/** 行级乐观锁仓储的参考接口；Row 至少含 id 与 revision。 */
+interface RevisionedRepository<Row extends { id: number; revision: number }, Input> {
+  read(id: number): Promise<Row | undefined>
+  /** 按 expectRevision 写入；期间已被他人改写时返回 null，调用方返回 409。 */
+  update(id: number, expectRevision: number, input: Input): Promise<Row | null>
+}
+```
+
+```sql
+UPDATE tunnel_view.<domain>_rows
+SET revision = revision + 1, body = $3
+WHERE id = $1 AND revision = $2
+RETURNING revision, body
+```
+
+[`test/storage-isolation.test.js`](../../test/storage-isolation.test.js) 冻结上述目录字段，并逐行拦截其它插件源码里的锁键和目录表引用。取舍见 [ADR 0003](../adr/0003-architecture-and-decoupling-constraints.md)。
+
 ## 装配与依赖约定
 
 以下规则参考协枢 V2 的 `dc55333` 提交，按本仓的线路、资产和场景职责落地。 [插件开发约定](https://github.com/wug7077-boop/xieshu-v2/blob/dc5533341c637d88db0586712c045d3d5b1f2dd9/docs/dsh-plugins.md) · [模块依赖约束](https://github.com/wug7077-boop/xieshu-v2/blob/dc5533341c637d88db0586712c045d3d5b1f2dd9/docs/architecture.md#模块依赖约束)
 
 1. **确定装配需求。** 需要由 profile 独立选择、替换或启停的能力才提供独立插件入口。算法、投影、共享 DTO 和显示函数放在普通模块。新增独立 bundle 须核对公开导出、`files`、patch、稳定插件 ID 与适用的宿主及 peer 版本。
 2. **明确事实归属和方向。** 优先扩展拥有该事实的模块或服务。跨插件通过公开契约和 Cordis 服务协作。必需服务在入口声明，选配服务在请求时检查是否存在并保留可验证的降级。前端从受保护的 HTTP 接口取数；纯线路算法接收显式数据，由外层读取文件与宿主服务。
-3. **由所有者释放资源。** 插件用 `ctx.effect` 托管路由和连接的释放。停用时结束自己持有的注册及连接，宿主监听由 WebServer 管理。
-4. **验收实际装配。** `npm run check:architecture` 检查当前服务端源码的静态导入链，覆盖主入口到环境实现、环境或验证入口到主插件适配器、正式场景到资产存储或验证实现、纯线路规则到外部依赖，已纳入 `npm test`。动态拼接导入、资源释放与配置行为通过评审及宿主行为验证。变更生命周期时核对装配、停用和重新装配，变更页面时验证实际访问路径。[依赖检查](../../scripts/check-architecture.mjs) · [入口测试](../../test/plugin.test.js) · [可选服务生命周期](../../test/scene-verification.test.js)
+3. **由所有者释放资源并防止重复挂载。** 插件用 `ctx.effect` 托管路由、连接、工作台菜单登记与引用守卫的释放。返回 Promise 的插件入口 `apply` 必须声明为 `async`（Cordis 4.0.5 会将返回 Promise 的普通函数误判为构造函数 `new` 调用）。各业务插件在 `apply` 入口须检查同作用域是否已存在自身服务，阻止重复挂载冲突。
+4. **验收实际装配与五层单向依赖。** `src/` 强制执行 L0（纯领域规则）→ L1（公开契约与 `domain-error`）→ L2（壳层与宿主设施）→ L3（各独立插件私有实现，横向禁止互引）→ L4（组合入口 `index` / `legacy-bundle`）默认拒绝白名单，任何新增 `src/` 模块必须登记所属层级；前端各管理领域禁止跨领域内部导入；主仓禁止穿透渲染包私有源码；双包 6 份共享配置源码由 `npm run check:shared-sync` 强制一致校验。`check:architecture`、`check:types`、`check:dead-modules` 与 `check:shared-sync` 均已纳入 `npm test`。新增 HTTP 接口统一采用 `{ code, data, message }` 信封（既有历史路由保持兼容）。详见 [ADR 0003](../adr/0003-architecture-and-decoupling-constraints.md)。[依赖检查](../../scripts/check-architecture.mjs) · [孤儿检查](../../scripts/check-dead-modules.mjs) · [共享同步检查](../../scripts/check-shared-sync.mjs) · [入口测试](../../test/plugin.test.js) · [工作台壳层测试](../../test/workspace-shell.test.js)
+5. **视口通用能力进内核，场景行为写扩展。** 正式地形、模型合批、植被、图像后处理和拾取只在正式入口里装配；内核与验证入口不依赖正式实现，也不按运行参数分流。详见[视口内核与扩展](#视口内核与扩展)。
+6. **高频新域独立建表。** `tunnel_view.catalog` 与它的全局咨询锁只服务现有资产与空间目录；新增高频实体在 `tunnel_view.<domain>_*` 建独立表，用行级 `revision` 乐观锁写入，冲突返回 409。详见[新域存储](#新域存储)。
