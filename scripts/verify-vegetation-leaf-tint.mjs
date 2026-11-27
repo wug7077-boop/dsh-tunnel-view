@@ -164,15 +164,13 @@ try {
       oakWarmCool:[warm,cool],oakCoolWarm:[cool,warm],oakOriginalRestored:[green,green],mapleWarmRestored:[warm,green],oakWarmCoolAgain:[warm,cool],
     })) colors.forEach((c,i)=>matches(details.inputs[key][i],c.leafColorize,c.leafTintAmount))
   }
+  // 叶色图集夹具随渲染包的白盒源码一起取自 sourceRoot，主仓只经产物与脚本路径使用渲染包。
   const fixture = await build({
-    entryPoints: [fileURLToPath(new URL('./verify-vegetation-leaf-tint-atlases.mjs', import.meta.url))],
+    entryPoints: [join(sourceRoot, 'packages/dsh-seedthree-renderer/scripts/verify-vegetation-leaf-tint-atlases.mjs')],
     bundle: true, write: false, format: 'esm', minify: true, logLevel: 'error',
     plugins: [{ name: 'host-three', setup(builder) {
       builder.onResolve({ filter: /^three$/ }, () => ({ path: 'three', external: true }))
       builder.onResolve({ filter: /^\.\/three\.core\.js$/ }, () => ({ path: 'three/core', external: true }))
-      const prefix = '../packages/dsh-seedthree-renderer/src/'
-      builder.onResolve({ filter: /^\.\.\/packages\/dsh-seedthree-renderer\/src\// }, ({ path, kind }) =>
-        builder.resolve('./' + path.slice(prefix.length), { kind, resolveDir: join(sourceRoot, 'packages/dsh-seedthree-renderer/src') }))
     } }],
   })
   const rendererBundle = await readFile(join(sourceRoot, 'packages/dsh-seedthree-renderer/dist/public/renderer.js'))

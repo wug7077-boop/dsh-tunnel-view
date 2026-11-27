@@ -3,12 +3,12 @@
 import assert from 'node:assert/strict'
 import { readFile, mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright'
-import { listSpecies, getSchema } from '../packages/dsh-seedthree-renderer/src/vendor/seedthree/src/api/seedthree.js'
 import { build } from 'esbuild'
 
 await build({ entryPoints: ['frontend/src/admin/vegetation-editor.tsx'], outfile: 'dist/web/vegetation-editor.js', bundle: true, format: 'iife', target: 'es2022', jsx: 'automatic', alias: { legacy: './frontend/src/admin/domains/seedthree', '@shared': './frontend/src/shared' }, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' }, minify: true })
 const fixture = JSON.parse(await readFile('fixtures/vegetation/terrain.json', 'utf8'))
-const species = listSpecies(), schemasBySpecies = Object.fromEntries(species.map(s => [s.key, getSchema(s.key)]))
+// 词表取插件随包发布的同一份离线文件。
+const { species, schemasBySpecies } = JSON.parse(await readFile('fixtures/vegetation/editor-v1.json', 'utf8'))
 const source = structuredClone(fixture.presets[0]); source.config.extraUnknown = { preserve: 'original' }
 source.config.trees.controls = { customUnknown: 17 }
 source.config.surface = { ...source.config.surface, presetId: 'surface-a' }

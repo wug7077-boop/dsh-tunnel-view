@@ -106,7 +106,7 @@ export default function MeshCatalog() {
       {path && <Descriptions title="选中网格" column={1}>
         <Descriptions.Item label="节点路径">{path}</Descriptions.Item>
         {resolution?.mesh?.nodePath === path && <Descriptions.Item label="实例网格定位">
-          {resolution.mesh.status === 'resolved' ? '已匹配实例资源版本' : '引用已失效，请重新选择网格'}
+          {resolution!.mesh!.status === 'resolved' ? '已匹配实例资源版本' : '引用已失效，请重新选择网格'}
         </Descriptions.Item>}
         {resolution?.positioning.position && <Descriptions.Item label="实例原点">
           {resolution.positioning.position.join(' / ')}

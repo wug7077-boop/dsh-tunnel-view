@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { record, VerificationError } from './scene-baseline.js'
-import { replaceSceneJson } from './scene-config-write.js'
+import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 
 export const formalEnvironmentBindingsService = 'tunnelFormalEnvironmentBindings'
 
@@ -41,9 +41,11 @@ export function formalEnvironmentBindings(defaults: readonly EnvironmentContaine
     async save(id: string, presetId: string | null, expectRevision: unknown) {
       if (!file) throw new VerificationError(503, '正式场景的环境绑定为只读。')
       if (!ids.has(id)) throw new VerificationError(404, '找不到正式场景容器。')
-      const current = await read()
-      if (expectRevision !== current.revision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
-      await replaceSceneJson(file, { revision: current.revision + 1, overrides: { ...current.overrides, [id]: presetId } })
+      return serializeFileWrite(file, async () => {
+        const current = await read()
+        if (expectRevision !== current.revision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
+        await replaceSceneJson(file, { revision: current.revision + 1, overrides: { ...current.overrides, [id]: presetId } })
+      })
     },
   }
 }

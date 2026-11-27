@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { registerProtectedResource } from './web-resource.js'
 
 const root = '/twin/vegetation-config'
@@ -31,19 +31,19 @@ function menu(ctx: Context) {
   </nav></aside>`
 }
 
-function html(ctx: Context) {
-  return readFileSync(pageSource, 'utf8')
+function html(ctx: Context, page: string) {
+  return page
     .replace(/<aside class="admin-sidebar">[\s\S]*?<\/aside>/, menu(ctx))
     .replaceAll('"/twin/vegetation-config/three.module.min.js"', '"/twin/vegetation-config/assets/three.module.min.js"')
     .replaceAll('"/twin/vegetation-config/three.core.min.js"', '"/twin/vegetation-config/assets/three.core.min.js"')
 }
 
-function response(request: Request, contentType: string, body: () => string) {
+async function response(request: Request, contentType: string, body: () => Promise<string>) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store' } })
   }
   try {
-    return new Response(request.method === 'HEAD' ? null : body(), {
+    return new Response(request.method === 'HEAD' ? null : await body(), {
       headers: { 'content-type': contentType, 'cache-control': 'no-store' },
     })
   } catch {
@@ -54,15 +54,13 @@ function response(request: Request, contentType: string, body: () => string) {
 /** Register the protected vegetation editor page and its allow-listed static assets. */
 export function registerVegetationAdminPages(ctx: Context): void {
   ctx.provide('tunnelVegetationAdmin', true)
-  ctx.effect(() => registerProtectedResource(ctx, root, request => Promise.resolve(
-    response(request, 'text/html; charset=utf-8', () => html(ctx)),
-  )))
+  ctx.effect(() => registerProtectedResource(ctx, root, request =>
+    response(request, 'text/html; charset=utf-8', async () => html(ctx, await readFile(pageSource, 'utf8')))))
   ctx.effect(() => registerProtectedResource(ctx, root + '/', async request => request.method === 'GET' || request.method === 'HEAD'
     ? new Response(null, { status: 302, headers: { location: root, 'cache-control': 'no-store' } })
     : new Response(null, { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store' } })))
   for (const [path, file, type] of routes) {
-    ctx.effect(() => registerProtectedResource(ctx, root + '/' + path, request => Promise.resolve(
-      response(request, type, () => readFileSync(file, 'utf8')),
-    )))
+    ctx.effect(() => registerProtectedResource(ctx, root + '/' + path, request =>
+      response(request, type, () => readFile(file, 'utf8'))))
   }
 }

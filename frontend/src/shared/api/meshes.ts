@@ -17,7 +17,7 @@ import type {
   MeshMaterialBinding,
   MeshMaterialResult,
 } from '@shared/types'
-import type { MeshConfigurationWire } from '@twin/dsh-plugin/mesh-configuration-contract'
+import type { MeshConfigurationWire } from '@shared/types/mesh-configuration-contract'
 
 export interface MeshBatchResourceContext {
   resourceStamp: string | null

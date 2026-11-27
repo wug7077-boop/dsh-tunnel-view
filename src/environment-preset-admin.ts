@@ -64,6 +64,7 @@ export function registerEnvironmentPresetAdmin(ctx: Context, offlineFormal: Pick
         const { containerId, kind, presetId, expectRevision } = input
         if (typeof containerId !== 'string' || (kind !== 'formal' && kind !== 'stage') ||
             (presetId !== null && typeof presetId !== 'string')) throw new VerificationError(400, '请选择容器与环境预设。')
+        // 绑定让容器引用预设，须与预设删除同处全局锁；内部保存只取各自文件的锁，不会在同一路径上重入。
         result = await serializeSceneWrite(async () => {
           if (presetId !== null) await service.readOriginal(presetId)
           if (kind === 'formal') {

@@ -23,7 +23,8 @@
  *    这类嵌入 JSON 键值（独立复审 medium 实证缺口），否则原样落盘违背设计 §7.3。
  */
 
-import { MASK } from './output-disclosure.js'
+/** 遮罩文本与旧仓库 `dsh-plugin/src/shared/output-disclosure.ts` 的 `MASK` 同值；该模块未随迁移带入，故在此就地声明。 */
+const MASK = '***REDACTED***'
 
 /**
  * 秘密值的**终止符集**：空白或常见分隔标点（含中文标点）。

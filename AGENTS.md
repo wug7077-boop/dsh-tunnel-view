@@ -5,9 +5,11 @@
 | 任务 | 命令 |
 | --- | --- |
 | 安装 | `npm ci`（CI 使用 `npm ci --ignore-scripts`） |
-| 测试、架构检查与构建 | `npm test` |
+| 测试、架构与类型检查及构建 | `npm test` |
 | 单独构建 | `npm run build` |
 | 单独架构检查 | `npm run check:architecture` |
+| 单独前端与渲染包类型检查 | `npm run check:types` |
+| 单独孤儿模块检查 | `npm run check:dead-modules` |
 
 ## 文档入口
 

@@ -11,7 +11,7 @@ import {SEEDTHREE_EDITOR_META, buildSeedthreeParameterIndex, collectSeedthreeCha
 import {presetSaveBlockingReason} from 'legacy/seedthreeViewModel';
 import {DEFAULT_SEEDTHREE_PRESET_CONFIG,normalizeSeedthreePresetConfig,patchSeedthreeSurfaceCoordinationConfig} from '@shared/types/seedthree-config';
 import {applyConfigChanges, createDraftStore, equalValues} from './vegetation-drafts.js';
-let species = [], schemas = {}, shaders = [], options = [];
+let species: Array<{ key: string; name: string }> = [], schemas = {}, shaders: Array<{ id: string; name: string }> = [], options: Array<{ value: string; label: string }> = [];
 let defaults = DEFAULT_SEEDTHREE_PRESET_CONFIG;
 const isObject = v => v && typeof v==='object' && !Array.isArray(v);
 function overlay(before,after) {
@@ -43,7 +43,7 @@ function prepareConfig(raw){
   view.trees.rings = { ...defaults.trees.rings, ...trees?.rings };
   const fade = trees?.farCard?.farFade;
   if (isObject(fade)) {
-    const fallback = defaults.trees.farCard.farFade;
+    const fallback = defaults.trees.farCard.farFade!;
     view.trees.farCard.farFade = {
       ...fallback, ...fade, distance: { ...fallback.distance, ...fade.distance },
     };
@@ -114,14 +114,20 @@ function Editor({record,onChange}){
   </div>;
 }
 let root;
+declare global {
+  interface Window {
+    /** DSH 宿主页面（`web/vegetation-admin.js`）经此调用编辑器；P1 改为显式入口后移除。 */
+    vegEditor: Record<string, (...args: any[]) => any>
+  }
+}
 window.vegEditor = {
   applyConfigChanges, createDraftStore, equalValues,
   configure:(v, surfaces)=>{ species=v.species; schemas=v.schemasBySpecies; shaders=surfaces || v.shaders || []; options=species.map(s=>({value:s.key,label:s.name})); defaults=v.defaultConfig ?? DEFAULT_SEEDTHREE_PRESET_CONFIG; },
   resources:(config)=>{
     const trees=config.trees || {}, mix=trees.speciesMix || [];
     const speciesKeys=mix.length ? mix.map(row=>row.species) : [trees.species];
-    const items=[];
-    for(const key of new Set(speciesKeys)){
+    const items: Array<{ path: string; required: boolean; owner: string }>=[];
+    for(const key of new Set<string>(speciesKeys)){
       const groups=SPECIES_TEXTURE_SETS[key];
       if(groups) for(const [group,paths] of Object.entries(groups)) for(const path of paths) items.push({path,required:group!=='optional',owner:key});
     }

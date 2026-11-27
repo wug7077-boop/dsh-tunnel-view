@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    // 仓库未安装 @types/react、@types/react-dom，第三方无声明模块只能按 any 处理；其余与后端 tsconfig.json 同为 strict。
+    "strict": true,
+    "noImplicitAny": false,
+    "allowJs": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@shared/*": ["./frontend/src/shared/*"],
+      "@admin/*": ["./frontend/src/admin/*"],
+      "legacy/*": ["./frontend/src/admin/domains/seedthree/*"]
+    }
+  },
+  "include": ["frontend/src/**/*"]
+}

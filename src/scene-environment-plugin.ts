@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { readBackground, readLighting, record, VerificationError, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
-import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
+import { replaceSceneJson, serializeFileWrite, serializeSceneWrite } from './scene-config-write.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
@@ -336,11 +336,13 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
     },
     saveOriginal(input: Record<string, unknown>) {
-      return serializeSceneWrite(() => save(input))
+      // 预设的读改写只与同一预设目录文件的写入互斥。
+      return editableCatalogFile ? serializeFileWrite(editableCatalogFile, () => save(input)) : save(input)
     },
-    deleteOriginal(id: string, revision: unknown, references: () => Promise<{ id: string; name: string }[]>) {
-      return serializeSceneWrite(async () => {
-        if (!editableCatalogFile) throw new VerificationError(503, '当前实例的环境预设目录为只读。')
+    async deleteOriginal(id: string, revision: unknown, references: () => Promise<{ id: string; name: string }[]>) {
+      if (!editableCatalogFile) throw new VerificationError(503, '当前实例的环境预设目录为只读。')
+      // 删除前核对容器引用，须与建立引用的容器绑定同处全局锁；读改写再按文件加锁，次序恒为先全局后文件。
+      return serializeSceneWrite(() => serializeFileWrite(editableCatalogFile, async () => {
         const { defaultId, raw, entries } = await originals()
         const selected = entries.get(id)
         if (!selected) throw new VerificationError(404, '找不到该环境预设。')
@@ -352,7 +354,7 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
           ...raw, presets: (raw.presets as Record<string, unknown>[]).filter(row => row.id !== id),
         })
         return { id }
-      })
+      }))
     },
     async readAudio(biome: string | null) {
       if (biome !== 'temperate' && biome !== 'desert') throw new VerificationError(400, '环境声音素材编号无效。')

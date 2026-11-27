@@ -5,7 +5,7 @@ import { readBaseline, readSceneModel, record, VerificationError, type SceneBase
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { checkedCatalog, loadStageCatalog, stageCatalogService, stageSelection, type SceneStageCatalogReader, type SceneStageConfig, type StageCatalog } from './scene-stage-catalog.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
-import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
+import { replaceSceneJson, serializeFileWrite, serializeSceneWrite } from './scene-config-write.js'
 
 export function registerSceneStage(ctx: Context, config?: SceneStageConfig, verificationBaseline?: string) {
   const prefix = '/twin/api/scene-stage'
@@ -20,13 +20,16 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
   const stage: SceneStageCatalogReader = Object.assign(readStage, {
     baselineFile, configured: Boolean(config?.catalogFile), editable: Boolean(config?.editableCatalogFile),
     async saveEnvironment(id: string, presetId: string | null, expectRevision: unknown) {
-      if (!config?.editableCatalogFile) throw new VerificationError(503, '验证场景的容器绑定为只读。')
-      const current = await readStage()
-      if (current.revision !== expectRevision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
-      if (!current.containers.some(row => row.id === id)) throw new VerificationError(404, '找不到验证场景容器。')
-      const value = { ...current, revision: current.revision + 1,
-        containers: current.containers.map(row => row.id === id ? { ...row, presetId } : row) }
-      await replaceSceneJson(config.editableCatalogFile, checkedCatalog(value))
+      const target = config?.editableCatalogFile
+      if (!target) throw new VerificationError(503, '验证场景的容器绑定为只读。')
+      return serializeFileWrite(target, async () => {
+        const current = await readStage()
+        if (current.revision !== expectRevision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
+        if (!current.containers.some(row => row.id === id)) throw new VerificationError(404, '找不到验证场景容器。')
+        const value = { ...current, revision: current.revision + 1,
+          containers: current.containers.map(row => row.id === id ? { ...row, presetId } : row) }
+        await replaceSceneJson(target, checkedCatalog(value))
+      })
     },
   })
   ctx.provide(stageCatalogService, stage)
@@ -74,7 +77,8 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
       const file = config?.editableCatalogFile
       if (!file) throw new VerificationError(503, '当前实例的场景目录为只读。')
       const input = await readInput(req, 64 * 1024)
-      const saved = await serializeSceneWrite(async () => {
+      // 保存的容器引用预设，须与预设删除互斥；读改写再按目录文件加锁，次序恒为先全局后文件。
+      const saved = await serializeSceneWrite(() => serializeFileWrite(file, async () => {
         const current = await readStage()
         if (input.expectRevision !== current.revision) throw new VerificationError(409, '场景目录已更新，请重新加载后再保存。')
         const container = input.kind === 'container'
@@ -92,7 +96,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
           [key]: current[key].map(item => item.id === next.id ? next : item) })
         await replaceSceneJson(file, value)
         return { ...value, editable: true }
-      })
+      }))
       res.end(JSON.stringify(saved))
     } catch (error) {
       res.statusCode = error instanceof VerificationError ? error.status : 500

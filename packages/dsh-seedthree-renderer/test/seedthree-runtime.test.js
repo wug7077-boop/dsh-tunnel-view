@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { build } from 'esbuild'
 
@@ -15,8 +16,9 @@ const modules = {
   'wind-scope': ['getSeedthreeWind', 'runWithSeedthreeWindScope'],
 }
 const source = Object.entries(modules).map(([module, names]) =>
-  `export { ${names.join(', ')} } from './packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/${module}'`).join('\n')
-const compiled = await build({ stdin: { contents: source, resolveDir: process.cwd() }, bundle: true, write: false,
+  `export { ${names.join(', ')} } from './${module}'`).join('\n')
+const compiled = await build({ stdin: { contents: source, resolveDir: fileURLToPath(new URL('../src/frontend/src/scene-runtime/seedthree', import.meta.url)) },
+  bundle: true, write: false,
   format: 'esm', platform: 'node', logLevel: 'error', minify: true })
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 

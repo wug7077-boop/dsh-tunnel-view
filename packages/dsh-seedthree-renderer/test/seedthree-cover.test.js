@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
-import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import * as THREE from 'three'
 
 // Exercise the production cover, sampler, placement and streamer. Only asset acquisition
 // crosses the fixture boundary so budget/bake failures need neither a GPU nor a timer.
-const dir = resolve('packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree')
+const dir = fileURLToPath(new URL('../src/frontend/src/scene-runtime/seedthree', import.meta.url))
 const compiled = await build({
   stdin: { contents: `export { mountSeedthreeCover, setSeedthreeMountainFog } from './viewport'
     export * as InternalThree from 'three'

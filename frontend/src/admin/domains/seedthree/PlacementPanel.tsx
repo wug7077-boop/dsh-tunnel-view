@@ -261,7 +261,7 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
         }
         const controlSelector = LOD_CONTROL_SELECTORS[path]
         if (!controlSelector) return 'not-found'
-        const host = Array.from(root.querySelectorAll<HTMLElement>('[data-st3-field-host]')).find(
+        const host = Array.from<HTMLElement>(root.querySelectorAll('[data-st3-field-host]')).find(
           el => el.closest('[hidden]') === null && el.querySelector(controlSelector) !== null,
         )
         if (!host) return 'not-found'

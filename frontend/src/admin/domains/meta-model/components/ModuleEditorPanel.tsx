@@ -1143,7 +1143,7 @@ export default function ModuleEditorPanel({
       {(() => {
         // U6：模板换版「建议重新解析」提示（方案 §5.1：模板模型变化时显示建议并列差异；
         // 确认后才更新既有映射与 revision；人工调整项默认保留，不被后台规则覆盖）
-        const staleEntries = Object.entries(reparseMap).filter(([, p]) => p.reparse?.stale)
+        const staleEntries = Object.entries<ModuleSelectionPreview>(reparseMap).filter(([, p]) => p.reparse?.stale)
         if (staleEntries.length === 0) return null
         return (
           <Alert

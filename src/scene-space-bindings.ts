@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { record, VerificationError } from './scene-baseline.js'
-import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
+import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 
 function validSpaceIds(value: unknown): value is number[] {
   return Array.isArray(value) && value.length > 0 && value.length <= 1000 &&
@@ -32,9 +32,9 @@ export function sceneSpaceBindings(containerIds: readonly string[], file?: strin
   return {
     read,
     editable: Boolean(file),
-    save(id: unknown, spaceIds: unknown, expectRevision: unknown, availableSpaces: () => Promise<Set<number>>) {
-      return serializeSceneWrite(async () => {
-        if (!file) throw new VerificationError(503, '当前实例的空间绑定为只读。')
+    async save(id: unknown, spaceIds: unknown, expectRevision: unknown, availableSpaces: () => Promise<Set<number>>) {
+      if (!file) throw new VerificationError(503, '当前实例的空间绑定为只读。')
+      return serializeFileWrite(file, async () => {
         if (typeof id !== 'string' || !known.has(id)) throw new VerificationError(404, '找不到正式场景容器。')
         const current = await read()
         if (current.revision !== expectRevision) throw new VerificationError(409, '空间绑定已更新，请重新加载后保存。')

@@ -133,7 +133,7 @@ function* buildNearSourceDataMipWork(
   height: number,
   maxLevels: number,
 ): CooperativeWork<NearSourceDataMip[]> {
-  const chain = []
+  const chain: NearSourceDataMip[] = []
   let current = data.slice(),
     cov = coverage,
     w = width,
