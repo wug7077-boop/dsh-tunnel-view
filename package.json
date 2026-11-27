@@ -1,6 +1,6 @@
 {
   "name": "dsh-tunnel-view",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "DSH 隧道业务插件",
   "type": "module",

@@ -9,7 +9,7 @@ import * as THREE from 'three'
 // crosses the fixture boundary so budget/bake failures need neither a GPU nor a timer.
 const dir = resolve('packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree')
 const compiled = await build({
-  stdin: { contents: `export { mountSeedthreeCover } from './viewport'
+  stdin: { contents: `export { mountSeedthreeCover, setSeedthreeMountainFog } from './viewport'
     export * as InternalThree from 'three'
     export { createFarCardMaterial, createBalancedFarCardMaterial, normalizeFarCardSunIntensity } from './far-cards/material'
     export { createOuterRingMaterial, normalizeCanopySunIntensity } from './canopy/material'
@@ -18,6 +18,7 @@ const compiled = await build({
     export { resolveEffectiveSurface } from '../surface/surface-resolver'
     export { getSurfaceLeafColors } from '../surface/surface-leaf-color'
     export { SeedthreeStreamer } from './streamer'
+    export { applyMountainFogShader, mountainFogViewportSunUniforms } from '../components/mountain-fog'
     export { assets } from 'fixture:assets'`, resolveDir: dir },
   plugins: [{ name: 'controlled-assets', setup(build) {
     build.onResolve({ filter: /^fixture:assets$/ }, () => ({ path: 'assets', namespace: 'fixture' }))
@@ -34,9 +35,10 @@ const compiled = await build({
   } }],
   bundle: true, write: false, format: 'esm', platform: 'node', minify: true, logLevel: 'error',
 })
-const { mountSeedthreeCover, SeedthreeStreamer, InternalThree, resolveEffectiveSurface, getSurfaceLeafColors, assets,
+const { mountSeedthreeCover, setSeedthreeMountainFog, SeedthreeStreamer, InternalThree, resolveEffectiveSurface, getSurfaceLeafColors, assets,
   createFarCardMaterial, createBalancedFarCardMaterial, normalizeFarCardSunIntensity, createOuterRingMaterial,
-  normalizeCanopySunIntensity, registerSceneEnvironment, DEFAULT_SCENE_ENVIRONMENT_CONFIG } = await import(
+  normalizeCanopySunIntensity, registerSceneEnvironment, DEFAULT_SCENE_ENVIRONMENT_CONFIG,
+  applyMountainFogShader, mountainFogViewportSunUniforms } = await import(
   'data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 
 function fixture(t, trees = {}) {
@@ -58,6 +60,56 @@ function fixture(t, trees = {}) {
     await setImmediate()
   } }
 }
+
+test('正式视口发布的山地雾按 renderer 更新树卡 uniform 并隔离卸载', () => {
+  const renderer = () => ({ domElement: new EventTarget(), capabilities: { isWebGL2: true, maxTextureSize: 4096 } })
+  const first = renderer(), second = renderer()
+  const mountainFog = {
+    mode: 'mountain', color: '#c6dcec', start: 500, density: 0.0003, maxOpacity: 0.35,
+    height: { enabled: true, base: 200, falloff: 150 },
+    sunTint: { enabled: false, strength: 0.3, power: 8 },
+  }
+  const sun = { direction: [-0.76, 0.61, 0.2], color: [1, 1, 1], intensity: 4 }
+  function shaderFor(gl) {
+    const shader = { uniforms: {}, vertexShader: '#include <common>\n#include <project_vertex>',
+      fragmentShader: '#include <common>\nvoid main() { vec3 outgoingLight = vec3(1.0);\n#include <opaque_fragment> }' }
+    applyMountainFogShader(shader, undefined, gl)
+    return shader
+  }
+
+  setSeedthreeMountainFog(first, mountainFog, sun)
+  const firstShader = shaderFor(first)
+  const firstSun = mountainFogViewportSunUniforms(first)
+  assert.deepEqual({ enabled: firstShader.uniforms.uMFEnabled.value,
+    color: firstShader.uniforms.uMFColor.value.getHexString(), start: firstShader.uniforms.uMFStart.value,
+    density: firstShader.uniforms.uMFDensity.value, maxOpacity: firstShader.uniforms.uMFMaxOpacity.value,
+    heightBase: firstShader.uniforms.uMFHeightBase.value },
+  { enabled: 1, color: 'c6dcec', start: 500, density: 0.0003, maxOpacity: 0.35, heightBase: 200 })
+  assert.equal(firstSun.uMFSunTintGate.value, 0, '禁用向光染色时保留太阳输入也不得打开染色')
+
+  setSeedthreeMountainFog(first, { ...mountainFog, sunTint: { ...mountainFog.sunTint, enabled: true } }, sun)
+  assert.equal(firstShader.uniforms.uMFEnabled.value, 1, '向光染色只影响染色门，不改变雾启用状态')
+  assert.equal(firstSun.uMFSunTintGate.value, 1)
+  assert.ok(firstSun.uMFSunDir.value.distanceTo(new InternalThree.Vector3(...sun.direction).normalize()) < 1e-12)
+  assert.deepEqual(firstSun.uMFSunColor.value.toArray(), sun.color)
+  setSeedthreeMountainFog(first, mountainFog, sun)
+  assert.equal(firstShader.uniforms.uMFEnabled.value, 1)
+  assert.equal(firstSun.uMFSunTintGate.value, 0)
+
+  setSeedthreeMountainFog(second, { ...mountainFog, color: '#ff0000', start: 100 }, null)
+  const secondShader = shaderFor(second)
+  assert.equal(secondShader.uniforms.uMFColor.value.getHexString(), 'ff0000')
+  assert.equal(secondShader.uniforms.uMFStart.value, 100)
+
+  setSeedthreeMountainFog(first, { ...mountainFog, color: '#e0a020', start: 800 }, sun)
+  assert.equal(firstShader.uniforms.uMFColor.value.getHexString(), 'e0a020')
+  assert.equal(firstShader.uniforms.uMFStart.value, 800)
+  assert.equal(secondShader.uniforms.uMFColor.value.getHexString(), 'ff0000')
+  setSeedthreeMountainFog(first, { mode: 'linear' }, sun)
+  assert.equal(firstShader.uniforms.uMFEnabled.value, 0)
+  assert.equal(firstSun.uMFSunTintGate.value, 0)
+  assert.equal(secondShader.uniforms.uMFEnabled.value, 1)
+})
 
 test('宿主太阳抵达外环与远卡实际绘制，共用材质保持格、覆盖和显式关灯隔离', t => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()

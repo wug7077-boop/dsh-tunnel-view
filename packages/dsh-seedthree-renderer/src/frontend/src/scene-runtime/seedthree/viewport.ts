@@ -2,6 +2,8 @@ import { bindCoverSun } from './cover-sun'
 import { watchFirstDraws } from './draw-witness'
 import { createWindUniforms } from './webgl-wind'
 import * as THREE from 'three'
+import type { SeedthreeMountainFogConfig } from '../../shared/types/seedthree-mountain-config'
+import { publishMountainFog, setMountainFogViewportSun } from '../components/mountain-fog'
 import { normalizeSeedthreePresetConfig, resolveFarCardFadeWindow, resolveSeedthreeOuterRingBoundary } from '../../shared/types/seedthree-config'
 import { createTerrainHeightSampler, createTerrainSurfaceSampler, measureTerrainExtent } from '../forest/terrain'
 import { bindGpuResourceOwner } from '../rendering/resourceOwners/gpu-asset-owner'
@@ -33,6 +35,27 @@ export { registerSceneEnvironment } from '../environment/registry'
 export { runWithSeedthreeWindScope, seedthreeWindFor }
 export { prioritizeSeedthreeBindings } from './load-priority'
 export { tagSeedthreePrimitives, resolveSeedthreeBindings } from './bindings'
+
+type ViewportFog = (SeedthreeMountainFogConfig & { mode: 'mountain'; color: string }) | { mode: 'linear' }
+
+/** Update the uniforms shared by this viewport's tree materials, including cards compiled later. */
+export function setSeedthreeMountainFog(renderer: THREE.WebGLRenderer, fog?: ViewportFog | null, sun?: CanopySunFrame | null) {
+  const mountain = fog?.mode === 'mountain' ? fog : null
+  setMountainFogViewportSun(renderer, mountain?.sunTint.enabled && sun && sun.intensity > 0
+    ? { dir: sun.direction, colorLinear: sun.color } : null)
+  publishMountainFog(renderer, mountain && {
+    colorLinear: new THREE.Color(mountain.color).toArray(),
+    start: mountain.start,
+    density: mountain.density,
+    maxOpacity: mountain.maxOpacity,
+    heightEnabled: mountain.height.enabled,
+    heightBase: mountain.height.base,
+    heightFalloff: mountain.height.falloff,
+    sunTintEnabled: mountain.sunTint.enabled,
+    sunTintStrength: mountain.sunTint.strength,
+    sunTintPower: mountain.sunTint.power,
+  })
+}
 
 interface CoverOptions {
   renderer: THREE.WebGLRenderer

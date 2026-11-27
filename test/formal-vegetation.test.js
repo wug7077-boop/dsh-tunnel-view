@@ -13,18 +13,46 @@ function fixture(load, enabled = true, hooks = {}) {
     surfacePresets: [{ id: 'soil', name: '土壤着色', type: 'shader', config: { color: '#665544' } }] }
   const root = hooks.root ?? {}
   const { input: _input, root: _root, surfacePresets, ...adapterHooks } = hooks
+  const renderer = { domElement: canvas, getContext: () => ({ isContextLost: () => false }) }
   const vegetation = createFormalVegetation({
     inputs: { '1/9779': input }, surfacePresets, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
       ? hooks.vegetationRenderer : vegetationRenderer,
     signal: controller.signal, camera: {}, scene: {},
-    renderer: { domElement: canvas, getContext: () => ({ isContextLost: () => false }) },
+    renderer,
     options: () => ({}), load, report: assert.fail, draw: () => {
       vegetation.beforeDraw()
       vegetation.afterDraw()
     }, ...adapterHooks,
   })
-  return { controller, canvas, attach: () => vegetation.attach({ root, modelId: 1, versionId: 9779 }) }
+  return { controller, canvas, renderer, configureFog: (...args) => vegetation.configureFog(...args),
+    attach: () => vegetation.attach({ root, modelId: 1, versionId: 9779 }) }
 }
+
+test('正式植被视口在渲染器懒加载期间保存最新雾配置，并热更新及卸载', async () => {
+  const deferred = Promise.withResolvers()
+  const calls = []
+  const view = fixture(() => deferred.promise)
+  const first = { mode: 'mountain', color: '#aaaaaa', start: 100, density: 0.001, maxOpacity: 0.2,
+    height: { enabled: true, base: 10, falloff: 50 }, sunTint: { enabled: false, strength: 0.2, power: 4 } }
+  const latest = { ...first, color: '#c6dcec', start: 500 }
+  const update = { ...first, color: '#e0a020', start: 800 }
+  const sun = { direction: [-0.76, 0.61, 0.2], color: [1, 1, 1], intensity: 4 }
+  view.configureFog(first, sun)
+  const attaching = view.attach()
+  view.configureFog(latest, sun)
+  deferred.resolve({
+    setSeedthreeMountainFog: (...args) => calls.push(args),
+    resolveSeedthreeBindings: () => ({ bindings: [], diagnostics: [] }),
+    prioritizeSeedthreeBindings: rows => rows,
+  })
+  await attaching
+  assert.deepEqual(calls, [[view.renderer, latest, sun]])
+
+  view.configureFog(update, sun)
+  assert.deepEqual(calls[1], [view.renderer, update, sun])
+  view.controller.abort()
+  assert.deepEqual(calls[2], [view.renderer, null, null])
+})
 
 test('停用的真实预设不加载运行时', async () => {
   const view = fixture(assert.fail, false)

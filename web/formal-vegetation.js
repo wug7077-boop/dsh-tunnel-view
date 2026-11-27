@@ -9,6 +9,8 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   let frame
   let runtime
   let runtimePromise
+  let fog
+  let fogSun
   let lastEvidence = -Infinity
   let cameraDrawPending = false
   let retryingDraw = false
@@ -39,6 +41,8 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     frame = undefined
     queue.length = 0
     for (const { cover } of covers.splice(0)) cover.dispose()
+    runtime?.setSeedthreeMountainFog?.(renderer, null, null)
+    runtime = undefined
   }
 
   function schedule() {
@@ -85,6 +89,11 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   signal.addEventListener('abort', clear, { once: true })
 
   return {
+    configureFog(nextFog, sunFrame) {
+      fog = nextFog
+      fogSun = sunFrame
+      runtime?.setSeedthreeMountainFog?.(renderer, fog, fogSun)
+    },
     drawOnCameraChange() {
       // A queued mount can fail without drawing. Hidden slots may not receive a refresh.
       cameraDrawPending = frame !== undefined && covers.length > 0 && !canvas.ownerDocument.hidden
@@ -103,13 +112,17 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
       if (!input.presets.some(row => row.config.enabled && bound.has(row.id))) return
       try {
         runtimePromise ??= load(vegetationRenderer.moduleUrl)
-        runtime = await runtimePromise
+        const module = await runtimePromise
         if (signal.aborted || stopped) return
-        if ((runtime.apiMajor !== undefined && runtime.apiMajor !== vegetationRenderer.apiMajor)
-            || (runtime.version !== undefined && runtime.version !== vegetationRenderer.version)) {
+        if ((module.apiMajor !== undefined && module.apiMajor !== vegetationRenderer.apiMajor)
+            || (module.version !== undefined && module.version !== vegetationRenderer.version)) {
           descriptorIssue ??= '植被渲染模块版本与正式场景不匹配。'
           report(descriptorIssue)
           return
+        }
+        if (!runtime) {
+          module.setSeedthreeMountainFog?.(renderer, fog, fogSun)
+          runtime = module
         }
         const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })
         diagnostics.forEach(report)

@@ -190,6 +190,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     shadow = environment?.shadow
     lighting = addSceneLighting(scene, environment?.lighting ?? fallbackLighting, shadow)
     fog.configure(environment?.fog, environment?.lighting)
+    forest?.configureFog(environment?.fog, environment?.lighting?.enabled ? lighting.sunFrame : null)
     sky.configure(environment?.sky)
     cloudConfig = environment?.cloud
   }
@@ -231,8 +232,6 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let pointerStart
   let keepInFrame = formal && run.autoFrame
   const shadows = createSceneShadows(renderer, scene)
-  installEnvironment(baseline)
-  shadows.configure(shadow, lighting.castsShadow, bounds)
   const forestAssets = new Set(run.geometries?.filter(row => row.vegetationEnabled).map(row => row.assetKey))
   const forest = formal && forestAssets.size ? createFormalVegetation({
     inputs: run.vegetationInputs, surfacePresets: run.surfacePresets, vegetationRenderer: run.vegetationRenderer,
@@ -243,6 +242,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       treeShadow: { castTiers: lighting.castsShadow ? [0] : [], receiveTiers: shadow?.canvasEnabled && shadow.modelReceiveShadow ? [0, 1] : [] },
     }),
   }) : null
+  installEnvironment(baseline)
+  shadows.configure(shadow, lighting.castsShadow, bounds)
 
   function draw() {
     if (lifetime.signal.aborted || renderer.getContext().isContextLost()) return

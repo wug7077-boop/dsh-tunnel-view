@@ -56,6 +56,8 @@
 
 对使用着色器弯曲的地形，`terrainBend` 回调在启用时返回 `{ x, z, radius }`，停用时返回 `null`。中心和半径与 `createFormalTerrain` 相同，采样在三角形顶点应用同一弯曲，再插值得到地表高度与法线。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
 
+从渲染包 1.2.0 起，宿主在模块加载和环境切换时调用 `setSeedthreeMountainFog(renderer, fog, sunFrame)`，把本视口解析出的山地雾同步给树卡。雾色沿用环境预设的 sRGB 色值，太阳颜色使用灯光帧的线性 RGB。切到线性雾、关闭雾或释放视口时，宿主清除该视口的树卡山地雾。
+
 `stats().firstDrawMs` 的 near、mid、far、element 分别记录首个含有效实例行的颜色绘制完成时间，单位是从挂载起的毫秒数；尚未发生时为 null。远卡资产以 farCards 的实际质量为准。
 
 `stats().farBytes` 是该 renderer 已保留和在途的旧远卡纹理字节，`outerBytes` 记录更远环。兼容卡、近中树桶、元素、材质和帧缓冲另占显存。节能、均衡预算分别为 16、64 MiB，更远环预算为 128 MiB；同一纹理在两个独立 WebGL 上下文会分别上传。多格使用同一个 renderer 时共享其预算和该 renderer 最近登记的调色配置。种植、流送和资源来源见[视口适配器](../../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/viewport.ts)及 [渲染包](../../packages/dsh-seedthree-renderer/package.json)。
