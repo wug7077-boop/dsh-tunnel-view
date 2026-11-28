@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
+import { formalViewportModuleUrl } from './formal-scene-contract.js'
 import { ensureWorkspaceShell } from './workspace-shell.js'
 import { registerLegacyVegetationRoutes } from './vegetation-renderer.js'
 import { registerProtectedResource } from './web-resource.js'
@@ -101,7 +102,7 @@ const assets = {
     ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css'],
   ],
   formal: [
-    ['/twin/formal-scene/formal-scene.js', 'formal-scene.js'],
+    [formalViewportModuleUrl, 'formal-scene.js'],
     ['/twin/formal-scene/formal-image-settings.js', 'formal-image-settings.js'],
     ['/twin/formal-scene/formal-scene.css', 'formal-scene.css'],
     ['/twin/formal-scene/assets/admin-query.js', 'admin-query.js'],

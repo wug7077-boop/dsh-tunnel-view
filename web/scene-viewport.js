@@ -6,6 +6,7 @@ import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalTerrain } from './formal-scene-terrain.js'
+import { createFormalOutline, placementAt } from './formal-scene-selection.js'
 
 // 正式场景入口：在视口内核上装配正式地形、合批模型的渐进首帧加载、植被覆盖、图像后处理与模型拾取。
 // 模型逐批入画，主体首帧提交后才放行交互，其余批次在后台继续。
@@ -16,6 +17,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let backgroundFrame
   let interactive = false
   let pointerStart
+  let outline
+  let outlineFrame = 0
   let forest
   let adjustments
   let imageSettings = run.imageAdjustments
@@ -48,6 +51,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     dispose() { terrain?.dispose() },
   }
 
+  const selection = {
+    beforeDraw() { outline?.beforeDraw(terrain?.bend()) },
+    afterDraw() { outlineFrame++ },
+    dispose() { outline?.dispose() },
+  }
+
   const vegetation = forestAssets.size && {
     onInit(core) {
       forest = createFormalVegetation({
@@ -72,34 +81,39 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   function startPick(event) {
-    pointerStart = interactive && core.controls.enabled && event.button === 0 ? [event.clientX, event.clientY] : undefined
+    pointerStart = interactive && core.controls.enabled && event.button === 0
+      ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined
   }
 
   function selectPick(event) {
     const start = pointerStart
+    if (start?.id !== event.pointerId || event.button !== 0) return
     pointerStart = undefined
-    if (!start || Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 4 || !model) return
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4 || !model) return
     const rect = core.canvas.getBoundingClientRect()
     const ray = new Raycaster()
     ray.setFromCamera(new Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
       1 - (event.clientY - rect.top) / rect.height * 2), core.camera)
     const hit = ray.intersectObject(model).find(row => row.object.userData.placements &&
       !(core.canvas.dataset.terrainBend === 'true' && row.object.userData.formalTerrain))
-    if (!hit) return
-    const place = hit.object.userData.placements[hit.instanceId ?? 0]
+    if (!hit) return run.onClearPick?.()
+    const place = placementAt(hit.object, hit.instanceId)
     if (place) run.onPick({ name: place.name, placementId: place.placementId, modelId: place.modelId,
       versionId: place.versionId, meshName: hit.object.name })
   }
 
+  function cancelPick() { pointerStart = undefined }
   const picking = run.onPick && {
     onInit({ canvas }) {
       canvas.addEventListener('pointerdown', startPick)
       canvas.addEventListener('pointerup', selectPick)
+      canvas.addEventListener('pointercancel', cancelPick)
     },
-    onContextLost() { pointerStart = undefined },
+    onContextLost: cancelPick,
     dispose() {
       core.canvas.removeEventListener('pointerdown', startPick)
       core.canvas.removeEventListener('pointerup', selectPick)
+      core.canvas.removeEventListener('pointercancel', cancelPick)
     },
   }
 
@@ -127,6 +141,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     else if (run.terrain && terrainMeshes) {
       const center = new Box3().setFromObject(asset).getCenter(new Vector3())
       terrain = createFormalTerrain(model, run.terrain, center)
+      if (outline) terrain.styleOutline(outline.material)
     }
     // 裁剪范围覆盖全部已入画模型（含远景地形），取景范围只含主体。
     loadedBounds.expandByObject(asset)
@@ -206,17 +221,96 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   // 按包围盒八个角贴边取景，比按包围球取景更紧；镜头正对包围盒上下沿时退回默认距离。
-  function frameFormalDistance({ camera, center, radius, direction, distance }) {
+  function frameFormalDistance({ camera, center, radius, direction, distance, corners }) {
     const right = new Vector3().crossVectors(camera.up, direction).normalize()
     if (right.lengthSq() <= 0.01) return distance
     const up = new Vector3().crossVectors(direction, right)
     const tanY = Math.tan(MathUtils.degToRad(camera.fov / 2))
     const tanX = tanY * camera.aspect
-    return Math.max(radius * .1, ...core.corners().map(point => {
+    return Math.max(radius * .1, ...corners.map(point => {
       const delta = point.sub(center)
       const margin = Math.max(Math.abs(delta.dot(right)) / tanX, Math.abs(delta.dot(up)) / tanY)
       return delta.dot(direction) + margin * 1.18
     }))
+  }
+
+  function frameOutline(outline) {
+    const bend = terrain?.bend()
+    const bounds = outline.bounds(bend)
+    core.frameBounds(bounds)
+    terrain?.update(core.camera.position.y)
+    const adjusted = terrain?.bend()
+    if (Boolean(adjusted) === Boolean(bend)) return bounds
+
+    // 聚焦可能越过地形弯曲的高度阈值，按落位后的世界包围盒重新取景。
+    const adjustedBounds = outline.bounds(adjusted)
+    core.frameBounds(adjustedBounds)
+    terrain.update(core.camera.position.y)
+    if (Boolean(terrain.bend()) === Boolean(adjusted)) return adjustedBounds
+    bounds.union(adjustedBounds)
+    core.frameBounds(bounds)
+    return bounds
+  }
+
+  function currentCamera() {
+    return { position: core.camera.position.toArray(), target: core.controls.target.toArray() }
+  }
+
+  async function applySelection(action, placementIds, signal) {
+    signal = AbortSignal.any([signal, core.signal])
+    signal.throwIfAborted()
+    const gl = core.renderer.getContext()
+    if (!interactive || !core.controls.enabled || gl.isContextLost()) {
+      return { status: 'unavailable', message: '目标视口尚未就绪。' }
+    }
+    const next = action === 'clear' ? undefined : createFormalOutline(model, placementIds, core.camera)
+    if (next && !next.placementIds.length) {
+      next.dispose()
+      return { status: 'outside-viewport', message: '目标对象在此视口没有可描边的摆放。' }
+    }
+    const previous = outline
+    if (next && terrain) terrain.styleOutline(next.material)
+    previous?.root.removeFromParent()
+    outline = next
+    if (next) core.scene.add(next.root)
+    const before = outlineFrame
+    const previousCamera = action === 'focus' ? currentCamera() : undefined
+    let focusedBounds, focusedCamera
+    try {
+      if (previousCamera) {
+        focusedBounds = frameOutline(next)
+        focusedCamera = currentCamera()
+      }
+      core.draw()
+      await core.finishDeferredDraw(signal)
+      signal.throwIfAborted()
+      if (outlineFrame === before || gl.isContextLost() || !core.canvas.clientWidth || !core.canvas.clientHeight) {
+        throw new Error('目标视口尚未提交操作后的画面。')
+      }
+      if (focusedBounds && (!core.boundsInView(next.bounds(terrain?.bend())) ||
+          core.controls.target.distanceTo(focusedBounds.getCenter(new Vector3())) > 1e-6 ||
+          next.drawn.size !== next.placementIds.length)) {
+        throw new Error('聚焦后未能核实摆放边线完整入镜。')
+      }
+    } catch (error) {
+      if (core.signal.aborted) previous?.dispose()
+      else {
+        next?.dispose()
+        outline = previous
+        if (previous) core.scene.add(previous.root)
+        if (!gl.isContextLost()) {
+          // 聚焦等待期间若操作者已移动镜头，保留操作者的位姿。
+          if (focusedCamera && JSON.stringify(focusedCamera) === JSON.stringify(currentCamera())) core.setCamera(previousCamera)
+          else core.draw()
+        }
+      }
+      throw error
+    }
+    previous?.dispose()
+    const selected = next?.placementIds ?? []
+    core.canvas.dataset.selectedPlacementIds = JSON.stringify(selected)
+    return { status: 'applied', placementIds: selected,
+      drawnPlacementIds: selected.filter(id => next.drawn.has(id)), camera: currentCamera() }
   }
 
   // The published formal camera poses were framed with a 45-degree vertical field of view.
@@ -225,7 +319,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [imageAdjustments, terrainExtension, vegetation, picking].filter(Boolean),
+    extensions: [imageAdjustments, terrainExtension, selection, vegetation, picking].filter(Boolean),
   })
   core.controls.enabled = false
 
@@ -241,6 +335,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     setEnvironment: core.setEnvironment,
     setCamera: core.setCamera,
     focus: core.focus,
+    applySelection,
     dispose: core.dispose,
   }
 }

@@ -96,7 +96,7 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 | `specs/03-environment-presets.spec.mjs` | 新建、编辑、复制与预览修订，深浅主题覆盖，过期修订保留草稿。正式与验证容器绑定生效，引用阻止删除，解绑后可删除 |
 | `specs/04-image-adjustments.spec.mjs` | UI 保存后刷新回读新值和修订。旧修订 409、未知容器 404，两次拒绝后已存配置不变。预先打开的总览与三屏就地重读新设置，页面与画布身份不变 |
 | `specs/05-vegetation-admin.spec.mjs` | ESM 命名导出与全局隔离，刷新保留草稿。390×844 工作台中完成预设增删改，校验每次写入的修订和回读 |
-| `specs/06-formal-boards.spec.mjs` | 空目录显示无可绘模型。发布并绑定最小模型后 s0、s1 以 WebGL2 就绪且三角形数大于零。切换视角后原画布范围内的可见内容发生变化，画布外控件的变化不算。场景容器页更新空间绑定后，已打开的三屏 s2 就绪 |
+| `specs/06-formal-boards.spec.mjs` | 空目录提示、发布摆放后的 WebGL2 首帧、切换视角和空间绑定同步。以真实画布的青色像素核对段成员、同模型异位摆放、换选及清除，并核对指定格聚焦回执、成员范围及其余两格的位姿和画面 |
 | `specs/07-scene-verification.spec.mjs` | 合成模型首帧与聚焦轨迹，阴影、雾、体积云及太阳染色的画布与回执，多格切换竞态、转入验证、停用容器引用保护 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
