@@ -17,13 +17,13 @@ const forbidden = ['web/viewport-core.js', 'web/verification-viewport.js', 'web/
 const pages = [
   '/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
   '/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/scene-containers',
-  '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/scene-verification', '/twin/scene-stage',
+  '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/assembly-management', '/twin/scene-verification', '/twin/scene-stage',
   '/twin/scene-overview', '/twin/scene-triple',
 ]
 // 每个装配条目各取一条接口，证明各条目都已生效（渲染入口在资源比对里取）。
 const apis = [
   '/twin/api/lines', `/twin/api/linear-spans?lineTagId=${line.tagId}`, '/twin/api/meta-models', '/twin/api/models',
-  '/twin/api/spaces', '/twin/api/formal-scene?layout=layout-overview', '/twin/api/formal-scene/containers',
+  '/twin/api/spaces', '/twin/api/engineering-objects', '/twin/api/formal-scene?layout=layout-overview', '/twin/api/formal-scene/containers',
   '/twin/api/scene-verification/runs', '/twin/api/scene-stage', '/twin/api/environment-presets',
   '/twin/api/vegetation/admin', '/twin/api/image-adjustments',
 ]
@@ -97,10 +97,10 @@ test('验证视口不含正式实现标记，只引用 three @packed @smoke', as
   expect(relativeImports(verification)).toEqual(['./three.module.min.js'])
 })
 
-test('B legacy-bundle：元模型页与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {
+test('B legacy-bundle：元模型页、装配管理与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {
   const lineDomain = ['/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration',
     '/twin/line-diagnostics', '/twin/api/lines', '/twin/api/linear-spans']
-  const compatible = ['/twin/meta-models', '/twin/scene-overview']
+  const compatible = ['/twin/meta-models', '/twin/assembly-management', '/twin/scene-overview']
   const [absent, present] = await Promise.all([probe(context.hosts.b.origin, lineDomain), probe(context.hosts.b.origin, compatible)])
   await record(testInfo, 'B 路由矩阵', [...absent, ...present])
   expect(table(absent)).toEqual(lineDomain.map(path => [path, 404]))

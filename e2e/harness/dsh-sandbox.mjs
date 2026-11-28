@@ -9,7 +9,7 @@ import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { call, line, tunnel, writeSeed } from './seed-minimal.mjs'
+import { call, leftLine, line, tunnel, writeSeed } from './seed-minimal.mjs'
 
 export const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const rendererPackage = 'packages/dsh-seedthree-renderer'
@@ -116,7 +116,7 @@ export async function pack(run) {
 
 function entries(scenario, seed, port) {
   const { legacy, assetsFirst, mode } = assemblies[scenario]
-  const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId] }
+  const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] }
   const web = { id: 'local-web', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port } }
   const stage = { sceneVerification: { baselineFile: seed.baseline, runsDir: seed.runs },
     sceneStage: { catalogFile: seed.stage, editableCatalogFile: seed.stageEditable } }
@@ -124,7 +124,7 @@ function entries(scenario, seed, port) {
     config: { management: { dataDir: seed.management, spaceSeed }, ...stage } }]
   const core = { id: 'tunnel-core', name: 'dsh-tunnel-view', config: {
     modules: mode === 'guard-fail' ? { formal: false } : { assets: false, formal: false },
-    lineSnapshotFiles: [seed.lines], formalScene: { environmentBindingsFile: seed.formalEnvironment } } }
+    lineSnapshotFiles: seed.lines, formalScene: { environmentBindingsFile: seed.formalEnvironment } } }
   const assets = { id: 'tunnel-assets', name: 'dsh-tunnel-view/assets', config: { dataDir: seed.management, spaceSeed } }
   return [web, ...(assetsFirst ? [assets, core] : [core, assets]),
     { id: 'tunnel-formal-scene', name: 'dsh-tunnel-view/formal-scene', config: {

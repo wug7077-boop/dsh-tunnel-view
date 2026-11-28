@@ -67,6 +67,7 @@ const scopes: Record<Scope, ScopePages> = {
       { path: '/twin/meta-models', file: 'management.html', title: '元模型管理', group: 'asset-mgmt', order: 10 },
       { path: '/twin/models', file: 'management.html', title: '模型管理', group: 'asset-mgmt', order: 20 },
       { path: '/twin/tags', file: 'management.html', title: '空间与对象', group: 'asset-mgmt', order: 30 },
+      { path: '/twin/assembly-management', file: 'assembly-management.html', title: '装配管理', group: 'asset-mgmt', order: 35 },
     ],
     shortcuts: [{ path: '/twin/models#/mesh-manager', title: '网格目录', group: 'asset-mgmt', order: 40 }],
   },

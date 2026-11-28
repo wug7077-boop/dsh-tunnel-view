@@ -1,0 +1,248 @@
+.assembly-management {
+  --assembly-muted: var(--color-text-muted);
+  --assembly-border: var(--color-border);
+  --assembly-accent: var(--color-primary);
+  --assembly-highlight: var(--color-primary-soft);
+  overflow-wrap: anywhere;
+}
+
+.assembly-management .assembly-page-head,
+.assembly-object-head,
+.assembly-page-actions,
+.assembly-switch,
+.assembly-path,
+.assembly-form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.assembly-management .assembly-page-head,
+.assembly-object-head {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.assembly-management .assembly-page-head h1 {
+  letter-spacing: 0;
+  font-weight: 700;
+}
+
+.assembly-grid {
+  display: grid;
+  grid-template-columns: minmax(232px, 1fr) minmax(0, 2.5fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.dsh .assembly-management :is(.assembly-tree, .assembly-surface) {
+  padding: 16px;
+  min-width: 0;
+}
+
+.assembly-management :is(.assembly-tree h2, .assembly-surface h2) {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.assembly-management .assembly-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.assembly-management .assembly-tree > .assembly-list {
+  margin-top: 12px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 3px;
+}
+
+.assembly-list .assembly-list {
+  border-inline-start: 1px solid var(--assembly-border);
+  margin-inline-start: 14px;
+  padding-inline-start: 9px;
+}
+
+.assembly-tree-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+}
+
+.assembly-management :is(.assembly-node, .assembly-disclosure, .assembly-link) {
+  min-width: 0;
+  min-height: 36px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--assembly-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.assembly-management .assembly-node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  color: inherit;
+  text-align: start;
+}
+
+.assembly-management .assembly-node small {
+  flex: none;
+  color: var(--assembly-muted);
+  font-size: 12px;
+}
+
+.assembly-management :is(.assembly-node, .assembly-disclosure, .assembly-link):hover,
+.assembly-management :is(.assembly-node, .assembly-mode)[aria-pressed="true"] {
+  background: var(--assembly-highlight);
+  color: var(--assembly-accent);
+}
+
+.assembly-management .assembly-disclosure {
+  display: grid;
+  place-items: center;
+}
+
+.assembly-disclosure::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+
+.assembly-disclosure[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.assembly-management .assembly-link {
+  padding: 3px 5px;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  white-space: normal;
+}
+
+.assembly-path {
+  color: var(--assembly-muted);
+  font-size: 13px;
+}
+
+.assembly-object-head code,
+.assembly-table code {
+  color: var(--assembly-muted);
+  font-size: 13px;
+}
+
+.assembly-switch {
+  margin-block: 16px 12px;
+}
+
+.assembly-management .assembly-table {
+  margin-block-start: 12px;
+  table-layout: fixed;
+}
+
+.assembly-table th:first-child {
+  width: 45%;
+}
+
+.assembly-table th:last-child {
+  width: 24%;
+}
+
+.assembly-management .assembly-table td {
+  vertical-align: middle;
+}
+
+.assembly-management .assembly-message {
+  margin-block-start: 12px;
+  color: var(--assembly-muted);
+}
+
+.assembly-management .assembly-message[data-tone="danger"] {
+  color: var(--color-danger);
+}
+
+.assembly-management .assembly-message[data-tone="success"] {
+  color: var(--color-success);
+}
+
+.assembly-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 16px 0;
+}
+
+.assembly-facts dt {
+  color: var(--assembly-muted);
+}
+
+.assembly-facts dd {
+  margin: 0;
+}
+
+.assembly-form {
+  padding-block-start: 16px;
+  margin-block-start: 16px;
+  border-block-start: 1px solid var(--assembly-border);
+}
+
+.assembly-form h3 {
+  font-weight: 700;
+}
+
+.assembly-form fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.assembly-form-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr));
+  gap: 12px;
+  margin-block: 12px;
+  align-items: start;
+}
+
+.assembly-form-actions {
+  margin-block-start: 16px;
+}
+
+@media (max-width: 1050px) {
+  .assembly-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .assembly-management .assembly-tree > .assembly-list {
+    max-height: 35vh;
+  }
+}
+
+@media (max-width: 767px) {
+  .dsh .assembly-management :is(.assembly-tree, .assembly-surface) {
+    padding: 12px;
+  }
+  .assembly-management :is(.assembly-node, .assembly-disclosure, .assembly-link) {
+    min-height: 44px;
+  }
+  .assembly-tree-row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+  .assembly-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+  }
+  .assembly-facts dd {
+    margin-block-end: 8px;
+  }
+}

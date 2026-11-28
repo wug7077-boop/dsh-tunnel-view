@@ -7,6 +7,14 @@ export type Anchor =
   | { kind: 'world'; position: Vector; rotation: Vector }
   | { kind: 'space'; spaceId: number; offset: Vector; rotation: Vector }
   | { kind: 'chainage'; lineId: number; metres: number | string; lateral: number; vertical: number; heading: number }
+
+export function parseVector(value: string | undefined): Vector {
+  const pieces = (value ?? '').split(/[,，]/).map(text => text.trim())
+  if (pieces.length !== 3 || pieces.some(text => !text || !Number.isFinite(Number(text)))) {
+    throw new Error('请用逗号分隔三个有效数字。')
+  }
+  return pieces.map(Number) as Vector
+}
 export type Space = TagWithCount & { kind: Kind; revision: number; parentId: number | null; reference?: { position: Vector; rotation: Vector } }
 export interface Placement {
   id: number; name: string; modelId: number; metaModelId?: number; spaceId: number | null; revision: number
@@ -35,7 +43,8 @@ export const spaceApi = {
   remove: (row: Space) => apiClient.delete(prefix + '/' + row.id, { data: { expectRevision: row.revision } }),
   unassigned: () => apiClient.get<Envelope<Placement[]>>(prefix + '/placements?unassigned=true'),
   savePlacement: (body: Record<string, unknown>, id?: number) => id === undefined
-    ? apiClient.post(prefix + '/placements', body) : apiClient.put(prefix + '/placements/' + id, body),
+    ? apiClient.post<Envelope<Placement>>(prefix + '/placements', body)
+    : apiClient.put<Envelope<Placement>>(prefix + '/placements/' + id, body),
   removePlacement: (row: Placement) =>
     apiClient.delete(prefix + '/placements/' + row.id, { data: { expectRevision: row.revision } }),
   placement: (id: number) => apiClient.get<Envelope<Placement>>(prefix + '/placements/' + id),

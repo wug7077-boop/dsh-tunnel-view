@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>装配管理</title>
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="assembly-management.css">
+</head>
+<body class="dsh tunnel-admin">
+  <header class="top admin-topbar">
+    <a class="brand admin-brand" href="./assembly-management.html"><b class="mark" aria-hidden="true">D</b><span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span></a>
+    <button class="btn" id="menu-toggle" aria-expanded="false" aria-controls="admin-menu">页面导航</button>
+  </header>
+  <aside class="admin-sidebar">
+    <nav id="admin-menu" aria-label="管理菜单">
+      <section><h2>线路工程</h2><span class="admin-menu-link">线路与桩号查询</span><span class="admin-menu-link">段布局查看</span><span class="admin-menu-link">里程标定查看</span><span class="admin-menu-link">线路诊断</span></section>
+      <section><h2>场景运维</h2><span class="admin-menu-link">场景验证</span><span class="admin-menu-link">环境预设</span><span class="admin-menu-link">图像调整</span><span class="admin-menu-link">场景容器</span><span class="admin-menu-link">植被配置</span></section>
+      <section><h2>资源管理</h2><span class="admin-menu-link">元模型管理</span><span class="admin-menu-link">模型管理</span><span class="admin-menu-link">空间与对象</span><a class="admin-menu-link" href="./assembly-management.html" aria-current="page">装配管理</a><span class="admin-menu-link">网格目录</span><span class="admin-menu-link">网格绑定</span></section>
+      <section><h2>可视化大屏</h2><span class="admin-menu-link">场景大屏</span><span class="admin-menu-link">全线大屏</span><span class="admin-menu-link">作业三屏</span></section>
+    </nav>
+  </aside>
+  <main class="line-workspace assembly-management">
+    <header class="page-head assembly-page-head">
+      <div><div class="crumb">资源管理 / 装配管理</div><h1>装配管理</h1></div>
+      <div class="assembly-page-actions"><button class="btn assembly-mode" data-select="pending" aria-pressed="false">待归属摆放（1）</button></div>
+    </header>
+    <div class="assembly-grid">
+      <section class="panel assembly-tree" aria-label="工程对象">
+        <h2>工程对象</h2>
+        <ul class="assembly-list">
+          <li>
+            <div class="assembly-tree-row"><button class="assembly-disclosure" aria-label="收起 田东隧道" aria-expanded="true"></button><button class="assembly-node" data-select="tunnel" aria-pressed="true"><span>田东隧道</span><small>单体</small></button></div>
+            <ul class="assembly-list">
+              <li>
+                <div class="assembly-tree-row"><button class="assembly-disclosure" aria-label="展开 田东隧道右线" aria-expanded="false"></button><button class="assembly-node" data-select="right" aria-pressed="false"><span>田东隧道右线</span><small>线路</small></button></div>
+                <ul class="assembly-list" hidden>
+                  <li><div class="assembly-tree-row"><span></span><button class="assembly-node" data-select="right-segment" aria-pressed="false"><span>YK8_000-010</span><small>段</small></button></div></li>
+                </ul>
+              </li>
+              <li>
+                <div class="assembly-tree-row"><button class="assembly-disclosure" aria-label="展开 田东隧道左线" aria-expanded="false"></button><button class="assembly-node" data-select="left" aria-pressed="false"><span>田东隧道左线</span><small>线路</small></button></div>
+                <ul class="assembly-list" hidden>
+                  <li><div class="assembly-tree-row"><span></span><button class="assembly-node" data-select="left-segment" aria-pressed="false"><span>ZK8_010-020</span><small>段</small></button></div></li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+      <section class="panel assembly-surface" aria-label="装配明细">
+        <nav class="assembly-path" aria-label="工程路径" hidden></nav>
+        <div class="assembly-object-head"><h2 id="selected-name">田东隧道</h2><code id="selected-ref">tunnel:2</code></div>
+        <div class="assembly-switch" aria-label="成员范围">
+          <button class="btn assembly-mode" data-view="direct" aria-pressed="true">直属成员</button>
+          <button class="btn assembly-mode" data-view="expanded" aria-pressed="false">递归摆放</button>
+        </div>
+        <table class="table assembly-table" aria-label="直属成员">
+          <thead><tr><th scope="col">对象</th><th scope="col">类型</th><th scope="col">对象 ID</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="assembly-message" id="empty" hidden>当前范围没有成员。</p>
+        <section id="placement" hidden>
+          <dl class="assembly-facts">
+            <dt>摆放类型</dt><dd id="placement-type">元模型 · 车道指示器（#12）</dd>
+            <dt>模型 ID</dt><dd id="placement-model">#14</dd>
+            <dt>修订</dt><dd id="placement-revision">1</dd>
+            <dt>归属</dt><dd id="placement-owner">待归属 · 尚未分配工程段</dd>
+            <dt>定位锚点</dt><dd id="placement-anchor">未设置</dd>
+            <dt>定位诊断</dt><dd id="placement-position">分配工程段后可核对定位。</dd>
+          </dl>
+          <button class="btn" id="edit" data-variant="primary">调整归属</button>
+          <form class="assembly-form" hidden>
+            <h3>调整归属</h3>
+            <div class="assembly-form-fields">
+              <label>单体<select><option>田东隧道</option></select></label>
+              <label>线路<select name="line"><option value="right">田东隧道右线</option><option value="left">田东隧道左线</option></select></label>
+              <label>目标工程段<select name="segment" required></select></label>
+            </div>
+            <div class="assembly-form-fields">
+              <label>定位方式<select name="kind"><option value="none">暂不定位</option><option value="world">隧道坐标</option><option value="space">空间参考点</option><option value="chainage">线路桩号</option></select></label>
+            </div>
+            <div class="assembly-form-fields" id="anchor-fields" hidden></div>
+            <div class="assembly-form-actions">
+              <button class="btn" type="submit" data-variant="primary">保存归属</button>
+              <button class="btn" type="button" id="cancel">取消</button>
+            </div>
+          </form>
+          <p class="assembly-message" id="feedback" role="status"></p>
+        </section>
+      </section>
+    </div>
+  </main>
+  <script>
+    const objects = {
+      tunnel: ['田东隧道', '单体', 'tunnel:2', [], ['right', 'left']],
+      right: ['田东隧道右线', '线路', 'line:6035', ['tunnel'], ['right-segment']],
+      left: ['田东隧道左线', '线路', 'line:4983', ['tunnel'], ['left-segment']],
+      'right-segment': ['YK8_000-010', '段', 'segment:86001', ['tunnel', 'right'], ['model']],
+      'left-segment': ['ZK8_010-020', '段', 'segment:86102', ['tunnel', 'left'], []],
+      model: ['施工标志牌', '普通模型', 'placement:10', ['tunnel', 'right', 'right-segment'], []],
+      indicator: ['车道指示器-01', '元模型 · 车道指示器（#12）', 'placement:15', [], []],
+      pending: ['待归属摆放', '', '', [], ['indicator']],
+    }
+    const samplePositioning = {
+      model: { revision: 1, anchor: '线路桩号 · 8005 米', diagnostic: '已校验 · XYZ 84, 70, 300 米' },
+      indicator: { revision: 1, anchor: '未设置', diagnostic: '待定位' },
+    }
+    let selected = 'tunnel'
+    let view = 'direct'
+    const paths = document.querySelector('.assembly-path')
+    const controls = document.querySelector('.assembly-switch')
+    const table = document.querySelector('.assembly-table')
+    const rows = table.tBodies[0]
+    const placement = document.querySelector('#placement')
+    const form = document.querySelector('form')
+    const feedback = document.querySelector('#feedback')
+    const label = value => {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'assembly-link'
+      button.dataset.select = value
+      button.textContent = objects[value][0]
+      return button
+    }
+    function render() {
+      const [name, type, ref, path, children] = objects[selected]
+      const isPlacement = ref.startsWith('placement:')
+      const expand = key => objects[key][2].startsWith('placement:') ? [key] : objects[key][4].flatMap(expand)
+      document.querySelector('#selected-name').textContent = name
+      document.querySelector('#selected-ref').textContent = ref
+      paths.replaceChildren(...path.flatMap(key => [label(key), document.createTextNode('/')]))
+      paths.hidden = !path.length
+      controls.hidden = isPlacement || selected === 'pending'
+      table.hidden = isPlacement
+      table.setAttribute('aria-label', selected === 'pending' ? name : view === 'direct' ? '直属成员' : '递归摆放')
+      placement.hidden = !isPlacement
+      document.querySelectorAll('[data-select][aria-pressed]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.select === selected)))
+      document.querySelectorAll('[data-view]').forEach(node => node.setAttribute('aria-pressed', String(node.dataset.view === view)))
+      const ids = view === 'direct' || selected === 'pending' ? children : expand(selected)
+      rows.replaceChildren(...ids.map(key => {
+        const row = document.createElement('tr')
+        const [, type, id] = objects[key]
+        for (const [caption, value] of [['对象', label(key)], ['类型', type], ['对象 ID', id]]) {
+          const cell = row.insertCell()
+          cell.dataset.label = caption
+          cell.append(value)
+        }
+        return row
+      }))
+      document.querySelector('#empty').hidden = isPlacement || ids.length > 0
+      if (isPlacement) {
+        document.querySelector('#placement-type').textContent = type
+        document.querySelector('#placement-model').textContent = selected === 'model' ? '#8' : '#14'
+        document.querySelector('#placement-owner').textContent = path.length ? path.map(key => objects[key][0]).join(' / ') : '待归属 · 尚未分配工程段'
+        const position = samplePositioning[selected]
+        document.querySelector('#placement-revision').textContent = position.revision
+        document.querySelector('#placement-anchor').textContent = position.anchor
+        document.querySelector('#placement-position').textContent = position.diagnostic
+      }
+    }
+    const segments = { right: 'right-segment', left: 'left-segment' }
+    const anchorFields = {
+      none: '',
+      world: '<label>位置 XYZ（米）<input required placeholder="0, 0, 0"></label><label>旋转 XYZ（弧度）<input required value="0, 0, 0"></label>',
+      space: '<label>参考空间<select><option>目标工程段</option><option>所属线路</option><option>所属单体</option></select></label><label>局部偏移 XYZ（米）<input required value="0, 0, 0"></label><label>旋转 XYZ（弧度）<input required value="0, 0, 0"></label>',
+      chainage: '<label>工程桩号<input required name="metres" placeholder="K8+005 或 8005"></label><label>横向偏移（米）<input type="number" value="0"></label><label>高程偏移（米）<input type="number" value="0"></label><label>朝向偏角（度）<input type="number" value="0"></label>',
+    }
+    function updateForm() {
+      const segment = segments[form.elements.line.value]
+      form.elements.segment.replaceChildren(new Option(objects[segment][0], segment))
+      const fields = form.querySelector('#anchor-fields')
+      fields.innerHTML = anchorFields[form.elements.kind.value]
+      fields.hidden = !fields.innerHTML
+    }
+    document.addEventListener('click', event => {
+      const button = event.target.closest('button')
+      if (!button) return
+      if (button.dataset.select) {
+        selected = button.dataset.select
+        view = 'direct'
+        form.hidden = true
+        feedback.textContent = ''
+        render()
+      } else if (button.dataset.view) {
+        view = button.dataset.view
+        render()
+      } else if (button.classList.contains('assembly-disclosure')) {
+        const children = button.closest('li').querySelector('ul')
+        children.hidden = !children.hidden
+        button.setAttribute('aria-expanded', String(!children.hidden))
+        button.setAttribute('aria-label', (children.hidden ? '展开 ' : '收起 ') + button.nextElementSibling.firstElementChild.textContent)
+      } else if (button.id === 'menu-toggle') {
+        button.setAttribute('aria-expanded', String(document.body.toggleAttribute('data-menu-open')))
+      } else if (button.id === 'edit') {
+        form.hidden = false
+        updateForm()
+        form.elements.line.focus()
+      } else if (button.id === 'cancel') {
+        form.hidden = true
+      }
+    })
+    form.addEventListener('change', event => {
+      if (['line', 'kind'].includes(event.target.name)) updateForm()
+    })
+    form.addEventListener('submit', event => {
+      event.preventDefault()
+      const segment = form.elements.segment.value
+      if (form.elements.kind.value === 'chainage' && !/^(?:K?8\+\d{3}|80\d\d)$/i.test(form.elements.metres.value.trim())) {
+        feedback.dataset.tone = 'danger'
+        feedback.textContent = '桩号无效，请输入 K8+005 或米数。'
+        return
+      }
+      const row = objects[selected]
+      const old = row[3].at(-1) ?? 'pending'
+      objects[old][4] = objects[old][4].filter(id => id !== selected)
+      objects[segment][4].push(selected)
+      row[3] = [...objects[segment][3], segment]
+      document.querySelector('[data-select="pending"]').textContent = '待归属摆放（' + objects.pending[4].length + '）'
+      const position = samplePositioning[selected]
+      const kind = form.elements.kind.value
+      const metres = kind === 'chainage' ? Number(form.elements.metres.value.replace(/[Kk+]/g, '')) : 0
+      const firstMetre = segment === 'right-segment' ? 8000 : 8010
+      const missed = kind === 'chainage' && (metres < firstMetre || metres > firstMetre + 10)
+      position.revision++
+      position.anchor = kind === 'none' ? '未设置' : form.elements.kind.selectedOptions[0].textContent
+      position.diagnostic = missed ? '桩号未命中所属段，请核对桩号或工程段。' : kind === 'none' ? '待定位' : '示例定位已校验。'
+      form.hidden = true
+      feedback.dataset.tone = missed ? 'danger' : 'success'
+      feedback.textContent = '示例归属已更新。' + (missed ? position.diagnostic : '')
+      render()
+    })
+    render()
+  </script>
+</body>
+</html>

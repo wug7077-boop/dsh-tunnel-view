@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 装配管理",
+  "entry": "Open Design/create-a-standalone-zh-cn-html-css-prototype-for-the-dsh-tun/assembly-management.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "workbench.css",
+    "assembly-management.css"
+  ],
+  "createdAt": "2026-11-28T18:59:40.813Z",
+  "updatedAt": "2026-11-28T18:59:40.813Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "metadata": {
+    "brief": {
+      "text": "DSH 白瓷工作台的装配管理页，包含工程对象树、直属成员、递归摆放、待归属、反查工程路径和调整归属与定位。使用合成数据，桌面 1440×1000，手机 390×844。"
+    }
+  }
+}
