@@ -12,9 +12,10 @@
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
-| 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets` 与 `tunnelEngineeringObjects`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
+| 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询和摆放归属契约。[契约源码](../../src/engineering-objects-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录服务 `tunnelFormalContainerDirectory` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
@@ -38,6 +39,8 @@
 ## 资产与空间装配
 
 资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。按桩号定位时读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
+
+工程对象由资产目录的空间和摆放派生，成员查询与归属写入使用同一段校验。资产插件经可选的 `tunnelLineSnapshots` 服务取得生效段序，通过 `tunnelEngineeringObjects` 和受保护的 HTTP 路由发布读取结果。其他插件依赖公开契约，摆放写入仍由空间管理入口负责。[查询和写入接口](../../README.md#工程对象与-assembly-成员)
 
 ## 植被配置插件
 

@@ -1,11 +1,13 @@
 import { fromSpace } from './model-bounds.js'
+import { validatePlacementAssignment } from './engineering-spaces.js'
 import { asRecord } from '../domain-error.js'
+import type { PlacementAnchor } from '../engineering-objects-contract.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from '../linear-span.js'
 import { normalizeCalibration } from '../mileage.js'
 import { parseChainageExpression } from '../chainage.js'
 import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
 import { currentOf, failure, finite, label, modelOf, newId, positiveId, requireRevision, resourceOf, unique, vector,
-  type Anchor, type Catalog, type Placement, type Space, type SpaceKind, type State, type Vector } from './store.js'
+  type Catalog, type Placement, type Space, type SpaceKind, type State, type Vector } from './store.js'
 
 export interface TunnelSpaceSeed { id: number; name: string; lineIds: number[] }
 
@@ -83,7 +85,7 @@ function validateParent(state: State, kind: SpaceKind, parentId: number | null) 
   failure(400, '空间层级须为单体隧道、线路、线段。')
 }
 
-function anchorInput(input: unknown): Anchor | null {
+function anchorInput(input: unknown): PlacementAnchor | null {
   if (input === null) return null
   const row = asRecord(input)
   if (row.kind === 'world') return { kind: 'world', position: vector(row.position), rotation: vector(row.rotation) }
@@ -197,7 +199,7 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
       }
       if (input.name !== undefined) placement.name = label(input.name)
       placement.spaceId = input.spaceId === null ? null : positiveId(input.spaceId)
-      const path = spaceAncestors(draft, placement.spaceId)
+      const path = await validatePlacementAssignment(draft.spaces, source, placement.spaceId)
       placement.anchor = anchorInput(input.anchor)
       if (placement.anchor && !path.length) failure(400, '请先选择归属空间，再设置定位锚点。')
       const anchor = placement.anchor

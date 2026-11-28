@@ -18,8 +18,8 @@ const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'r
 // 新增 src/ 模块必须在下表登记所属层级，未登记即报错（默认拒绝）。
 const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
-  ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'scene-environment-contract',
-    'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract']
+  ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract',
+    'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer']
@@ -66,7 +66,7 @@ const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/sr
 const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与两个包的公开导出，不穿透到主包或渲染包的源码。'
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
-    'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
+    'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
     'vegetation', 'vegetation-contract'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
@@ -136,6 +136,7 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/workspace-shell-contract') return 'src/workspace-shell-contract.ts'
   if (specifier === 'dsh-tunnel-view/assets') return assets
   if (specifier === 'dsh-tunnel-view/scene-assets-contract') return 'src/scene-assets-contract.ts'
+  if (specifier === 'dsh-tunnel-view/engineering-objects-contract') return 'src/engineering-objects-contract.ts'
   if (specifier === 'dsh-tunnel-view/scene-verification') return verification
   if (specifier === 'dsh-tunnel-view/environment') return environment
   if (specifier === 'dsh-tunnel-view/image-adjustments') return imageAdjustments

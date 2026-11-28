@@ -150,6 +150,26 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
   http://127.0.0.1:4196 /path/to/test.glb spaces
 ```
 
+### 工程对象与 Assembly 成员
+
+工程对象引用为 `{ kind, id }`。单体 `tunnel`、线路 `line`、段 `segment` 沿用空间 ID，`placement` 沿用摆放实例 ID。相同模型的多次摆放各有独立引用。摆放节点返回 `modelId`，普通模型摆放的 `businessType.kind` 为 `ordinary-model`，元模型实例的类型包含对应元模型 ID 和名称。元模型记录缺失时名称为 `null`。
+
+资产插件在 `/twin/api/engineering-objects` 注册受保护的读取接口，响应使用 `{ code, data, message }`。其他 DSH 插件可通过 `dsh-tunnel-view/engineering-objects-contract` 取得同一读取服务 `tunnelEngineeringObjects`。
+
+| GET 路径（相对上述前缀） | 服务方法 | 返回的 `data` |
+| --- | --- | --- |
+| 根路径 | `listRoots()` | 工程单体列表 |
+| `/:kind/:id` | `get(ref)` | 对象与从单体到直属父节点的 `ancestors`。待归属摆放的路径为空。 |
+| `/:kind/:id/members` | `listMembers(ref)` | 直属成员。摆放是叶节点。 |
+| `/:kind/:id/placements` | `expandPlacements(ref)` | 按工程层级展开并以摆放 ID 去重。摆放自身展开为单项。 |
+| `/pending` | `listPendingPlacements()` | 待归属的摆放及其诊断。 |
+
+线路的直属段同时符合空间父子关系和线路生效段序。线路缺少快照时使用空间目录中的段及其顺序。已有快照的线路按快照筛选和排序，布局停用或冲突时无生效段。空间对象仅汇集已归属的摆放。待归属摆放可按原引用查询，其 `ownership` 返回原 `storedSpaceId` 和待核对原因，包括未分配、空间缺失、归属指向非段、空间层级不完整和段不在生效段序。
+
+普通模型通过 `POST /twin/api/spaces/placements` 创建摆放，普通摆放和元模型实例均通过 `PUT /twin/api/spaces/placements/:id` 调整归属。保存时填写 `spaceId`、`anchor` 和更新所需的 `expectRevision`，摆放对象提供当前 `anchor` 和 `revision`。选定工程段时必须符合当前空间层级和段序，定位锚点须与归属路径匹配。`spaceId` 和 `anchor` 同为 `null` 时进入待归属。更换段后，沿原摆放引用读取新工程路径。
+
+`npm test` 运行公开读写入口的[双线回归](test/engineering-objects.test.js)，核对段序、成员范围、摆放身份、待归属与移段。
+
 ## 独立场景大屏与容器管理
 
 本批解耦规则是由验证插件持有验证页面、目录和回执，由主插件持有正式绑定。两边复用公共视口代码，各自装配和释放自己的静态资源路由。按独立验证和正式运行两种装配分别验收。

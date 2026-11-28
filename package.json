@@ -35,6 +35,10 @@
       "types": "./dist/scene-assets-contract.d.ts",
       "default": "./dist/scene-assets-contract.js"
     },
+    "./engineering-objects-contract": {
+      "types": "./dist/engineering-objects-contract.d.ts",
+      "default": "./dist/engineering-objects-contract.js"
+    },
     "./scene-verification": {
       "types": "./dist/scene-verification-plugin.d.ts",
       "default": "./dist/scene-verification-plugin.js"
