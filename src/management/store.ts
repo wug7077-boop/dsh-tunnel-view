@@ -2,20 +2,17 @@ import { createReadStream } from 'node:fs'
 import { open, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HttpDomainError } from '../domain-error.js'
+import type { EngineeringSpaceKind, PlacementAnchor } from '../engineering-objects-contract.js'
 import { replaceSceneJson } from '../scene-config-write.js'
 import type { RemoteStorage } from './storage.js'
 
 export type Vector = [number, number, number]
-export type Anchor =
-  | { kind: 'world'; position: Vector; rotation: Vector }
-  | { kind: 'space'; spaceId: number; offset: Vector; rotation: Vector }
-  | { kind: 'chainage'; lineId: number; metres: number; lateral: number; vertical: number; heading: number }
-export type SpaceKind = 'tunnel' | 'line' | 'segment'
+export type SpaceKind = EngineeringSpaceKind
 export interface SpaceReference { position: Vector; rotation: Vector }
 export interface Space { id: number; name: string; kind: SpaceKind; parentId: number | null; revision: number; reference?: SpaceReference }
 export interface Placement {
   id: number; name: string; modelId: number; metaModelId?: number; assetVersionId?: number
-  spaceId: number | null; anchor: Anchor | null; revision: number
+  spaceId: number | null; anchor: PlacementAnchor | null; revision: number
   legacyTagId?: number; legacySpacePath?: number[]; legacyPositioning?: unknown
   legacyModelId?: number
 }

@@ -207,7 +207,7 @@ export function isBendDegenerate(
 /** 优先使用线标签自身定位，其次取首段自身定位。 */
 function resolveOffsetBasis(
   input: ProjectLinearSpanInput,
-  order: number[],
+  order: readonly number[],
 ): LinearOffsetBasis | null {
   const usable = (tagId: number): PositioningResolution | null => {
     const resolution = input.positioning.get(tagId)
@@ -276,7 +276,7 @@ function spanOf(
 
 function assessMileage(
   input: ProjectLinearSpanInput,
-  order: number[],
+  order: readonly number[],
 ): { ranges: Array<MileageRange | null>; diagnostics: LinearSpanDiagnostic[] } {
   const mileage = input.mileage
   if (mileage === undefined) {
@@ -323,7 +323,7 @@ function legacyLayoutDiagnostic(input: ProjectLinearSpanInput): LinearSpanDiagno
 
 function activeDiagnostics(
   input: ProjectLinearSpanInput,
-  order: number[],
+  order: readonly number[],
   points: Array<{ x: number; y: number; z: number }>,
 ): LinearSpanDiagnostic[] {
   const diagnostics: LinearSpanDiagnostic[] = []
@@ -371,6 +371,10 @@ function activeDiagnostics(
   return diagnostics
 }
 
+export function effectiveSegmentOrder(input: ProjectLinearSpanInput): readonly number[] {
+  return input.layout === 'active' && input.membership?.ok ? input.membership.segmentIds : []
+}
+
 /** 按布局段序汇总距离、定位、里程和曲线采样。 */
 export function projectLinearSpans(input: ProjectLinearSpanInput): LinearSpanPayloadDto {
   const identity = tagIdentity(input.lineTagId)
@@ -392,7 +396,7 @@ export function projectLinearSpans(input: ProjectLinearSpanInput): LinearSpanPay
     }
   }
 
-  const order = input.layout === 'active' && membership ? membership.segmentIds : []
+  const order = effectiveSegmentOrder(input)
   if (order.length === 0) {
     const disabled = input.layout === 'disabled'
     const reason =
