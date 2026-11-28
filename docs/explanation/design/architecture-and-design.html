@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<!-- 来源 82192f42d203a218f80e877b8eef1dc11e02fa7b:.scratch/layered-e2e-test-suite/architecture-and-design.html -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>四层测试职责架构 &amp; Test-as-Code 分层自动化测试库参考设计</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--background, #f8fafc);
+      color: var(--foreground, #0f172a);
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif);
+      line-height: 1.55;
+    }
+    .ta-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .ta-hero {
+      background: var(--card, #ffffff);
+      color: var(--card-foreground, #0f172a);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: var(--radius, 10px);
+      padding: 20px 24px;
+    }
+    .ta-hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .ta-badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--secondary, #f1f5f9);
+      color: var(--secondary-foreground, #334155);
+      border: 1px solid var(--border, #e2e8f0);
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    .ta-subtitle {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted-foreground, #475569);
+      max-width: 780px;
+    }
+    .ta-kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .ta-kpi {
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: calc(var(--radius, 10px) - 2px);
+      padding: 10px 12px;
+      border-left: 4px solid var(--chart-1, #2563eb);
+    }
+    .ta-kpi.ta-l1 { border-left-color: var(--chart-2, #0d9488); }
+    .ta-kpi.ta-l2 { border-left-color: var(--chart-3, #d97706); }
+    .ta-kpi.ta-l3 { border-left-color: var(--chart-4, #7c3aed); }
+    .ta-kpi-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ta-kpi-time {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 11px;
+      color: var(--muted-foreground, #475569);
+    }
+    .ta-kpi-desc {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--muted-foreground, #475569);
+    }
+    .ta-card {
+      background: var(--card, #ffffff);
+      color: var(--card-foreground, #0f172a);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: var(--radius, 10px);
+      padding: 20px 24px;
+    }
+    .ta-card-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .ta-card h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+    }
+    .ta-hint {
+      font-size: 12px;
+      color: var(--muted-foreground, #475569);
+    }
+    .ta-layer-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 860px) {
+      .ta-layer-grid, .ta-two-col {
+        grid-template-columns: 1fr !important;
+      }
+    }
+    .ta-svg-wrap {
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: calc(var(--radius, 10px) - 2px);
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    svg.ta-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+    .ta-layer-btn {
+      cursor: pointer;
+      transition: transform 0.14s ease, opacity 0.14s ease;
+    }
+    .ta-layer-btn:hover { opacity: 0.92; }
+    .ta-detail-box {
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: calc(var(--radius, 10px) - 2px);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ta-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .ta-tab {
+      appearance: none;
+      border: 1px solid var(--border, #e2e8f0);
+      background: var(--card, #ffffff);
+      color: var(--foreground, #0f172a);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .ta-tab:hover {
+      background: var(--accent, #eff6ff);
+      color: var(--accent-foreground, #1e3a8a);
+    }
+    .ta-tab[aria-selected="true"] {
+      background: var(--primary, #2563eb);
+      color: var(--primary-foreground, #ffffff);
+      border-color: var(--primary, #2563eb);
+    }
+    .ta-detail-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .ta-dl {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .ta-dl-row {
+      background: var(--card, #ffffff);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .ta-dl-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted-foreground, #475569);
+      margin-bottom: 2px;
+    }
+    .ta-dl-label.ta-warn {
+      color: var(--destructive, #dc2626);
+    }
+    .ta-stage-strip {
+      margin-top: 12px;
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: calc(var(--radius, 10px) - 2px);
+      padding: 12px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      font-size: 13px;
+    }
+    .ta-stage-main {
+      flex: 1 1 420px;
+    }
+    .ta-stage-meta {
+      flex: 1 1 260px;
+      background: var(--card, #ffffff);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 12px;
+    }
+    .ta-two-col {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 18px;
+    }
+    .ta-tree {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 12px;
+    }
+    .ta-tree-item {
+      appearance: none;
+      text-align: left;
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--foreground, #0f172a);
+      padding: 6px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .ta-tree-item:hover {
+      background: var(--accent, #eff6ff);
+      color: var(--accent-foreground, #1e3a8a);
+    }
+    .ta-tree-item[aria-selected="true"] {
+      background: var(--primary, #2563eb);
+      color: var(--primary-foreground, #ffffff);
+    }
+    .ta-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border, #e2e8f0);
+      background: var(--secondary, #f1f5f9);
+      color: var(--secondary-foreground, #334155);
+      white-space: nowrap;
+    }
+    .ta-tree-item[aria-selected="true"] .ta-tag {
+      background: rgba(255, 255, 255, 0.2);
+      color: var(--primary-foreground, #ffffff);
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+    .ta-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    .ta-table th, .ta-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border, #e2e8f0);
+      vertical-align: top;
+    }
+    .ta-table th {
+      font-size: 11.5px;
+      color: var(--muted-foreground, #475569);
+      background: var(--muted, #f1f5f9);
+    }
+    .ta-pill {
+      display: inline-block;
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border, #e2e8f0);
+    }
+    .ta-rules {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .ta-rule-card {
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+    }
+    .ta-rule-card strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+    .ta-steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .ta-step {
+      background: var(--muted, #f1f5f9);
+      border: 1px solid var(--border, #e2e8f0);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+    }
+    .ta-step-num {
+      display: inline-flex;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--primary, #2563eb);
+      color: var(--primary-foreground, #ffffff);
+      margin-right: 6px;
+    }
+    code.ta-code {
+      font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+      font-size: 11.5px;
+      background: var(--muted, #f1f5f9);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border, #e2e8f0);
+    }
+  </style>
+</head>
+<body>
+  <div class="ta-shell">
+    <!-- 顶部总览 -->
+    <section class="ta-hero">
+      <div class="ta-hero-top">
+        <div>
+          <span class="ta-badge">跨项目通用参考蓝图 · Test-as-Code</span>
+          <h1>四层测试职责架构 &amp; 分层自动化测试用例库设计</h1>
+          <p class="ta-subtitle">
+            以 <code class="ta-code">dsh-tunnel-view</code> 为例，展示如何为插件宿主划分测试层级，用发布产物与自包含种子运行回归，并从流程索引定位复跑入口。
+          </p>
+        </div>
+      </div>
+      <div class="ta-kpis">
+        <div class="ta-kpi">
+          <div class="ta-kpi-head"><span>L0 静态门禁（底座）</span><span class="ta-kpi-time">每次 PR</span></div>
+          <div class="ta-kpi-desc">依赖边界白名单、全栈类型检查、死代码依赖图、双真源哈希同步</div>
+        </div>
+        <div class="ta-kpi ta-l1">
+          <div class="ta-kpi-head"><span>L1 单元与契约测试（主力）</span><span class="ta-kpi-time">每次 PR</span></div>
+          <div class="ta-kpi-desc">纯算法、并发写锁、Cordis 内存装配、HTTP 状态码、ViewportCore 钩子</div>
+        </div>
+        <div class="ta-kpi ta-l2">
+          <div class="ta-kpi-head"><span>L2 隔离实包 E2E 用例库</span><span class="ta-kpi-time">改入口或发布时</span></div>
+          <div class="ta-kpi-desc">npm pack 实包 + mkdtemp 沙箱 + 极简种子 + 真实浏览器 DOM/WebGL/跨页通道</div>
+        </div>
+        <div class="ta-kpi ta-l3">
+          <div class="ta-kpi-head"><span>L3 专项性能与真库验收</span><span class="ta-kpi-time">按需专项</span></div>
+          <div class="ta-kpi-desc">满载 GPU 设备恢复、高保真渲染画质比对、真实 PG/MinIO 迁移演练</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模块一：四层职责架构图 -->
+    <section class="ta-card">
+      <div class="ta-card-header">
+        <h2>一、四层测试职责架构图</h2>
+        <span class="ta-hint">点击图中任意层级或右侧页签查看职责边界与禁放项</span>
+      </div>
+      <div class="ta-layer-grid">
+        <div class="ta-svg-wrap">
+          <svg class="ta-svg" viewBox="0 0 640 360" role="img" aria-label="四层测试职责架构金字塔图">
+            <!-- 左右坐标轴 -->
+            <defs>
+              <marker id="ta-arrow-up" viewBox="0 0 10 10" refX="5" refY="2" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1,9 L5,1 L9,9" fill="none" stroke="var(--muted-foreground, #64748b)" stroke-width="1.6"/>
+              </marker>
+              <marker id="ta-arrow-down" viewBox="0 0 10 10" refX="5" refY="8" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M1,1 L5,9 L9,1" fill="none" stroke="var(--muted-foreground, #64748b)" stroke-width="1.6"/>
+              </marker>
+            </defs>
+
+            <!-- 左侧轴：真实度与隔离成本 -->
+            <line x1="48" y1="305" x2="48" y2="38" stroke="var(--muted-foreground, #64748b)" stroke-width="1.6" marker-end="url(#ta-arrow-up)"/>
+            <text x="48" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="var(--muted-foreground, #475569)">环境真实度 ↑</text>
+            <text x="48" y="324" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground, #64748b)">内存/静态</text>
+
+            <!-- 右侧轴：反馈速度与运行频率 -->
+            <line x1="592" y1="38" x2="592" y2="305" stroke="var(--muted-foreground, #64748b)" stroke-width="1.6" marker-end="url(#ta-arrow-down)"/>
+            <text x="592" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="var(--muted-foreground, #475569)">按需专项</text>
+            <text x="592" y="324" text-anchor="middle" font-size="11" font-weight="700" fill="var(--muted-foreground, #475569)">反馈速度 &amp; 频次 ↓</text>
+
+            <!-- L3 窄顶 -->
+            <g class="ta-layer-btn" data-layer="L3" tabindex="0">
+              <polygon id="poly-L3" points="255,34 385,34 422,94 218,94" fill="var(--chart-4, #7c3aed)" fill-opacity="0.16" stroke="var(--chart-4, #7c3aed)" stroke-width="2"/>
+              <text x="320" y="60" text-anchor="middle" font-size="13" font-weight="700" fill="var(--foreground, #0f172a)">L3 专项性能 / 真库</text>
+              <text x="320" y="79" text-anchor="middle" font-size="11" fill="var(--muted-foreground, #475569)">真实 GPU &amp; 资产库</text>
+            </g>
+
+            <!-- L2 中间聚焦集成带 -->
+            <g class="ta-layer-btn" data-layer="L2" tabindex="0">
+              <polygon id="poly-L2" points="212,102 428,102 478,172 162,172" fill="var(--chart-3, #d97706)" fill-opacity="0.16" stroke="var(--chart-3, #d97706)" stroke-width="2"/>
+              <text x="320" y="133" text-anchor="middle" font-size="14" font-weight="700" fill="var(--foreground, #0f172a)">L2 隔离实包 E2E 用例库（核心沉淀区）</text>
+              <text x="320" y="153" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground, #475569)">npm pack + mkdtemp + 极简种子 + Chrome</text>
+            </g>
+
+            <!-- L1 宽底主力 -->
+            <g class="ta-layer-btn" data-layer="L1" tabindex="0">
+              <polygon id="poly-L1" points="156,180 484,180 540,256 100,256" fill="var(--chart-2, #0d9488)" fill-opacity="0.16" stroke="var(--chart-2, #0d9488)" stroke-width="2"/>
+              <text x="320" y="214" text-anchor="middle" font-size="14.5" font-weight="700" fill="var(--foreground, #0f172a)">L1 单元与进程内契约测试（主力快速层）</text>
+              <text x="320" y="235" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground, #475569)">纯 Node / 内存装配 / 状态机 / API 边界</text>
+            </g>
+
+            <!-- L0 静态基石 -->
+            <g class="ta-layer-btn" data-layer="L0" tabindex="0">
+              <rect id="poly-L0" x="92" y="264" width="456" height="58" rx="8" fill="var(--chart-1, #2563eb)" fill-opacity="0.18" stroke="var(--chart-1, #2563eb)" stroke-width="2"/>
+              <text x="320" y="289" text-anchor="middle" font-size="14.5" font-weight="700" fill="var(--foreground, #0f172a)">L0 静态门禁基石（零运行成本拦截）</text>
+              <text x="320" y="309" text-anchor="middle" font-size="11.5" fill="var(--muted-foreground, #475569)">L0–L4 白名单 · 全栈 tsc · 死代码图 · 双真源哈希同步</text>
+            </g>
+          </svg>
+        </div>
+
+        <div class="ta-detail-box">
+          <div class="ta-tabs" role="tablist" aria-label="测试层级详情切换">
+            <button class="ta-tab" data-layer-tab="L0" aria-selected="false">L0 静态门禁</button>
+            <button class="ta-tab" data-layer-tab="L1" aria-selected="false">L1 单元契约</button>
+            <button class="ta-tab" data-layer-tab="L2" aria-selected="true">L2 隔离实包 E2E</button>
+            <button class="ta-tab" data-layer-tab="L3" aria-selected="false">L3 真库/压测</button>
+          </div>
+          <h3 class="ta-detail-title" id="layer-title">L2：隔离实包端到端用例库</h3>
+          <div class="ta-dl" id="layer-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模块二：Test-as-Code 执行与装配流水线 -->
+    <section class="ta-card">
+      <div class="ta-card-header">
+        <h2>二、Test-as-Code 隔离实包 E2E 流水线架构</h2>
+        <span class="ta-hint">点击流水线节点查看模块职责与隔离契约</span>
+      </div>
+      <div class="ta-svg-wrap">
+        <svg class="ta-svg" viewBox="0 0 920 225" role="img" aria-label="Test-as-Code 执行流水线图">
+          <defs>
+            <marker id="ta-arrow-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M1,1 L9,5 L1,9" fill="none" stroke="var(--muted-foreground, #64748b)" stroke-width="1.8"/>
+            </marker>
+          </defs>
+
+          <!-- Stage 1 -->
+          <g class="ta-layer-btn" data-stage="S1" tabindex="0">
+            <rect id="box-S1" x="16" y="24" width="194" height="174" rx="10" fill="var(--card, #ffffff)" stroke="var(--chart-1, #2563eb)" stroke-width="2.2"/>
+            <rect x="16" y="24" width="194" height="32" rx="10" fill="var(--chart-1, #2563eb)" fill-opacity="0.14"/>
+            <text x="113" y="45" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground, #0f172a)">1. 真包产物 + 极简种子</text>
+            <text x="30" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 真实打包产物 (.tgz)</text>
+            <text x="30" y="94" font-size="11" fill="var(--muted-foreground, #475569)">build + npm pack + 清单核验</text>
+            <text x="30" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 最小种子</text>
+            <text x="30" y="136" font-size="11" fill="var(--muted-foreground, #475569)">合成 GLB、验证基线与空间</text>
+            <text x="30" y="160" font-size="11.5" font-weight="700" fill="var(--destructive, #dc2626)">• 本轮独立配置与数据目录</text>
+            <text x="30" y="178" font-size="11" fill="var(--muted-foreground, #475569)">回环监听，仅本轮服务</text>
+          </g>
+
+          <line x1="214" y1="111" x2="246" y2="111" stroke="var(--muted-foreground, #64748b)" stroke-width="2" marker-end="url(#ta-arrow-r)"/>
+
+          <!-- Stage 2 -->
+          <g class="ta-layer-btn" data-stage="S2" tabindex="0">
+            <rect id="box-S2" x="252" y="24" width="206" height="174" rx="10" fill="var(--card, #ffffff)" stroke="var(--chart-2, #0d9488)" stroke-width="2.2"/>
+            <rect x="252" y="24" width="206" height="32" rx="10" fill="var(--chart-2, #0d9488)" fill-opacity="0.14"/>
+            <text x="355" y="45" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground, #0f172a)">2. 隔离沙箱底座 (Harness)</text>
+            <text x="266" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• dsh-sandbox.mjs</text>
+            <text x="266" y="94" font-size="11" fill="var(--muted-foreground, #475569)">mkdtemp Home · 动态空闲端口</text>
+            <text x="266" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 真实 CLI 装包与 Profile</text>
+            <text x="266" y="136" font-size="11" fill="var(--muted-foreground, #475569)">场景 A 拆分 / B 旧包 / C 互斥</text>
+            <text x="266" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• -PGID 回收 + 公共断言</text>
+            <text x="266" y="178" font-size="11" fill="var(--muted-foreground, #475569)">静音 Chrome · SHA256 · PNG diff</text>
+          </g>
+
+          <line x1="462" y1="111" x2="494" y2="111" stroke="var(--muted-foreground, #64748b)" stroke-width="2" marker-end="url(#ta-arrow-r)"/>
+
+          <!-- Stage 3 -->
+          <g class="ta-layer-btn" data-stage="S3" tabindex="0">
+            <rect id="box-S3" x="500" y="24" width="208" height="174" rx="10" fill="var(--card, #ffffff)" stroke="var(--chart-3, #d97706)" stroke-width="2.2"/>
+            <rect x="500" y="24" width="208" height="32" rx="10" fill="var(--chart-3, #d97706)" fill-opacity="0.14"/>
+            <text x="604" y="45" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground, #0f172a)">3. 域级 Spec 用例层</text>
+            <text x="514" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• @packed 装配 &amp; 零泄漏</text>
+            <text x="514" y="94" font-size="11" fill="var(--muted-foreground, #475569)">验证产物 0 正式代码 · 重复拦截</text>
+            <text x="514" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• @cross-page 壳层与联动</text>
+            <text x="514" y="136" font-size="11" fill="var(--muted-foreground, #475569)">6 页菜单 · BroadcastChannel</text>
+            <text x="514" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• @webgl 大屏真实渲染</text>
+            <text x="514" y="178" font-size="11" fill="var(--muted-foreground, #475569)">首帧三角形 · 视角 · 空间同步</text>
+          </g>
+
+          <line x1="712" y1="111" x2="744" y2="111" stroke="var(--muted-foreground, #64748b)" stroke-width="2" marker-end="url(#ta-arrow-r)"/>
+
+          <!-- Stage 4 -->
+          <g class="ta-layer-btn" data-stage="S4" tabindex="0">
+            <rect id="box-S4" x="750" y="24" width="154" height="174" rx="10" fill="var(--card, #ffffff)" stroke="var(--chart-4, #7c3aed)" stroke-width="2.2"/>
+            <rect x="750" y="24" width="154" height="32" rx="10" fill="var(--chart-4, #7c3aed)" fill-opacity="0.14"/>
+            <text x="827" y="45" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--foreground, #0f172a)">4. 追溯与证据闭环</text>
+            <text x="762" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 轻量流程索引</text>
+            <text x="762" y="94" font-size="11" fill="var(--muted-foreground, #475569)">product-flows.md</text>
+            <text x="762" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 自动留存现场</text>
+            <text x="762" y="136" font-size="11" fill="var(--muted-foreground, #475569)">失败截图 / Trace</text>
+            <text x="762" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• PR / 发版引用</text>
+            <text x="762" y="178" font-size="11" fill="var(--muted-foreground, #475569)">结构化 JSON 摘要</text>
+          </g>
+        </svg>
+      </div>
+      <div class="ta-stage-strip">
+        <div class="ta-stage-main">
+          <strong id="stage-title">2. 隔离沙箱底座 (Harness)</strong>
+          <div id="stage-desc" style="margin-top:4px;color:var(--muted-foreground, #475569)">
+            把手工验收命令参数化为可重入的 Node 模块：每次运行创建独立 mkdtemp 目录与随机空闲端口，在本轮宿主串行执行用例，结束后核对进程组、端口与临时根的回收结果。
+          </div>
+        </div>
+        <div class="ta-stage-meta" id="stage-meta">e2e/harness/{dsh-sandbox.mjs, assertions.mjs}</div>
+      </div>
+    </section>
+
+    <!-- 模块三：目录树与分层决策表 -->
+    <section class="ta-card">
+      <div class="ta-card-header">
+        <h2>三、标准目录蓝图 &amp; 用例分层决策表</h2>
+        <span class="ta-hint">点击左侧目录节点查看模块职责与跨项目通用改法</span>
+      </div>
+      <div class="ta-two-col">
+        <div class="ta-detail-box">
+          <div class="ta-tree" id="file-tree"></div>
+          <div class="ta-dl-row" id="tree-detail" style="margin-top:8px;">
+            <strong id="tree-name">e2e/harness/dsh-sandbox.mjs</strong>
+            <div id="tree-desc" style="font-size:12.5px;margin-top:4px;color:var(--muted-foreground, #475569)"></div>
+          </div>
+        </div>
+
+        <div>
+          <table class="ta-table">
+            <thead>
+              <tr>
+                <th>你要测的场景</th>
+                <th>归属层</th>
+                <th>核心判断依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>模块越界导入、死代码、类型错误、多包复制代码漂移</td>
+                <td><span class="ta-pill">L0</span></td>
+                <td>无需运行代码，静态依赖图即可秒级拦截</td>
+              </tr>
+              <tr>
+                <td>字段校验、400/404/409 状态码、锁顺序、Cordis 内存装配、渲染钩子调用次序</td>
+                <td><span class="ta-pill">L1</span></td>
+                <td>内存替身或 <code class="ta-code">mkdtemp</code> 跑完，控制在毫秒级</td>
+              </tr>
+              <tr>
+                <td><code class="ta-code">.tgz</code> 包内容清单、宿主 CLI 装包与互斥守卫、多页菜单像素、WebGL2 首帧、跨标签联动</td>
+                <td><span class="ta-pill">L2</span></td>
+                <td>必须经真实打包产物与真实浏览器才会暴露的集成边界</td>
+              </tr>
+              <tr>
+                <td>满载 3,675 摆放 GPU 复位、真库迁移演练、高清材质画质验收</td>
+                <td><span class="ta-pill">L3</span></td>
+                <td>强依赖特定硬件或真实大规模数据，不绑死日常 PR</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="ta-rules">
+            <div class="ta-rule-card">
+              <strong>按边界选择 L2 用例</strong>
+              L2 选择跨产物、宿主或浏览器边界的代表性路径。参数组合与业务分支归 L1。
+            </div>
+            <div class="ta-rule-card">
+              <strong>独立状态与自包含输入</strong>
+              宿主从临时目录和最小输入启动。运行前检查 CLI 与浏览器，结束后核对目录摘要。
+            </div>
+            <div class="ta-rule-card">
+              <strong>保留纯 Node 快速门禁</strong>
+              <code class="ta-code">npm test</code>（L0+L1）使用仓库 Node 依赖；L2 从实包公开入口运行，架构门禁拦截测试直接导入私有源码 <code class="ta-code">src/</code>。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模块四：跨项目 4 步落地清单 -->
+    <section class="ta-card">
+      <div class="ta-card-header">
+        <h2>四、迁入其他项目</h2>
+        <span class="ta-hint">替换打包、宿主和种子适配，保留分层与证据契约</span>
+      </div>
+      <div class="ta-steps">
+        <div class="ta-step">
+          <span class="ta-step-num">1</span><strong>分配 L0–L3 的职责</strong>
+          <div style="margin-top:4px;color:var(--muted-foreground, #475569)">把依赖与类型检查放进 L0，逻辑与状态机放进 L1，实包装配与跨页行为归 L2，真实数据与负载归 L3。</div>
+        </div>
+        <div class="ta-step">
+          <span class="ta-step-num">2</span><strong>替换产物与宿主适配</strong>
+          <div style="margin-top:4px;color:var(--muted-foreground, #475569)">替换构建和安装命令、宿主配置及就绪检查。保留独立临时根、回环监听、日志和统一回收。</div>
+        </div>
+        <div class="ta-step">
+          <span class="ta-step-num">3</span><strong>替换项目种子与断言</strong>
+          <div style="margin-top:4px;color:var(--muted-foreground, #475569)">生成启动所需的最少输入，经公开接口补齐发布态数据。按公开页面、HTTP 或包导出核对结果，保留错误监视与证据附件。</div>
+        </div>
+        <div class="ta-step">
+          <span class="ta-step-num">4</span><strong>登记复跑入口和证据</strong>
+          <div style="margin-top:4px;color:var(--muted-foreground, #475569)">以 <code class="ta-code">Flow ID → L1 / L2 / L3</code> 定位测试和专项入口。核对路径存在，验证替代用例后再退休重复脚本。</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      var LAYERS = {
+        L0: {
+          title: 'L0：静态门禁基石（零运行时代价）',
+          duty: '验证模块依赖方向（L0→L4 单向白名单）、全栈类型完备性、构建不可达死代码以及跨包共享代码逐字节一致性。',
+          cover: 'src/、frontend/src/、packages/*/src/、web/ 静态模块图与 TypeScript 编译期检查。',
+          forbid: '任何进程拉起、真实磁盘数据库读写、真实浏览器调用或网络请求。',
+          env: '纯 Node CLI；每次 PR 执行。',
+          repo: 'scripts/check-architecture.mjs · check:types · check:dead-modules · check:shared-sync'
+        },
+        L1: {
+          title: 'L1：单元与进程内契约测试（主力快速层）',
+          duty: '验证纯领域计算、分桶文件写锁串行顺序、Cordis 服务注入与重复挂载守卫、HTTP 400/404/409 状态码、ViewportCore 钩子生命周期。',
+          cover: '业务逻辑、异常分支、边界参数与并发竞态条件。',
+          forbid: '启动真实 DSH CLI、npm pack 打包流程、Playwright 浏览器截屏比对。',
+          env: '纯 Node test runner；每次 PR 强制必跑。',
+          repo: '根仓 test/ 与渲染包 test/'
+        },
+        L2: {
+          title: 'L2：隔离实包 E2E 用例库（本次重点建设）',
+          duty: '验证打包后 .tgz 产物真实形态、宿主 CLI 装包三场景（拆分/兼容包/互斥拦停）、工作台导航、预设和植被编辑、WebGL2 首帧及跨页场景联动。',
+          cover: '关键跨进程与浏览器契约；统一放在受管目录 e2e/specs/ 并带标签筛选。',
+          forbid: '连接开发者真实库（~/dsh-tunnel-view-data 或本机 PG/MinIO）、把 L1 能测尽的表单穷举搬进 Playwright。',
+          env: 'mkdtemp 隔离沙箱 + 极简种子 + 静音 Chrome；改入口/视口/壳层/打包时及发版前必跑。',
+          repo: 'e2e/specs/ 的七组用例与 docs/reference/product-flows.md'
+        },
+        L3: {
+          title: 'L3：专项性能与真库验收（按需专项层）',
+          duty: '验证 3,675 摆放满载场景下 GPU 驱动恢复与帧率、多角度复杂树木渲染像素还原度、真实 PostgreSQL/MinIO 迁移脚本兼容。',
+          cover: '高成本硬件相关场景与大资产视觉回归。',
+          forbid: '绑定日常分支门禁或因缺乏特定硬件导致普通功能开发 PR 被阻塞。',
+          env: '特定 GPU 环境与独立真实资产副本；渲染调优或大版本发版前执行。',
+          repo: 'scripts/verify-seedthree-performance*.mjs · verify-formal-scene.mjs · diagnose-formal-bridge-*.mjs'
+        }
+      };
+
+      var STAGES = {
+        S1: {
+          title: '1. 真包产物 + 自包含极简种子',
+          desc: '从目标提交/工作树构建并打出真实 .tgz 包，生成合成 GLB、验证基线与最小线路快照。正式场景经公开接口上传、发布与摆放。',
+          meta: 'npm pack -> dsh-tunnel-view.tgz + dsh-seedthree-renderer.tgz + seed-minimal.mjs'
+        },
+        S2: {
+          title: '2. 隔离沙箱底座 (e2e/harness/)',
+          desc: '全参数化 Node Harness：动态申请空闲回环端口、mkdtemp 建隔离 DSH_HOME、dsh plugin add 实装，并在 finally 按 -PGID 彻底回收进程与目录。',
+          meta: 'e2e/harness/{dsh-sandbox.mjs, seed-minimal.mjs, assertions.mjs}'
+        },
+        S3: {
+          title: '3. 按域拆分且去重的 Test-as-Code 用例层',
+          desc: '七组用例覆盖装配、导航、环境预设、图像调整、植被管理、正式大屏和场景验证。@smoke 在装配 A 中跑代表性路径。',
+          meta: 'npm run test:e2e:smoke  |  npm run test:e2e:packed'
+        },
+        S4: {
+          title: '4. 轻索引追溯与自动化证据闭环',
+          desc: '实包安装和 DSH 启动失败时保留命令、诊断与日志。浏览器用例另留截图与 Trace。产品流程索引关联各层测试。报告记录候选版本、结果和隔离回收。',
+          meta: 'docs/reference/product-flows.md  <->  e2e/artifacts/<运行号>/report.json'
+        }
+      };
+
+      var TREE = [
+        { name: 'e2e/README.md', tag: '索引', desc: '说明标签约定、先决条件（DSH CLI / Chrome）及与 L0/L1/L3 的职责分工。其他项目可直接作为 tests-e2e README 模板。' },
+        { name: 'e2e/playwright.config.mjs', tag: 'Runner', desc: '串行运行用例，配置静音浏览器、失败截图和 Trace，由 reporter 写结构化报告。' },
+        { name: 'e2e/harness/dsh-sandbox.mjs', tag: '沙箱契约', desc: '封装 build/pack -> mkdtemp -> dsh plugin add -> 写配置补丁 -> 动态端口探活 -> -PGID 安全回收。迁入时替换安装、配置与就绪检查。' },
+        { name: 'e2e/harness/seed-minimal.mjs', tag: '沙箱契约', desc: '生成合成 GLB 与验证基线，复制可写目录，并经公开接口发布正式模型。' },
+        { name: 'e2e/harness/assertions.mjs', tag: '沙箱契约', desc: '监视脚本异常、意外 HTTP 状态和外部请求，记录预期拒绝、截图及画布差异。' },
+        { name: 'e2e/specs/01-packed-assembly.spec.mjs', tag: '@packed @smoke', desc: '验证双包清单（9 个 dist 必备、3 个视口源文件禁含）、A/B/C 三种装配场景与验证入口零正式代码泄漏。' },
+        { name: 'e2e/specs/02-workspace-shell.spec.mjs', tag: '@packed @cross-page', desc: '核对六个管理页与大屏导航的分组、顺序、目标及当前页状态。在 390px 宽度打开抽屉并跟随链接。' },
+        { name: 'e2e/specs/03-environment-presets.spec.mjs', tag: '@packed @cross-page @webgl', desc: '验证预设编辑、冲突草稿、正式与验证容器绑定、删除保护及场景预览。' },
+        { name: 'e2e/specs/04-image-adjustments.spec.mjs', tag: '@packed @cross-page @webgl', desc: '验证 SMAA/Bloom 的保存、回读、过期修订 409、未知容器 404，以及已打开大屏在原画布上更新。' },
+        { name: 'e2e/specs/05-vegetation-admin.spec.mjs', tag: '@packed @smoke', desc: '验证编辑器 ESM 导出、草稿恢复、修订回读和 390px 工作台增删改。' },
+        { name: 'e2e/specs/06-formal-boards.spec.mjs', tag: '@packed @webgl', desc: '覆盖空目录提示、最小模型注入后 WebGL2 真实三角形渲染、视角就地切换与空间绑定保存后三屏同步。' },
+        { name: 'e2e/specs/07-scene-verification.spec.mjs', tag: '@packed @webgl', desc: '核对合成场景首帧、聚焦轨迹、环境效果回执、多格竞态与停用容器的引用保护。' },
+        { name: 'docs/reference/product-flows.md', tag: '流程索引', desc: '按流程 ID 或入口路径查找测试与复跑命令。Node 快速门禁核对路径和 L2 文件覆盖。' }
+      ];
+
+      function selectLayer(id) {
+        var data = LAYERS[id];
+        if (!data) return;
+        document.getElementById('layer-title').textContent = data.title;
+        var body = document.getElementById('layer-body');
+        body.innerHTML = '';
+        var rows = [
+          { label: '核心职责', text: data.duty, warn: false },
+          { label: '覆盖范围', text: data.cover, warn: false },
+          { label: '严禁放入（防反模式）', text: data.forbid, warn: true },
+          { label: '运行环境与触发时机', text: data.env, warn: false },
+          { label: 'dsh-tunnel-view 映射', text: data.repo, warn: false }
+        ];
+        rows.forEach(function (r) {
+          var div = document.createElement('div');
+          div.className = 'ta-dl-row';
+          var lbl = document.createElement('div');
+          lbl.className = 'ta-dl-label' + (r.warn ? ' ta-warn' : '');
+          lbl.textContent = r.label;
+          var val = document.createElement('div');
+          val.textContent = r.text;
+          div.appendChild(lbl);
+          div.appendChild(val);
+          body.appendChild(div);
+        });
+        document.querySelectorAll('[data-layer-tab]').forEach(function (btn) {
+          btn.setAttribute('aria-selected', btn.getAttribute('data-layer-tab') === id ? 'true' : 'false');
+        });
+        ['L0', 'L1', 'L2', 'L3'].forEach(function (k) {
+          var el = document.getElementById('poly-' + k);
+          if (!el) return;
+          el.setAttribute('fill-opacity', k === id ? '0.32' : '0.14');
+          el.setAttribute('stroke-width', k === id ? '3.2' : '1.8');
+        });
+      }
+
+      function selectStage(id) {
+        var st = STAGES[id];
+        if (!st) return;
+        document.getElementById('stage-title').textContent = st.title;
+        document.getElementById('stage-desc').textContent = st.desc;
+        document.getElementById('stage-meta').textContent = st.meta;
+        ['S1', 'S2', 'S3', 'S4'].forEach(function (k) {
+          var el = document.getElementById('box-' + k);
+          if (!el) return;
+          el.setAttribute('stroke-width', k === id ? '3.4' : '1.8');
+        });
+      }
+
+      function renderTree(selectedIdx) {
+        var root = document.getElementById('file-tree');
+        root.innerHTML = '';
+        TREE.forEach(function (item, idx) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ta-tree-item';
+          btn.setAttribute('aria-selected', idx === selectedIdx ? 'true' : 'false');
+          var nameSpan = document.createElement('span');
+          nameSpan.textContent = item.name;
+          var tagSpan = document.createElement('span');
+          tagSpan.className = 'ta-tag';
+          tagSpan.textContent = item.tag;
+          btn.appendChild(nameSpan);
+          btn.appendChild(tagSpan);
+          btn.addEventListener('click', function () { renderTree(idx); });
+          root.appendChild(btn);
+        });
+        var cur = TREE[selectedIdx];
+        document.getElementById('tree-name').textContent = cur.name + '  [' + cur.tag + ']';
+        document.getElementById('tree-desc').textContent = cur.desc;
+      }
+
+      document.querySelectorAll('[data-layer]').forEach(function (g) {
+        g.addEventListener('click', function () { selectLayer(g.getAttribute('data-layer')); });
+        g.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectLayer(g.getAttribute('data-layer')); }
+        });
+      });
+      document.querySelectorAll('[data-layer-tab]').forEach(function (btn) {
+        btn.addEventListener('click', function () { selectLayer(btn.getAttribute('data-layer-tab')); });
+      });
+      document.querySelectorAll('[data-stage]').forEach(function (g) {
+        g.addEventListener('click', function () { selectStage(g.getAttribute('data-stage')); });
+        g.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectStage(g.getAttribute('data-stage')); }
+        });
+      });
+
+      selectLayer('L2');
+      selectStage('S2');
+      renderTree(2);
+    })();
+  </script>
+</body>
+</html>

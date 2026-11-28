@@ -1,8 +1,8 @@
 # 隔离实包回归
 
-`npm run test:e2e:packed` 与 `npm run test:e2e:smoke` 从当前检出打出主包和渲染包，经 `dsh plugin add` 装进本轮临时 DSH_HOME，再用公开接口和真实浏览器执行四组核心回归。用例不导入两包的源码，数据只在本轮临时根内生成；运行结束后宿主退出、端口释放、临时根回收。
+`npm run test:e2e:packed` 与 `npm run test:e2e:smoke` 从当前检出打出主包和渲染包，经 `dsh plugin add` 装进本轮临时 DSH_HOME，再用公开接口和真实浏览器执行实包回归。数据只在本轮临时根内生成，运行结束后核对宿主退出、端口释放和临时根回收。
 
-设计与范围见 [两期建设规格](https://github.com/wug7077-boop/dsh-tunnel-view/blob/82192f42d203a218f80e877b8eef1dc11e02fa7b/.scratch/layered-e2e-test-suite/spec.md)、[详细设计](https://github.com/wug7077-boop/dsh-tunnel-view/blob/82192f42d203a218f80e877b8eef1dc11e02fa7b/.scratch/layered-e2e-test-suite/design.md) 和 [架构图](https://github.com/wug7077-boop/dsh-tunnel-view/blob/82192f42d203a218f80e877b8eef1dc11e02fa7b/.scratch/layered-e2e-test-suite/architecture-and-design.html)（单文件离线 HTML，保存到本地即可打开）。
+按业务查其他层的测试见 [产品流程索引](../docs/reference/product-flows.md)。宿主、种子和断言的复用方式见 [Test-as-Code 设计](../docs/explanation/design/test-as-code.md)与[离线架构图](../docs/explanation/design/architecture-and-design.html)。
 
 ## 运行前提
 
@@ -19,10 +19,16 @@
 
 ## 两个入口
 
-| 命令 | 装配 | 所选用例 | 整轮用时 |
-| --- | --- | --- | --- |
-| `npm run test:e2e:smoke` | A | `@smoke` 16 个正向用例 | 约 1.5 到 2.5 分钟 |
-| `npm run test:e2e:packed` | A、B、C（core-first 与 assets-first） | `@packed` 全部 24 个用例 | 约 2 到 4 分钟 |
+| 命令 | 装配 | 所选用例 |
+| --- | --- | --- |
+| `npm run test:e2e:smoke` | A | `@smoke` 代表性子集 |
+| `npm run test:e2e:packed` | A、B、C（core-first 与 assets-first） | `@packed` 全集 |
+
+在 `--` 后传入一个或多个 spec 文件名去掉 `.spec.mjs` 的部分即可按流程重跑。仍按所选模式打包和装配，再按文件与标签共同筛选用例。
+
+```sh
+npm run test:e2e:packed -- 03-environment-presets 05-vegetation-admin 07-scene-verification
+```
 
 在候选提交的干净检出上运行。tarball 取自工作树，有未提交改动时报告会注明结果不代表该提交。
 
@@ -63,7 +69,7 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 
 | 装配 | profile | 条目 | 用途 |
 | --- | --- | --- | --- |
-| A | `e2e-a` | `local-web`，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器，共 9 条 | 01 的路由矩阵与资源比对；02、04、06 的全部用例 |
+| A | `e2e-a` | `local-web`，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器，共 9 条 | 01 的路由矩阵与资源比对，02 至 07 的用例 |
 | B | `e2e-b` | `local-web` 与 `dsh-tunnel-view/legacy-bundle` | 01 的兼容入口核对 |
 | C | `e2e-c-core-first`、`e2e-c-assets-first` | `local-web`，主插件（保留资产模块），独立资产，其余同 A；资产条目排在主插件之后、之前各一次 | 01 的重复挂载守卫核对 |
 
@@ -75,8 +81,8 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 | --- | --- |
 | `harness/seed-minimal.mjs` 顶部的 `tunnel`、`line`、`segments`、`modelName` | 一座隧道、一条线路的两个段（`YK8_000-010`、`YK8_010-020`）和合成模型的名称 |
 | 同文件的 `lineSnapshot()` | 写出的线路快照 `lines/line-6035.json`。段的参考点是段中点，K8+005 对应 z=300 |
-| 同文件的 `minimalGlb()` | 12 个三角形的合成 GLB，经公开接口上传、发布并摆放到 K8+005 |
-| 同文件的 `writeSeed()` | 从仓库 `fixtures/` 复制环境预设、验证基线和场景目录三份夹具，之后的写入只落在副本上 |
+| 同文件的 `minimalGlb()` | 12 个三角形的合成 GLB，经公开接口上传、发布并摆放到 K8+005，供正式视口读取 |
+| 同文件的 `writeSeed()` | 复制环境预设与场景目录。沿用验证夹具的镜头，写出合成 GLB 与包含其 SHA-256 的基线，供环境预览和场景验证读取 |
 | `harness/dsh-sandbox.mjs` 的 `entries()` | 各装配条目的配置，种子文件的路径在这里接入 |
 
 线路、段和摆放的标识被 02 的线路参数断言与 06 的摆放锚点引用，换线路时一并核对。旧库的固定模型不在种子里，大屏「资产问题」下列出的找不到模型属设计内的诊断。
@@ -87,8 +93,11 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 | --- | --- |
 | `specs/01-packed-assembly.spec.mjs` | 主包九项必备产物齐全，三项视口源码不进包。A 的页面与接口路由矩阵，`/twin/admin` 转到线路查询。下发的验证视口、正式视口与渲染入口同包内文件逐字节一致。验证视口不含五类正式实现标记。B 的线路域 404。C 的两种次序都被守卫拒绝 |
 | `specs/02-workspace-shell.spec.mjs` | 六管理页与两块正式大屏的菜单分组、顺序、可访问名称、目的地址、当前项和线路参数。390×844 下抽屉开合、链接可达、无横向溢出。去掉当前项后各管理页的菜单导航与约定清单一致，菜单截图与尺寸只留作诊断 |
+| `specs/03-environment-presets.spec.mjs` | 新建、编辑、复制与预览修订，深浅主题覆盖，过期修订保留草稿。正式与验证容器绑定生效，引用阻止删除，解绑后可删除 |
 | `specs/04-image-adjustments.spec.mjs` | UI 保存后刷新回读新值和修订。旧修订 409、未知容器 404，两次拒绝后已存配置不变。预先打开的总览与三屏就地重读新设置，页面与画布身份不变 |
+| `specs/05-vegetation-admin.spec.mjs` | ESM 命名导出与全局隔离，刷新保留草稿。390×844 工作台中完成预设增删改，校验每次写入的修订和回读 |
 | `specs/06-formal-boards.spec.mjs` | 空目录显示无可绘模型。发布并绑定最小模型后 s0、s1 以 WebGL2 就绪且三角形数大于零。切换视角后原画布范围内的可见内容发生变化，画布外控件的变化不算。场景容器页更新空间绑定后，已打开的三屏 s2 就绪 |
+| `specs/07-scene-verification.spec.mjs` | 合成模型首帧与聚焦轨迹，阴影、雾、体积云及太阳染色的画布与回执，多格切换竞态、转入验证、停用容器引用保护 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 

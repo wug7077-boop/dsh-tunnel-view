@@ -11,7 +11,7 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。用 `npm run build` 构建大屏，独立森林插件在 `packages/dsh-seedthree-renderer` 下分别执行 `npm ci` 和 `npm pack`。
 
-隔离实包回归另有两个入口：`npm run test:e2e:smoke` 跑正向子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器核对双包装配、工作台导航、图像调整和正式大屏。它们需要 DSH CLI 和具备 WebGL2 的浏览器，不并入 `npm test`。运行前提、装配方式、种子替换与证据读取见 [隔离实包回归](e2e/README.md)。
+隔离实包回归使用 `npm run test:e2e:smoke` 跑代表性子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器运行七组流程。它们需要 DSH CLI 和具备 WebGL2 的浏览器。按业务查覆盖与专项入口见 [产品流程索引](docs/reference/product-flows.md)，运行前提、种子和报告见 [隔离实包回归](e2e/README.md)。
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
@@ -26,7 +26,7 @@ npm test
 | `src/mileage.ts` | 桩号解析、分段里程计算和校验 |
 | `src/linear-span.ts`、`src/linear-span-input.ts` | 汇总线段范围、定位、桩号与中心线，并定义输入快照类型 |
 | `test/` | 插件生命周期与业务行为验证 |
-| `e2e/` | 隔离实包回归：临时 DSH_HOME 沙箱、最小种子与四组用例 |
+| `e2e/` | 隔离实包回归，包含临时 DSH_HOME 沙箱、最小种子与七组用例 |
 
 ## Admin 线路与桩号查询
 
