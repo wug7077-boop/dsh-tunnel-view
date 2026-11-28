@@ -1,0 +1,193 @@
+// 最小种子：跑通 01/02/04/06 所需的线路快照、合成 GLB，以及经公开接口写入空间、模型和绑定的助手。
+// 数据只在内存和本轮临时数据目录内生成，不读取调用者的任何目录。
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+/** 单体隧道与一条线路两个段：线路页据此生成菜单的线路参数，空间导入据此建立「隧道 → 线路 → 段」。 */
+export const tunnel = { id: 2, name: '田东隧道' }
+export const line = { tagId: 6035, name: '田东隧道右线' }
+const segments = [
+  { tagId: 86001, name: 'YK8_000-010', offsetZ: 300 },
+  { tagId: 86002, name: 'YK8_010-020', offsetZ: 310 },
+]
+const modelName = 'E2E 最小模型'
+
+/** 段的参考点是段中点：K8+005 对应 z=300，桩号沿 z 正向递增。参考点落在 s0「恩上大桥」视角的目标附近，模型在那里可见。 */
+export function lineSnapshot() {
+  return {
+    schemaVersion: 1, lineTagId: line.tagId, name: line.name,
+    segments: segments.map(({ tagId, name, offsetZ }) => ({
+      tagId, name, length: 10, lengthSource: 'override',
+      positioning: { tagId, ok: true, source: 'explicit', axis: 'z', offsetX: 84, offsetY: 70, offsetZ,
+        rotation: [0, 0, 0], anchorPath: [tagId], conflicts: [] },
+    })),
+    mileage: {
+      thresholds: { mismatchMeters: 1 },
+      calibration: { axis: 'z', originAxisValue: 300, originChainage: 8005, increasesToward: 'positive',
+        source: 'surveyed', revision: 'e2e-1' },
+    },
+  }
+}
+
+/** 在本轮数据目录生成宿主启动前必须就位的输入，返回装配条目要引用的路径。 */
+export async function writeSeed(dataDir, repoRoot) {
+  const target = name => join(dataDir, name)
+  await mkdir(join(dataDir, 'lines'), { recursive: true })
+  await writeFile(target('lines/line-6035.json'), JSON.stringify(lineSnapshot()) + '\n')
+  // 环境预设、验证基线与场景目录是插件启动的必填输入，取仓库夹具的副本，后续写入只落在副本上。
+  for (const [source, name] of [
+    ['scene-verification/environment-presets.json', 'environment/environment-presets.json'],
+    ['scene-verification/baseline-v2.json', 'verification/baseline-v2.json'],
+    ['scene-stage/catalog.json', 'stage/catalog.json'],
+  ]) {
+    await mkdir(dirname(target(name)), { recursive: true })
+    await copyFile(join(repoRoot, 'fixtures', source), target(name))
+  }
+  for (const name of ['management', 'runs', 'stage/editable', 'environment/editable', 'audio', 'vegetation', 'image-adjustments', 'formal']) {
+    await mkdir(target(name), { recursive: true })
+  }
+  return {
+    lines: target('lines/line-6035.json'),
+    management: target('management'),
+    formalEnvironment: target('formal/environment.json'),
+    formalSpaces: target('formal/spaces.json'),
+    baseline: target('verification/baseline-v2.json'),
+    runs: target('runs'),
+    stage: target('stage/catalog.json'),
+    stageEditable: target('stage/editable/catalog.json'),
+    environment: target('environment/environment-presets.json'),
+    environmentEditable: target('environment/editable/presets.json'),
+    audio: target('audio'),
+    vegetation: target('vegetation/vegetation.sqlite'),
+    imageAdjustments: target('image-adjustments/settings.sqlite'),
+  }
+}
+
+/** 合成一个 30×60×30 米的方柱 GLB：12 个三角形，带位置与法线，缓冲内嵌，约 1 KB。 */
+export function minimalGlb() {
+  const w = 15, h = 60
+  const faces = [
+    [[0, 0, 1], [[-w, 0, w], [w, 0, w], [w, h, w], [-w, h, w]]],
+    [[0, 0, -1], [[w, 0, -w], [-w, 0, -w], [-w, h, -w], [w, h, -w]]],
+    [[1, 0, 0], [[w, 0, w], [w, 0, -w], [w, h, -w], [w, h, w]]],
+    [[-1, 0, 0], [[-w, 0, -w], [-w, 0, w], [-w, h, w], [-w, h, -w]]],
+    [[0, 1, 0], [[-w, h, w], [w, h, w], [w, h, -w], [-w, h, -w]]],
+    [[0, -1, 0], [[-w, 0, -w], [w, 0, -w], [w, 0, w], [-w, 0, w]]],
+  ]
+  const positions = [], normals = []
+  for (const [normal, corners] of faces) {
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      positions.push(...corners[index])
+      normals.push(...normal)
+    }
+  }
+  const floats = values => {
+    const bytes = Buffer.alloc(values.length * 4)
+    values.forEach((value, index) => bytes.writeFloatLE(value, index * 4))
+    return bytes
+  }
+  const positionBytes = floats(positions), normalBytes = floats(normals)
+  const json = Buffer.from(JSON.stringify({
+    asset: { version: '2.0', generator: 'dsh-tunnel-view e2e' },
+    scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: modelName, mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, material: 0, mode: 4 }] }],
+    materials: [{ name: 'e2e', pbrMetallicRoughness: { baseColorFactor: [0.95, 0.4, 0.1, 1], metallicFactor: 0, roughnessFactor: 0.9 },
+      doubleSided: true }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 36, type: 'VEC3', min: [-w, 0, -w], max: [w, h, w] },
+      { bufferView: 1, componentType: 5126, count: 36, type: 'VEC3' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positionBytes.length },
+      { buffer: 0, byteOffset: positionBytes.length, byteLength: normalBytes.length },
+    ],
+    buffers: [{ byteLength: positionBytes.length + normalBytes.length }],
+  }))
+  // JSON 块按规范补空格到 4 字节，BIN 块补零。
+  const jsonLength = Math.ceil(json.length / 4) * 4
+  const binLength = positionBytes.length + normalBytes.length
+  const total = 12 + 8 + jsonLength + 8 + binLength
+  const glb = Buffer.alloc(total)
+  glb.write('glTF'); glb.writeUInt32LE(2, 4); glb.writeUInt32LE(total, 8)
+  glb.writeUInt32LE(jsonLength, 12); glb.write('JSON', 16); json.copy(glb, 20); glb.fill(0x20, 20 + json.length, 20 + jsonLength)
+  glb.writeUInt32LE(binLength, 20 + jsonLength); glb.write('BIN\0', 24 + jsonLength)
+  positionBytes.copy(glb, 28 + jsonLength); normalBytes.copy(glb, 28 + jsonLength + positionBytes.length)
+  return glb
+}
+
+/** 经公开 HTTP 接口访问本轮沙箱；只接受回环地址。 */
+export async function call(origin, path, { method = 'GET', body, type = 'application/json', redirect } = {}) {
+  const url = new URL(path, origin)
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error(`只接受回环地址：${origin}`)
+  const response = await fetch(url, {
+    method, redirect,
+    headers: body === undefined ? undefined : { 'content-type': type },
+    body: body === undefined ? undefined : typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  })
+  const bytes = Buffer.from(await response.arrayBuffer()), text = bytes.toString('utf8')
+  return { status: response.status, headers: response.headers, bytes, text,
+    body: response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : null }
+}
+
+/** 核对接口状态；不符时带出响应正文，便于定位。 */
+export function must(result, status, label) {
+  if (result.status !== status) {
+    throw new Error(`${label}：期望 ${status}，实际 ${result.status} ${result.text.slice(0, 300)}`)
+  }
+  return result
+}
+
+/** 经公开接口发布并摆放最小模型；沙箱里已有同一模型与摆放时直接复用。 */
+export async function ensureModel(origin) {
+  must(await call(origin, '/twin/api/spaces/import', { method: 'POST' }), 200, '导入空间')
+  const models = async () => (await call(origin, '/twin/api/models')).body.data
+  let model = (await models()).find(row => row.name === modelName)
+  if (!model?.currentVersion) {
+    const bytes = minimalGlb()
+    // 不带 modelId 会新建同名模型；已有模型只是尚未发布时，接着给它传版本。
+    const reserved = must(await call(origin, '/twin/api/models/presign-upload', { method: 'POST',
+      body: { modelId: model?.id, name: modelName, fileName: 'e2e-minimal.glb', fileSize: bytes.length } }), 200, '申请上传').body.data
+    must(await call(origin, reserved.uploadUrl, { method: 'PUT', body: bytes, type: 'model/gltf-binary' }), 204, '上传模型')
+    must(await call(origin, `/twin/api/models/${reserved.versionId}/confirm`, { method: 'PUT' }), 200, '确认版本')
+    must(await call(origin, `/twin/api/models/${reserved.versionId}/publish`, { method: 'PUT' }), 200, '发布版本')
+    model = (await models()).find(row => row.name === modelName)
+  }
+  const placements = () => call(origin, '/twin/api/spaces/placements')
+  let placement = (await placements()).body.data.find(row => row.modelId === model.id)
+  if (!placement) {
+    placement = must(await call(origin, '/twin/api/spaces/placements', { method: 'POST', body: {
+      name: modelName + '摆放', spaceId: segments[0].tagId, modelId: model.id,
+      anchor: { kind: 'chainage', lineId: line.tagId, metres: 8005, lateral: 0, vertical: 0, heading: 0 },
+    } }), 200, '摆放模型').body.data
+  }
+  if (placement.positioning.status !== 'resolved') throw new Error(`摆放未解析：${placement.positioning.message}`)
+  return { model, placement }
+}
+
+/** 删除全部摆放，正式场景目录回到没有可绘模型的状态。 */
+export async function clearPlacements(origin) {
+  for (const row of (await call(origin, '/twin/api/spaces/placements')).body.data) {
+    must(await call(origin, `/twin/api/spaces/placements/${row.id}`, { method: 'DELETE', body: { expectRevision: row.revision } }),
+      200, '删除摆放')
+  }
+}
+
+export const readScene = async (origin, layout) =>
+  (await call(origin, '/twin/api/formal-scene?layout=' + layout)).body
+export const readBindings = async origin => (await call(origin, '/twin/api/formal-scene/containers')).body
+
+/** 以当前修订保存正式容器的空间绑定；spaceIds 为 null 时恢复原场景范围。 */
+export async function bindSpaces(origin, containerId, spaceIds) {
+  const { revision } = await readBindings(origin)
+  return call(origin, '/twin/api/formal-scene/containers', { method: 'POST', body: { id: containerId, spaceIds, expectRevision: revision } })
+}
+
+export const imageSettings = async origin => (await call(origin, '/twin/api/image-adjustments')).body
+
+/** 保存一个容器的图像调整并返回新的设置快照；修订是全局的，每次保存都取当前值。 */
+export async function saveImageSettings(origin, containerId, settings) {
+  const { revision } = await imageSettings(origin)
+  return must(await call(origin, '/twin/api/image-adjustments', { method: 'POST',
+    body: { containerId, revision, ...settings } }), 200, '保存图像调整').body
+}

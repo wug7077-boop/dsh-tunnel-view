@@ -11,6 +11,8 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。用 `npm run build` 构建大屏，独立森林插件在 `packages/dsh-seedthree-renderer` 下分别执行 `npm ci` 和 `npm pack`。
 
+隔离实包回归另有两个入口：`npm run test:e2e:smoke` 跑正向子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器核对双包装配、工作台导航、图像调整和正式大屏。它们需要 DSH CLI 和具备 WebGL2 的浏览器，不并入 `npm test`。运行前提、装配方式、种子替换与证据读取见 [隔离实包回归](e2e/README.md)。
+
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
 ## 文件布局
@@ -24,6 +26,7 @@ npm test
 | `src/mileage.ts` | 桩号解析、分段里程计算和校验 |
 | `src/linear-span.ts`、`src/linear-span-input.ts` | 汇总线段范围、定位、桩号与中心线，并定义输入快照类型 |
 | `test/` | 插件生命周期与业务行为验证 |
+| `e2e/` | 隔离实包回归：临时 DSH_HOME 沙箱、最小种子与四组用例 |
 
 ## Admin 线路与桩号查询
 
@@ -219,6 +222,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
+
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在六管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合，运行方式见 [隔离实包回归](e2e/README.md)。
 
 ## 线路目录
 
