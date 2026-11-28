@@ -9,6 +9,7 @@
 | 稳定规则与插件边界 | [AGENTS.md](../AGENTS.md)、[DSH 插件约定](reference/plugins.md) | 命令、入口、跨模块服务、路由、profile 或架构检查约束改变时，随对应改动更新。 |
 | 术语、ADR 与拒绝提案 | [术语与 ADR 布局](agents/domain.md)；术语表、`docs/adr/` 和 `.out-of-scope/` 按需写入 | 领域边界或 ADR 约定变化时更新布局；出现统一术语、已确认的长期取舍或明确拒绝的提案时，按该页约定写入。 |
 | 用法、接口与现行迁移规则 | [README.md](../README.md) | 安装、页面用法、HTTP 接口、每批迁移规则、验收命令发生变化时更新；旧批次交付记录保留。 |
+| 测试覆盖与复用 | [产品流程索引](reference/product-flows.md)、[Test-as-Code 设计](explanation/design/test-as-code.md) | 测试入口或专项去留变化时更新索引；分层、宿主、种子和断言契约变化时同步更新设计与离线图。 |
 | 迁移实施进度与批次验收 | [README 迁移清单](../README.md#迁移清单) | 开工前说明本批来源、范围、依赖与验收方式；验收后补记提交号、结果和已知边界，清单更新可单独提交。 |
 | 当前技术债 | [TECH_DEBT.md](other/TECH_DEBT.md) | 新增延期项、取得新证据或恢复条件变化时更新；恢复并验收后结档。 |
 | 需求、验收和任务依赖 | [GitHub Issue 与方案约定](agents/issue-tracker.md) | 工单正文记录目标、范围、方案和验收条件。返修结论回到同一 Issue。 |

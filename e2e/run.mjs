@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 隔离实包回归入口：预检 → 打包 → 装配 → 启动宿主 → 执行用例 → 回收 → 报告。
-// 用法：npm run test:e2e:packed（@packed 全集）或 npm run test:e2e:smoke（@smoke 正向子集）。
+// 用法：npm run test:e2e:packed（@packed 全集）或 npm run test:e2e:smoke（@smoke 正向子集），可在 -- 后指定 spec 名。
 // 退出码：0 全部通过；1 用例失败；2 运行前提缺项、运行被打断，或打包、装配、隔离、回收出了故障。
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -96,7 +96,9 @@ function runTests(state, log) {
   const cli = join(dirname(createRequire(import.meta.url).resolve('playwright')), 'cli.js')
   return new Promise(resolve => {
     const output = createWriteStream(log)
-    const child = spawn(process.execPath, [cli, 'test', '--config', join(sandbox.repoRoot, 'e2e', 'playwright.config.mjs'), '--grep', state.grep],
+    const args = [cli, 'test', '--config', join(sandbox.repoRoot, 'e2e', 'playwright.config.mjs'), '--grep', state.grep]
+    args.push(...state.specs.map(spec => spec + '\\.spec\\.mjs$'))
+    const child = spawn(process.execPath, args,
       { cwd: sandbox.repoRoot, env: { ...process.env, E2E_RUN: join(state.root, 'state.json'), TMPDIR: join(state.root, 'tmp') },
         stdio: ['ignore', 'pipe', 'pipe'] })
     runner = child
@@ -124,6 +126,7 @@ function render(report) {
 
 - 结论：**${report.exitCode == null ? '未完成' : verdict(report.exitCode)}**（退出码 ${report.exitCode ?? '未完成'}）
 - 模式：${report.mode}（${report.grep}）
+- 文件筛选：${report.specs.length ? report.specs.join('、') : '全部'}
 - 候选：${report.candidate ? `${report.candidate.commit}${report.candidate.branch ? `（${report.candidate.branch}）` : ''}；${
     report.candidate.changes.length ? `工作树含 ${report.candidate.changes.length} 处未提交改动，结果不代表该提交` : '工作树干净'}` : '未能读取，见「故障」'}
 
@@ -159,9 +162,15 @@ ${report.failures.length ? list(report.failures) : '无'}
 }
 
 async function main() {
-  const mode = process.argv[2]
-  if (!modes[mode]) {
-    console.error('用法：npm run test:e2e:packed（全集）或 npm run test:e2e:smoke（正向子集）')
+  const [mode, ...specs] = process.argv.slice(2)
+  if (!Object.hasOwn(modes, mode)) {
+    console.error('用法：npm run test:e2e:packed 或 npm run test:e2e:smoke，可在 -- 后传入 spec 名（如 03-environment-presets）')
+    return 2
+  }
+  const invalid = specs.find(spec => !/^[a-z0-9-]+$/.test(spec) ||
+    !existsSync(join(sandbox.repoRoot, 'e2e', 'specs', spec + '.spec.mjs')))
+  if (invalid !== undefined) {
+    console.error('找不到 E2E 用例文件：' + invalid)
     return 2
   }
   const { grep, scenarios } = modes[mode]
@@ -171,7 +180,7 @@ async function main() {
   await mkdir(artifacts) // 同名目录已存在时直接失败，不覆盖上一轮的证据
   const run = await sandbox.createRun(runId, artifacts)
   const report = {
-    protocol: 'dsh-tunnel-view-e2e-report-v1', runId, mode, grep, startedAt: new Date().toISOString(),
+    protocol: 'dsh-tunnel-view-e2e-report-v1', runId, mode, grep, specs, startedAt: new Date().toISOString(),
     candidate: null, environment: {}, missing: [],
     sandbox: { root: run.root, tarballs: null, steps: run.steps, hosts: run.hosts, reclaimed: null },
     tests: null, isolation: {}, failures: [], exitCode: null,
@@ -255,7 +264,7 @@ async function main() {
         const host = await sandbox.start(run, scenario)
         console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
       }
-      const state = { runId, mode, grep, repoRoot: sandbox.repoRoot, root: run.root, artifacts, candidate: report.candidate,
+      const state = { runId, mode, grep, specs, repoRoot: sandbox.repoRoot, root: run.root, artifacts, candidate: report.candidate,
         environment: report.environment, tarballs, hosts: run.hosts }
       await writeFile(join(run.root, 'state.json'), JSON.stringify(state))
       sandbox.check(run, '执行用例')

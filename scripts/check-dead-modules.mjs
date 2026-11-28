@@ -20,7 +20,7 @@ const builds = [
     alias: { legacy: './frontend/src/admin/domains/seedthree', '@shared': './frontend/src/shared' } },
   { entry: renderer + '/src/browser.ts' },
 ]
-// 不经构建入口、但直接导入源码的目录。
+// 不经构建入口、但直接导入源码的目录。e2e 通过公开入口验收实包，不参与产品源码的可达性判定。
 const importers = ['test', 'scripts']
 // 依赖图追不到而确需保留的文件及理由。动态拼接的导入路径无法静态追踪，这类在用文件也登记在此。
 const allow = { 'frontend/src/typecheck.d.ts': '类型检查用的环境声明，由 tsconfig.frontend.json 的 include 加载' }

@@ -1,6 +1,7 @@
-// 最小种子：跑通 01/02/04/06 所需的线路快照、合成 GLB，以及经公开接口写入空间、模型和绑定的助手。
+// 最小种子：线路快照、验证基线与合成 GLB，以及经公开接口写入空间、模型和绑定的助手。
 // 数据只在内存和本轮临时数据目录内生成，不读取调用者的任何目录。
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** 单体隧道与一条线路两个段：线路页据此生成菜单的线路参数，空间导入据此建立「隧道 → 线路 → 段」。 */
@@ -11,6 +12,7 @@ const segments = [
   { tagId: 86002, name: 'YK8_010-020', offsetZ: 310 },
 ]
 const modelName = 'E2E 最小模型'
+export const verificationModelId = 'e2e-minimal'
 
 /** 段的参考点是段中点：K8+005 对应 z=300，桩号沿 z 正向递增。参考点落在 s0「恩上大桥」视角的目标附近，模型在那里可见。 */
 export function lineSnapshot() {
@@ -34,15 +36,31 @@ export async function writeSeed(dataDir, repoRoot) {
   const target = name => join(dataDir, name)
   await mkdir(join(dataDir, 'lines'), { recursive: true })
   await writeFile(target('lines/line-6035.json'), JSON.stringify(lineSnapshot()) + '\n')
-  // 环境预设、验证基线与场景目录是插件启动的必填输入，取仓库夹具的副本，后续写入只落在副本上。
+  // 环境预设与场景目录取仓库夹具的副本。验证基线沿用夹具镜头，模型改用本轮合成的 GLB。
   for (const [source, name] of [
     ['scene-verification/environment-presets.json', 'environment/environment-presets.json'],
-    ['scene-verification/baseline-v2.json', 'verification/baseline-v2.json'],
     ['scene-stage/catalog.json', 'stage/catalog.json'],
   ]) {
     await mkdir(dirname(target(name)), { recursive: true })
     await copyFile(join(repoRoot, 'fixtures', source), target(name))
   }
+  const baseline = JSON.parse(await readFile(join(repoRoot, 'fixtures/scene-verification/baseline-v2.json'), 'utf8'))
+  const glb = minimalGlb()
+  const file = 'e2e-minimal.glb'
+  await mkdir(target('verification'), { recursive: true })
+  await writeFile(target('verification/' + file), glb)
+  await writeFile(target('verification/baseline-v2.json'), JSON.stringify({
+    ...baseline,
+    version: 'e2e-minimal-v1',
+    source: { kind: 'synthetic' },
+    model: {
+      id: verificationModelId, name: modelName, file,
+      sha256: createHash('sha256').update(glb).digest('hex'),
+      position: baseline.model.position, rotation: [0, 0, 0],
+      // 缩到原镜头取景范围，正式大屏仍用未缩放的同一份 GLB。
+      scale: [0.35, 0.16, 0.35],
+    },
+  }) + '\n')
   for (const name of ['management', 'runs', 'stage/editable', 'environment/editable', 'audio', 'vegetation', 'image-adjustments', 'formal']) {
     await mkdir(target(name), { recursive: true })
   }
@@ -115,10 +133,13 @@ export function minimalGlb() {
   return glb
 }
 
-/** 经公开 HTTP 接口访问本轮沙箱；只接受回环地址。 */
-export async function call(origin, path, { method = 'GET', body, type = 'application/json', redirect } = {}) {
-  const url = new URL(path, origin)
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) throw new Error(`只接受回环地址：${origin}`)
+/** 经公开 HTTP 接口访问本轮沙箱，不跟随重定向。 */
+export async function call(origin, path, { method = 'GET', body, type = 'application/json', redirect = 'error' } = {}) {
+  const base = new URL(origin)
+  const url = new URL(path, base)
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname) || url.origin !== base.origin) {
+    throw new Error(`只接受本轮的回环宿主：${origin}`)
+  }
   const response = await fetch(url, {
     method, redirect,
     headers: body === undefined ? undefined : { 'content-type': type },

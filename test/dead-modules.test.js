@@ -31,6 +31,9 @@ test('孤儿模块检查只拦截未被构建入口、类型导入和测试脚�
     'frontend/src/shared/test-only.js': 'export const testOnly = 1\n',
     'test/probe.test.js': 'import { testOnly } from "../frontend/src/shared/test-only.js"\nconsole.log(testOnly)\n',
     'frontend/src/shared/script-only.js': 'export const scriptOnly = 1\n',
+    'e2e/harness/standalone.mjs': 'export const fixture = 1\n',
+    // 即使架构检查另有违规，E2E 的引用也不应使产品孤儿源码变成可达。
+    'e2e/specs/probe.spec.mjs': 'import { orphan } from "../../frontend/src/shared/orphan.js"\n',
     'scripts/probe.mjs': 'import { scriptOnly } from "../frontend/src/shared/script-only.js"\nconsole.log(scriptOnly)\n',
     [renderer + '/src/browser.ts']: 'import { leaf } from "./frontend/src/leaf.js"\nexport { leaf }\n',
     [renderer + '/src/frontend/src/leaf.ts']: 'export const leaf = 1\n',
