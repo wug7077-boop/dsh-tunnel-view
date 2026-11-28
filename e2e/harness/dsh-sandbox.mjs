@@ -83,7 +83,8 @@ function exec(run, name, command, args, { cwd = repoRoot, env = process.env } = 
       const error = interruption(run, name)
       if (error) reject(error); else resolve(step)
     }
-    child.on('error', error => { output.push(String(error.message)); finish(-1) })
+    // 输出列表里只能放 Buffer：错误监听器若在这里抛出，异常不会成为未捕获异常，这条命令的 promise 永远了结不了。
+    child.on('error', error => { output.push(Buffer.from(error.message + '\n')); finish(-1) })
     child.on('close', (code, exitSignal) => finish(code ?? exitSignal))
   })
 }
@@ -193,13 +194,6 @@ function processGroups() {
   return groups
 }
 
-/** 参数串核对：环境带本轮 DSH_HOME 或命令行带本轮 profile 的进程才允许强制终止。 */
-const owned = (pid, run) => {
-  const markers = [`DSH_HOME=${join(run.root, 'dsh-home')}`, ...scenarios.map(id => `--profile ${assemblies[id].profile}`)]
-  const text = ['environ', 'cmdline'].map(name => (read(`/proc/${pid}/${name}`) ?? '').replaceAll('\0', ' ')).join(' ')
-  return markers.some(marker => text.includes(marker))
-}
-
 function portOpen(port) {
   return new Promise(resolve => {
     const socket = connect({ port, host: '127.0.0.1' })
@@ -236,10 +230,8 @@ async function startOnce(run, scenario) {
   closeSync(output)
   let spawnError
   const state = { child, exited: false }
-  state.closed = new Promise(resolve => {
-    child.on('error', error => { spawnError = error.message })
-    child.on('close', (code, signal) => { Object.assign(state, { exited: true, exitCode: code, exitSignal: signal }); resolve() })
-  })
+  child.on('error', error => { spawnError = error.message })
+  child.on('close', (code, signal) => Object.assign(state, { exited: true, exitCode: code, exitSignal: signal }))
   processes.set(scenario, state)
   Object.assign(host, { origin: `http://127.0.0.1:${port}`, port, cwd, log, pid: child.pid,
     command: `dsh --profile ${host.profile} --no-open`, startedAt: Date.now() })
@@ -247,7 +239,7 @@ async function startOnce(run, scenario) {
   // 探活须命中本轮实例：端口由本轮进程组监听、页面接口返回 200 才算就绪。
   const listening = async () => {
     const listeners = portListeners(port)
-    if (listeners === null) return portOpen(port) ? true : false
+    if (listeners === null) return portOpen(port)
     if (!listeners.length) return false
     const groups = processGroups()
     return listeners.some(pid => groups.get(pid) === child.pid) ? true : 'other'
@@ -274,29 +266,29 @@ async function startOnce(run, scenario) {
   return host
 }
 
-/** 终止宿主的进程组并等它退出；SIGTERM 后仍存活的成员，核对归属后再 SIGKILL。 */
+/** 终止宿主的进程组并等它退出：先 SIGTERM，宽限期后还在的整组 SIGKILL；等进程组清空与等句柄关闭都设上限。 */
 async function terminate(run, scenario) {
   const host = run.hosts[scenario], state = processes.get(scenario)
   if (!state) return
   processes.delete(scenario)
-  if (!state.exited) {
-    try { process.kill(-host.pid, 'SIGTERM') } catch (error) { if (error.code !== 'ESRCH') throw error }
+  const signalGroup = signal => {
+    try { process.kill(-host.pid, signal) } catch (error) { if (error.code !== 'ESRCH') throw error }
   }
+  const signal = state.exited ? null : 'SIGTERM'
+  if (signal) signalGroup(signal)
   const alive = async () => {
     const groups = processGroups()
     if (groups) return [...groups.values()].includes(host.pid)
     try { process.kill(-host.pid, 0); return true } catch { return false }
   }
   const graceful = await until(async () => !(await alive()), 10_000, 100)
-  const forced = [], unverified = []
-  if (!graceful) for (const [pid, group] of processGroups() ?? []) {
-    if (group !== host.pid) continue
-    if (owned(pid, run)) { process.kill(pid, 'SIGKILL'); forced.push(pid) } else unverified.push(pid)
-  }
+  // 宽限期后还在的整组 SIGKILL。信号按本轮建立的进程组发，不依赖 /proc：组长由本进程收尸，没收尸时进程号不会复用；
+  // 组内还有成员时组号也不会分给别人。
+  if (!graceful) signalGroup('SIGKILL')
   const groupGone = graceful || await until(async () => !(await alive()), 5_000, 100)
-  await state.closed
-  host.reclaim = { signal: state.exited ? null : 'SIGTERM', exitCode: state.exitCode, exitSignal: state.exitSignal,
-    groupGone, forced, unverified }
+  const closed = state.exited || await until(async () => state.exited, 5_000, 100)
+  host.reclaim = { signal, exitCode: state.exitCode, exitSignal: state.exitSignal,
+    groupGone, closed, forced: !graceful }
 }
 
 /** 启动一个场景的宿主并等它就绪；端口被抢占时重新分配。 */

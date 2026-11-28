@@ -1,7 +1,9 @@
 // 浏览器解析与 WebGL2 预检：缺浏览器或建不出 WebGL2 上下文时，由运行器报缺项。
 import { accessSync, constants, existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { chromium } from 'playwright'
+
+// Playwright 改用动态导入，失败时留空：项目依赖没装时由预检报缺项，而不是在入口加载时抛 ERR_MODULE_NOT_FOUND。
+const { chromium } = await import('playwright').catch(() => ({ chromium: null }))
 
 // 本机若配了代理，回环业务请求也不该绕道；静音避免外放声音。
 export const launchArgs = ['--mute-audio', '--no-proxy-server']
@@ -13,7 +15,7 @@ const executable = file => {
 
 /** 依次取 PLAYWRIGHT_CHROMIUM_EXECUTABLE 指定的可执行文件（与 scripts/verify-*.mjs 同名）、Playwright 自带的 Chromium、PATH 上的 Chrome 或 Chromium。 */
 export function findBrowser() {
-  const bundled = chromium.executablePath()
+  const bundled = chromium?.executablePath()
   const candidates = [
     ['PLAYWRIGHT_CHROMIUM_EXECUTABLE', process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE], ['Playwright 自带的 Chromium', bundled],
     ...pathBrowsers.map(name => ['PATH 上的 ' + name,

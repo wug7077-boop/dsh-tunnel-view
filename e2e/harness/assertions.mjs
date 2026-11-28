@@ -101,7 +101,7 @@ export async function settle(page) {
   await page.evaluate(() => document.fonts.ready)
 }
 
-/** 两张 PNG 截图的逐像素差异；解码交给浏览器，不引入图像库。 */
+/** 两张 PNG 截图的逐像素差异；解码交给浏览器，不引入图像库。尺寸不同时直接报错，不能记成没有差异。 */
 export async function pixelDiff(browser, pngA, pngB) {
   const page = await browser.newPage()
   try {
@@ -115,17 +115,15 @@ export async function pixelDiff(browser, pngA, pngB) {
       }
       const [x, y] = [await decode(a), await decode(b)]
       if (x.width !== y.width || x.height !== y.height) {
-        return { width: x.width, height: x.height, other: [y.width, y.height], count: -1, rows: [] }
+        throw new Error(`两张截图尺寸不同（${x.width}×${x.height} 与 ${y.width}×${y.height}），不能逐像素比较`)
       }
       let count = 0
-      const rows = new Set()
       for (let i = 0; i < x.data.length; i += 4) {
         if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) {
           count++
-          rows.add((i >> 2) / x.width | 0)
         }
       }
-      return { width: x.width, height: x.height, other: [y.width, y.height], count, rows: [...rows] }
+      return { width: x.width, height: x.height, count }
     }, [pngA.toString('base64'), pngB.toString('base64')])
   } finally { await page.close() }
 }

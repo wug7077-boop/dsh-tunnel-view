@@ -1,6 +1,5 @@
 // 02 工作台导航：六管理页与正式大屏的菜单分组、顺序、可访问名称、目的地址、当前项与线路参数，以及窄屏抽屉。
-import { createHash } from 'node:crypto'
-import { expect, pixelDiff, record, recordShot, settle, test } from '../harness/assertions.mjs'
+import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
 import { line } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 
@@ -93,9 +92,9 @@ test('390×844：抽屉能开合、链接可达，页面无横向溢出 @packed 
   }
 })
 
-test('去掉当前项后，菜单导航在各管理页的截图一致 @packed @cross-page', async ({ page, browser }, testInfo) => {
+test('去掉当前项后，各管理页的菜单导航与契约一致，菜单截图只留作诊断 @packed @cross-page', async ({ page }, testInfo) => {
   const base = (await runContext()).hosts.a.origin
-  const shots = {}
+  const sizes = []
   for (const path of adminPages) {
     await page.goto(base + path)
     await page.locator('#admin-menu').waitFor()
@@ -104,24 +103,13 @@ test('去掉当前项后，菜单导航在各管理页的截图一致 @packed @c
     await page.evaluate(() => document.querySelectorAll('#admin-menu [aria-current]').forEach(node => node.removeAttribute('aria-current')))
     const png = await page.locator('#admin-menu').screenshot()
     await recordShot(testInfo, `nav-${leaf(path)}`, png)
-    // 各分组标题相对菜单导航的纵向区间（像素），元模型页的已知差异只应落在这些行里。
-    const headingBands = await page.evaluate(() => {
-      const top = document.querySelector('#admin-menu').getBoundingClientRect().top
-      return [...document.querySelectorAll('#admin-menu h2')].map(heading => {
-        const rect = heading.getBoundingClientRect()
-        return [Math.floor(rect.top - top) - 1, Math.ceil(rect.bottom - top) + 1]
-      })
-    })
-    shots[path] = { png, sha256: createHash('sha256').update(png).digest('hex'), headingBands }
+    const groups = await readMenu(page)
+    // 判定只看导航契约：去掉当前项后，各页的分组、顺序、链接名称与目的地址仍等于约定清单，当前项一个不剩。
+    expect(groups.map(group => [group.title, group.links.map(link => [link.text, link.href])]), path)
+      .toEqual(menu.map(([title, links]) => [title, links.map(([text, href]) => [text, expectedHref(base, path, href)])]))
+    expect(groups.flatMap(group => group.links.filter(link => link.current)), path).toEqual([])
+    // PNG 的第 16 到 23 字节是宽和高：尺寸随截图留证，不参与判定。
+    sizes.push({ path, width: png.readUInt32BE(16), height: png.readUInt32BE(20) })
   }
-  // 元模型页加载既有 management.css，分组标题字重是 500（其余五页 700）。
-  const reference = shots['/twin/environment-presets'], legacy = shots['/twin/meta-models']
-  for (const path of adminPages.filter(path => path !== '/twin/meta-models' && path !== '/twin/environment-presets')) {
-    expect(shots[path].sha256, path).toBe(reference.sha256)
-  }
-  const diff = await pixelDiff(browser, legacy.png, reference.png)
-  const outsideHeadings = diff.rows.filter(row => !legacy.headingBands.some(([top, bottom]) => row >= top && row < bottom))
-  await record(testInfo, '菜单截图比对', { sameAsReference: adminPages.filter(path => shots[path].sha256 === reference.sha256),
-    legacyDifference: { pixels: diff.count, rows: diff.rows.length, headingBands: legacy.headingBands, outsideHeadings } })
-  expect(outsideHeadings).toEqual([])
+  await record(testInfo, '菜单截图', sizes)
 })

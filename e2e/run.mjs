@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 隔离实包回归入口：预检 → 打包 → 装配 → 启动宿主 → 执行用例 → 回收 → 报告。
 // 用法：npm run test:e2e:packed（@packed 全集）或 npm run test:e2e:smoke（@smoke 正向子集）。
-// 退出码：0 全部通过；1 用例失败；2 运行前提缺项、运行被打断，或装配、隔离、回收出了故障。
+// 退出码：0 全部通过；1 用例失败；2 运行前提缺项、运行被打断，或打包、装配、隔离、回收出了故障。
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
@@ -39,20 +39,24 @@ async function preflight() {
   const command = async (file, args) =>
     execute(file, args, { cwd: sandbox.repoRoot }).then(({ stdout }) => stdout.trim(), () => null)
   const dsh = await command('dsh', ['--version']), tar = (await command('tar', ['--version']))?.split('\n')[0]
-  const found = findBrowser()
-  const webgl = found ? await probeWebGL2(found.executablePath).catch(error => ({ error: error.message.split('\n')[0] })) : null
   let playwright = null
-  try {
+  // 以能否加载为准：没装或装得不完整都算缺项目依赖。
+  if (await import('playwright').then(() => true, () => false)) {
     const entry = createRequire(import.meta.url).resolve('playwright')
     playwright = JSON.parse(readFileSync(join(dirname(entry), 'package.json'), 'utf8')).version
-  } catch { /* 项目依赖尚未安装 */ }
+  }
+  // 浏览器与 WebGL2 都要靠 Playwright 才能检查；缺项目依赖时这两项记为未检查，不算缺项。
+  const unchecked = playwright ? null : '缺项目依赖，未检查'
+  const found = playwright ? findBrowser() : null
+  const webgl = found ? await probeWebGL2(found.executablePath).catch(error => ({ error: error.message.split('\n')[0] })) : null
   const checks = [
     ['Node 24 及以上', Number(process.versions.node.split('.')[0]) >= 24, process.versions.node],
     ['项目依赖', Boolean(playwright), playwright && `playwright ${playwright}`],
     ['DSH CLI', Boolean(dsh), dsh],
     ['tar', Boolean(tar), tar],
-    ['浏览器', Boolean(found), found && `${found.source}：${found.executablePath}`],
-    ['WebGL2', webgl?.webgl2 === true, webgl && (webgl.webgl2 ? `${webgl.version}，${webgl.renderer}` : webgl.error ?? '无法创建 WebGL2 上下文')],
+    ['浏览器', Boolean(unchecked) || Boolean(found), unchecked ?? (found && `${found.source}：${found.executablePath}`)],
+    ['WebGL2', Boolean(unchecked) || webgl?.webgl2 === true,
+      unchecked ?? (webgl && (webgl.webgl2 ? `${webgl.version}，${webgl.renderer}` : webgl.error ?? '无法创建 WebGL2 上下文'))],
   ]
   return {
     environment: Object.fromEntries(checks.map(([name, , detail]) => [name, detail])),
@@ -141,7 +145,7 @@ ${selected.filter(test => test.errors?.length).map(test => `- ${test.title}\n${l
 - 临时根：${report.sandbox.root}（${report.sandbox.reclaimed?.rootRemoved ? '已回收' : '未确认回收'}）
 - 打包：${Object.entries(report.sandbox.tarballs ?? {}).map(([name, file]) => `${name} ${file.file}，${file.bytes} 字节，sha256 ${file.sha256}`).join('；') || '未完成'}
 - 安装并启动：${hosts.length ? hosts.map(host => `${host.profile} ${host.origin}，就绪 ${host.readyMs} ms`).join('；') : '未完成'}
-- 回收：${hosts.length ? hosts.map(host => `${host.profile} 退出码 ${host.reclaim?.exitCode}，进程组清空 ${host.reclaim?.groupGone}，端口释放 ${host.reclaim?.portReleased}`).join('；') : '无宿主'}
+- 回收：${hosts.length ? hosts.map(host => `${host.profile} ${host.reclaim?.exitCode ?? `被 ${host.reclaim?.exitSignal} 结束`}，进程组清空 ${host.reclaim?.groupGone}，句柄关闭 ${host.reclaim?.closed}，端口释放 ${host.reclaim?.portReleased}`).join('；') : '无宿主'}
 - 命令与日志：report.json 的 \`sandbox.steps\` 记录每条命令的工作目录、退出码、耗时与完整输出；\`hosts/\` 是各宿主的装配补丁与日志；\`tests.log\` 是用例输出。
 
 ## 隔离核对
@@ -185,7 +189,7 @@ async function main() {
     // 只核对启动过的宿主：没轮到启动的场景只有装配，没有进程可回收。
     for (const host of Object.values(run.hosts).filter(host => host.pid)) {
       const reclaim = host.reclaim
-      if (!reclaim?.groupGone || reclaim.unverified.length || reclaim.listeners.length || !reclaim.portReleased) {
+      if (!reclaim?.groupGone || !reclaim.closed || reclaim.listeners?.length || !reclaim.portReleased) {
         report.failures.push(`${host.profile} 的宿主未回收干净：${JSON.stringify(reclaim)}`)
       }
     }
