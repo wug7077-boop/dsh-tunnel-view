@@ -14,7 +14,7 @@ export const segments = [
 export const leftLine = { tagId: 7035, name: '田东隧道左线' }
 export const leftSegments = [
   { tagId: 86101, name: 'ZK8_000-010', offsetZ: 300 },
-  { tagId: 86102, name: 'ZK8_010-020', offsetZ: 310 },
+  { tagId: 86102, name: 'ZK8_008-022', offsetZ: 310, length: 14 },
 ]
 const modelName = 'E2E 最小模型'
 export const verificationModelId = 'e2e-minimal'
@@ -23,8 +23,8 @@ export const verificationModelId = 'e2e-minimal'
 export function lineSnapshot(route = line, members = segments, offsetX = 84) {
   return {
     schemaVersion: 1, lineTagId: route.tagId, name: route.name,
-    segments: members.map(({ tagId, name, offsetZ }) => ({
-      tagId, name, length: 10, lengthSource: 'override',
+    segments: members.map(({ tagId, name, offsetZ, length = 10 }) => ({
+      tagId, name, length, lengthSource: 'override',
       positioning: { tagId, ok: true, source: 'explicit', axis: 'z', offsetX, offsetY: 70, offsetZ,
         rotation: [0, 0, 0], anchorPath: [tagId], conflicts: [] },
     })),
@@ -196,8 +196,8 @@ export async function ensureModel(origin) {
 /** 删除全部摆放，正式场景目录回到没有可绘模型的状态。 */
 export async function clearPlacements(origin) {
   for (const row of (await call(origin, '/twin/api/spaces/placements')).body.data) {
-    must(await call(origin, `/twin/api/spaces/placements/${row.id}`, { method: 'DELETE', body: { expectRevision: row.revision } }),
-      200, '删除摆放')
+    const path = row.metaModelId ? `/twin/api/meta-models/instances/${row.id}` : `/twin/api/spaces/placements/${row.id}`
+    must(await call(origin, path, { method: 'DELETE', body: { expectRevision: row.revision } }), 200, '删除摆放')
   }
 }
 

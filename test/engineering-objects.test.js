@@ -106,6 +106,10 @@ test('公开 Assembly 查询按双线生效段序展开，移段后按原摆放�
 
   await request(placements + '/' + metaRef.id, 'PUT', { spaceId: 201, expectRevision: pending.object.revision, anchor: null })
   assert.deepEqual(await request(objects + '/pending'), [])
+  const catalogue = await ctx.get(engineeringObjectsService).listObjects()
+  assert.deepEqual(catalogue.find(row => row.object.ref.id === metaRef.id && row.object.ref.kind === 'placement'),
+    await detail(metaRef))
+  assert.deepEqual(catalogue.filter(row => row.object.ref.kind === 'segment').map(row => row.object.ref.id), [102, 101, 202, 201])
   assert.deepEqual(await members(oldSegment), [firstRef])
   assert.deepEqual(await members(firstRef), [])
   assert.deepEqual(await expand(firstRef), [firstRef])

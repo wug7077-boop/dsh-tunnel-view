@@ -59,17 +59,19 @@ npm pack --pack-destination <临时根>/pack
 DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
   --store-dir <临时根>/pnpm-store \
   <临时根>/pack/dsh-tunnel-view-<版本>.tgz <临时根>/pack/dsh-seedthree-renderer-<版本>.tgz
-DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 ```
 
-`dsh plugin add` 会把 tarball 里声明的装配补丁登记进 profile 的 `dsh.profile.bundles`。四种装配都改为只用自己的条目，启动前要改 `<临时根>/dsh-home/profiles/e2e-a/` 下两处：
+`dsh plugin add` 会把 tarball 里声明的装配补丁登记进 profile 的 `dsh.profile.bundles`。各 profile 改为使用各自的显式入口。在 `<临时根>/dsh-home/profiles/<profile>/` 下准备以下配置。
 
-- `package.json`：把 `dsh.profile.bundles` 置为 `[]`。
-- `cordis.patch.yml`：写入下表的装配条目。每轮运行的 `e2e/artifacts/<运行号>/hosts/<profile>.cordis.patch.yml` 就是当时生效的那份，可直接取用。
+- A 的 `package.json` 中 `dsh.profile.bundles` 使用 `@deepseek-ai/dsh-base` 与 `@deepseek-ai/dsh-web-app`，B/C 使用 `[]`。
+- 将 `e2e/artifacts/<运行号>/hosts/<profile>.cordis.patch.yml` 复制为 `cordis.patch.yml`，重新生成种子，并更新补丁中的数据和快照路径。B/C 同时更新补丁中的监听端口。
+- A 还需将 [脚本模型](harness/assembly-chat-model.mjs) 复制到 profile 根目录。上述装配补丁将它设为默认模型，并关闭其他模型路由。
+
+配置完成后，用 `DSH_HOME=<临时根>/dsh-home dsh --profile <profile> --no-open` 启动。运行 A 时另传 `--host 127.0.0.1 --port <空闲端口>`，从宿主打印的启动地址进入 DSH 对话。
 
 | 装配 | profile | 条目 | 用途 |
 | --- | --- | --- | --- |
-| A | `e2e-a` | `local-web`，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器，共 9 条 | 01 的路由矩阵与资源比对，02 至 08 的用例 |
+| A | `e2e-a` | DSH Web 对话与脚本模型，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器 | 01 的路由矩阵与资源比对，02 至 09 的用例 |
 | B | `e2e-b` | `local-web` 与 `dsh-tunnel-view/legacy-bundle` | 01 的兼容入口核对 |
 | C | `e2e-c-core-first`、`e2e-c-assets-first` | `local-web`，主插件（保留资产模块），独立资产，其余同 A；资产条目排在主插件之后、之前各一次 | 01 的重复挂载守卫核对 |
 
@@ -79,7 +81,7 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 
 | 位置 | 内容 |
 | --- | --- |
-| `harness/seed-minimal.mjs` 顶部的 `tunnel`、`line`、`segments`、`leftLine`、`leftSegments`、`modelName` | 一座隧道，两条线各两个段及一个合成模型。右线段供原大屏流程使用，装配管理同时读取左右线 |
+| `harness/seed-minimal.mjs` 顶部的 `tunnel`、`line`、`segments`、`leftLine`、`leftSegments`、`modelName` | 一座隧道，两条线各两个段及一个合成模型。左线两段在 8008–8010 米重叠 |
 | 同文件的 `lineSnapshot()` | 写出左右线快照。段的参考点是段中点，K8+005 对应 z=300 |
 | 同文件的 `minimalGlb()` | 12 个三角形的合成 GLB，经公开接口上传、发布并摆放到 K8+005，供正式视口读取 |
 | 同文件的 `writeSeed()` | 复制环境预设与场景目录。沿用验证夹具的镜头，写出合成 GLB 与包含其 SHA-256 的基线，供环境预览和场景验证读取 |
@@ -99,6 +101,7 @@ DSH_HOME=<临时根>/dsh-home dsh --profile e2e-a --no-open
 | `specs/06-formal-boards.spec.mjs` | 空目录提示、发布摆放后的 WebGL2 首帧、切换视角和空间绑定同步。以真实画布的青色像素核对段成员、同模型异位摆放、换选及清除，并核对指定格聚焦回执、成员范围及其余两格的位姿和画面 |
 | `specs/07-scene-verification.spec.mjs` | 合成模型首帧与聚焦轨迹，阴影、雾、体积云及太阳染色的画布与回执，多格切换竞态、转入验证、停用容器引用保护 |
 | `specs/08-assembly-management.spec.mjs` | 展开双线及工程段、区别直属成员和递归摆放、反查摆放路径，处理待归属和跨线移段。核对定位诊断、身份和刷新后的归属与锚点；记录底稿和实包页面 1440×1000、390×844 的截图与布局尺寸 |
+| `specs/09-assembly-dialogue.spec.mjs` | 从 DSH Web 对话输入中文操作，通过本地脚本模型生成可重复的工具调用。实际调度、对象解析、正式页面执行和回执使用已安装实包。核对所有对象类型的两种动作、重叠续办、回执串线拒绝、未打开页面、多窗口、三屏选格和越界建议 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 

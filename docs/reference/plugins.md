@@ -13,7 +13,7 @@
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间和摆放，提供 `tunnelSceneAssets` 与 `tunnelEngineeringObjects`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
-| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境和 DSH 工具服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询和摆放归属契约。[契约源码](../../src/engineering-objects-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
@@ -40,7 +40,7 @@
 
 资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。按桩号定位时读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
 
-工程对象由资产目录的空间和摆放派生，成员查询与归属写入使用同一段校验。资产插件经可选的 `tunnelLineSnapshots` 服务取得生效段序，通过 `tunnelEngineeringObjects` 和受保护的 HTTP 路由发布读取结果。受保护的装配管理页 `/twin/assembly-management` 和菜单随资产插件装卸。页面读取工程对象接口，归属与定位写入复用空间摆放入口。 [查询和写入接口](../../README.md#工程对象与-assembly-成员) · [装配管理](../../README.md#装配管理)
+工程对象由资产目录的空间和摆放派生，成员查询与归属写入使用同一段校验。资产插件经可选的 `tunnelLineSnapshots` 服务取得生效段序，通过 `tunnelEngineeringObjects` 和受保护的 HTTP 路由发布读取结果。服务的 `listObjects()` 从一次目录读取中取得生效工程层级和全部摆放，供 DSH 按名称查找。受保护的装配管理页 `/twin/assembly-management` 和菜单随资产插件装卸。页面读取工程对象接口，归属与定位写入复用空间摆放入口。 [查询和写入接口](../../README.md#工程对象与-assembly-成员) · [装配管理](../../README.md#装配管理)
 
 ## 植被配置插件
 
@@ -110,6 +110,12 @@
 | `clear` | 清除该格选中，保留相机位姿。调用时省略 `object`。 |
 
 成功回执 `applied` 在实际提交画面后返回，包含容器、视口实例 ID、摆放 ID 和相机位姿。`placementIds` 是该格已装配并可描边的成员，`drawnPlacementIds` 是本帧主渲染通道提交边线的成员。`select` 保留镜头，镜头之外的成员也可以被选中。`focus` 还核对取景范围入镜和成员边线提交。无可描边成员时返回 `outside-viewport` 并保留现有选择和镜头。视口未加载完成、重载或中断时返回 `unavailable`，对象不存在时返回 `not-found`，无效入参和执行失败分别返回 `invalid-request` 和 `failed`。
+
+## DSH 对话与视口回执
+
+正式场景插件在 DSH `tools` 服务可用时注册 `tw_assembly_view`。选中与聚焦共用 `tunnelEngineeringObjects` 和 `tunnelLineSnapshots`。重叠桩号返回 Assembly 身份和以米计的区间。续办 ID 绑定原对话和候选集，确认后沿用原操作及视口。
+
+每份正式大屏文档通过同源受保护的 `GET /twin/api/formal-scene/client?layout=…` 建立事件流。命令只发给指定布局的唯一窗口及指定槽位。浏览器调用 `operateFormalViewport`，随后用同路径的 `POST` 上报执行结果。路由核对命令 ID、页面 ID、布局、槽位、动作和对象，并在工具结果中返回匹配的回执。页面关闭或超时导致回执缺失时，会提示无法确认执行。对越界返回，已打开且唯一的页面会检查各格实际已装配的摆放，并据此给出可用视口。
 
 ## 视口内核与扩展
 

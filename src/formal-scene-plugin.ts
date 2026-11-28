@@ -3,6 +3,8 @@ import { registerAdminPages } from './admin-pages.js'
 import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
 import { registerFormalScene } from './formal-scene.js'
+import { registerAssemblyTool } from './formal-scene-tools.js'
+import { registerViewportClients } from './formal-viewport-clients.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
 import { formalEnvironmentBindingsService } from './scene-environment-bindings.js'
 import { registerSceneEnvironmentAudio } from './scene-environment-audio.js'
@@ -28,6 +30,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     containers: environmentContainers(catalog).map(({ id, name }) => ({ id, name })),
   })
   registerAdminPages(ctx, 'formal')
+  const viewportClients = registerViewportClients(ctx, catalog)
+  await ctx.inject(['tools'], scope => registerAssemblyTool(scope, viewportClients)).await()
   registerSceneEnvironmentAudio(ctx, '/twin/api/formal-scene/ambient-audio')
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene/environment-presets', async () => {
     const provider = ctx.get(environmentService)

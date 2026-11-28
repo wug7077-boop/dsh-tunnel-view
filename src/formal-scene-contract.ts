@@ -53,7 +53,7 @@ export type FormalViewportResult =
   | { status: 'invalid-request'; message: string }
 
 /** 在已打开的正式大屏页面中从 formalViewportModuleUrl 导入 operateFormalViewport。 */
-export type OperateFormalViewport = (command: FormalViewportCommand) => Promise<FormalViewportResult>
+export type OperateFormalViewport = (command: FormalViewportCommand, signal?: AbortSignal) => Promise<FormalViewportResult>
 
 // 正式场景插件提供；图像调整等消费方按需读取，未装配时为 undefined。
 declare module '@deepseek-ai/cordis' {

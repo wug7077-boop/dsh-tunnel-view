@@ -52,11 +52,14 @@ export async function loadFormalCatalog(catalogFile?: string): Promise<FormalCat
 }
 
 // 两种大屏页面各自请求的布局编号，见 web/formal-scene.js。
-const screens: Record<string, string> = { 'layout-overview': '/twin/scene-overview', 'layout-work': '/twin/scene-triple' }
+export const formalBoards = {
+  overview: { layoutId: 'layout-overview', name: '全线大屏', path: '/twin/scene-overview' },
+  work: { layoutId: 'layout-work', name: '作业三屏', path: '/twin/scene-triple' },
+} as const
 
 function screenOf(catalog: FormalCatalog, containerId: string) {
   const layout = catalog.layouts.find(layout => layout.config.slots.some(slot => slot.initial.templateId === containerId))
-  return layout ? screens[layout.id] : undefined
+  return Object.values(formalBoards).find(board => board.layoutId === layout?.id)?.path
 }
 
 /** 各容器默认引用的环境预设；容器排在哪种大屏的布局里，就从预设管理页链接到那种大屏。 */

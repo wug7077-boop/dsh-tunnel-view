@@ -1,0 +1,60 @@
+import { randomUUID } from 'node:crypto'
+
+export const name = 'assembly-chat-model'
+export const inject = ['llm']
+const tool = 'tw_assembly_view'
+const provider = 'e2e-assembly'
+const model = { provider, id: 'assembly-fixture', name: 'Assembly fixture' }
+
+const textOf = message => (message?.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
+
+function argumentsOf(prompt, history) {
+  const followup = prompt.match(/^就用(.+)这段$/)
+  if (followup) {
+    const { continuationId } = history.filter(message => message.role === 'tool').map(message => JSON.parse(textOf(message)))
+      .findLast(result => result.continuationId)
+    return { target: followup[1], continuationId }
+  }
+  const match = prompt.match(/^(?:在作业三屏(?:的(.+)格)?，)?(选中|聚焦)(.+)$/)
+  if (!match) throw new Error('未定义测试对话：' + prompt)
+  const [, slot, verb, target] = match
+  return { target, action: verb === '选中' ? 'select' : 'focus',
+    ...(prompt.startsWith('在作业三屏') ? { page: 'work' } : {}), ...(slot ? { slot } : {}) }
+}
+
+async function* stream(options) {
+  options.signal?.throwIfAborted()
+  const { messages } = options
+  const user = messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user')
+  const result = messages.slice(user + 1).findLast(message => message.role === 'tool')
+  let block
+  if (result) {
+    const call = messages.slice(user + 1).flatMap(message => message.content)
+      .find(block => block.type === 'tool-call' && block.id === result.toolCallId)
+    const reply = { callId: call.id, tool: call.name, arguments: JSON.parse(call.arguments), result: JSON.parse(textOf(result)) }
+    block = { type: 'text', text: '```text\nE2E_ASSEMBLY_RESULT ' + JSON.stringify(reply) + '\n```' }
+  } else {
+    if (!options.tools?.some(schema => schema.name === tool)) throw new Error('DSH 对话未获装配操作工具')
+    block = { type: 'tool-call', id: 'call_' + randomUUID(), name: tool,
+      arguments: JSON.stringify(argumentsOf(textOf(messages[user]), messages.slice(0, user))) }
+  }
+  yield { type: 'block-start', index: 0, blockType: block.type }
+  if (block.type === 'text') yield { type: 'text-delta', index: 0, text: block.text }
+  else yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments }
+  yield { type: 'block-end', index: 0, block }
+  yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 10 } }
+  yield { type: 'finish', reason: { kind: result ? 'stop' : 'tool-calls' } }
+}
+
+// 仅替换模型生成。DSH 的 Web 对话、工具暴露、工具调用和结果回灌都走正式宿主。
+export function apply(ctx) {
+  ctx.llm.registerAdapter([provider], {
+    providerInfo: () => ({ id: provider, name: 'E2E fixture' }),
+    providerRetryPolicy: () => undefined,
+    imageRequestPricing: () => undefined,
+    listModels: async () => [model],
+    resolveModel: async () => model,
+    prepareCall: async () => ({ model, stream }),
+    stream,
+  })
+}

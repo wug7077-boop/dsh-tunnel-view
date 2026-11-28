@@ -18,7 +18,7 @@ const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'r
 // 新增 src/ 模块必须在下表登记所属层级，未登记即报错（默认拒绝）。
 const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
-  ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract',
+  ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
@@ -27,7 +27,8 @@ const srcLayers = new Map([
   ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
   ...[environment, 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
-  ...[formal, 'src/formal-scene.ts', 'src/scene-space-bindings.ts'].map(m => [m, 'L3:formal']),
+  ...[formal, 'src/formal-scene.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
+    'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts'].map(m => [m, 'L3:formal']),
   ...[verification, 'src/scene-verification.ts', 'src/scene-stage.ts', 'src/scene-presets.ts'].map(m => [m, 'L3:verification']),
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),

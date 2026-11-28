@@ -13,6 +13,44 @@ import * as environmentPlugin from 'dsh-tunnel-view/environment'
 import { vegetationService } from 'dsh-tunnel-view/vegetation-contract'
 import * as imageAdjustmentsPlugin from 'dsh-tunnel-view/image-adjustments'
 
+test('正式场景注册 DSH 工具，待确认的目标只能在同一对话的后续回合执行', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('webServer', { register: () => () => {} })
+  ctx.provide(sceneAssetsService, {})
+  const first = { kind: 'placement', id: 10 }
+  const second = { kind: 'placement', id: 11 }
+  ctx.provide('tunnelEngineeringObjects', {
+    listObjects: async () => [first, second].map(ref => ({ object: { ref, name: '同名设备' }, ancestors: [] })),
+  })
+  let turn = 4
+  ctx.provide('agents', { turnBoundaryOf: () => ({ openTurnStartSeq: turn }) })
+  let tool
+  ctx.provide('tools', { register(definition) { tool = definition } })
+  await ctx.plugin(formalPlugin).await()
+  assert.equal(tool.name, 'tw_assembly_view')
+  const call = (args, id = 'session-1') => tool.execute(args, { agent: { id, session: {} }, signal: new AbortController().signal })
+  const initial = await call({ action: 'focus', target: '同名设备', page: 'work', slot: '分段' })
+  assert.equal(initial.status, 'ambiguous')
+  assert.deepEqual(initial.candidates.map(candidate => candidate.ref), [first, second])
+  const choose = { target: 'placement:11', continuationId: initial.continuationId }
+  assert.match((await call(choose)).message, /等待用户回复/)
+  turn = 12
+  assert.match((await call(choose, 'session-2')).message, /本对话/)
+  assert.equal((await call({ ...choose, page: 'overview' })).status, 'invalid-request')
+  const confirmed = await call(choose)
+  assert.equal(confirmed.status, 'page-not-open')
+  assert.equal(confirmed.viewport.slotId, 'screen-b')
+  assert.equal(confirmed.viewport.layoutId, 'layout-work')
+  assert.deepEqual(confirmed.object.ref, second)
+  assert.equal(confirmed.continuationId, initial.continuationId)
+  assert.equal((await call(choose)).status, 'page-not-open')
+  turn = null
+  const noTurn = await call({ action: 'select', target: '同名设备' })
+  assert.equal(noTurn.status, 'ambiguous')
+  assert.equal(noTurn.continuationId, undefined)
+})
+
 test('正式容器随图像调整插件装卸显示菜单、发布设置，模型视口始终可用', async t => {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())

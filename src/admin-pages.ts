@@ -104,6 +104,7 @@ const assets = {
   ],
   formal: [
     [formalViewportModuleUrl, 'formal-scene.js'],
+    ['/twin/formal-scene/formal-viewport-client.js', 'formal-viewport-client.js'],
     ['/twin/formal-scene/formal-image-settings.js', 'formal-image-settings.js'],
     ['/twin/formal-scene/formal-scene.css', 'formal-scene.css'],
     ['/twin/formal-scene/assets/admin-query.js', 'admin-query.js'],
