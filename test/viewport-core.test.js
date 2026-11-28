@@ -337,6 +337,7 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
     ['图像后处理', /imageAdjustmentsError|DisplayBloomTransfer|UnrealBloom/],
     ['渐进首帧', /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/],
     ['模型身份标注', /gltfPrimitive/],
+    ['选中描边', /selectedPlacementIds/],
   ]) {
     assert.match(formal, marker, label)
     assert.doesNotMatch(verification, marker, label)

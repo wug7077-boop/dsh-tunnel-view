@@ -349,19 +349,27 @@ export function createViewportCore(host, run, onContextLost, {
   }
   const observer = new ResizeObserver(resize)
 
-  function corners() {
-    const { min, max } = bounds
+  function corners({ min, max }) {
     return [min.x, max.x].flatMap(x => [min.y, max.y].flatMap(y =>
       [min.z, max.z].map(z => new Vector3(x, y, z))))
   }
 
-  function frameBounds() {
-    const { center, radius } = sphere
+  function boundsInView(target) {
+    return corners(target).every(corner => {
+      const point = corner.project(camera)
+      return [point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)
+    })
+  }
+
+  function frameBounds(target = bounds) {
+    if (target !== bounds) keepInFrame = false
+    const { center, radius } = target === bounds ? sphere : target.getBoundingSphere(new Sphere())
     const direction = camera.position.clone().sub(controls.target).normalize()
     if (!direction.lengthSq()) direction.set(1, 0.7, 1).normalize()
     const halfY = MathUtils.degToRad(camera.fov / 2)
     const halfFov = Math.min(halfY, Math.atan(Math.tan(halfY) * camera.aspect))
-    const distance = frameDistance({ camera, center, radius, direction, distance: radius * 1.12 / Math.sin(halfFov) })
+    const distance = frameDistance({ camera, center, radius, direction, corners: corners(target),
+      distance: radius * 1.12 / Math.sin(halfFov) })
     controls.target.copy(center)
     camera.position.copy(center).addScaledVector(direction, distance)
     controls.update()
@@ -432,7 +440,7 @@ export function createViewportCore(host, run, onContextLost, {
 
     // 参数默认值里看不到函数体内的声明，默认挂载策略在这里回退。
     async mount() { return (mountModel ?? loadModel)(lifetime.signal) },
-    registerModel, setBounds, recordBounds, corners,
+    registerModel, setBounds, recordBounds, boundsInView,
     draw, finishDeferredDraw,
     setCamera(preset) {
       keepInFrame = false
@@ -445,18 +453,15 @@ export function createViewportCore(host, run, onContextLost, {
     async focus() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
       const { center, radius } = sphere.clone()
-      const targetCorners = corners()
+      const targetBounds = bounds.clone()
       keepInFrame = autoFrame
       frameBounds()
       await nextFrame(signal)
       draw()
       await finishDeferredDraw(signal)
       // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
-      for (const corner of targetCorners) {
-        const point = corner.project(camera)
-        if (![point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)) {
-          throw new Error('聚焦后模型仍超出视口，请重新验证。')
-        }
+      if (!boundsInView(targetBounds)) {
+        throw new Error('聚焦后模型仍超出视口，请重新验证。')
       }
       if (controls.target.distanceTo(center) > Math.max(1e-6, radius * 1e-5)
           || Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {

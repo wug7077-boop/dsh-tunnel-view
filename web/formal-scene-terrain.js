@@ -85,6 +85,7 @@ export function createFormalTerrain(root, config, center) {
   const shadowTarget = new Vector3()
   return {
     attach,
+    styleOutline(material) { bendMaterial(material, false) },
     update(cameraY) {
       if (!config.enabled) return false
       if (config.mode === 'static' || cameraY >= config.altitude.enterHeight) active.value = 1

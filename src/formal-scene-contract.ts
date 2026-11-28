@@ -1,4 +1,7 @@
+import type { EngineeringObjectRef } from './engineering-objects-contract.js'
+
 export const formalContainerDirectoryService = 'tunnelFormalContainerDirectory'
+export const formalViewportModuleUrl = '/twin/formal-scene/formal-scene.js'
 
 /** 正式场景目录里对外可见的一个容器。 */
 export interface FormalContainer {
@@ -10,6 +13,47 @@ export interface FormalContainer {
 export interface FormalContainerDirectoryService {
   containers: readonly FormalContainer[]
 }
+
+/** 页面内唯一的布局及槽位组合。同名槽位可以出现在另一个布局里。 */
+export interface FormalViewportAddress {
+  layoutId: string
+  slotId: string
+}
+
+export type FormalViewportCommand = { viewport: FormalViewportAddress } & (
+  | { action: 'select' | 'focus'; object: EngineeringObjectRef }
+  | { action: 'clear'; object?: never }
+)
+
+interface FormalViewportReceipt {
+  viewport: FormalViewportAddress
+  action: FormalViewportCommand['action']
+  object: EngineeringObjectRef | null
+}
+
+type Vector = [number, number, number]
+
+export type FormalViewportResult =
+  | (FormalViewportReceipt & {
+    status: 'applied'
+    containerId: string
+    instanceId: string
+    /** 目标对象在当前格中已装配并能生成边线的摆放。 */
+    placementIds: number[]
+    /** 本帧主绘制通道提交的边线。select 保留镜头，镜头外的成员可能没有提交边线。 */
+    drawnPlacementIds: number[]
+    camera: { position: Vector; target: Vector }
+  })
+  | (FormalViewportReceipt & {
+    status: 'unavailable' | 'not-found' | 'outside-viewport' | 'failed'
+    containerId?: string
+    instanceId?: string
+    message: string
+  })
+  | { status: 'invalid-request'; message: string }
+
+/** 在已打开的正式大屏页面中从 formalViewportModuleUrl 导入 operateFormalViewport。 */
+export type OperateFormalViewport = (command: FormalViewportCommand) => Promise<FormalViewportResult>
 
 // 正式场景插件提供；图像调整等消费方按需读取，未装配时为 undefined。
 declare module '@deepseek-ai/cordis' {

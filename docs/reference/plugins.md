@@ -16,7 +16,7 @@
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询和摆放归属契约。[契约源码](../../src/engineering-objects-contract.ts) |
-| 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录服务 `tunnelFormalContainerDirectory` 契约。 |
+| 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
 | 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名、接口类型与 `PresetReferenceProvider` 反向引用协议。 |
@@ -99,6 +99,18 @@
 
 把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。停用正式场景时，主插件内配置同一环境绑定文件供只读引用检查。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
 
+## 正式视口操作
+
+`dsh-tunnel-view/formal-scene-contract` 导出浏览器模块地址 `formalViewportModuleUrl` 和操作类型 `OperateFormalViewport`。在已打开的正式大屏页面内，从该地址导入 `operateFormalViewport`，传入 `viewport: { layoutId, slotId }`、`action` 和工程对象 `object: { kind, id }`。全线大屏使用 `layout-overview` 的 `screen-a`。作业三屏使用 `layout-work` 的 `screen-a`、`screen-b`、`screen-c`，依次为单体、分段、构件·设备。
+
+| 操作 | 视口行为 |
+| --- | --- |
+| `select` | 用工程对象成员查询展开摆放，与该格已装配的网格按摆放 ID 匹配后显示边线，保留相机位姿。 |
+| `focus` | 设置同一选中范围，按成员在场景中的世界包围盒取景并检查落位。 |
+| `clear` | 清除该格选中，保留相机位姿。调用时省略 `object`。 |
+
+成功回执 `applied` 在实际提交画面后返回，包含容器、视口实例 ID、摆放 ID 和相机位姿。`placementIds` 是该格已装配并可描边的成员，`drawnPlacementIds` 是本帧主渲染通道提交边线的成员。`select` 保留镜头，镜头之外的成员也可以被选中。`focus` 还核对取景范围入镜和成员边线提交。无可描边成员时返回 `outside-viewport` 并保留现有选择和镜头。视口未加载完成、重载或中断时返回 `unavailable`，对象不存在时返回 `not-found`，无效入参和执行失败分别返回 `invalid-request` 和 `failed`。
+
 ## 视口内核与扩展
 
 浏览器里的 3D 视口分三层，都在 `web/` 下。
@@ -106,10 +118,10 @@
 | 部分 | 位置 | 负责的能力 |
 | --- | --- | --- |
 | 视口内核 | [`viewport-core.js`](../../web/viewport-core.js) | WebGL 渲染器、相机与轨道控制、尺寸监听、基础环境栈（阴影、雾、天空、环境声、云）、取景、环境切换、WebGL 上下文丢失与恢复。 |
-| 正式场景入口 | [`scene-viewport.js`](../../web/scene-viewport.js) | 在内核上装配正式地形、模型合批与渐进首帧加载、植被覆盖、图像后处理和模型拾取。 |
+| 正式场景入口 | [`scene-viewport.js`](../../web/scene-viewport.js) | 在内核上装配正式地形、模型合批与渐进首帧加载、植被覆盖、图像后处理、模型拾取和选中描边。 |
 | 单模型验证入口 | [`verification-viewport.js`](../../web/verification-viewport.js) | 只装配内核，按 `modelUrl` 加载单个 GLB 并给出首帧回执。 |
 
-两个入口都导出 `createSceneContainerInstance`，实例方法一致：`mount`、`setEnvironment`、`setCamera`、`focus`、`dispose`，正式入口另有 `setImageAdjustments`。页面仍按原地址 `/twin/scene-verification/assets/scene-viewport.js` 加载验证入口、按 `/twin/formal-scene/assets/scene-viewport.js` 加载正式入口。
+两个入口都导出 `createSceneContainerInstance`，共有 `mount`、`setEnvironment`、`setCamera`、`focus`、`dispose` 方法。正式页面另外在 `setImageAdjustments` 更新图像调整，在 `applySelection` 应用已解析的摆放命令。页面按 `/twin/scene-verification/assets/scene-viewport.js` 加载验证入口，按 `/twin/formal-scene/assets/scene-viewport.js` 加载正式入口。
 
 内核不认识具体场景，差异由入口以选项注入。`verticalFov`、`logarithmicDepthBuffer`、`autoFrame`、`minFar` 调整渲染与取景。两个策略决定模型怎么装、镜头取多远：`mountModel(signal)` 负责下载、解析并把模型根节点放进 `placement`，返回值即 `mount()` 的结果；`frameDistance(view)` 收到按包围球算出的默认距离，返回实际采用的距离。
 

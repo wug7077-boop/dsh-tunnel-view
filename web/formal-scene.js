@@ -4,16 +4,31 @@ import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
-shell.dataset.layout = layout
 const board = document.getElementById('formal-board')
 const status = document.getElementById('formal-status')
 const fullscreen = document.getElementById('formal-fullscreen')
 const template = document.getElementById('formal-slot')
 const cameraControls = document.getElementById('formal-camera-controls')
 const pageLifetime = new AbortController()
-const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
+const slots = new Map()
 let sceneLoad
 let displayedScene
+
+/** @type {import('dsh-tunnel-view/formal-scene-contract').OperateFormalViewport} */
+export async function operateFormalViewport(command) {
+  const { viewport, action, object } = command ?? {}
+  if (typeof viewport?.layoutId !== 'string' || typeof viewport.slotId !== 'string' ||
+      !['select', 'focus', 'clear'].includes(action) || (action !== 'clear' &&
+      (!['tunnel', 'line', 'segment', 'placement'].includes(object?.kind) || !Number.isSafeInteger(object.id) || object.id <= 0))) {
+    return { status: 'invalid-request', message: '请指定布局、槽位和有效的工程对象操作。' }
+  }
+  const address = { layoutId: viewport.layoutId, slotId: viewport.slotId }
+  const target = action === 'clear' ? null : { kind: object.kind, id: object.id }
+  const matches = address.layoutId === layout ? [...slots.values()].filter(slot => slot.id === address.slotId) : []
+  if (matches.length === 1) return matches[0].submit(action, target)
+  return { status: 'unavailable', viewport: address, action, object: target,
+    message: matches.length ? '此页面有多个同名槽位。' : '此页面没有指定的正式视口。' }
+}
 
 function requestScene() {
   sceneLoad?.abort()
@@ -21,35 +36,40 @@ function requestScene() {
   void loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]))
 }
 
-channel?.addEventListener('message', ({ data: containerId }) => {
-  if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
-})
+function startBoard() {
+  shell.dataset.layout = layout
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
+  channel?.addEventListener('message', ({ data: containerId }) => {
+    if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
+  })
 
-document.querySelector('nav a[href="' + location.pathname + '"]')?.setAttribute('aria-current', 'page')
-fullscreen.addEventListener('click', async () => {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await shell.requestFullscreen()
-  } catch {
-    status.hidden = false
-    status.textContent = '浏览器无法切换全屏。'
-  }
-})
-document.addEventListener('fullscreenchange', () => {
-  fullscreen.textContent = document.fullscreenElement ? '退出全屏' : '全屏'
-})
-const sizing = new ResizeObserver(([entry]) => {
-  const { width, height } = entry.contentRect
-  board.dataset.width = String(width)
-  board.dataset.height = String(height)
-})
-sizing.observe(board)
-addEventListener('pagehide', event => {
-  if (event.persisted) return
-  pageLifetime.abort()
-  channel?.close()
-  sizing.disconnect()
-})
+  document.querySelector('nav a[href="' + location.pathname + '"]')?.setAttribute('aria-current', 'page')
+  fullscreen.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await shell.requestFullscreen()
+    } catch {
+      status.hidden = false
+      status.textContent = '浏览器无法切换全屏。'
+    }
+  })
+  document.addEventListener('fullscreenchange', () => {
+    fullscreen.textContent = document.fullscreenElement ? '退出全屏' : '全屏'
+  })
+  const sizing = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect
+    board.dataset.width = String(width)
+    board.dataset.height = String(height)
+  })
+  sizing.observe(board)
+  addEventListener('pagehide', event => {
+    if (event.persisted) return
+    pageLifetime.abort()
+    channel?.close()
+    sizing.disconnect()
+  })
+  requestScene()
+}
 
 function addCameraSelect(spec, slotId) {
   if (!spec.cameras.length) return
@@ -70,7 +90,7 @@ function addCameraSelect(spec, slotId) {
   return select
 }
 
-async function mountSlot(spec, assetBuffer, signal, data, instances) {
+async function mountSlot(spec, assetBuffer, signal, data) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
@@ -115,6 +135,39 @@ async function mountSlot(spec, assetBuffer, signal, data, instances) {
 
   let instance
   let settled = false
+  let queued = Promise.resolve()
+  function submit(action, object, pickedIds) {
+    const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, instanceId: spec.id, action, object }
+    const execute = async () => {
+      const phase = part.dataset.phase
+      if (signal.aborted || (phase !== 'settled' && !(pickedIds && phase === 'interactive'))) {
+        return { ...receipt, status: 'unavailable', message: '目标视口尚未就绪。' }
+      }
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      try {
+        let ids = pickedIds ?? []
+        if (!pickedIds && object) {
+          const response = await fetch(`/twin/api/engineering-objects/${object.kind}/${object.id}/placements`, { signal: deadline })
+          const { data, message } = await response.json().catch(() => ({}))
+          if (response.status === 404) return { ...receipt, status: 'not-found', message: message || '未找到工程对象。' }
+          if (!response.ok || !Array.isArray(data)) throw new Error(message || '无法读取工程对象成员。')
+          ids = data.map(row => row.ref.id)
+        }
+        const result = await instance.applySelection(action, ids, deadline)
+        return { ...receipt, ...result }
+      } catch (error) {
+        if (signal.aborted || part.dataset.phase === 'recovering' || part.dataset.phase === 'error') {
+          return { ...receipt, status: 'unavailable', message: '目标视口已中断或正在重载。' }
+        }
+        return { ...receipt, status: 'failed', message: deadline.aborted ? '等待视口操作超时。' : error.message }
+      }
+    }
+    const result = queued.then(execute)
+    // 点击、清除和程序调用在本格按提交顺序执行，格与格之间互不等待。
+    queued = result.then(() => undefined)
+    return result
+  }
+
   function showAvailable() {
     part.dataset.state = settled ? 'ready' : 'loading'
     part.dataset.phase = settled ? 'settled' : 'interactive'
@@ -126,7 +179,7 @@ async function mountSlot(spec, assetBuffer, signal, data, instances) {
   function dispose() {
     signal.removeEventListener('abort', dispose)
     cameras?.removeEventListener('change', changeCamera)
-    instances.delete(instance)
+    slots.delete(instance)
     instance?.dispose()
   }
   try {
@@ -155,12 +208,15 @@ async function mountSlot(spec, assetBuffer, signal, data, instances) {
         part.dataset.pickedModel = String(hit.modelId)
         part.dataset.pickedVersion = String(hit.versionId)
         part.dataset.pickedPlacement = String(hit.placementId ?? '')
+        if (hit.placementId) void submit('select', { kind: 'placement', id: hit.placementId }, [hit.placementId])
+        else void submit('clear', null, [])
       },
+      onClearPick() { void submit('clear', null, []) },
     }, () => {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    instances.set(instance, container.id)
+    slots.set(instance, { id: slot.id, containerId: container.id, submit })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', changeCamera)
     const mounted = await instance.mount()
@@ -191,9 +247,8 @@ async function loadScene(signal) {
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
-      const instances = new Map()
-      const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data, instances))
-      if (data.imageAdjustments !== undefined) watchImageSettings(data.imageAdjustments, instances, lifetime)
+      const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data))
+      if (data.imageAdjustments !== undefined) watchImageSettings(data.imageAdjustments, slots, lifetime)
       await Promise.all(mounts)
     } finally { assetBuffer.clear() }
   } catch (error) {
@@ -203,4 +258,4 @@ async function loadScene(signal) {
   }
 }
 
-requestScene()
+if (shell) startBoard()
