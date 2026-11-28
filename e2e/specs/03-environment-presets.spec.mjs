@@ -47,6 +47,9 @@ test('新建、编辑、复制预设后按已保存修订预览合成模型 @pac
     await button(editor, '雾与云').click()
     await fillNumber(editor, 'env.atmosphere.fog.mountain.start', '80')
   })
+  const workbench = page.locator('.env-workbench')
+  await expect(workbench).toBeVisible()
+  await expect(workbench.locator('pre, textarea'), '环境预设工作台的原始配置展示和文本编辑入口数量应为零').toHaveCount(0)
   await button(page, '编辑预设').click()
   const renamed = name + ' 已重命名'
   await nameInput(page).fill(renamed)
