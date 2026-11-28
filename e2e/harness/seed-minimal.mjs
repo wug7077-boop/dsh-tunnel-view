@@ -4,23 +4,28 @@ import { createHash } from 'node:crypto'
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-/** 单体隧道与一条线路两个段：线路页据此生成菜单的线路参数，空间导入据此建立「隧道 → 线路 → 段」。 */
+/** 双线单体。右线供线路菜单及正式场景回归，左右线共同供装配管理回归。 */
 export const tunnel = { id: 2, name: '田东隧道' }
 export const line = { tagId: 6035, name: '田东隧道右线' }
-const segments = [
+export const segments = [
   { tagId: 86001, name: 'YK8_000-010', offsetZ: 300 },
   { tagId: 86002, name: 'YK8_010-020', offsetZ: 310 },
+]
+export const leftLine = { tagId: 7035, name: '田东隧道左线' }
+export const leftSegments = [
+  { tagId: 86101, name: 'ZK8_000-010', offsetZ: 300 },
+  { tagId: 86102, name: 'ZK8_010-020', offsetZ: 310 },
 ]
 const modelName = 'E2E 最小模型'
 export const verificationModelId = 'e2e-minimal'
 
 /** 段的参考点是段中点：K8+005 对应 z=300，桩号沿 z 正向递增。参考点落在 s0「恩上大桥」视角的目标附近，模型在那里可见。 */
-export function lineSnapshot() {
+export function lineSnapshot(route = line, members = segments, offsetX = 84) {
   return {
-    schemaVersion: 1, lineTagId: line.tagId, name: line.name,
-    segments: segments.map(({ tagId, name, offsetZ }) => ({
+    schemaVersion: 1, lineTagId: route.tagId, name: route.name,
+    segments: members.map(({ tagId, name, offsetZ }) => ({
       tagId, name, length: 10, lengthSource: 'override',
-      positioning: { tagId, ok: true, source: 'explicit', axis: 'z', offsetX: 84, offsetY: 70, offsetZ,
+      positioning: { tagId, ok: true, source: 'explicit', axis: 'z', offsetX, offsetY: 70, offsetZ,
         rotation: [0, 0, 0], anchorPath: [tagId], conflicts: [] },
     })),
     mileage: {
@@ -35,7 +40,9 @@ export function lineSnapshot() {
 export async function writeSeed(dataDir, repoRoot) {
   const target = name => join(dataDir, name)
   await mkdir(join(dataDir, 'lines'), { recursive: true })
-  await writeFile(target('lines/line-6035.json'), JSON.stringify(lineSnapshot()) + '\n')
+  const lines = [lineSnapshot(), lineSnapshot(leftLine, leftSegments, 102)]
+  const lineFiles = lines.map(snapshot => target('lines/line-' + snapshot.lineTagId + '.json'))
+  await Promise.all(lines.map((snapshot, index) => writeFile(lineFiles[index], JSON.stringify(snapshot) + '\n')))
   // 环境预设与场景目录取仓库夹具的副本。验证基线沿用夹具镜头，模型改用本轮合成的 GLB。
   for (const [source, name] of [
     ['scene-verification/environment-presets.json', 'environment/environment-presets.json'],
@@ -65,7 +72,7 @@ export async function writeSeed(dataDir, repoRoot) {
     await mkdir(target(name), { recursive: true })
   }
   return {
-    lines: target('lines/line-6035.json'),
+    lines: lineFiles,
     management: target('management'),
     formalEnvironment: target('formal/environment.json'),
     formalSpaces: target('formal/spaces.json'),

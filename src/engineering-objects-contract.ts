@@ -1,3 +1,5 @@
+import type {} from '@deepseek-ai/cordis'
+
 export const engineeringObjectsService = 'tunnelEngineeringObjects'
 
 export type EngineeringSpaceKind = 'tunnel' | 'line' | 'segment'

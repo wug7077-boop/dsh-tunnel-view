@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { modelApi } from '@shared/api/models'
 import WorkbenchTree from './workbench/WorkbenchTree'
-import { spaceApi, type Anchor, type Kind, type Placement, type Space, type Vector } from '@shared/api/spaceApi'
+import { parseVector, spaceApi, type Anchor, type Kind, type Placement, type Space } from '@shared/api/spaceApi'
 import './spaceManagement.css'
 
 const kindName = { tunnel: '单体隧道', line: '线路', segment: '线段' }
@@ -191,13 +191,6 @@ export default function SpaceManagement() {
 type FormValues = {
   name: string; modelId: number; spaceId: number; versionId?: number; anchorKind: 'none' | Anchor['kind']
   position?: string; rotation?: string; metres?: string; lateral?: number; vertical?: number; heading?: number
-}
-function parseVector(value: string | undefined): Vector {
-  const pieces = (value ?? '').split(/[,，]/).map(text => text.trim())
-  if (pieces.length !== 3 || pieces.some(text => !text || !Number.isFinite(Number(text)))) {
-    throw new Error('请用逗号分隔三个有效数字。')
-  }
-  return pieces.map(Number) as Vector
 }
 function PlacementEditor({ draft, tags, close, onSaved }: {
   draft: PlacementDraft; tags: Space[]; close: () => void; onSaved: () => Promise<void>

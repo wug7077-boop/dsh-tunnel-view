@@ -11,7 +11,7 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。用 `npm run build` 构建大屏，独立森林插件在 `packages/dsh-seedthree-renderer` 下分别执行 `npm ci` 和 `npm pack`。
 
-隔离实包回归使用 `npm run test:e2e:smoke` 跑代表性子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器运行七组流程。它们需要 DSH CLI 和具备 WebGL2 的浏览器。按业务查覆盖与专项入口见 [产品流程索引](docs/reference/product-flows.md)，运行前提、种子和报告见 [隔离实包回归](e2e/README.md)。
+隔离实包回归使用 `npm run test:e2e:smoke` 跑代表性子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器运行八组流程。它们需要 DSH CLI 和具备 WebGL2 的浏览器。按业务查覆盖与专项入口见 [产品流程索引](docs/reference/product-flows.md)，运行前提、种子和报告见 [隔离实包回归](e2e/README.md)。
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
@@ -26,7 +26,7 @@ npm test
 | `src/mileage.ts` | 桩号解析、分段里程计算和校验 |
 | `src/linear-span.ts`、`src/linear-span-input.ts` | 汇总线段范围、定位、桩号与中心线，并定义输入快照类型 |
 | `test/` | 插件生命周期与业务行为验证 |
-| `e2e/` | 隔离实包回归，包含临时 DSH_HOME 沙箱、最小种子与七组用例 |
+| `e2e/` | 隔离实包回归，包含临时 DSH_HOME 沙箱、最小种子与浏览器用例 |
 
 ## Admin 线路与桩号查询
 
@@ -170,6 +170,14 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 `npm test` 运行公开读写入口的[双线回归](test/engineering-objects.test.js)，核对段序、成员范围、摆放身份、待归属与移段。
 
+### 装配管理
+
+装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。展开单体和线路后选择工程对象。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
+
+从「待归属摆放」打开待处理实例，或从成员清单打开已有摆放，再用「调整归属」选定目标段。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。若保存后显示定位待处理，根据诊断核对目标段与锚点后重新保存。刷新可用当前摆放链接复核路径、修订和定位。
+
+用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
+
 ## 独立场景大屏与容器管理
 
 本批解耦规则是由验证插件持有验证页面、目录和回执，由主插件持有正式绑定。两边复用公共视口代码，各自装配和释放自己的静态资源路由。按独立验证和正式运行两种装配分别验收。
@@ -243,7 +251,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
-隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在六管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合，运行方式见 [隔离实包回归](e2e/README.md)。
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在七个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合，运行方式见 [隔离实包回归](e2e/README.md)。
 
 ## 线路目录
 

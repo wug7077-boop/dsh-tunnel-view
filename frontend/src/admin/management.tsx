@@ -16,6 +16,7 @@ const ModelUpload = lazy(() => import('./domains/models/ModelUpload'))
 const MeshCatalog = lazy(() => import('./domains/models/MeshCatalog'))
 
 const SpaceManagement = lazy(() => import('./domains/tags/SpaceManagement'))
+const AssemblyManagement = lazy(() => import('./domains/assembly-management/AssemblyManagement'))
 
 function ManagementCard() {
   return <section className="base-card" data-surface="card"><Outlet /></section>
@@ -42,6 +43,7 @@ createRoot(mount).render(
               <Route path="/models/upload" element={<ModelUpload />} />
               <Route path="/models/:id" element={<ModelDetail />} />
               <Route path="/mesh-manager" element={<MeshCatalog />} />
+              <Route path="/assembly-management" element={<AssemblyManagement />} />
               <Route path="*" element={<Navigate to={initialRoute} replace />} />
             </Routes>
           </Suspense>
