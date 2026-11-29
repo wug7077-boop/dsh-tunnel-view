@@ -29,9 +29,9 @@ function assemblyChanges(ctx: Context) {
   })
   return {
     subscribe,
-    publish(kind: EngineeringAssemblyChange['kind']) {
+    publish(change: EngineeringAssemblyChange) {
       for (const listener of [...listeners]) {
-        try { listener({ kind }) } catch { /* A subscriber must not change a committed result. */ }
+        try { listener(change) } catch { /* A subscriber must not change a committed result. */ }
       }
     },
     listen(res: ServerResponse) {
@@ -70,11 +70,12 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
     await remote.init()
   }
   const changes = assemblyChanges(ctx)
-  const catalog = openCatalog(config?.dataDir, remote, () => changes.publish('space'))
+  const catalog = openCatalog(config?.dataDir, remote, () => changes.publish({ kind: 'space' }))
   const businessStore = openBusinessStore(catalog, config?.dataDir, settings?.databaseUrl)
   ctx.effect(() => () => { void businessStore.close() })
   await businessStore.init()
-  const business = engineeringBusiness(catalog, businessStore, changes.subscribe, () => changes.publish('business'))
+  const business = engineeringBusiness(catalog, businessStore, changes.subscribe, placementId =>
+    changes.publish({ kind: 'business', placementId }))
   const objects = engineeringObjects(catalog, () => ctx.get('tunnelLineSnapshots'))
   for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects', 'business-objects']) {
     const prefix = group === 'business-objects' ? engineeringBusinessPath : '/twin/api/' + group

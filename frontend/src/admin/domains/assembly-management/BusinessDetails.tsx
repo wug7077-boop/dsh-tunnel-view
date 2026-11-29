@@ -5,11 +5,12 @@ import type {
   BusinessDocument, BusinessInstance, BusinessInstanceSummary, EngineeringObjectRef, EngineeringSpaceKind,
 } from '../../../../../src/engineering-objects-contract'
 import BusinessForm, { formText } from './BusinessForm'
-import { assemblyQueries, businessQueries, objectId, requestMessage } from './assembly-api'
+import { assemblyQueries, businessQueries, businessTypeName, objectId, requestMessage } from './assembly-api'
 
 export function businessBindingText(record: BusinessInstanceSummary) {
   if (record.binding?.status === 'bound') return '已绑定'
-  return record.binding?.status === 'invalid' ? '空间引用已失效' : '未绑定'
+  if (record.binding?.status !== 'invalid') return '未绑定'
+  return record.binding.object.kind === 'placement' ? '摆放引用已失效' : '空间引用已失效'
 }
 
 function TargetSelect({ kind, select }: { kind: EngineeringSpaceKind; select: (ref: EngineeringObjectRef | null) => void }) {
@@ -114,6 +115,7 @@ function Instance({ record, standalone, selectObject }: {
   const open = (edit: Edit) => setEditor({ edit, snapshot: record })
   const { binding, businessType, status, documents } = record
   const invalid = binding?.status === 'invalid'
+  const target = binding?.object.kind === 'placement' ? '摆放' : '空间'
 
   return <section aria-label="业务详情" className="assembly-business">
     <div className="assembly-object-head">
@@ -121,14 +123,14 @@ function Instance({ record, standalone, selectObject }: {
       <code aria-label="业务实例 ID">{record.id}</code>
     </div>
     <dl className="assembly-facts">
-      {standalone && <><dt>业务对象类型</dt><dd>{businessType.name ?? '名称缺失'}</dd></>}
+      {standalone && <><dt>业务对象类型</dt><dd>{businessTypeName(businessType)}</dd></>}
       <dt>绑定状态</dt><dd>{businessBindingText(record)}</dd>
-      {standalone && binding && <><dt>{invalid ? '原空间' : '绑定空间'}</dt>
+      {standalone && binding && <><dt>{(invalid ? '原' : '绑定') + target}</dt>
         <dd>{binding.objectName} · <code>{objectId(binding.object)}</code></dd></>}
     </dl>
     <div className="assembly-form-actions">
       {standalone && binding?.status === 'bound' && <button type="button" className="btn"
-        onClick={() => selectObject(binding.object)}>查看绑定空间</button>}
+        onClick={() => selectObject(binding.object)}>查看绑定{target}</button>}
       {standalone && binding?.status !== 'bound' && businessType.kind === 'space' && <button type="button"
         className="btn" data-variant="primary" onClick={() => open({ kind: 'rebind' })}>{invalid ? '重新绑定' : '绑定空间'}</button>}
       {binding && <button type="button" className="assembly-link" onClick={() => open({ kind: 'unbind' })}>解除绑定</button>}

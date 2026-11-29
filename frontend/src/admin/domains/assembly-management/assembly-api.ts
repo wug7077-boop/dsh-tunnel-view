@@ -4,8 +4,8 @@ import { apiClient } from '@shared/api/client'
 import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
 import { spaceApi } from '@shared/api/spaceApi'
 import type {
-  EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef, EngineeringPlacementObject,
-  EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
+  BusinessTypeRef, BusinessTypeSummary, EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef,
+  EngineeringPlacementObject, EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
 } from '../../../../../src/engineering-objects-contract'
 
 const prefix = '/engineering-objects'
@@ -42,18 +42,29 @@ export const assemblyQueries = {
 }
 
 export const businessQueries = {
+  summaries: (refs: EngineeringObjectRef[]) => queryOptions({
+    queryKey: [...businessKey, 'summaries', refs],
+    queryFn: refs.length ? () => engineeringBusinessApi.summaries(refs) : skipToken,
+  }),
   summary: (ref: EngineeringObjectRef) => queryOptions({
     queryKey: [...businessKey, 'summary', ref],
     queryFn: async () => (await engineeringBusinessApi.summaries([ref]))[0] ?? null,
   }),
-  list: (spaceKind?: EngineeringSpaceKind) => queryOptions({
-    queryKey: [...businessKey, 'list', spaceKind],
-    queryFn: () => engineeringBusinessApi.list(spaceKind),
+  types: queryOptions({ queryKey: [...businessKey, 'types'], queryFn: engineeringBusinessApi.types }),
+  list: (filter?: BusinessTypeRef | EngineeringSpaceKind) => queryOptions({
+    queryKey: [...businessKey, 'list', filter],
+    queryFn: () => engineeringBusinessApi.list(filter),
   }),
   detail: (id: string | undefined) => queryOptions({
     queryKey: [...businessKey, 'detail', id],
     queryFn: id ? () => engineeringBusinessApi.get(id) : skipToken,
   }),
+}
+
+export const assemblyTypeName = { tunnel: '单体', line: '线路', segment: '段', placement: '摆放实例' }
+
+export function businessTypeName(type: BusinessTypeSummary | null) {
+  return type ? type.name ?? '名称缺失' : '待定型'
 }
 
 export function requestMessage(error: unknown) {

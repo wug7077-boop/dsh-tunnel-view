@@ -308,6 +308,113 @@ test('空间主绑定独立于旧文件目录，冲突不落盘，解绑和失�
   assert.deepEqual(refs(await request(objects + '/line/2/members')), [3, 4, 5].filter(id => id !== missing.id).map(segment))
 })
 
+test('普通摆放可逐实例定型，只有同类型业务实例能取得唯一主绑定', async t => {
+  const { ctx, dataDir, exchange, request } = await fixture(t, seedCatalog())
+  const model = await request('/models', 'POST', { name: '共享标牌模型' })
+  const [left, right] = await Promise.all([null, 3].map(spaceId =>
+    request(placements, 'POST', { modelId: model.id, spaceId, anchor: null }),
+  ))
+  const first = ref('placement', left.id)
+  const second = ref('placement', right.id)
+  const summaryPath = `${business}/bindings?ref=placement:${left.id}&ref=placement:${right.id}`
+  assert.deepEqual((await request(summaryPath)).map(row => row.businessType), [null, null])
+  const pending = await exchange(business, 'POST', { object: first, name: '未定型' })
+  assert.equal(pending.status, 409)
+  assert.match(pending.envelope.message, /先设置.*业务对象类型/)
+
+  const typePath = row => `${business}/placements/${row.id}/type`
+  const evacuation = await request(business + '/types', 'POST', { name: '疏散指示牌' })
+  const speed = await request(business + '/types', 'POST', { name: '限速标志' })
+  assert.notEqual(evacuation.id, speed.id)
+  await request(business + '/types', 'POST', { name: ' 疏散指示牌 ' }, 409)
+  const changes = []
+  t.after(ctx.get(engineeringBusinessService).subscribe(change => changes.push(change.kind)))
+  const typed = await request(typePath(left), 'PUT', { typeId: evacuation.id, expectRevision: 0 })
+  await request(typePath(right), 'PUT', { typeId: speed.id, expectRevision: 0 })
+  await request(typePath(left), 'PUT', { typeId: speed.id, expectRevision: 0 }, 409)
+  assert.deepEqual(changes, ['business', 'business'])
+  assert.equal((await request(objectPath(first))).object.revision, left.revision)
+  assert.equal((await request(objectPath(second))).object.revision, right.revision)
+
+  const restarted = await fixture(t, undefined, { directory: dataDir })
+  assert.deepEqual(await restarted.request(summaryPath), [
+    { object: first, businessType: evacuation, typeRevision: 1, binding: null },
+    { object: second, businessType: speed, typeRevision: 1, binding: null },
+  ])
+  const { receipt, conflict } = oneBinding(await Promise.all(['指示牌甲', '指示牌乙'].map(name =>
+    exchange(business, 'POST', { object: first, name }),
+  )))
+  assert.match(conflict, new RegExp(receipt.id))
+  const path = business + '/' + receipt.id
+  assert.deepEqual((await request(path)).businessType, evacuation)
+  const blocked = await exchange(typePath(left), 'PUT', { typeId: speed.id, expectRevision: typed.revision })
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.envelope.message, /先解除/)
+  await request(path + '/binding', 'PUT', { object: null, expectRevision: receipt.revision })
+  assert.deepEqual((await request(business + '?type=catalog:' + evacuation.id)).map(row => row.id), [receipt.id])
+  const mismatch = await exchange(path + '/binding', 'PUT', { object: second, expectRevision: 2 })
+  assert.equal(mismatch.status, 409)
+  assert.match(mismatch.envelope.message, /类型.*不匹配/)
+  await request(path + '/binding', 'PUT', { object: first, expectRevision: 2 })
+  assert.equal((await request(summaryPath))[0].binding.business.id, receipt.id)
+})
+
+function legacyFans(seed) {
+  const model = { id: 60, name: '射流风机', ownerMetaId: 61, tagIds: [], currentVersionId: null, enabled: true }
+  seed.models.push(model)
+  seed.templates.push({ id: 61, modelId: model.id, name: model.name, codePrefix: 'FAN', modules: [] })
+  for (const id of [17, 18]) {
+    seed.placements.push({ id, name: 'FAN-0' + id, modelId: model.id, metaModelId: 61, legacyTagId: 500 + id,
+      spaceId: 3, anchor: null, revision: 1 })
+  }
+  return seed
+}
+
+test('旧元模型实例按原实例号登记一次，移段和重启后可按原身份读取解绑前的资料', async t => {
+  const seed = legacyFans(seedCatalog())
+  const first = await fixture(t, seed)
+  const second = await fixture(t, undefined, { directory: first.dataDir })
+  const path = business + '/17'
+  const type = { kind: 'meta-model', metaModelId: 61, name: '射流风机' }
+  const [, source] = await Promise.all([first.request(business), second.request(path)])
+  assert.equal(source.name, 'FAN-017')
+  assert.equal(source.id, '17')
+  assert.deepEqual(source.businessType, type)
+  assert.deepEqual(source.binding.object, ref('placement', 17))
+  assert.equal((await first.request(business + '/18')).name, 'FAN-018')
+  assert.deepEqual(JSON.parse(await readFile(join(first.dataDir, 'catalog.json'), 'utf8')), seed)
+  const incoming = first.ctx.get(engineeringBusinessService)
+  assert.deepEqual((await incoming.listInstances(type)).map(row => row.id), ['17', '18'])
+  await first.request(business + '/517', 'GET', undefined, 404)
+  await first.request(business + '/placements/17/type', 'PUT', { typeId: 61, expectRevision: 1 }, 409)
+
+  const documents = [{ title: 'FAN-017 巡检资料', reference: 'archive:fan-017' }]
+  const otherDocuments = [{ title: 'FAN-018 检修资料', reference: 'archive:fan-018' }]
+  const saved = await first.request(path, 'PATCH', { expectRevision: source.revision, status: '正常运行', documents })
+  await second.request(business + '/18', 'PATCH', { expectRevision: 1, status: '检修中', documents: otherDocuments })
+  await first.request(placements + '/17', 'PUT', { spaceId: 4, anchor: null, expectRevision: 1 })
+  assert.deepEqual(refs(await first.request(objects + '/segment/4/members')), [ref('placement', 17)])
+  const moved = await first.request(path)
+  assert.equal(moved.revision, saved.revision)
+  assert.deepEqual(moved.binding, source.binding)
+  assert.deepEqual(moved.documents, documents)
+  await first.request(path + '/binding', 'PUT', { object: null, expectRevision: moved.revision })
+
+  const restarted = await fixture(t, undefined, { directory: first.dataDir })
+  const summaries = await restarted.request(business + '/bindings?ref=placement:17&ref=placement:18')
+  assert.equal(summaries[0].binding, null)
+  assert.deepEqual(summaries[0].businessType, type)
+  assert.equal(summaries[1].binding.business.id, '18')
+  const list = await restarted.request(business + '?type=meta-model:61')
+  assert.deepEqual(list.map(row => row.id), ['17', '18'])
+  const detached = await restarted.request(path)
+  assert.equal(detached.name, 'FAN-017')
+  assert.equal(detached.binding, null)
+  assert.equal(detached.status.text, '正常运行')
+  assert.deepEqual(detached.documents, documents)
+  assert.deepEqual((await restarted.request(business + '/18')).documents, otherDocuments)
+})
+
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
 test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除使用提交时的空间引用', { skip: !databaseUrl }, async t => {
   const admin = new pg.Pool({ connectionString: databaseUrl })
@@ -323,16 +430,32 @@ test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除
     try { await admin.query('DROP DATABASE ' + name) } finally { await admin.end() }
   })
 
-  const seed = seedCatalog()
+  const seed = legacyFans(seedCatalog())
   const first = await fixture(t, seed, { databaseUrl: url.href })
   plugins.push(first.plugin)
+  const second = await fixture(t, undefined, { directory: first.dataDir, databaseUrl: url.href })
+  plugins.push(second.plugin)
+  const fanType = business + '?type=meta-model:61'
+  const fans = await Promise.all([first, second].map(host => host.request(fanType)))
+  for (const rows of fans) {
+    assert.deepEqual(rows.map(row => [row.id, row.binding.object]), [['17', ref('placement', 17)], ['18', ref('placement', 18)]])
+  }
+  const fan = business + '/17'
+  await first.request(fan, 'PATCH', { expectRevision: 1, status: '已巡检', documents: [{ title: '设备档案', reference: 'fan:17' }] })
+  await second.request(fan + '/binding', 'PUT', { object: null, expectRevision: 2 })
+
   await first.request(business, 'POST', { object: segment(3), name: '本地旧目录回退' })
   assert.equal((await database.query('SELECT id FROM tunnel_view.catalog')).rowCount, 0)
   const newSpace = await first.request('/spaces', 'POST', { kind: 'segment', parentId: 2, name: '已入库的段' })
-  const second = await fixture(t, undefined, { databaseUrl: url.href })
-  plugins.push(second.plugin)
   assert.deepEqual(refs(await second.request(objects + '/line/2/members')), [segment(3), segment(4), segment(5), segment(newSpace.id)])
-  assert.equal((await second.request(business))[0].name, '本地旧目录回退')
+  assert.equal((await second.request(business + '?spaceKind=segment'))[0].name, '本地旧目录回退')
+  const reopened = await fixture(t, undefined, { databaseUrl: url.href })
+  plugins.push(reopened.plugin)
+  const detached = await reopened.request(fan)
+  assert.equal(detached.binding, null)
+  assert.equal(detached.status.text, '已巡检')
+  assert.equal(detached.documents[0].reference, 'fan:17')
+  assert.equal((await reopened.request(fanType)).length, 2)
 
   const { receipt, conflict } = oneBinding(await Promise.all([first, second].map((host, index) =>
     host.exchange(business, 'POST', { object: segment(4), name: '跨宿主占用 ' + index }),
@@ -367,5 +490,23 @@ test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除
     transaction.release()
     if (pending) assert.equal((await pending).status, 404)
   }
-  assert.equal((await second.request(business)).length, 2)
+  assert.equal((await second.request(business + '?spaceKind=segment')).length, 2)
+
+  const model = await first.request('/models', 'POST', { name: '并发定型用标牌' })
+  const place = await first.request(placements, 'POST', { modelId: model.id, spaceId: null, anchor: null })
+  const typePath = `${business}/placements/${place.id}/type`
+  const evacuation = await first.request(business + '/types', 'POST', { name: '疏散指示牌' })
+  const speed = await second.request(business + '/types', 'POST', { name: '限速标志' })
+  const typed = await first.request(typePath, 'PUT', { typeId: evacuation.id, expectRevision: 0 })
+  const [, created] = await Promise.all([
+    first.exchange(typePath, 'PUT', { typeId: speed.id, expectRevision: typed.revision }).then(result => {
+      if (result.status !== 200) assert.match(result.envelope.message, /先解除/)
+      assert.ok([200, 409].includes(result.status))
+    }),
+    second.request(business, 'POST', { object: ref('placement', place.id), name: '跨宿主并发绑定' }),
+  ])
+  const [summary] = await first.request(business + '/bindings?ref=placement:' + place.id)
+  assert.equal((await second.request(objectPath(ref('placement', place.id)))).object.revision, place.revision)
+  assert.equal(summary.binding.business.id, created.id)
+  assert.deepEqual(summary.businessType, (await second.request(business + '/' + created.id)).businessType)
 })

@@ -62,10 +62,29 @@ export interface EngineeringObjects {
   listPendingPlacements(): Promise<EngineeringPlacementObject[]>
 }
 
+type BusinessSpaceTypeRef = { kind: 'space'; spaceKind: EngineeringSpaceKind }
+type BusinessMetaModelTypeRef = { kind: 'meta-model'; metaModelId: number }
+type BusinessCatalogTypeRef = { kind: 'catalog'; id: number }
+
+export type BusinessTypeRef = BusinessSpaceTypeRef | BusinessMetaModelTypeRef | BusinessCatalogTypeRef
+export type BusinessCatalogType = BusinessCatalogTypeRef & { name: string }
 export type BusinessTypeSummary =
-  | { kind: 'space'; spaceKind: EngineeringSpaceKind; name: string }
-  | { kind: 'meta-model'; metaModelId: number; name: string | null }
-  | { kind: 'catalog'; id: number; name: string }
+  | (BusinessSpaceTypeRef & { name: string })
+  | (BusinessMetaModelTypeRef & { name: string | null })
+  | BusinessCatalogType
+
+export function businessTypeKey(type: BusinessTypeRef): string {
+  switch (type.kind) {
+    case 'space': return 'space:' + type.spaceKind
+    case 'meta-model': return 'meta-model:' + type.metaModelId
+    case 'catalog': return 'catalog:' + type.id
+  }
+}
+
+export interface PlacementBusinessTypeInput {
+  typeId: number
+  expectRevision: number
+}
 
 export interface BusinessBindingSummary {
   object: EngineeringObjectRef
@@ -78,6 +97,8 @@ export interface EngineeringBusinessSummary {
   object: EngineeringObjectRef
   businessType: BusinessTypeSummary | null
   binding: BusinessBindingSummary | null
+  /** The ordinary placement's type selection revision. Starts at 0 until classified. */
+  typeRevision?: number
 }
 
 export interface BusinessInstanceSummary {
@@ -117,11 +138,11 @@ export interface BusinessInstanceUpdate {
 
 export type BusinessWriteReceipt = Pick<BusinessInstance, 'id' | 'revision'>
 
-export type EngineeringAssemblyChange = { kind: 'space' | 'business' }
+export type EngineeringAssemblyChange = { kind: 'space' } | { kind: 'business'; placementId?: number }
 
 export interface EngineeringBusiness {
   listSummaries(refs: EngineeringObjectRef[]): Promise<EngineeringBusinessSummary[]>
-  listInstances(spaceKind?: EngineeringSpaceKind): Promise<BusinessInstanceSummary[]>
+  listInstances(type?: EngineeringSpaceKind | BusinessTypeRef): Promise<BusinessInstanceSummary[]>
   getInstance(id: string): Promise<BusinessInstance>
   /** Notifications are emitted by this host after a successful commit. Read current data when subscribing. */
   subscribe(listener: (change: EngineeringAssemblyChange) => void): () => void

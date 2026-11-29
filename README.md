@@ -174,19 +174,21 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 #### 空间节点与业务实例
 
-资产插件在受保护的 `/twin/api/business-objects` 下提供业务实例和主绑定。单体、线路、段使用原工程对象引用。业务实例拥有独立 ID 和修订，可登记人工状态与更新时间，以及多条资料标题和 HTTP(S) 链接或已有文件引用。空间与业务实例各最多有一个主绑定。绑定变化后，工程成员继续按空间目录查询。
+资产插件在受保护的 `/twin/api/business-objects` 下提供业务实例和主绑定。单体、线路、段与摆放使用工程对象引用，各最多绑定一个主业务实例。每个业务实例最多绑定一个工程对象，拥有独立 ID 和修订，可登记人工状态与更新时间，以及多条资料标题和 HTTP(S) 链接或已有文件引用。
 
 | 方法与路径（相对业务实例前缀） | 用途 |
 | --- | --- |
-| `GET /` | 列出业务实例，可用 `spaceKind=tunnel\|line\|segment` 选取同类实例。 |
-| `GET /:id` | 回读状态、资料及当前绑定。引用失效时返回原空间引用和名称。 |
-| `GET /bindings?ref=segment:123&ref=line:12` | 批量读取业务类型和绑定摘要。无绑定为 `null`，失效为 `invalid`。未知且无绑定的引用省略。 |
-| `POST /` | 同次提交创建并绑定，填写 `{ object: { kind, id }, name }`。 |
+| `GET /` | 列出业务实例，可用 `spaceKind=tunnel\|line\|segment` 或 `type=meta-model:10`、`type=catalog:20` 选取同类实例。 |
+| `GET /:id` | 回读状态、资料及当前绑定。引用失效时返回原对象引用和名称。 |
+| `GET /bindings?ref=segment:123&ref=placement:456` | 批量读取业务类型和绑定摘要。摆放待定型时 `businessType` 为 `null`，无绑定时 `binding` 为 `null`，引用失效时绑定状态为 `invalid`。未知且无绑定的引用省略。 |
+| `GET /types`、`POST /types` | 读取普通摆放可选类型，或提交 `{ name }` 新增带稳定 `id` 的类型。 |
+| `PUT /placements/:id/type` | 提交 `{ typeId, expectRevision }` 设置普通摆放的类型。读绑定摘要中的 `typeRevision` 作为修订，待定型时为 `0`。更换类型前先解绑。 |
+| `POST /` | 提交 `{ object: { kind, id }, name }`，按目标业务类型创建并绑定实例。待定型摆放须先设类型。 |
 | `PUT /:id/binding` | 用 `{ object, expectRevision }` 绑定现有实例。传 `object: null` 解除绑定，原实例、状态和资料可继续读取。已有有效绑定时先解除，失效时可直接重绑。 |
 | `PATCH /:id` | 用 `{ expectRevision, status?, documents? }` 保存。状态提交文本或 `null`，资料提交 `{ title, reference }[]` 并替换当前列表。 |
-| `GET /events` | 同源事件流。提交后的 `change` 事件携带 `{ kind: 'space' \| 'business' }`，连接和重连时重新读取。 |
+| `GET /events` | 同源事件流。提交后的 `change` 事件携带 `kind`（`space` 或 `business`），摆放定型时额外返回 `placementId`。连接和重连时重新读取。 |
 
-接口用 `{ code, data, message }` 信封，写入回执包含 `id` 和 `revision`。目标不存在或已失效时拒绝绑定，主绑定被占用或业务修订落后时返回 409。其他插件用 `dsh-tunnel-view/engineering-objects-contract` 读取 `tunnelEngineeringBusiness` 的同一份摘要、详情及宿主内提交通知。
+接口用 `{ code, data, message }` 信封。目标不存在或已失效时拒绝绑定，类型不匹配、主绑定被占用或提交修订落后时返回 409。其他插件用 `dsh-tunnel-view/engineering-objects-contract` 读取 `tunnelEngineeringBusiness` 的同一份摘要、详情及宿主内提交通知。
 
 ### 装配管理
 
@@ -198,7 +200,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
 
-业务详情沿用固定的 Open Design 底稿。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑工程段绑定、状态资料、刷新及失效恢复。 [业务详情底稿](https://github.com/wug7077-boop/dsh-tunnel-view/blob/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding/assembly-management.html) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
+普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [业务详情底稿](https://github.com/wug7077-boop/dsh-tunnel-view/blob/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding/assembly-management.html) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
 ## 独立场景大屏与容器管理
 

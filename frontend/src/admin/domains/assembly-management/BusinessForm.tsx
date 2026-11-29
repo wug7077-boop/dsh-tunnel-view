@@ -2,7 +2,6 @@ import { useId, type ReactNode } from 'react'
 import { Modal } from 'antd'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import type { BusinessWriteReceipt } from '../../../../../src/engineering-objects-contract'
 import { businessKey, requestMessage } from './assembly-api'
 
 export const formText = (data: FormData, name: string) => String(data.get(name) ?? '').trim()
@@ -11,7 +10,7 @@ export default function BusinessForm({ title, action, children, submit, close, d
   title: string
   action: string
   children: ReactNode
-  submit: (data: FormData) => Promise<BusinessWriteReceipt>
+  submit: (data: FormData) => Promise<unknown>
   close: () => void
   disabled?: boolean
   danger?: boolean

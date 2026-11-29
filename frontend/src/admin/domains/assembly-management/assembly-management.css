@@ -158,6 +158,14 @@
   width: 24%;
 }
 
+.assembly-members th:first-child {
+  width: 26%;
+}
+
+.assembly-members th:last-child {
+  width: 20%;
+}
+
 .assembly-management .assembly-table td {
   vertical-align: middle;
 }
