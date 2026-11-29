@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>空间管理 · 空间与业务对象绑定原型</title>
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="binding.css">
+  <script src="prototype.js" defer></script>
+</head>
+<body class="dsh tunnel-admin" data-view="space">
+  <header class="top admin-topbar">
+    <a class="brand admin-brand" href="space-management.html">
+      <b class="mark" aria-hidden="true">D</b>
+      <span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span>
+    </a>
+    <div class="header-actions">
+      <span class="demo-label">原型 · 示例数据</span>
+      <button class="btn" id="menu-toggle" aria-expanded="false" aria-controls="admin-menu">页面导航</button>
+    </div>
+  </header>
+  <aside class="admin-sidebar">
+    <nav id="admin-menu" aria-label="管理菜单">
+      <section><h2>线路工程</h2>
+        <span class="admin-menu-link demo-menu-label">线路与桩号查询</span>
+        <span class="admin-menu-link demo-menu-label">段布局查看</span>
+        <span class="admin-menu-link demo-menu-label">里程标定查看</span>
+        <span class="admin-menu-link demo-menu-label">线路诊断</span>
+      </section>
+      <section><h2>场景运维</h2>
+        <span class="admin-menu-link demo-menu-label">场景验证</span>
+        <span class="admin-menu-link demo-menu-label">环境预设</span>
+        <span class="admin-menu-link demo-menu-label">图像调整</span>
+        <span class="admin-menu-link demo-menu-label">场景容器</span>
+        <span class="admin-menu-link demo-menu-label">植被配置</span>
+      </section>
+      <section><h2>资源管理</h2>
+        <span class="admin-menu-link demo-menu-label">元模型管理</span>
+        <span class="admin-menu-link demo-menu-label">模型管理</span>
+        <a class="admin-menu-link" href="space-management.html" aria-current="page">空间与对象</a>
+        <a class="admin-menu-link" href="assembly-management.html">装配管理</a>
+        <span class="admin-menu-link demo-menu-label">网格目录</span>
+        <span class="admin-menu-link demo-menu-label">网格绑定</span>
+      </section>
+      <section><h2>可视化大屏</h2>
+        <span class="admin-menu-link demo-menu-label">场景大屏</span>
+        <span class="admin-menu-link demo-menu-label">全线大屏</span>
+        <span class="admin-menu-link demo-menu-label">作业三屏</span>
+      </section>
+    </nav>
+  </aside>
+  <main class="line-workspace">
+    <header class="workspace-head">
+      <div>
+        <p class="crumb">资源管理 / 空间与对象</p>
+        <h1>空间管理</h1>
+      </div>
+      <button class="btn" type="button" id="pending-button">待归属摆放</button>
+    </header>
+    <p class="workspace-notice" id="notice" role="status" hidden></p>
+    <div class="binding-workspace" id="workspace"></div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title"></dialog>
+</body>
+</html>

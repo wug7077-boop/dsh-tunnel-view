@@ -20,7 +20,7 @@ const chainage = (lineId, metres) => ({ kind: 'chainage', lineId, metres, latera
 const assemblyHref = ref => pagePath + '#/assembly-management?object=' + ref
 const spaceHref = (id, view) => spacePath + '?space=' + id + '&view=' + view
 const spaceView = page => page.getByRole('region', { name: '空间详情' })
-const objectHead = page => view(page).locator('.assembly-object-head')
+const objectHead = page => view(page).locator('.assembly-object-head').filter({ has: page.getByRole('heading', { level: 2 }) })
 
 test.use({ actionTimeout: 10000 })
 
@@ -102,7 +102,7 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await page.goto('/twin/meta-models')
     await page.getByRole('navigation', { name: '管理菜单' }).getByRole('link', { name: '装配管理', exact: true }).click()
     await expect(page.getByRole('heading', { name: '装配管理', exact: true })).toBeVisible()
-    const tree = page.getByRole('region', { name: '工程对象' })
+    const tree = page.getByRole('region', { name: '空间对象' })
     const detail = view(page)
     const pickTree = name => tree.getByRole('button', { name: new RegExp('^' + name + ' ') }).click()
     const lists = () => detail.getByRole('table', { name: '直属成员' })
@@ -363,6 +363,9 @@ test('AC2：空间和装配页面在桌面并排，窄屏堆叠且表格可读 @
           await target.page.goto(target.url)
           const heading = target.page.getByRole('heading', { name: screen.title, exact: true })
           await expect(heading).toBeVisible()
+          if (screen.name === 'assembly') {
+            await expect(target.page.locator(target.tree).getByRole('heading', { level: 2, name: '空间对象', exact: true })).toBeVisible()
+          }
           const details = target.page.locator(target.details)
           await expect(details.locator('tbody tr').first()).toBeVisible()
           if (viewport.width < 900 && screen.name === 'space' && target.label === 'packed') {

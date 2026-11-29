@@ -12,7 +12,7 @@ const dialog = (page, name) => page.getByRole('dialog', { name, exact: true })
 
 async function chooseSegment(page, tunnel, line, segment) {
   await page.goto(assembly)
-  const tree = page.getByRole('region', { name: '工程对象' })
+  const tree = page.getByRole('region', { name: '空间对象' })
   const reveal = async name => {
     const branch = tree.getByRole('button', { name: new RegExp('^(展开|收起) ' + name + '$') })
     if (await branch.getAttribute('aria-expanded') === 'false') await branch.click()

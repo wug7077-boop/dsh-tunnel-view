@@ -35,9 +35,10 @@ function candidate() {
 }
 
 /** 逐项核对运行前提；每项留下实际取值，缺项单独列出。 */
-async function preflight() {
+async function preflight(run) {
+  const env = { ...process.env, DSH_HOME: join(run.root, 'dsh-home') }
   const command = async (file, args) =>
-    execute(file, args, { cwd: sandbox.repoRoot }).then(({ stdout }) => stdout.trim(), () => null)
+    execute(file, args, { cwd: sandbox.repoRoot, env }).then(({ stdout }) => stdout.trim(), () => null)
   const dsh = await command('dsh', ['--version']), tar = (await command('tar', ['--version']))?.split('\n')[0]
   let playwright = null
   // 以能否加载为准：没装或装得不完整都算缺项目依赖。
@@ -203,7 +204,7 @@ async function main() {
       }
     }
     if (!report.sandbox.reclaimed.rootRemoved) report.failures.push(`临时根未回收：${JSON.stringify(report.sandbox.reclaimed)}`)
-    // 没取到运行前的摘要（前提有缺项）就不核对。
+    // 从预检启动前起核对调用者目录。
     for (const [index, dir] of (before ? callerDirs : []).entries()) {
       const after = await digest(dir).catch(error => { report.failures.push(`核对调用者目录 ${dir} 失败：${error.message}`); return null })
       if (!after) continue
@@ -250,13 +251,13 @@ async function main() {
 
   try {
     report.candidate = candidate()
-    Object.assign(report, await preflight())
+    before = await Promise.all(callerDirs.map(digest))
+    Object.assign(report, await preflight(run))
     for (const name of report.missing) report.failures.push(`运行前提缺项：${name}`)
     if (report.candidate.changes.length) {
       console.warn(`注意：工作树有 ${report.candidate.changes.length} 处未提交改动，结果不代表提交 ${report.candidate.commit}`)
     }
     if (!report.failures.length) {
-      before = await Promise.all(callerDirs.map(digest))
       const tarballs = await sandbox.pack(run)
       report.sandbox.tarballs = tarballs
       for (const scenario of scenarios) await sandbox.install(run, scenario, tarballs)
