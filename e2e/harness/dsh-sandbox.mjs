@@ -117,16 +117,18 @@ export async function pack(run) {
 function entries(scenario, seed, port) {
   const { legacy, assetsFirst, mode } = assemblies[scenario]
   const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] }
-  const web = { id: 'local-web', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port } }
+  const web = scenario === 'a' ? [] : [
+    { id: 'local-web', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port } },
+  ]
   const stage = { sceneVerification: { baselineFile: seed.baseline, runsDir: seed.runs },
     sceneStage: { catalogFile: seed.stage, editableCatalogFile: seed.stageEditable } }
-  if (legacy) return [web, { id: 'tunnel-legacy-bundle', name: 'dsh-tunnel-view/legacy-bundle',
+  if (legacy) return [...web, { id: 'tunnel-legacy-bundle', name: 'dsh-tunnel-view/legacy-bundle',
     config: { management: { dataDir: seed.management, spaceSeed }, ...stage } }]
   const core = { id: 'tunnel-core', name: 'dsh-tunnel-view', config: {
     modules: mode === 'guard-fail' ? { formal: false } : { assets: false, formal: false },
     lineSnapshotFiles: seed.lines, formalScene: { environmentBindingsFile: seed.formalEnvironment } } }
   const assets = { id: 'tunnel-assets', name: 'dsh-tunnel-view/assets', config: { dataDir: seed.management, spaceSeed } }
-  return [web, ...(assetsFirst ? [assets, core] : [core, assets]),
+  return [...web, ...(assetsFirst ? [assets, core] : [core, assets]),
     { id: 'tunnel-formal-scene', name: 'dsh-tunnel-view/formal-scene', config: {
       environmentBindingsFile: seed.formalEnvironment, spaceBindingsFile: seed.formalSpaces } },
     { id: 'tunnel-scene-verification', name: 'dsh-tunnel-view/scene-verification', config: stage },
@@ -146,16 +148,27 @@ export async function install(run, scenario, tarballs) {
     '--store-dir', join(run.root, 'pnpm-store'), tarballs.main.path, tarballs.renderer.path], { env })
   if (step.exitCode !== 0) throw new Error(`${step.name}失败（退出码 ${step.exitCode}）`)
   const profileDir = join(env.DSH_HOME, 'profiles', profile)
-  // CLI 会把声明了装配补丁的包登记进 bundles；四种装配都改为只用自己的条目，清掉这一层。
+  // 主包的自动装配改为显式入口。A 保留官方对话宿主，B/C 只装业务路由。
   const manifest = join(profileDir, 'package.json'), json = JSON.parse(await readFile(manifest, 'utf8'))
-  json.dsh.profile.bundles = []
+  json.dsh.profile.bundles = scenario === 'a' ? ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] : []
   await writeFile(manifest, JSON.stringify(json, null, 2) + '\n')
+  if (scenario === 'a') {
+    await copyFile(new URL('./assembly-chat-model.mjs', import.meta.url), join(profileDir, 'assembly-chat-model.mjs'))
+  }
   const seed = await writeSeed(join(run.root, 'data', scenario), repoRoot)
   run.hosts[scenario] = { profile, profileDir, mode: assemblies[scenario].mode, seed }
   return run.hosts[scenario]
 }
 
 const read = path => { try { return readFileSync(path, 'utf8') } catch { return null } }
+const webLaunch = /^dsh web: (https?:\/\/[^\s]+)$/m
+const redactLaunchToken = log => log.replace(/([?&]token=)[^\s&#]+/g, '$1[redacted]')
+
+export function readWebLaunch({ origin, log }) {
+  const address = read(log)?.match(webLaunch)?.[1]
+  if (!address || new URL(address).origin !== origin) throw new Error('未找到本轮隔离 DSH Web 的启动地址。')
+  return address
+}
 
 /** 监听该回环端口的进程号；依赖 /proc，非 Linux 返回 null，此时只按端口与接口探活。 */
 export function portListeners(port) {
@@ -218,14 +231,24 @@ async function startOnce(run, scenario) {
   const host = run.hosts[scenario]
   const what = `宿主 ${host.profile}`
   const port = await freePort()
-  await writeFile(join(host.profileDir, 'cordis.patch.yml'),
-    JSON.stringify([{ insert: entries(scenario, host.seed, port) }], null, 2) + '\n')
+  const patches = [{ insert: entries(scenario, host.seed, port) }]
+  if (scenario === 'a') patches.push(
+    { insert: [{ id: 'assembly-chat-model', name: './assembly-chat-model.mjs' }] },
+    { id: 'agent-default-model', config: { provider: 'e2e-assembly', model: 'assembly-fixture' } },
+    { id: 'session-title-llm', disabled: true },
+    { id: 'llm-deepseek', disabled: true },
+    { id: 'llm-deepseek-account', disabled: true },
+    { id: 'llm-pi-ai', disabled: true },
+  )
+  await writeFile(join(host.profileDir, 'cordis.patch.yml'), JSON.stringify(patches, null, 2) + '\n')
   const cwd = join(run.root, 'run', scenario)
   await mkdir(cwd, { recursive: true })
   check(run, what)
   const log = join(run.root, 'logs', scenario + '.log'), output = openSync(log, 'w')
   // detached 让宿主自成进程组：回收时整组终止，宿主拉起的子进程不残留。
-  const child = spawn('dsh', ['--profile', host.profile, '--no-open'], { cwd, detached: true,
+  const args = ['--profile', host.profile, '--no-open']
+  if (scenario === 'a') args.push('--host', '127.0.0.1', '--port', String(port))
+  const child = spawn('dsh', args, { cwd, detached: true,
     stdio: ['ignore', output, output], env: { ...childEnv(run), DSH_TELEMETRY_DISABLED: '1' } })
   closeSync(output)
   let spawnError
@@ -234,8 +257,8 @@ async function startOnce(run, scenario) {
   child.on('close', (code, signal) => Object.assign(state, { exited: true, exitCode: code, exitSignal: signal }))
   processes.set(scenario, state)
   Object.assign(host, { origin: `http://127.0.0.1:${port}`, port, cwd, log, pid: child.pid,
-    command: `dsh --profile ${host.profile} --no-open`, startedAt: Date.now() })
-  const logText = () => read(log) ?? ''
+    command: ['dsh', ...args].join(' '), startedAt: Date.now() })
+  const logText = () => redactLaunchToken(read(log) ?? '')
   // 探活须命中本轮实例：端口由本轮进程组监听、页面接口返回 200 才算就绪。
   const listening = async () => {
     const listeners = portListeners(port)
@@ -259,6 +282,9 @@ async function startOnce(run, scenario) {
   const served = async () => (await Promise.all(probes.map(path =>
     call(host.origin, path).then(response => response.status, () => null)))).every(status => status === 200)
   if (!await until(() => { check(run, what); return served() }, 60_000)) throw new Error(`宿主 ${host.profile} 的页面接口未就绪：\n${logText()}`)
+  if (scenario === 'a' && !await until(() => logText().match(webLaunch), 30_000)) {
+    throw new Error(`宿主 ${host.profile} 未发布 DSH Web 启动地址：\n${logText()}`)
+  }
   if (host.mode === 'guard-fail' && !await until(() => { check(run, what); return logText().includes(guardMessage) }, 15_000)) {
     throw new Error(`宿主 ${host.profile} 未报重复挂载守卫：\n${logText()}`)
   }
@@ -314,8 +340,11 @@ export async function stop(run, scenario) {
 export async function reclaim(run) {
   await mkdir(join(run.artifacts, 'hosts'), { recursive: true })
   for (const host of Object.values(run.hosts)) {
-    for (const [source, name] of [[host.log, 'host.log'], [join(host.profileDir, 'cordis.patch.yml'), 'cordis.patch.yml']]) {
-      if (source && existsSync(source)) await copyFile(source, join(run.artifacts, 'hosts', host.profile + '.' + name))
+    const patch = join(host.profileDir, 'cordis.patch.yml')
+    const evidence = suffix => join(run.artifacts, 'hosts', host.profile + '.' + suffix)
+    if (existsSync(patch)) await copyFile(patch, evidence('cordis.patch.yml'))
+    if (host.log && existsSync(host.log)) {
+      await writeFile(evidence('host.log'), redactLaunchToken(await readFile(host.log, 'utf8')))
     }
   }
   await rm(run.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })

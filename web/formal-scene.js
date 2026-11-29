@@ -1,6 +1,7 @@
 import { createBufferLoader, createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
 import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js'
+import { connectViewportClient } from './formal-viewport-client.js'
 
 const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
@@ -15,7 +16,7 @@ let sceneLoad
 let displayedScene
 
 /** @type {import('dsh-tunnel-view/formal-scene-contract').OperateFormalViewport} */
-export async function operateFormalViewport(command) {
+export async function operateFormalViewport(command, signal) {
   const { viewport, action, object } = command ?? {}
   if (typeof viewport?.layoutId !== 'string' || typeof viewport.slotId !== 'string' ||
       !['select', 'focus', 'clear'].includes(action) || (action !== 'clear' &&
@@ -25,9 +26,23 @@ export async function operateFormalViewport(command) {
   const address = { layoutId: viewport.layoutId, slotId: viewport.slotId }
   const target = action === 'clear' ? null : { kind: object.kind, id: object.id }
   const matches = address.layoutId === layout ? [...slots.values()].filter(slot => slot.id === address.slotId) : []
-  if (matches.length === 1) return matches[0].submit(action, target)
+  if (matches.length === 1) return matches[0].submit(action, target, undefined, signal)
   return { status: 'unavailable', viewport: address, action, object: target,
     message: matches.length ? '此页面有多个同名槽位。' : '此页面没有指定的正式视口。' }
+}
+
+async function readPlacementIds(object, signal) {
+  const response = await fetch(`/twin/api/engineering-objects/${object.kind}/${object.id}/placements`, { signal })
+  const { data, message } = await response.json().catch(() => ({}))
+  if (response.status === 404) return { message: message || '未找到工程对象。' }
+  if (!response.ok || !Array.isArray(data)) throw new Error(message || '无法读取工程对象成员。')
+  return { ids: data.map(row => row.ref.id) }
+}
+
+async function locateObject(object, signal) {
+  const { ids } = await readPlacementIds(object, signal)
+  if (!ids?.length) return []
+  return [...slots.values()].filter(slot => slot.canSelect(ids)).map(slot => slot.id)
 }
 
 function requestScene() {
@@ -38,6 +53,7 @@ function requestScene() {
 
 function startBoard() {
   shell.dataset.layout = layout
+  connectViewportClient(layout, operateFormalViewport, locateObject)
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
   channel?.addEventListener('message', ({ data: containerId }) => {
     if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
@@ -136,22 +152,22 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   let instance
   let settled = false
   let queued = Promise.resolve()
-  function submit(action, object, pickedIds) {
+  function submit(action, object, pickedIds, callerSignal) {
     const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, instanceId: spec.id, action, object }
     const execute = async () => {
       const phase = part.dataset.phase
-      if (signal.aborted || (phase !== 'settled' && !(pickedIds && phase === 'interactive'))) {
+      if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pickedIds && phase === 'interactive'))) {
         return { ...receipt, status: 'unavailable', message: '目标视口尚未就绪。' }
       }
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)])
+      const signals = [signal, AbortSignal.timeout(8000)]
+      if (callerSignal) signals.push(callerSignal)
+      const deadline = AbortSignal.any(signals)
       try {
         let ids = pickedIds ?? []
         if (!pickedIds && object) {
-          const response = await fetch(`/twin/api/engineering-objects/${object.kind}/${object.id}/placements`, { signal: deadline })
-          const { data, message } = await response.json().catch(() => ({}))
-          if (response.status === 404) return { ...receipt, status: 'not-found', message: message || '未找到工程对象。' }
-          if (!response.ok || !Array.isArray(data)) throw new Error(message || '无法读取工程对象成员。')
-          ids = data.map(row => row.ref.id)
+          const members = await readPlacementIds(object, deadline)
+          if (!members.ids) return { ...receipt, status: 'not-found', message: members.message }
+          ids = members.ids
         }
         const result = await instance.applySelection(action, ids, deadline)
         return { ...receipt, ...result }
@@ -164,7 +180,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     }
     const result = queued.then(execute)
     // 点击、清除和程序调用在本格按提交顺序执行，格与格之间互不等待。
-    queued = result.then(() => undefined)
+    queued = result.then(() => undefined, () => undefined)
     return result
   }
 
@@ -216,7 +232,8 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, submit })
+    slots.set(instance, { id: slot.id, containerId: container.id, submit,
+      canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', changeCamera)
     const mounted = await instance.mount()

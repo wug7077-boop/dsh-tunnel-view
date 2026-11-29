@@ -1,5 +1,5 @@
 import type {
-  EngineeringObjectRef, EngineeringObjects, EngineeringPlacementObject, EngineeringSpaceObject, EngineeringSpaceRef,
+  EngineeringObjectDetail, EngineeringObjectRef, EngineeringObjects, EngineeringPlacementObject, EngineeringSpaceObject, EngineeringSpaceRef,
   PlacementOwnership,
 } from '../engineering-objects-contract.js'
 import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
@@ -61,8 +61,22 @@ function objectView(state: State, source: TunnelLineSnapshots | undefined) {
     return (await Promise.all(children.map(expandSpace))).flat()
   }
 
+  async function spaceDetails(space: Space, ancestors: EngineeringSpaceObject[]): Promise<EngineeringObjectDetail[]> {
+    const object = spaceObject(space)
+    const children = await spaces.childrenOf(space)
+    const descendants = await Promise.all(children.map(child => spaceDetails(child, [...ancestors, object])))
+    return [{ object, ancestors }, ...descendants.flat()]
+  }
+
   return {
     listRoots: () => spaces.roots().map(spaceObject),
+    async listObjects() {
+      const [hierarchy, instances] = await Promise.all([
+        Promise.all(spaces.roots().map(root => spaceDetails(root, []))),
+        Promise.all([...placements.values()].map(placementDetail)),
+      ])
+      return [...hierarchy.flat(), ...instances]
+    },
     async get(ref: EngineeringObjectRef) {
       if (ref.kind === 'placement') return placementDetail(findPlacement(ref.id))
       const { space, path } = findSpace(ref)
@@ -95,6 +109,7 @@ export function engineeringObjects(catalog: Catalog, readLines: () => TunnelLine
   const read = async () => objectView(await catalog.read(), readLines())
   return {
     async listRoots() { return (await read()).listRoots() },
+    async listObjects() { return (await read()).listObjects() },
     async get(ref) { return (await read()).get(ref) },
     async listMembers(ref) { return (await read()).listMembers(ref) },
     async expandPlacements(ref) { return (await read()).expandPlacements(ref) },

@@ -336,6 +336,13 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     setCamera: core.setCamera,
     focus: core.focus,
     applySelection,
+    canSelect(placementIds) {
+      if (core.signal.aborted || !interactive || core.renderer.getContext().isContextLost() ||
+          !core.canvas.clientWidth || !core.canvas.clientHeight) return false
+      const candidate = createFormalOutline(model, placementIds, core.camera)
+      candidate.dispose()
+      return candidate.placementIds.length > 0
+    },
     dispose: core.dispose,
   }
 }

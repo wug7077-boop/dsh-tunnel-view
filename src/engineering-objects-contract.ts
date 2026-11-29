@@ -52,6 +52,8 @@ export interface PlacementAssignmentInput {
 
 export interface EngineeringObjects {
   listRoots(): Promise<EngineeringSpaceObject[]>
+  /** All current Assembly identities, including placements pending ownership. */
+  listObjects(): Promise<EngineeringObjectDetail[]>
   get(ref: EngineeringObjectRef): Promise<EngineeringObjectDetail>
   listMembers(ref: EngineeringObjectRef): Promise<EngineeringObject[]>
   expandPlacements(ref: EngineeringObjectRef): Promise<EngineeringPlacementObject[]>
