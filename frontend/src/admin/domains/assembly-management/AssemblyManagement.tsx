@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
+import { subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
 import type {
   EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
-import { assemblyQueries, objectId, ownershipProblem, placementType, requestMessage } from './assembly-api'
+import { assemblyKey, assemblyQueries, businessKey, objectId, ownershipProblem, placementType, requestMessage } from './assembly-api'
+import BusinessDetails from './BusinessDetails'
 import PlacementDetails from './PlacementDetails'
+import { BusinessDirectory, SpaceBusiness } from './SpaceBusiness'
 import './assembly-management.css'
 
 const kindLabel = { tunnel: '单体', line: '线路', segment: '段' }
@@ -139,12 +142,22 @@ function Members({ row, expanded, select, switchView }: {
 
 export default function AssemblyManagement() {
   const [params, navigate] = useSearchParams()
+  const client = useQueryClient()
   const roots = useQuery(assemblyQueries.roots)
   const pending = useQuery(assemblyQueries.pending)
+  const businessId = params.get('business')
+  const showBusiness = params.get('view') === 'business'
   const showPending = params.get('view') === 'pending'
-  const ref = showPending ? undefined : parseObject(params.get('object')) ?? roots.data?.[0]?.ref
+  const ref = showPending || showBusiness || businessId ? undefined : parseObject(params.get('object')) ?? roots.data?.[0]?.ref
   const detail = useQuery(assemblyQueries.detail(ref))
   const surface = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const refresh = (spaces: boolean) => {
+      if (spaces) void client.invalidateQueries({ queryKey: assemblyKey })
+      void client.invalidateQueries({ queryKey: businessKey })
+    }
+    return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
+  }, [client])
 
   const focusSurface = () => surface.current?.focus({ preventScroll: !matchMedia('(max-width: 1050px)').matches })
   const select: SelectObject = (target, focusDetails = true) => {
@@ -155,6 +168,10 @@ export default function AssemblyManagement() {
     navigate({ view: 'pending' })
     focusSurface()
   }
+  const openBusiness = (id?: string) => {
+    navigate(id ? { business: id } : { view: 'business' })
+    focusSurface()
+  }
   const switchView = (expanded: boolean) => {
     if (!ref) return
     navigate(expanded ? { object: objectId(ref), view: 'expanded' } : { object: objectId(ref) }, { replace: true })
@@ -162,7 +179,11 @@ export default function AssemblyManagement() {
 
   let content: ReactNode
   const item = detail.data?.object
-  if (showPending) {
+  if (businessId) {
+    content = <BusinessDetails key={businessId} id={businessId} standalone selectObject={select} />
+  } else if (showBusiness) {
+    content = <BusinessDirectory openInstance={openBusiness} />
+  } else if (showPending) {
     content = <>
       <h2>待归属摆放</h2>
       {pending.isError ? <Failure error={pending.error} retry={pending.refetch} />
@@ -179,7 +200,13 @@ export default function AssemblyManagement() {
       <div className="assembly-object-head"><h2>{item.name}</h2><code>{objectId(item.ref)}</code></div>
       {'businessType' in item
         ? <PlacementDetails key={objectId(item.ref)} row={item} ancestors={ancestors} roots={roots.data ?? []} />
-        : <Members row={item} expanded={params.get('view') === 'expanded'} select={select} switchView={switchView} />}
+        : <>
+          <a className="assembly-link assembly-space-link" href={'/twin/tags#/tags?space=' + item.ref.id + '&view=' + (item.ref.kind === 'segment' ? 'placements' : 'children')}>
+            去空间管理
+          </a>
+          <Members row={item} expanded={params.get('view') === 'expanded'} select={select} switchView={switchView} />
+          <SpaceBusiness key={objectId(item.ref)} row={item} openInstance={openBusiness} selectObject={select} />
+        </>}
     </>
   } else {
     content = <p className="assembly-message" role="status">
@@ -191,6 +218,7 @@ export default function AssemblyManagement() {
     <header className="page-head assembly-page-head">
       <div><div className="crumb">资源管理 / 装配管理</div><h1>装配管理</h1></div>
       <div className="assembly-page-actions">
+        <button className="btn assembly-mode" type="button" onClick={() => openBusiness()} aria-pressed={showBusiness || !!businessId}>业务实例</button>
         <button className="btn assembly-mode" type="button" onClick={showPendingList} aria-pressed={showPending}>
           待归属摆放{pending.isSuccess ? '（' + pending.data.length + '）' : ''}
         </button>

@@ -56,6 +56,14 @@ export function openRemoteStorage(settings: StorageSettings) {
     cached = state ? { revision: rows[0].revision, state } : undefined
     return state
   }
+  async function readForBinding(transaction: pg.PoolClient) {
+    const { rows } = await transaction.query('SELECT body FROM tunnel_view.catalog WHERE id = 1 FOR SHARE')
+    if (rows.length) return checkState(rows[0].body)
+    // A legacy profile may still read the local seed. Block a first upsert while that seed is used.
+    await transaction.query('LOCK TABLE tunnel_view.catalog IN SHARE MODE')
+    const initial = await transaction.query('SELECT body FROM tunnel_view.catalog WHERE id = 1')
+    return checkState(initial.rows[0]?.body)
+  }
   async function write<T>(initial: () => Promise<State>, mutate: (state: State) => T | Promise<T>) {
     const connection = await pool.connect()
     try {
@@ -78,7 +86,7 @@ export function openRemoteStorage(settings: StorageSettings) {
     }
   }
   return {
-    init, read, write, close: () => pool.end(),
+    init, read, readForBinding, write, close: () => pool.end(),
     put: (file: string, key: string) => objects.fPutObject(bucket, key, file, { 'Content-Type': 'model/gltf-binary' }),
     get: (key: string) => objects.getObject(bucket, key),
   }

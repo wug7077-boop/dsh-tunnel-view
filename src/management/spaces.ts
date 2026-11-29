@@ -73,7 +73,7 @@ export async function seedSpaces(catalog: Catalog, source: TunnelLineSnapshots |
       if (!current) state.spaces.push(row)
     }
     return { spaces: rows.length }
-  })
+  }, 'space')
 }
 
 function validateParent(state: State, kind: SpaceKind, parentId: number | null) {
@@ -174,7 +174,7 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
     const space: Space = { id: newId(draft), name: label(input.name), kind, parentId, revision: 1 }
     draft.spaces.push(space)
     return space
-  })
+  }, 'space')
   if (head === 'placements') {
     if (!rawId && method === 'GET') return Promise.all(state.placements
       .filter(row => query.has('spaceId') ? row.spaceId === positiveId(query.get('spaceId')) :
@@ -216,14 +216,14 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
       }
       placement.revision++
       return locate(draft, source, placement)
-    })
+    }, 'space')
     if (rawId && method === 'DELETE') return catalog.write(draft => {
       const placement = unique(draft.placements, positiveId(rawId), '摆放实例')
       requireRevision(input.expectRevision, placement.revision)
       if (placement.metaModelId) return failure(409, '请在元模型管理中删除该模板的实例。')
       draft.placements = draft.placements.filter(row => row.id !== placement.id)
       return { deleted: true }
-    })
+    }, 'space')
     return failure(405, '摆放实例不支持该操作。')
   }
   const id = positiveId(head)
@@ -276,5 +276,5 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
       return { deleted: true }
     }
     return failure(405, '空间不支持该操作。')
-  })
+  }, 'space')
 }

@@ -1,14 +1,16 @@
 import { isAxiosError } from 'axios'
 import { queryOptions, skipToken } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
+import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
 import { spaceApi } from '@shared/api/spaceApi'
 import type {
   EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef, EngineeringPlacementObject,
-  EngineeringSpaceObject, PlacementOwnership,
+  EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
 } from '../../../../../src/engineering-objects-contract'
 
 const prefix = '/engineering-objects'
 export const assemblyKey = ['engineering-assembly'] as const
+export const businessKey = ['engineering-business'] as const
 
 export const objectId = (ref: EngineeringObjectRef) => ref.kind + ':' + ref.id
 const address = (ref: EngineeringObjectRef) => prefix + '/' + ref.kind + '/' + ref.id
@@ -36,6 +38,21 @@ export const assemblyQueries = {
     queryKey: ['assembly-positioning', row.ref.id, row.revision],
     queryFn: async () => (await spaceApi.placement(row.ref.id)).data.positioning,
     enabled: row.ownership.status === 'assigned',
+  }),
+}
+
+export const businessQueries = {
+  summary: (ref: EngineeringObjectRef) => queryOptions({
+    queryKey: [...businessKey, 'summary', ref],
+    queryFn: async () => (await engineeringBusinessApi.summaries([ref]))[0] ?? null,
+  }),
+  list: (spaceKind?: EngineeringSpaceKind) => queryOptions({
+    queryKey: [...businessKey, 'list', spaceKind],
+    queryFn: () => engineeringBusinessApi.list(spaceKind),
+  }),
+  detail: (id: string | undefined) => queryOptions({
+    queryKey: [...businessKey, 'detail', id],
+    queryFn: id ? () => engineeringBusinessApi.get(id) : skipToken,
   }),
 }
 

@@ -71,7 +71,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 
 | 装配 | profile | 条目 | 用途 |
 | --- | --- | --- | --- |
-| A | `e2e-a` | DSH Web 对话与脚本模型，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器 | 01 的路由矩阵与资源比对，02 至 09 的用例 |
+| A | `e2e-a` | DSH Web 对话与脚本模型，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整，渲染器 | 01 的路由矩阵与资源比对，02 至 10 的用例 |
 | B | `e2e-b` | `local-web` 与 `dsh-tunnel-view/legacy-bundle` | 01 的兼容入口核对 |
 | C | `e2e-c-core-first`、`e2e-c-assets-first` | `local-web`，主插件（保留资产模块），独立资产，其余同 A；资产条目排在主插件之后、之前各一次 | 01 的重复挂载守卫核对 |
 
@@ -102,8 +102,22 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/07-scene-verification.spec.mjs` | 合成模型首帧与聚焦轨迹，阴影、雾、体积云及太阳染色的画布与回执，多格切换竞态、转入验证、停用容器引用保护 |
 | `specs/08-assembly-management.spec.mjs` | 展开双线及工程段、区别直属成员和递归摆放、反查摆放路径，处理待归属和跨线移段。核对定位诊断、身份和刷新后的归属与锚点；记录底稿和实包页面 1440×1000、390×844 的截图与布局尺寸 |
 | `specs/09-assembly-dialogue.spec.mjs` | 从 DSH Web 对话输入中文操作，通过本地脚本模型生成可重复的工具调用。实际调度、对象解析、正式页面执行和回执使用已安装实包。核对所有对象类型的两种动作、重叠续办、回执串线拒绝、未打开页面、多窗口、三屏选格和越界建议 |
+| `specs/10-assembly-business-binding.spec.mjs` | 工程段双窗口绑定冲突、状态和资料自动回读、刷新后 ID 稳定、解绑后选择已有实例、原空间删除后重绑。记录 1440×1000、390×844 的业务详情截图与布局 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
+
+### 空间业务绑定
+
+实包用例可同时从固定方案提交读取 Open Design 底稿，检查同尺寸的状态、资料排列和横向溢出。将底稿解包到任一临时目录，再用环境变量指定产物所在目录。 [Open Design 产生文件](https://github.com/wug7077-boop/dsh-tunnel-view/tree/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding)
+
+```sh
+binding_design_dir=$(mktemp -d)
+binding_design_path='.scratch/assembly-space-business-binding/design/Open Design/space-assembly-binding'
+git archive 3868de46c5f2689cf8984e30d6ff8fba74f08a32 -- "$binding_design_path" | tar -x -C "$binding_design_dir"
+TUNNEL_OPEN_DESIGN_BINDING_DIR="$binding_design_dir/$binding_design_path" npm run test:e2e:smoke -- 10-assembly-business-binding
+```
+
+如需连 PostgreSQL 复跑插件回归，把 `TUNNEL_TEST_POSTGRES_URL` 指向隔离测试服务器。测试连接使用有建库权限的角色，创建并回收本轮临时数据库。 `npm test` 或构建后的 `node --test test/engineering-objects.test.js` 均可运行。
 
 ## 证据与失败排查
 
