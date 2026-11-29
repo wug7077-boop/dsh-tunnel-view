@@ -100,9 +100,11 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/05-vegetation-admin.spec.mjs` | ESM 命名导出与全局隔离，刷新保留草稿。390×844 工作台中完成预设增删改，校验每次写入的修订和回读 |
 | `specs/06-formal-boards.spec.mjs` | 空目录提示、发布摆放后的 WebGL2 首帧、切换视角和空间绑定同步。以真实画布的青色像素核对段成员、同模型异位摆放、换选及清除，并核对指定格聚焦回执、成员范围及其余两格的位姿和画面 |
 | `specs/07-scene-verification.spec.mjs` | 合成模型首帧与聚焦轨迹，阴影、雾、体积云及太阳染色的画布与回执，多格切换竞态、转入验证、停用容器引用保护 |
-| `specs/08-assembly-management.spec.mjs` | 展开双线及工程段、区别直属成员和递归摆放、反查摆放路径，处理待归属和跨线移段。核对定位诊断、身份和刷新后的归属与锚点；记录底稿和实包页面 1440×1000、390×844 的截图与布局尺寸 |
+| `specs/08-assembly-management.spec.mjs` | 展开双线及工程段，核对成员范围、待归属回跳和双向定位。从空间表单跨线改段，核对已打开的装配页同步更新、重连补读、定位诊断、修订冲突和稳定摆放 ID。记录桌面与窄屏的页面布局 |
 | `specs/09-assembly-dialogue.spec.mjs` | 从 DSH Web 对话输入中文操作，通过本地脚本模型生成可重复的工具调用。实际调度、对象解析、正式页面执行和回执使用已安装实包。核对所有对象类型的两种动作、重叠续办、回执串线拒绝、未打开页面、多窗口、三屏选格和越界建议 |
 | `specs/10-assembly-business-binding.spec.mjs` | 工程段双窗口绑定冲突、状态和资料自动回读、刷新后 ID 稳定、解绑后选择已有实例、原空间删除后重绑。记录 1440×1000、390×844 的业务详情截图与布局 |
+
+复跑空间与装配绑定的原型对照时，将 `TUNNEL_OPEN_DESIGN_BINDING_DIR` 指向含 `space-management.html` 和 `assembly-management.html` 的目录。08 记录实包与底稿的 1440×1000、390×844 和 320×844 截图、树和详情区的位置及横向溢出。[工单 #41 固定底稿](https://github.com/wug7077-boop/dsh-tunnel-view/tree/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding)
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 

@@ -203,6 +203,9 @@ test('待归属查询保留存量摆放标识和原因，修复后只属于一�
   ])
   assert.deepEqual((await request(objectPath(root))).object.ref, root)
   assert.deepEqual((await request(objectPath(legacy))).object, pending[0])
+  const spacePending = await request(placements + '?pending=true')
+  assert.deepEqual(spacePending.map(row => [row.id, row.ownership]), pending.map(row => [row.ref.id, row.ownership]))
+  assert.deepEqual((await request(placements + '/21')).path, [])
   assert.deepEqual(refs(await request(objectPath(root) + '/placements')), [ref('placement', 25)])
   assert.deepEqual(await request(objectPath(ref('segment', 103)) + '/members'), [])
   await request(objectPath(ref('line', 101)), 'GET', undefined, 404)
@@ -216,6 +219,8 @@ test('待归属查询保留存量摆放标识和原因，修复后只属于一�
   await update(104, 409)
   await update(999, 404)
   await update(202)
+  assert.deepEqual((await request(placements + '/10')).ownership, { status: 'assigned', segmentId: 202 })
+  assert.deepEqual((await request(placements + '?pending=true')).map(row => row.id), [21, 22, 23, 24])
   assert.deepEqual(refs((await request(objectPath(legacy))).ancestors), [root, ref('line', 12), ref('segment', 202)])
   assert.deepEqual(refs(await request(objectPath(root) + '/placements')), [ref('placement', 25), legacy])
 

@@ -1,0 +1,107 @@
+import { useMemo, useState } from 'react'
+import { Alert, Form, Input, InputNumber, Modal, Select } from 'antd'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
+import { modelApi } from '@shared/api/models'
+import { parseVector, spaceApi, type Anchor, type Placement, type Space } from '@shared/api/spaceApi'
+
+type FormValues = {
+  name: string; modelId: number; spaceId: number; versionId?: number; anchorKind: 'none' | Anchor['kind']
+  frameId?: number; position?: string; rotation?: string; metres?: string; lateral?: number; vertical?: number; heading?: number
+}
+export default function PlacementEditor({ placement, target: initialTarget, tags, close, onSaved }: {
+  placement?: Placement; target?: number
+  tags: Space[]; close: () => void; onSaved: (row: Placement) => Promise<void>
+}) {
+  // Keep the persisted fields captured when the editor opens.
+  const [{ row, target }] = useState(() => ({ row: placement, target: initialTarget }))
+  const [form] = Form.useForm<FormValues>()
+  const anchorKind = Form.useWatch('anchorKind', form)
+  const spaceId = Form.useWatch('spaceId', form) ?? target
+  const tagsById = useMemo(() => new Map(tags.map(item => [item.id, item])), [tags])
+  const segments = useMemo(() => tags.filter(item => item.kind === 'segment').map(item => ({
+    value: item.id, label: [item.parentId === null ? undefined : tagsById.get(item.parentId)?.name, item.name].filter(Boolean).join(' / '),
+  })), [tags, tagsById])
+  const parentOf = (item?: Space) => item?.parentId == null ? undefined : tagsById.get(item.parentId)
+  const framesFor = (id: number | undefined) => {
+    const segment = id === undefined ? undefined : tagsById.get(id)
+    const line = parentOf(segment)
+    return [parentOf(line), line, segment].filter((item): item is Space => item !== undefined)
+  }
+  const frames = framesFor(spaceId)
+  const models = useQuery({ queryKey: ['placement-models'], queryFn: modelApi.list, enabled: !row })
+  const saved = useMutation({ mutationFn: async (values: FormValues) => {
+    let anchor: Anchor | null = null
+    if (values.anchorKind === 'world') {
+      anchor = { kind: 'world', position: parseVector(values.position), rotation: parseVector(values.rotation) }
+    } else if (values.anchorKind === 'space') {
+      anchor = { kind: 'space', spaceId: values.frameId ?? values.spaceId,
+        offset: parseVector(values.position), rotation: parseVector(values.rotation) }
+    } else if (values.anchorKind === 'chainage') {
+      const line = parentOf(tagsById.get(values.spaceId))
+      if (line?.kind !== 'line') throw new Error('桩号定位须选择有归属线路的工程段。')
+      anchor = { kind: 'chainage', lineId: line.id, metres: values.metres ?? '', lateral: values.lateral ?? 0,
+        vertical: values.vertical ?? 0, heading: values.heading ?? 0 }
+    }
+    return (await spaceApi.savePlacement({
+      name: values.name?.trim() || undefined, modelId: values.modelId, spaceId: values.spaceId,
+      expectRevision: row?.revision, assetVersionId: values.versionId ?? null, anchor,
+    }, row?.id)).data
+  }, onSuccess: onSaved })
+  const failure = saved.isError && (isAxiosError(saved.error)
+    ? saved.error.response?.data?.message ?? '无法保存摆放，请检查连接后重试。'
+    : saved.error.message)
+  const anchor = row?.anchor
+  return (
+    <Modal title={row ? '调整归属与定位' : '添加模型摆放'} open onCancel={close} onOk={() => form.submit()}
+      okText={row ? '保存归属' : '添加摆放'} cancelButtonProps={{ 'aria-label': '取消' }} confirmLoading={saved.isPending}>
+      {row && <p><code>placement:{row.id}</code></p>}
+      {failure && <Alert type="error" message={failure} />}
+      <Form form={form} layout="vertical" initialValues={{
+        name: row?.name, spaceId: target, versionId: row?.assetVersionId,
+        anchorKind: anchor?.kind ?? 'none',
+        frameId: anchor?.kind === 'space' && target !== undefined ? anchor.spaceId : undefined,
+        position: anchor?.kind === 'world' ? anchor.position.join(', ') : anchor?.kind === 'space' ? anchor.offset.join(', ') : '',
+        rotation: anchor?.kind === 'world' || anchor?.kind === 'space' ? anchor.rotation.join(', ') : '0, 0, 0',
+        metres: anchor?.kind === 'chainage' ? String(anchor.metres) : '',
+        lateral: anchor?.kind === 'chainage' ? anchor.lateral : 0,
+        vertical: anchor?.kind === 'chainage' ? anchor.vertical : 0,
+        heading: anchor?.kind === 'chainage' ? anchor.heading : 0,
+      }} onValuesChange={changed => {
+        if (changed.spaceId === undefined) return
+        const frameId = form.getFieldValue('frameId')
+        if (frameId !== undefined && !framesFor(changed.spaceId).some(item => item.id === frameId)) {
+          form.setFieldValue('frameId', undefined)
+        }
+      }} onFinish={values => saved.mutate(values)}>
+        <Form.Item name="name" label="摆放实例名称"><Input placeholder="留空时使用模型名称" /></Form.Item>
+        {!row && <Form.Item name="modelId" label="模型" rules={[{ required: true }]}>
+          <Select aria-label="模型" showSearch optionFilterProp="label" options={(models.data?.data ?? []).filter(model =>
+            !model.isInstance).map(model => ({ value: model.id, label: model.name }))} />
+        </Form.Item>}
+        <Form.Item name="spaceId" label="归属空间" rules={[{ required: true }]}>
+          <Select aria-label="归属空间" showSearch optionFilterProp="label" options={segments} />
+        </Form.Item>
+        <Form.Item name="versionId" label="固定资源版本 ID"><InputNumber placeholder="留空使用当前发布版本" min={1} /></Form.Item>
+        <Form.Item name="anchorKind" label="定位方式">
+          <Select aria-label="定位方式" options={[{ value: 'none', label: '待定位' }, { value: 'world', label: '隧道坐标' },
+            { value: 'space', label: '空间参考点' }, { value: 'chainage', label: '线路桩号' }]} />
+        </Form.Item>
+        {anchorKind === 'space' && <Form.Item name="frameId" label="参考空间">
+          <Select aria-label="参考空间" allowClear placeholder="默认使用归属空间"
+            options={frames.map(item => ({ value: item.id, label: item.name }))} />
+        </Form.Item>}
+        {(anchorKind === 'world' || anchorKind === 'space') && <>
+          <Form.Item name="position" label={anchorKind === "space" ? "局部偏移 XYZ（米）" : "位置 XYZ（米）"}><Input /></Form.Item>
+          <Form.Item name="rotation" label="旋转 XYZ（弧度）"><Input /></Form.Item>
+        </>}
+        {anchorKind === 'chainage' && <>
+          <Form.Item name="metres" label="工程桩号"><Input placeholder="K8+005 或 8005" /></Form.Item>
+          <Form.Item name="lateral" label="横向偏移（米，沿增桩方向向右为正）"><InputNumber /></Form.Item>
+          <Form.Item name="vertical" label="高程偏移（米）"><InputNumber /></Form.Item>
+          <Form.Item name="heading" label="朝向偏角（度）"><InputNumber /></Form.Item>
+        </>}
+      </Form>
+    </Modal>
+  )
+}

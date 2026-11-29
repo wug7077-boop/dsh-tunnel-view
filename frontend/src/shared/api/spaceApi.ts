@@ -1,5 +1,6 @@
 import { apiClient } from '@shared/api/client'
 import type { TagWithCount } from '@shared/types'
+import type { PlacementOwnership } from '../../../../src/engineering-objects-contract'
 
 export type Kind = 'tunnel' | 'line' | 'segment'
 export type Vector = [number, number, number]
@@ -18,6 +19,7 @@ export function parseVector(value: string | undefined): Vector {
 export type Space = TagWithCount & { kind: Kind; revision: number; parentId: number | null; reference?: { position: Vector; rotation: Vector } }
 export interface Placement {
   id: number; name: string; modelId: number; metaModelId?: number; spaceId: number | null; revision: number
+  ownership: PlacementOwnership
   assetVersionId?: number; anchor: Anchor | null; path: Space[]
   positioning: { status: string; position?: Vector; message?: string; candidateSegmentIds?: number[] }
   resource: { id: number; version: string; meshCount: number } | null
@@ -41,7 +43,7 @@ export const spaceApi = {
   save: (body: Record<string, unknown>, id?: number) =>
     id === undefined ? apiClient.post(prefix, body) : apiClient.put(prefix + '/' + id, body),
   remove: (row: Space) => apiClient.delete(prefix + '/' + row.id, { data: { expectRevision: row.revision } }),
-  unassigned: () => apiClient.get<Envelope<Placement[]>>(prefix + '/placements?unassigned=true'),
+  pending: () => apiClient.get<Envelope<Placement[]>>(prefix + '/placements?pending=true'),
   savePlacement: (body: Record<string, unknown>, id?: number) => id === undefined
     ? apiClient.post<Envelope<Placement>>(prefix + '/placements', body)
     : apiClient.put<Envelope<Placement>>(prefix + '/placements/' + id, body),

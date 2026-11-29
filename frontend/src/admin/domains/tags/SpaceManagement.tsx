@@ -1,59 +1,98 @@
-import { useMemo, useState } from 'react'
-import { Alert, App, Button, Descriptions, Form, Input, InputNumber, Modal, Popconfirm, Select, Space as Actions, Table, Tabs } from 'antd'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
-import { modelApi } from '@shared/api/models'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Alert, App, Button, Form, Input, Modal, Popconfirm, Select, Space as Actions, Tabs } from 'antd'
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
+import { engineeringBusinessApi, subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
+import { parseVector, spaceApi, type Kind, type Placement, type Space } from '@shared/api/spaceApi'
+import { assemblyObjectHref, engineeringObjectKey } from '@shared/navigation/engineeringObjects'
+import PlacementEditor from './PlacementEditor'
+import { BindingSummary, BusinessType, ChildSpaces, PlacementRows, objectType, placementRef, showVector, spaceRef } from './SpaceObjectRows'
 import WorkbenchTree from './workbench/WorkbenchTree'
-import { parseVector, spaceApi, type Anchor, type Kind, type Placement, type Space } from '@shared/api/spaceApi'
 import './spaceManagement.css'
 
 const kindName = { tunnel: '单体隧道', line: '线路', segment: '线段' }
 const pending = { unclassified: 0, 'unassigned-assembly': 0, 'no-space': 0, 'broken-reference': 0 }
 const childKind = { tunnel: 'line', line: 'segment', segment: null } as const
-type SpaceDraft = { id?: number; revision?: number; name: string; parentId: number | null; kind: Kind }
-type PlacementDraft = { row?: Placement; target: number | null }
+const spaceKey = ['space-management'] as const
+const businessKey = ['space-management-business'] as const
+type SpaceDraft = { id?: number; revision?: number; name: string; parentId: number | null; kind: Kind; reference?: Space['reference'] }
+
 function errorMessage(error: unknown) {
   return (error as { response?: { data?: { message?: string } } })?.response?.data?.message ??
     '操作失败，请检查数据配置后重试。'
 }
-const showVector = (values: number[]) => values.map(value => value.toFixed(3)).join('，')
+
+function paramId(value: string | null) {
+  const id = Number(value)
+  return /^\d+$/.test(value ?? '') && Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
 
 export default function SpaceManagement() {
   const [params, select] = useSearchParams()
   const query = useQueryClient()
   const { message } = App.useApp()
-  const entries = useQuery({ queryKey: ['tunnel-spaces'], queryFn: spaceApi.list })
+  const entries = useQuery({ queryKey: [...spaceKey, 'tree'], queryFn: spaceApi.list })
   const tags = useMemo(() => entries.data?.data ?? [], [entries.data])
-  const selected = tags.find(row => row.id === Number(params.get('space'))) ?? tags.find(row => row.kind === 'tunnel')
-  const detail = useQuery({ queryKey: ['tunnel-space', selected?.id],
-    queryFn: () => spaceApi.detail(selected!.id), enabled: Boolean(selected) })
-  const unassigned = useQuery({ queryKey: ['unassigned-placements'], queryFn: spaceApi.unassigned })
-  const knownLines = useMemo(() => new Set(tags.filter(row => row.kind === 'line').map(row => row.id)), [tags])
-  const tab = ['children', 'placements', 'unassigned'].includes(params.get('view') ?? '') ? params.get('view')! : 'children'
-  const setTab = (view: string) => select(old => {
-    const next = new URLSearchParams(old)
-    next.set('view', view)
-    return next
+  const focusedId = paramId(params.get('placement'))
+  const placement = useQuery({
+    queryKey: [...spaceKey, 'placement', focusedId],
+    queryFn: focusedId === undefined ? skipToken : () => spaceApi.placement(focusedId),
   })
+  const focused = placement.data?.data
+  const owner = focused?.ownership
+  const selectedId = owner?.status === 'assigned' ? owner.segmentId : paramId(params.get('space'))
+  const selected = selectedId === undefined ? tags.find(row => row.kind === 'tunnel') : tags.find(row => row.id === selectedId)
+  const detail = useQuery({
+    queryKey: [...spaceKey, 'detail', selected?.id], queryFn: selected ? () => spaceApi.detail(selected.id) : skipToken,
+  })
+  const unassigned = useQuery({ queryKey: [...spaceKey, 'pending'], queryFn: spaceApi.pending })
+  const knownLines = useMemo(() => new Set(tags.filter(row => row.kind === 'line').map(row => row.id)), [tags])
+  const view = params.get('view')
+  const tab = owner ? (owner.status === 'assigned' ? 'placements' : 'unassigned')
+    : view === 'placements' || view === 'unassigned' ? view : 'children'
+  const setTab = (nextView: string) => select(selected ? { space: String(selected.id), view: nextView } : { view: nextView })
+  const selectedSpace = detail.data?.data
+  const children = selectedSpace?.children ?? []
+  const assigned = selectedSpace?.placements.filter(row => row.ownership.status === 'assigned') ?? []
+  const waiting = unassigned.data?.data ?? []
+  const refs = [
+    ...(selectedSpace && tab !== 'unassigned' ? [spaceRef(selectedSpace.space)] : []),
+    ...(tab === 'children' ? children.map(spaceRef) : (tab === 'placements' ? assigned : waiting).map(placementRef)),
+  ]
+  const business = useQuery({
+    queryKey: [...businessKey, refs],
+    queryFn: refs.length ? async () => new Map((await engineeringBusinessApi.summaries(refs))
+      .map(summary => [engineeringObjectKey(summary.object), summary] as const)) : skipToken,
+  })
+  const refreshSpaces = useCallback(() => query.invalidateQueries({ queryKey: spaceKey }), [query])
+  const refreshBusiness = useCallback(() => query.invalidateQueries({ queryKey: businessKey }), [query])
+  useEffect(() => {
+    const refresh = (spaces: boolean) => {
+      if (spaces) void refreshSpaces()
+      void refreshBusiness()
+    }
+    return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
+  }, [refreshSpaces, refreshBusiness])
+  const refresh = () => Promise.all([
+    refreshSpaces(), refreshBusiness(), ...['meta-models', 'meta-model'].map(key => query.invalidateQueries({ queryKey: [key] })),
+  ])
+
   const [spaceDraft, editSpace] = useState<SpaceDraft | null>(null)
-  const [placementDraft, editPlacement] = useState<PlacementDraft | null>(null)
+  const [addingPlacement, addPlacement] = useState(false)
+  const [treeExpanded, expandTree] = useState(false)
   const [spaceForm] = Form.useForm<SpaceDraft & { referencePosition: string; referenceRotation: string }>()
   const reference = useMutation({ mutationFn: (remove: boolean) => {
-    const current = selectedSpace!.space
-    return spaceApi.save({ expectRevision: current.revision, reference: remove ? null : {
+    return spaceApi.save({ expectRevision: spaceDraft!.revision, reference: remove ? null : {
       position: parseVector(spaceForm.getFieldValue('referencePosition')),
       rotation: parseVector(spaceForm.getFieldValue('referenceRotation')),
-    } }, current.id)
+    } }, spaceDraft!.id)
   }, onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
   const openSpace = (draft: SpaceDraft) => {
-    const current = tags.find(row => row.id === draft.id)?.reference
+    const current = draft.reference
     spaceForm.setFieldsValue({ ...draft, referencePosition: current?.position.join(', ') ?? '',
       referenceRotation: current?.rotation.join(', ') ?? '0, 0, 0' })
     editSpace(draft)
   }
-  const selectedSpace = detail.data?.data
-  const refresh = () => Promise.all(['tunnel-spaces', 'tunnel-space', 'unassigned-placements', 'meta-models', 'meta-model']
-    .map(key => query.invalidateQueries({ queryKey: [key] })))
   const imported = useMutation({ mutationFn: spaceApi.seed, onSuccess: async response => {
     await refresh()
     message.success('已核对并导入 ' + response.data.spaces + ' 个空间。')
@@ -63,61 +102,79 @@ export default function SpaceManagement() {
   }, spaceDraft!.id), onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
   const remove = useMutation({ mutationFn: spaceApi.remove, onSuccess: async () => { select({}); await refresh() },
     onError: error => message.error(errorMessage(error)) })
-  const removePlacement = useMutation({ mutationFn: spaceApi.removePlacement, onSuccess: refresh,
+  const removePlacement = useMutation({ mutationFn: spaceApi.removePlacement, onSuccess: async (_, row) => {
+    if (row.id === focusedId) setTab(tab)
+    await refresh()
+  },
     onError: error => message.error(errorMessage(error)) })
   const scope = (id: number) => {
     select({ space: String(id), view: tags.find(row => row.id === id)?.kind === 'segment' ? 'placements' : 'children' })
   }
-  const rows = (items: Placement[]) => (
-    <Table rowKey="id" size="small" dataSource={items} pagination={{ pageSize: 12 }} locale={{ emptyText: '暂无摆放实例' }} columns={[
-      { title: '摆放实例', dataIndex: 'name' },
-      { title: '归属空间', render: (_, row) => row.path.map(item => item.name).join(' / ') || '待分配' },
-      { title: '模型与版本', render: (_, row) => (
-        <Actions wrap>
-          <Link to={'/models/' + row.modelId}>{row.model.name}</Link>
-          {row.resource && <Link to={'/mesh-manager?modelId=' + row.modelId + '&placementId=' + row.id + '&versionId=' + row.resource.id}>
-            {row.resource.version} · {row.resource.meshCount} 个网格
-          </Link>}
-        </Actions>
-      ) },
-      { title: '定位', render: (_, row) => row.positioning.position ? showVector(row.positioning.position) : row.positioning.message },
-      { title: '操作', render: (_, row) => (
-        <Actions wrap>
-          <Button type="link" onClick={() => editPlacement({ row, target: row.spaceId ?? selected?.id ?? null })}>调整归属与定位</Button>
-          {!row.metaModelId && <Popconfirm title="删除该摆放实例？" onConfirm={() => removePlacement.mutate(row)}>
-            <Button type="link" danger>删除</Button>
-          </Popconfirm>}
-        </Actions>
-      ) },
-    ]} />
-  )
+  const editPlacement = (id: number) => select({ placement: String(id), edit: '1' })
+  const closeEditor = () => {
+    if (addingPlacement) addPlacement(false)
+    else select(old => {
+      const next = new URLSearchParams(old)
+      next.delete('edit')
+      return next
+    }, { replace: true })
+  }
+  const savedPlacement = async (row: Placement) => {
+    closeEditor()
+    if (addingPlacement) select({ placement: String(row.id) })
+    await refresh()
+    if (row.positioning.status === 'resolved') message.success('归属已保存，定位已校验。')
+    else if (row.positioning.status === 'unplaced') message.success('归属已保存，定位锚点尚未设置。')
+    else message.warning('归属已保存，定位待处理。请核对所选工程段和定位锚点后重新保存。')
+  }
+  const placementRows = { summaries: business.data, focusedId, edit: editPlacement, remove: removePlacement.mutate }
 
   return (
     <div className="space-management">
       <div className="space-management-heading">
         <h1>空间管理</h1>
         <Actions wrap>
+          <Button aria-pressed={tab === 'unassigned'} onClick={() => setTab('unassigned')}>待归属摆放（{waiting.length}）</Button>
           <Button onClick={() => imported.mutate()} loading={imported.isPending}>导入已有隧道与线路</Button>
           <Button type="primary" onClick={() => openSpace({ kind: 'tunnel', parentId: null, name: '' })}>新建单体隧道</Button>
         </Actions>
       </div>
       {entries.isError && <Alert type="error" message={errorMessage(entries.error)} />}
       <div className="space-management-grid">
-        <aside data-surface="group" aria-label="空间树">
-          <WorkbenchTree tags={tags} view="space" scopeId={selected?.id ?? null}
-            selectedKey={selected ? 'tag:' + selected.id : null}
-            content={tab === 'children' ? 'space' : 'member'} pendingKind={tab === 'unassigned' ? 'no-space' : null}
-            pendingCounts={{ ...pending, 'no-space': unassigned.data?.data.length ?? 0 }} layoutLineTagIds={knownLines}
-            onScopeChange={id => { if (id !== null) scope(id) }} onSelectEntity={row => { if (row) scope(row.id) }}
-            onOpenPending={() => setTab('unassigned')} />
+        <aside className="space-management-tree" data-expanded={treeExpanded} data-surface="group" aria-label="空间树">
+          <div className="space-management-heading">
+            <h2>空间树</h2>
+            <Button className="space-management-tree-toggle" aria-controls="space-management-tree-content"
+              aria-expanded={treeExpanded} onClick={() => expandTree(open => !open)}>
+              {treeExpanded ? '收起空间树' : '展开空间树'}
+            </Button>
+          </div>
+          <div id="space-management-tree-content">
+            <WorkbenchTree tags={tags} view="space" scopeId={selected?.id ?? null}
+              selectedKey={selected ? 'tag:' + selected.id : null}
+              content={tab === 'children' ? 'space' : 'member'} pendingKind={tab === 'unassigned' ? 'no-space' : null}
+              pendingCounts={{ ...pending, 'no-space': waiting.length }} layoutLineTagIds={knownLines}
+              onScopeChange={id => { if (id !== null) scope(id) }} onSelectEntity={row => { if (row) scope(row.id) }}
+              onOpenPending={() => setTab('unassigned')} />
+          </div>
         </aside>
         <section data-surface="group" aria-label="空间详情">
           {detail.isError && <Alert type="error" message={errorMessage(detail.error)} />}
-          {selectedSpace && (
+          {selectedId !== undefined && entries.isSuccess && !selected && <Alert type="error" message="找不到所选空间。" />}
+          {focusedId !== undefined && placement.isPending && <p role="status">正在读取摆放归属…</p>}
+          {placement.isError && <Alert type="error" message={errorMessage(placement.error)} />}
+          {business.isError && <Alert type="error" message="无法读取业务对象类型和绑定摘要。"
+            action={<Button onClick={() => void business.refetch()}>重试读取</Button>} />}
+          {tab === 'unassigned' ? <h2>待归属摆放</h2> : selectedSpace && (
             <>
               <div className="space-management-heading">
-                <div><h2>{selectedSpace.space.name}</h2><p className="muted">{selectedSpace.path.map(row => row.name).join(' / ')}</p></div>
+                <div>
+                  <p className="muted">{selectedSpace.path.map(row => row.name).join(' / ')}</p>
+                  <h2>{selectedSpace.space.name}</h2>
+                  <code className="space-object-ref">{engineeringObjectKey(spaceRef(selectedSpace.space))}</code>
+                </div>
                 <Actions wrap>
+                  <Button href={assemblyObjectHref(spaceRef(selectedSpace.space))}>查看空间的装配详情</Button>
                   {childKind[selectedSpace.space.kind] && <Button onClick={() => openSpace({
                     kind: childKind[selectedSpace.space.kind]!, parentId: selectedSpace.space.id, name: '',
                   })}>新建{kindName[childKind[selectedSpace.space.kind]!]}</Button>}
@@ -127,39 +184,38 @@ export default function SpaceManagement() {
                   </Popconfirm>
                 </Actions>
               </div>
-              <Descriptions size="small" bordered column={1}>
-                <Descriptions.Item label="空间类型">{kindName[selectedSpace.space.kind]}</Descriptions.Item>
-                {selectedSpace.segment?.mileage && <Descriptions.Item label="工程桩号（米）">
-                  {selectedSpace.segment.mileage.start} 至 {selectedSpace.segment.mileage.end}
-                </Descriptions.Item>}
-                {selectedSpace.segment?.positioning && <Descriptions.Item label="生效定位">
-                  {showVector([selectedSpace.segment.positioning.offsetX, selectedSpace.segment.positioning.offsetY,
-                    selectedSpace.segment.positioning.offsetZ])}
-                  {' · ' + selectedSpace.segment.positioning.source}
-                </Descriptions.Item>}
-                {selectedSpace.space.reference && <Descriptions.Item label="自定义空间参考点">
-                  {showVector(selectedSpace.space.reference.position)} · 旋转 {showVector(selectedSpace.space.reference.rotation)}
-                </Descriptions.Item>}
-                {selectedSpace.referencePoint && <Descriptions.Item label="旧测量参考点">
-                  {showVector([selectedSpace.referencePoint.offsetX, selectedSpace.referencePoint.offsetY, selectedSpace.referencePoint.offsetZ])}
-                </Descriptions.Item>}
-              </Descriptions>
+              <dl className="space-management-facts">
+                <div><dt>装配对象类型</dt><dd>{objectType[selectedSpace.space.kind]}</dd></div>
+                <div><dt>业务对象类型</dt><dd><BusinessType object={spaceRef(selectedSpace.space)} summaries={business.data} /></dd></div>
+                <div><dt>业务绑定</dt><dd><BindingSummary object={spaceRef(selectedSpace.space)} summaries={business.data} /></dd></div>
+                {selectedSpace.segment?.mileage && <div><dt>工程桩号（米）</dt>
+                  <dd>{selectedSpace.segment.mileage.start} 至 {selectedSpace.segment.mileage.end}</dd>
+                </div>}
+                {selectedSpace.segment?.positioning && <div><dt>生效定位</dt>
+                  <dd>{showVector([selectedSpace.segment.positioning.offsetX, selectedSpace.segment.positioning.offsetY,
+                    selectedSpace.segment.positioning.offsetZ])}{' · ' + selectedSpace.segment.positioning.source}</dd>
+                </div>}
+                {selectedSpace.space.reference && <div><dt>自定义空间参考点</dt>
+                  <dd>{showVector(selectedSpace.space.reference.position)} · 旋转 {showVector(selectedSpace.space.reference.rotation)}</dd>
+                </div>}
+                {selectedSpace.referencePoint && <div><dt>旧测量参考点</dt>
+                  <dd>{showVector([selectedSpace.referencePoint.offsetX, selectedSpace.referencePoint.offsetY, selectedSpace.referencePoint.offsetZ])}</dd>
+                </div>}
+              </dl>
             </>
           )}
           <Tabs activeKey={tab} onChange={setTab} items={[
-            { key: 'children', label: '空间节点', children: (
-              <Table dataSource={selectedSpace?.children ?? []} rowKey="id" size="small" pagination={{ pageSize: 12 }} columns={[
-                { title: '名称', render: (_, row) => <Button type="link" onClick={() => scope(row.id)}>{row.name}</Button> },
-                { title: '类型', render: (_, row) => kindName[row.kind] },
-              ]} />
-            ) },
+            { key: 'children', label: '空间节点', children: <ChildSpaces rows={children} summaries={business.data} select={scope} /> },
             { key: 'placements', label: '摆放实例', children: (
               <>
-                {selected && <Button onClick={() => editPlacement({ target: selected.id })}>添加模型摆放</Button>}
-                {rows(selectedSpace?.placements ?? [])}
+                {selected && <Button onClick={() => addPlacement(true)}>添加模型摆放</Button>}
+                <PlacementRows rows={assigned} {...placementRows} />
               </>
             ) },
-            { key: 'unassigned', label: '待归属实例', children: rows(unassigned.data?.data ?? []) },
+            { key: 'unassigned', label: '待归属实例', children: <>
+              {unassigned.isError && <Alert type="error" message={errorMessage(unassigned.error)} />}
+              <PlacementRows rows={waiting} {...placementRows} />
+            </> },
           ]} />
         </section>
       </div>
@@ -177,87 +233,15 @@ export default function SpaceManagement() {
             <Form.Item name="referenceRotation" label="参考点旋转 XYZ（弧度）"><Input /></Form.Item>
             <Actions>
               <Button onClick={() => reference.mutate(false)} loading={reference.isPending}>保存参考点</Button>
-              <Button disabled={!selectedSpace?.space.reference} onClick={() => reference.mutate(true)}>清除自定义参考点</Button>
+              <Button disabled={!spaceDraft.reference} onClick={() => reference.mutate(true)}>清除自定义参考点</Button>
             </Actions>
           </fieldset>}
         </Form>
       </Modal>
-      {placementDraft && <PlacementEditor draft={placementDraft} tags={tags}
-        close={() => editPlacement(null)} onSaved={async () => { editPlacement(null); await refresh() }} />}
+      {addingPlacement && <PlacementEditor target={selected?.kind === 'segment' ? selected.id : undefined} tags={tags}
+        close={closeEditor} onSaved={savedPlacement} />}
+      {focused && entries.data && params.get('edit') === '1' && <PlacementEditor key={focused.id} placement={focused}
+        target={owner?.status === 'assigned' ? owner.segmentId : undefined} tags={tags} close={closeEditor} onSaved={savedPlacement} />}
     </div>
-  )
-}
-
-type FormValues = {
-  name: string; modelId: number; spaceId: number; versionId?: number; anchorKind: 'none' | Anchor['kind']
-  position?: string; rotation?: string; metres?: string; lateral?: number; vertical?: number; heading?: number
-}
-function PlacementEditor({ draft, tags, close, onSaved }: {
-  draft: PlacementDraft; tags: Space[]; close: () => void; onSaved: () => Promise<void>
-}) {
-  const [form] = Form.useForm<FormValues>()
-  const anchorKind = Form.useWatch('anchorKind', form)
-  const row = draft.row
-  const { message } = App.useApp()
-  const models = useQuery({ queryKey: ['placement-models'], queryFn: modelApi.list, enabled: !row })
-  const saved = useMutation({ mutationFn: async (values: FormValues) => {
-    let anchor: Anchor | null = null
-    if (values.anchorKind === 'world') {
-      anchor = { kind: 'world', position: parseVector(values.position), rotation: parseVector(values.rotation) }
-    } else if (values.anchorKind === 'space') {
-      anchor = { kind: 'space', spaceId: values.spaceId, offset: parseVector(values.position), rotation: parseVector(values.rotation) }
-    } else if (values.anchorKind === 'chainage') {
-      const owner = tags.find(item => item.id === values.spaceId)
-      const lineId = owner?.kind === 'line' ? owner.id : owner?.kind === 'segment' ? owner.parentId : null
-      if (!lineId) throw new Error('桩号定位须归属线路或线段。')
-      anchor = { kind: 'chainage', lineId, metres: values.metres ?? '', lateral: values.lateral ?? 0,
-        vertical: values.vertical ?? 0, heading: values.heading ?? 0 }
-    }
-    return spaceApi.savePlacement({ name: values.name?.trim() || undefined, modelId: values.modelId, spaceId: values.spaceId,
-      expectRevision: row?.revision, assetVersionId: values.versionId ?? null, anchor }, row?.id)
-  }, onSuccess: onSaved, onError: error => {
-    const response = (error as { response?: unknown })?.response
-    message.error(response ? errorMessage(error) : (error as Error).message)
-  } })
-  const anchor = row?.anchor
-  return (
-    <Modal title={row ? '调整归属与定位' : '添加模型摆放'} open onCancel={close} onOk={() => form.submit()} confirmLoading={saved.isPending}>
-      <Form form={form} layout="vertical" initialValues={{
-        name: row?.name, spaceId: draft.target ?? undefined, versionId: row?.assetVersionId,
-        anchorKind: anchor?.kind ?? 'none',
-        position: anchor?.kind === 'world' ? anchor.position.join(', ') : anchor?.kind === 'space' ? anchor.offset.join(', ') : '',
-        rotation: anchor?.kind === 'world' || anchor?.kind === 'space' ? anchor.rotation.join(', ') : '0, 0, 0',
-        metres: anchor?.kind === 'chainage' ? String(anchor.metres) : '',
-        lateral: anchor?.kind === 'chainage' ? anchor.lateral : 0,
-        vertical: anchor?.kind === 'chainage' ? anchor.vertical : 0,
-        heading: anchor?.kind === 'chainage' ? anchor.heading : 0,
-      }} onFinish={values => saved.mutate(values)}>
-        <Form.Item name="name" label="摆放实例名称"><Input placeholder="留空时使用模型名称" /></Form.Item>
-        {!row && <Form.Item name="modelId" label="模型" rules={[{ required: true }]}>
-          <Select showSearch optionFilterProp="label" options={(models.data?.data ?? []).filter(model =>
-            !model.isInstance).map(model => ({ value: model.id, label: model.name }))} />
-        </Form.Item>}
-        <Form.Item name="spaceId" label="归属空间" rules={[{ required: true }]}>
-          <Select showSearch optionFilterProp="label" options={tags.map(item => ({
-            value: item.id, label: item.name + ' · ' + kindName[item.kind],
-          }))} />
-        </Form.Item>
-        <Form.Item name="versionId" label="固定资源版本 ID"><InputNumber placeholder="留空使用当前发布版本" min={1} /></Form.Item>
-        <Form.Item name="anchorKind" label="定位方式">
-          <Select options={[{ value: 'none', label: '待定位' }, { value: 'world', label: '隧道坐标' },
-            { value: 'space', label: '所属空间参考点' }, { value: 'chainage', label: '线路桩号' }]} />
-        </Form.Item>
-        {(anchorKind === 'world' || anchorKind === 'space') && <>
-          <Form.Item name="position" label={anchorKind === "space" ? "局部偏移 XYZ（米）" : "位置 XYZ（米）"}><Input /></Form.Item>
-          <Form.Item name="rotation" label="旋转 XYZ（弧度）"><Input /></Form.Item>
-        </>}
-        {anchorKind === 'chainage' && <>
-          <Form.Item name="metres" label="工程桩号"><Input placeholder="K8+005 或 8005" /></Form.Item>
-          <Form.Item name="lateral" label="横向偏移（米，沿增桩方向向右为正）"><InputNumber /></Form.Item>
-          <Form.Item name="vertical" label="高程偏移（米）"><InputNumber /></Form.Item>
-          <Form.Item name="heading" label="朝向偏角（度）"><InputNumber /></Form.Item>
-        </>}
-      </Form>
-    </Modal>
   )
 }

@@ -168,6 +168,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 普通模型通过 `POST /twin/api/spaces/placements` 创建摆放，普通摆放和元模型实例均通过 `PUT /twin/api/spaces/placements/:id` 调整归属。保存时填写 `spaceId`、`anchor` 和更新所需的 `expectRevision`，摆放对象提供当前 `anchor` 和 `revision`。选定工程段时必须符合当前空间层级和段序，定位锚点须与归属路径匹配。`spaceId` 和 `anchor` 同为 `null` 时进入待归属。更换段后，沿原摆放引用读取新工程路径。
 
+空间管理通过 `GET /twin/api/spaces/placements?pending=true` 读取所有待归属摆放，含归属已失效的旧记录。摆放读面返回 `ownership`，并为待归属对象返回空的生效空间路径。
+
 `npm test` 运行公开读写入口的[双线回归](test/engineering-objects.test.js)，核对段序、成员范围、摆放身份、待归属与移段。
 
 #### 空间节点与业务实例
@@ -190,9 +192,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。展开单体和线路后选择工程对象。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
 
-从「待归属摆放」打开待处理实例，或从成员清单打开已有摆放，再用「调整归属」选定目标段。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。若保存后显示定位待处理，根据诊断核对目标段与锚点后重新保存。刷新可用当前摆放链接复核路径、修订和定位。
+从「待归属摆放」或成员清单打开实例，点击「调整归属与定位」进入空间管理中的对应摆放表单。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。保存后，已打开的空间管理与装配管理自动重读受影响的列表、详情和路径，事件流重连后补读当前值。若定位待处理，可按诊断核对目标段与锚点后重新保存。
 
-选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。
+选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。空间管理的详情和列表显示装配对象类型、业务对象类型及只读绑定摘要，也可前往对应的装配详情。
 
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
 

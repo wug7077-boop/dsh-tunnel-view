@@ -1,11 +1,10 @@
-import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import type { Placement } from '@shared/api/spaceApi'
+import { spaceManagementHref } from '@shared/navigation/engineeringObjects'
 import type {
   EngineeringPlacementObject, EngineeringSpaceObject, PlacementAnchor,
 } from '../../../../../src/engineering-objects-contract'
-import { assemblyKey, assemblyQueries, ownershipProblem, placementType, requestMessage } from './assembly-api'
-import PlacementAssignment from './PlacementAssignment'
+import { assemblyQueries, ownershipProblem, placementType, requestMessage } from './assembly-api'
 
 function anchorText(anchor: PlacementAnchor | null) {
   if (!anchor) return '未设置'
@@ -23,33 +22,12 @@ function positioningText(positioning: Placement['positioning']) {
   return (positioning.message ?? '定位待处理。') + candidates
 }
 
-export default function PlacementDetails({ row, ancestors, roots }: {
+export default function PlacementDetails({ row, ancestors }: {
   row: EngineeringPlacementObject
   ancestors: EngineeringSpaceObject[]
-  roots: EngineeringSpaceObject[]
 }) {
-  const [editing, setEditing] = useState(false)
-  const [feedback, setFeedback] = useState<{ text: string; tone: 'danger' | 'success' }>()
-  const client = useQueryClient()
   const location = useQuery(assemblyQueries.positioning(row))
   const pending = row.ownership.status === 'pending'
-
-  async function saved(result: Placement) {
-    // The write returns the diagnosis for the same revision; re-read the members and path from EngineeringObjects.
-    client.setQueryData(['assembly-positioning', row.ref.id, result.revision], result.positioning)
-    await client.invalidateQueries({ queryKey: assemblyKey })
-    setEditing(false)
-    const status = result.positioning.status
-    if (status === 'resolved') setFeedback({ text: '归属已保存，定位已校验。', tone: 'success' })
-    else if (status === 'unplaced') setFeedback({ text: '归属已保存，定位锚点尚未设置。', tone: 'success' })
-    else setFeedback({ text: '归属已保存，定位待处理。请核对所选工程段和定位锚点后重新保存。', tone: 'danger' })
-  }
-
-  async function reload() {
-    await client.invalidateQueries({ queryKey: assemblyKey }, { throwOnError: true })
-    setEditing(false)
-    setFeedback({ tone: 'success', text: '已读取最新摆放。请核对当前归属后再调整。' })
-  }
 
   return <section aria-label="摆放详情">
     <dl className="assembly-facts">
@@ -65,12 +43,6 @@ export default function PlacementDetails({ row, ancestors, roots }: {
           : location.data ? positioningText(location.data) : '正在读取定位诊断…'}
       </dd>
     </dl>
-    {!editing && <button className="btn" type="button" data-variant="primary" onClick={() => {
-      setFeedback(undefined)
-      setEditing(true)
-    }}>调整归属</button>}
-    {editing && <PlacementAssignment row={row} ancestors={ancestors} roots={roots} onSaved={saved} onReload={reload}
-      onCancel={() => setEditing(false)} />}
-    {feedback && <p className="assembly-message" data-tone={feedback.tone} role="status">{feedback.text}</p>}
+    <a className="btn" data-variant="primary" href={spaceManagementHref(row.ref)}>调整归属与定位</a>
   </section>
 }

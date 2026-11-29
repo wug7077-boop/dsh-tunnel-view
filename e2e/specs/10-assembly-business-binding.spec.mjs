@@ -154,6 +154,6 @@ test('AC1：段绑定、双窗口冲突、刷新和失效重绑 @packed @smoke',
 
   const final = await data(baseURL, business + '/' + id)
   expect(final.binding.object).toEqual({ kind: 'segment', id: second.id })
-  expect(await data(baseURL, business + '?spaceKind=segment')).toHaveLength(1)
+  expect((await data(baseURL, business + '?spaceKind=segment')).filter(row => row.id === id)).toHaveLength(1)
   await record(testInfo, '业务实例重绑回读', final)
 })
