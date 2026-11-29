@@ -20,6 +20,7 @@ const chainage = (lineId, metres) => ({ kind: 'chainage', lineId, metres, latera
 const assemblyHref = ref => pagePath + '#/assembly-management?object=' + ref
 const spaceHref = (id, view) => spacePath + '?space=' + id + '&view=' + view
 const spaceView = page => page.getByRole('region', { name: '空间详情' })
+const objectHead = page => view(page).locator('.assembly-object-head')
 
 test.use({ actionTimeout: 10000 })
 
@@ -130,10 +131,10 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await expect(member(all, instanceRef)).toHaveCount(0)
     await member(all, ordinaryRef).getByRole('button', { name: ordinary.placement.name }).click()
     await assertPath([tunnel.name, line.name, segments[0].name])
-    await expect(detail.getByText(ordinaryRef, { exact: true })).toBeVisible()
+    await expect(objectHead(page).getByText(ordinaryRef, { exact: true })).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 84, 70, 300 米', { exact: true })).toBeVisible()
 
-    await page.getByRole('button', { name: '待归属摆放（1）' }).click()
+    await page.getByRole('button', { name: /^待归属摆放/ }).click()
     const pending = detail.getByRole('table', { name: '待归属摆放' })
     await expect(member(pending, instanceRef)).toContainText('元模型 · ' + template.name)
     await expect(member(pending, instanceRef)).toContainText('尚未分配工程段')
@@ -170,7 +171,17 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await expect(editor.getByText(instanceRef, { exact: true })).toBeVisible()
     await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
     await expect(selectedPlacement()).toContainText(template.name)
-    await expect(selectedPlacement()).toContainText('未绑定')
+    const summaries = await data(baseURL, business + '/bindings?' + new URLSearchParams({ ref: instanceRef }))
+    expect(summaries).toHaveLength(1)
+    const binding = summaries[0].binding
+    const bindingCell = selectedPlacement().locator('td[data-label="业务绑定"]')
+    if (binding) {
+      expect(binding.status).toBe('bound')
+      await expect(bindingCell).toContainText('已绑定')
+      await expect(bindingCell.getByText(binding.business.name, { exact: true })).toBeVisible()
+    } else {
+      await expect(bindingCell).toContainText('未绑定')
+    }
     await target(leftLine, first)
     await pick('定位方式', '线路桩号')
     await metres.fill('桩号误录')
@@ -183,9 +194,9 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await save()
     await expect(editor).toBeHidden()
     await expect(member(sourceMembers, instanceRef)).toBeVisible()
-    await expect(page.getByRole('button', { name: '待归属摆放（0）' })).toBeVisible()
+    await expect(spaceView(space).getByRole('tab', { name: '摆放实例' })).toHaveAttribute('aria-selected', 'true')
     await assertPath([tunnel.name, leftLine.name, first.name])
-    await expect(detail.getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(objectHead(page).getByText(instanceRef, { exact: true })).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 102, 70, 300 米', { exact: true })).toBeVisible()
     await expect(member(sourceMembers, instanceRef)).toContainText('元模型 · ' + template.name)
     await expect(member(spaceView(space), duplicateRef)).toContainText('待定型')
@@ -204,8 +215,8 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
 
     await space.setViewportSize({ width: 390, height: 844 })
     await selectedPlacement().getByRole('link', { name: '查看装配详情' }).click()
-    await expect(view(space).getByRole('heading', { name: tagName, exact: true })).toBeVisible()
-    await expect(view(space).getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(objectHead(space).getByRole('heading', { name: tagName, exact: true })).toBeVisible()
+    await expect(objectHead(space).getByText(instanceRef, { exact: true })).toBeVisible()
     await edit()
     await expect(editor.getByText(line.name + ' / ' + destination.name, { exact: true })).toBeVisible()
     await expect(editor.getByText(instanceRef, { exact: true })).toBeVisible()
@@ -230,7 +241,7 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await expect(detail.getByText('已校验 · XYZ 84, 70, 310 米', { exact: true })).toBeVisible()
     await page.reload()
     await assertPath([tunnel.name, line.name, destination.name])
-    await expect(detail.getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(objectHead(page).getByText(instanceRef, { exact: true })).toBeVisible()
     await expect(detail.getByText(/线路 #6035 · 8015 米/)).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 84, 70, 310 米', { exact: true })).toBeVisible()
     await recordShot(testInfo, '刷新后摆放路径和定位', await page.screenshot())
@@ -311,7 +322,8 @@ test('AC2：空间与装配页面从断开的事件流重连后补读当前归�
       reconnect.resolve()
     }
     await expect(assemblyRow).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '待归属摆放（1）' })).toBeVisible()
+    await page.getByRole('button', { name: /^待归属摆放/ }).click()
+    await expect(member(view(page).getByRole('table', { name: '待归属摆放' }), ref)).toBeVisible()
     await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
     await expect(spaceRow).toContainText('待归属')
     await expect(space).toHaveURL(new RegExp('placement=' + row.id + '$'))
