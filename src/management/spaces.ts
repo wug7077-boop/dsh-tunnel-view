@@ -1,7 +1,7 @@
 import { fromSpace } from './model-bounds.js'
-import { validatePlacementAssignment } from './engineering-spaces.js'
+import { engineeringSpaces, validatePlacementAssignment } from './engineering-spaces.js'
 import { asRecord } from '../domain-error.js'
-import type { PlacementAnchor } from '../engineering-objects-contract.js'
+import type { PlacementAnchor, PlacementOwnership } from '../engineering-objects-contract.js'
 import { projectLinearSpans, type ProjectLinearSpanInput } from '../linear-span.js'
 import { normalizeCalibration } from '../mileage.js'
 import { parseChainageExpression } from '../chainage.js'
@@ -143,8 +143,8 @@ export async function locateAnchor(source: TunnelLineSnapshots | undefined, plac
     segmentId: span.tagId, calibrationRevision: calibration.revision, candidateSegmentIds: hits.map(row => row.tagId) }
 }
 
-async function locate(state: State, source: TunnelLineSnapshots | undefined, place: Placement, meshPath?: string, expectedVersion?: number) {
-  const path = spaceAncestors(state, place.spaceId)
+async function locate(state: State, source: TunnelLineSnapshots | undefined, place: Placement,
+  { ownership, path }: { ownership: PlacementOwnership; path: Space[] }, meshPath?: string, expectedVersion?: number) {
   const model = modelOf(state, place.modelId)
   const version = place.assetVersionId === undefined ? currentOf(state, model) : resourceOf(state, place.assetVersionId)
   const placement = await locateAnchor(source, place, path)
@@ -153,7 +153,7 @@ async function locate(state: State, source: TunnelLineSnapshots | undefined, pla
     status: version && expectedVersion === version.id && meshRow ? 'resolved' : 'stale',
     ...(version && expectedVersion === version.id && meshRow ? meshRow : { nodePath: meshPath }),
   }
-  return { ...place, path, positioning: placement, model: { id: model.id, name: model.name, enabled: model.enabled },
+  return { ...place, ownership, path, positioning: placement, model: { id: model.id, name: model.name, enabled: model.enabled },
     resource: version ? { id: version.id, version: version.version, sha256: version.sha256, meshCount: version.meshes?.length ?? 0 } : null, mesh }
 }
 
@@ -176,14 +176,22 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
     return space
   }, 'space')
   if (head === 'placements') {
-    if (!rawId && method === 'GET') return Promise.all(state.placements
-      .filter(row => query.has('spaceId') ? row.spaceId === positiveId(query.get('spaceId')) :
+    const hierarchy = engineeringSpaces(state.spaces, source)
+    if (!rawId && method === 'GET') {
+      const pending = query.get('pending') === 'true'
+      const rows = state.placements.filter(row => query.has('spaceId') ? row.spaceId === positiveId(query.get('spaceId')) :
         query.get('unassigned') === 'true' ? row.spaceId === null : true)
-      .map(row => locate(state, source, row)))
+      const placements = await Promise.all(rows.map(async row => {
+        const relation = await hierarchy.ownershipOf(row.spaceId)
+        return pending && relation.ownership.status === 'assigned' ? null : locate(state, source, row, relation)
+      }))
+      return placements.filter(row => row !== null)
+    }
     if (rawId && method === 'GET') {
       const meshPath = query.get('meshPath') ?? undefined
       if (meshPath !== undefined && !query.has('versionId')) return failure(400, '网格定位须携带原资源版本。')
-      return locate(state, source, unique(state.placements, positiveId(rawId), '摆放实例'), meshPath,
+      const row = unique(state.placements, positiveId(rawId), '摆放实例')
+      return locate(state, source, row, await hierarchy.ownershipOf(row.spaceId), meshPath,
         query.has('versionId') ? positiveId(query.get('versionId')) : undefined)
     }
     if ((!rawId && method === 'POST') || (rawId && method === 'PUT')) return catalog.write(async draft => {
@@ -215,7 +223,9 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
         placement.assetVersionId = version?.id
       }
       placement.revision++
-      return locate(draft, source, placement)
+      const ownership: PlacementOwnership = placement.spaceId === null
+        ? { status: 'pending', storedSpaceId: null, reason: 'unassigned' } : { status: 'assigned', segmentId: placement.spaceId }
+      return locate(draft, source, placement, { ownership, path })
     }, 'space')
     if (rawId && method === 'DELETE') return catalog.write(draft => {
       const placement = unique(draft.placements, positiveId(rawId), '摆放实例')
@@ -234,9 +244,11 @@ export async function spatialRequest(catalog: Catalog, source: TunnelLineSnapsho
     const snapshot = line ? await source?.read(line.id) : null
     const segment = snapshot && space.kind === 'segment' ? segmentOf(snapshot, id) : undefined
     if (rawId || action) return failure(404, '空间接口不存在。')
+    const hierarchy = engineeringSpaces(state.spaces, source)
     return { space, path, children: state.spaces.filter(row => row.parentId === id), segment,
       referencePoint: segment ? await source?.readReferencePoint?.(line!.id, id) : undefined,
-      placements: await Promise.all(state.placements.filter(row => row.spaceId === id).map(row => locate(state, source, row))) }
+      placements: await Promise.all(state.placements.filter(row => row.spaceId === id)
+        .map(async row => locate(state, source, row, await hierarchy.ownershipOf(row.spaceId)))) }
   }
   return catalog.write(async draft => {
     const space = unique(draft.spaces, id, '空间')

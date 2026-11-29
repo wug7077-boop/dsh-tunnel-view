@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
+import { spaceManagementHref } from '@shared/navigation/engineeringObjects'
 import type {
   EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
@@ -153,7 +154,10 @@ export default function AssemblyManagement() {
   const surface = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const refresh = (spaces: boolean) => {
-      if (spaces) void client.invalidateQueries({ queryKey: assemblyKey })
+      if (spaces) {
+        void client.invalidateQueries({ queryKey: assemblyKey })
+        void client.invalidateQueries({ queryKey: ['assembly-positioning'] })
+      }
       void client.invalidateQueries({ queryKey: businessKey })
     }
     return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
@@ -199,9 +203,9 @@ export default function AssemblyManagement() {
       <ObjectPath ancestors={ancestors} select={select} />
       <div className="assembly-object-head"><h2>{item.name}</h2><code>{objectId(item.ref)}</code></div>
       {'businessType' in item
-        ? <PlacementDetails key={objectId(item.ref)} row={item} ancestors={ancestors} roots={roots.data ?? []} />
+        ? <PlacementDetails key={objectId(item.ref)} row={item} ancestors={ancestors} />
         : <>
-          <a className="assembly-link assembly-space-link" href={'/twin/tags#/tags?space=' + item.ref.id + '&view=' + (item.ref.kind === 'segment' ? 'placements' : 'children')}>
+          <a className="assembly-link assembly-space-link" href={spaceManagementHref(item.ref)}>
             去空间管理
           </a>
           <Members row={item} expanded={params.get('view') === 'expanded'} select={select} switchView={switchView} />

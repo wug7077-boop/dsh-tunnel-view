@@ -10,8 +10,12 @@ const objectId = (object: EngineeringObjectRef) => object.kind + ':' + object.id
 
 export const engineeringBusinessApi = {
   async summaries(refs: EngineeringObjectRef[]) {
-    const query = new URLSearchParams(refs.map(ref => ['ref', objectId(ref)]))
-    return (await apiClient.get<{ data: EngineeringBusinessSummary[] }>(prefix + '/bindings?' + query)).data
+    const batches: Array<Promise<{ data: EngineeringBusinessSummary[] }>> = []
+    for (let start = 0; start < refs.length; start += 200) {
+      const query = new URLSearchParams(refs.slice(start, start + 200).map(ref => ['ref', objectId(ref)]))
+      batches.push(apiClient.get<{ data: EngineeringBusinessSummary[] }>(prefix + '/bindings?' + query))
+    }
+    return (await Promise.all(batches)).flatMap(response => response.data)
   },
   async list(spaceKind?: EngineeringSpaceKind) {
     return (await apiClient.get<{ data: BusinessInstanceSummary[] }>(prefix, { params: { spaceKind } })).data

@@ -1,18 +1,28 @@
 // AC2：只经打包插件公开页面与接口，核对摆放归属、定位、刷新回读及 Open Design 底稿。
 import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
 import { call, ensureModel, leftLine, leftSegments, line, must, segments, tunnel } from '../harness/seed-minimal.mjs'
 
 const pagePath = '/twin/assembly-management'
+const spacePath = '/twin/tags#/tags'
 const objects = '/twin/api/engineering-objects'
 const placements = '/twin/api/spaces/placements'
+const business = '/twin/api/business-objects'
 const metaModels = '/twin/api/meta-models'
 const prototypePath = '/__e2e__/assembly-management-prototype/'
 const prototypeDir = new URL('../../docs/explanation/design/assembly-management-prototype/', import.meta.url)
+const bindingPrototypePath = '/__e2e__/space-assembly-binding/'
 const data = async (origin, url, method, body) => must(await call(origin, url, { method, body }), 200, url).body.data
 const view = page => page.getByRole('region', { name: '装配明细' })
-const member = (region, ref) => region.getByRole('row').filter({ has: region.page().getByRole('cell', { name: ref, exact: true }) })
+const member = (region, ref) => region.getByRole('row').filter({ has: region.page().getByText(ref, { exact: true }) })
 const chainage = (lineId, metres) => ({ kind: 'chainage', lineId, metres, lateral: 0, vertical: 0, heading: 0 })
+const assemblyHref = ref => pagePath + '#/assembly-management?object=' + ref
+const spaceHref = (id, view) => spacePath + '?space=' + id + '&view=' + view
+const spaceView = page => page.getByRole('region', { name: '空间详情' })
+const objectHead = page => view(page).locator('.assembly-object-head')
+
+test.use({ actionTimeout: 10000 })
 
 async function layout(page) {
   return page.evaluate(() => ({
@@ -72,12 +82,12 @@ test('AC2：底稿与实包页面在 1440×1000 和 390×844 保持对应布局 
   await draft.close()
 })
 
-test('AC2：双线树、反查、待归属分配、跨线改段和定位诊断可刷新回读 @packed @smoke',
-  async ({ page, baseURL, monitor }, testInfo) => {
+test('AC2：空间管理保存待归属和跨线改段，装配成员与定位明细自动回读 @packed @smoke',
+  async ({ page, context, baseURL, monitor }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 1000 })
     const ordinary = await ensureModel(baseURL)
-    const first = segments[0]
-    const destination = leftSegments[1]
+    const first = leftSegments[0]
+    const destination = segments[1]
     const duplicate = await data(baseURL, placements, 'POST', { modelId: ordinary.model.id, name: ordinary.placement.name,
       spaceId: leftSegments[0].tagId, anchor: chainage(leftLine.tagId, 8005) })
     const template = await data(baseURL, metaModels, 'POST', { name: 'AC2 车道指示器' })
@@ -120,87 +130,263 @@ test('AC2：双线树、反查、待归属分配、跨线改段和定位诊断�
     await expect(member(all, ordinaryRef)).toContainText('普通模型')
     await expect(member(all, instanceRef)).toHaveCount(0)
     await member(all, ordinaryRef).getByRole('button', { name: ordinary.placement.name }).click()
-    await assertPath([tunnel.name, line.name, first.name])
-    await expect(detail.getByText(ordinaryRef, { exact: true })).toBeVisible()
+    await assertPath([tunnel.name, line.name, segments[0].name])
+    await expect(objectHead(page).getByText(ordinaryRef, { exact: true })).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 84, 70, 300 米', { exact: true })).toBeVisible()
 
-    await page.getByRole('button', { name: '待归属摆放（1）' }).click()
+    await page.getByRole('button', { name: /^待归属摆放/ }).click()
     const pending = detail.getByRole('table', { name: '待归属摆放' })
     await expect(member(pending, instanceRef)).toContainText('元模型 · ' + template.name)
     await expect(member(pending, instanceRef)).toContainText('尚未分配工程段')
     await member(pending, instanceRef).getByRole('button', { name: tagName }).click()
     await expect(pathBar).toHaveCount(0)
-    const editor = detail.getByRole('form', { name: '调整归属' })
-    const edit = () => detail.getByRole('button', { name: '调整归属', exact: true }).click()
+    const space = await context.newPage()
+    const sourceAssembly = await context.newPage()
+    const destinationAssembly = await context.newPage()
+    await Promise.all([
+      space.goto(page.url()),
+      sourceAssembly.goto(assemblyHref('segment:' + first.tagId)),
+      destinationAssembly.goto(assemblyHref('segment:' + destination.tagId)),
+    ])
+    const sourceMembers = view(sourceAssembly).getByRole('table', { name: '直属成员' })
+    const destinationMembers = view(destinationAssembly).getByRole('table', { name: '直属成员' })
+    await expect(member(sourceMembers, duplicateRef)).toBeVisible()
+    await expect(view(destinationAssembly).getByText('当前范围没有成员。')).toBeVisible()
+
+    const editor = space.getByRole('dialog', { name: '调整归属与定位' })
+    const edit = () => view(space).getByRole('link', { name: '调整归属与定位', exact: true }).click()
+    const pick = async (label, option) => {
+      await editor.getByRole('combobox', { name: label, exact: true }).click()
+      await space.locator('.ant-select-dropdown:visible').getByText(option, { exact: true }).click()
+    }
     const target = async (branch, segment) => {
-      await editor.getByLabel(/^线路/).selectOption(String(branch.tagId))
-      await editor.getByLabel('目标工程段').selectOption(String(segment.tagId))
+      await pick('归属空间', branch.name + ' / ' + segment.name)
     }
     const save = () => editor.getByRole('button', { name: '保存归属' }).click()
     const metres = editor.getByLabel('工程桩号')
+    const selectedPlacement = () => spaceView(space).getByRole('row').filter({ has: space.getByText(instanceRef, { exact: true }) })
 
     await edit()
-    await target(line, first)
-    await editor.getByLabel('定位方式').selectOption('chainage')
+    await expect(space).toHaveURL(new RegExp('/twin/tags#/tags\\?placement=' + instanceId + '&edit=1$'))
+    await expect(editor.getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
+    await expect(selectedPlacement()).toContainText(template.name)
+    const summaries = await data(baseURL, business + '/bindings?' + new URLSearchParams({ ref: instanceRef }))
+    expect(summaries).toHaveLength(1)
+    const binding = summaries[0].binding
+    const bindingCell = selectedPlacement().locator('td[data-label="业务绑定"]')
+    if (binding) {
+      expect(binding.status).toBe('bound')
+      await expect(bindingCell).toContainText('已绑定')
+      await expect(bindingCell.getByText(binding.business.name, { exact: true })).toBeVisible()
+    } else {
+      await expect(bindingCell).toContainText('未绑定')
+    }
+    await target(leftLine, first)
+    await pick('定位方式', '线路桩号')
     await metres.fill('桩号误录')
     monitor.expectStatus('PUT', instancePath, 400)
     await save()
     await expect(editor.getByRole('alert')).toContainText('桩号无效')
-    await expect(editor.getByLabel('目标工程段')).toHaveValue(String(first.tagId))
+    await expect(editor.getByText(leftLine.name + ' / ' + first.name, { exact: true })).toBeVisible()
     expect((await data(baseURL, engineeringPath)).object).toEqual(initial)
     await metres.fill('K8+005')
     await save()
-    await expect(detail.getByRole('status')).toContainText('归属已保存，定位已校验')
-    await expect(page.getByRole('button', { name: '待归属摆放（0）' })).toBeVisible()
-    await assertPath([tunnel.name, line.name, first.name])
-    await page.reload()
-    await assertPath([tunnel.name, line.name, first.name])
-    await expect(detail.getByText(instanceRef, { exact: true })).toBeVisible()
-    await expect(detail.getByText('已校验 · XYZ 84, 70, 300 米', { exact: true })).toBeVisible()
-    await pickTree(first.name)
-    await expect(member(lists(), ordinaryRef)).toContainText('普通模型')
-    await expect(member(lists(), instanceRef)).toContainText('元模型 · ' + template.name)
-    await member(lists(), instanceRef).getByRole('button', { name: tagName }).click()
+    await expect(editor).toBeHidden()
+    await expect(member(sourceMembers, instanceRef)).toBeVisible()
+    await expect(spaceView(space).getByRole('tab', { name: '摆放实例' })).toHaveAttribute('aria-selected', 'true')
+    await assertPath([tunnel.name, leftLine.name, first.name])
+    await expect(objectHead(page).getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(detail.getByText('已校验 · XYZ 102, 70, 300 米', { exact: true })).toBeVisible()
+    await expect(member(sourceMembers, instanceRef)).toContainText('元模型 · ' + template.name)
+    await expect(member(spaceView(space), duplicateRef)).toContainText('待定型')
 
     // 服务允许保留已保存的归属并返回定位待处理；管理员用同一表单更正桩号。
-    await edit()
-    await target(leftLine, destination)
+    await selectedPlacement().getByRole('button', { name: '调整归属与定位' }).click()
+    await target(line, destination)
     await expect(metres).toHaveValue('8005')
     await save()
-    await expect(detail.getByRole('status')).toContainText('归属已保存，定位待处理。请核对所选工程段和定位锚点')
-    await expect(detail.getByText(/桩号未命中所属段/)).toBeVisible()
-    await assertPath([tunnel.name, leftLine.name, destination.name])
+    await expect(editor).toBeHidden()
+    await expect(selectedPlacement()).toContainText('桩号未命中所属段')
+    await expect(member(sourceMembers, instanceRef)).toHaveCount(0)
+    await expect(member(sourceMembers, duplicateRef)).toBeVisible()
+    await expect(member(destinationMembers, instanceRef)).toBeVisible()
+    await assertPath([tunnel.name, line.name, destination.name])
+
+    await space.setViewportSize({ width: 390, height: 844 })
+    await selectedPlacement().getByRole('link', { name: '查看装配详情' }).click()
+    await expect(objectHead(space).getByRole('heading', { name: tagName, exact: true })).toBeVisible()
+    await expect(objectHead(space).getByText(instanceRef, { exact: true })).toBeVisible()
     await edit()
+    await expect(editor.getByText(line.name + ' / ' + destination.name, { exact: true })).toBeVisible()
+    await expect(editor.getByText(instanceRef, { exact: true })).toBeVisible()
+    await recordShot(testInfo, '窄屏从同一摆放回到归属表单', await space.screenshot())
+
+    const beforeConflict = await data(baseURL, instancePath)
+    const refreshPlacement = space.waitForResponse(response => new URL(response.url()).pathname === instancePath &&
+      response.request().method() === 'GET' && response.ok())
+    await data(baseURL, instancePath, 'PUT', { spaceId: destination.tagId,
+      expectRevision: beforeConflict.revision, anchor: beforeConflict.anchor })
+    await refreshPlacement
+    await metres.fill('K8+015')
+    monitor.expectStatus('PUT', instancePath, 409)
+    await save()
+    await expect(editor.getByRole('alert')).toContainText('资料已更新')
+    await expect(metres).toHaveValue('K8+015')
+    await editor.getByRole('button', { name: '取消', exact: true }).click()
+    await selectedPlacement().getByRole('button', { name: '调整归属与定位' }).click()
     await metres.fill('K8+015')
     await save()
-    await expect(detail.getByRole('status')).toContainText('归属已保存，定位已校验')
+    await expect(editor).toBeHidden()
+    await expect(detail.getByText('已校验 · XYZ 84, 70, 310 米', { exact: true })).toBeVisible()
     await page.reload()
-    await assertPath([tunnel.name, leftLine.name, destination.name])
-    await expect(detail.getByText(instanceRef, { exact: true })).toBeVisible()
-    await expect(detail.getByText(/线路 #7035 · 8015 米/)).toBeVisible()
-    await expect(detail.getByText('已校验 · XYZ 102, 70, 310 米', { exact: true })).toBeVisible()
+    await assertPath([tunnel.name, line.name, destination.name])
+    await expect(objectHead(page).getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(detail.getByText(/线路 #6035 · 8015 米/)).toBeVisible()
+    await expect(detail.getByText('已校验 · XYZ 84, 70, 310 米', { exact: true })).toBeVisible()
     await recordShot(testInfo, '刷新后摆放路径和定位', await page.screenshot())
 
     const result = await data(baseURL, engineeringPath)
     expect(result.object).toMatchObject({ ref: initial.ref, modelId: initial.modelId, businessType: initial.businessType,
-      anchor: chainage(leftLine.tagId, 8015), revision: initial.revision + 3 })
-    expect(result.ancestors.map(row => row.ref.id)).toEqual([tunnel.id, leftLine.tagId, destination.tagId])
+      anchor: chainage(line.tagId, 8015), revision: initial.revision + 4 })
+    expect(result.ancestors.map(row => row.ref.id)).toEqual([tunnel.id, line.tagId, destination.tagId])
     const located = await data(baseURL, instancePath)
-    expect(located.positioning).toMatchObject({ status: 'resolved', segmentId: destination.tagId, position: [102, 70, 310] })
+    expect(located.positioning).toMatchObject({ status: 'resolved', segmentId: destination.tagId, position: [84, 70, 310] })
+
+    await view(destinationAssembly).getByRole('link', { name: '去空间管理', exact: true }).click()
+    await expect(spaceView(destinationAssembly).getByRole('heading', { name: destination.name, exact: true })).toBeVisible()
+    await expect(spaceView(destinationAssembly).getByRole('tab', { name: '摆放实例' })).toHaveAttribute('aria-selected', 'true')
+    await spaceView(destinationAssembly).getByRole('link', { name: '查看空间的装配详情' }).click()
+    await expect(member(view(destinationAssembly).getByRole('table', { name: '直属成员' }), instanceRef)).toBeVisible()
 
     await pickTree(destination.name)
     await expect(member(lists(), instanceRef)).toHaveCount(1)
     await expect(lists().getByRole('row')).toHaveCount(2)
-    await tree.getByRole('button', { name: '展开 ' + line.name }).click()
+    await tree.getByRole('button', { name: '展开 ' + leftLine.name }).click()
     await pickTree(first.name)
-    await expect(member(lists(), ordinaryRef)).toHaveCount(1)
+    await expect(member(lists(), duplicateRef)).toHaveCount(1)
     await expect(member(lists(), instanceRef)).toHaveCount(0)
-    await pickTree(leftLine.name)
+    await pickTree(line.name)
     await expand()
     await expect(member(all, instanceRef)).toHaveCount(1)
-    await expect(member(all, duplicateRef)).toHaveCount(1)
+    await expect(member(all, ordinaryRef)).toHaveCount(1)
     await pickTree(tunnel.name)
     await expand()
     await expect(all.getByRole('row')).toHaveCount(4)
+
+    await space.goto(spaceHref(tunnel.id, 'children'))
+    const child = spaceView(space).getByRole('row').filter({ has: space.getByRole('button', { name: line.name, exact: true }) })
+    await expect(child).toContainText('未绑定')
+    const businessName = 'AC2 线路巡检'
+    await data(baseURL, business, 'POST', { name: businessName, object: { kind: 'line', id: line.tagId } })
+    await expect(child).toContainText('已绑定')
+    await expect(child).toContainText(businessName)
+    await child.getByRole('button', { name: line.name, exact: true }).click()
+    await expect(spaceView(space).locator('dl').getByText(businessName, { exact: true })).toBeVisible()
     await record(testInfo, 'AC2 归属和定位回读', { initial, ...result, positioning: located.positioning })
+  })
+
+test('AC2：空间与装配页面从断开的事件流重连后补读当前归属 @packed @smoke',
+  async ({ page, context, baseURL }, testInfo) => {
+    const { model } = await ensureModel(baseURL)
+    const segment = segments[1]
+    const row = await data(baseURL, placements, 'POST', { modelId: model.id, name: 'AC2 重连摆放',
+      spaceId: segment.tagId, anchor: chainage(line.tagId, 8015) })
+    const ref = 'placement:' + row.id
+    const space = await context.newPage()
+    const reconnect = Promise.withResolvers()
+    const connections = { assembly: 0, space: 0 }
+    for (const [key, target] of [['assembly', page], ['space', space]]) {
+      await target.route('**' + business + '/events', async route => {
+        // Close the initial stream and hold the real reconnect until after a committed change.
+        if (++connections[key] === 1) {
+          await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 50\n\n' })
+          return
+        }
+        await reconnect.promise
+        await route.continue()
+      })
+    }
+    const assemblyRow = member(view(page), ref)
+    const spaceRow = spaceView(space).getByRole('row').filter({ has: space.getByText(ref, { exact: true }) })
+    const url = spacePath + '?placement=' + row.id
+    try {
+      await Promise.all([page.goto(assemblyHref('segment:' + segment.tagId)), space.goto(url)])
+      await expect(assemblyRow).toBeVisible()
+      await expect(spaceRow).toContainText(segment.name)
+      await expect.poll(() => connections).toEqual({ assembly: 2, space: 2 })
+      await data(baseURL, placements + '/' + row.id, 'PUT', { spaceId: null, anchor: null, expectRevision: row.revision })
+      await expect(assemblyRow).toBeVisible()
+      await expect(spaceView(space).getByRole('tab', { name: '摆放实例' })).toHaveAttribute('aria-selected', 'true')
+    } finally {
+      reconnect.resolve()
+    }
+    await expect(assemblyRow).toHaveCount(0)
+    await page.getByRole('button', { name: /^待归属摆放/ }).click()
+    await expect(member(view(page).getByRole('table', { name: '待归属摆放' }), ref)).toBeVisible()
+    await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
+    await expect(spaceRow).toContainText('待归属')
+    await expect(space).toHaveURL(new RegExp('placement=' + row.id + '$'))
+    await record(testInfo, '事件流重连后的原摆放引用', { ref, connections })
+    const latest = await data(baseURL, placements + '/' + row.id)
+    await data(baseURL, placements + '/' + row.id, 'DELETE', { expectRevision: latest.revision })
+  })
+
+test('AC2：空间和装配页面在桌面并排，窄屏堆叠且表格可读 @packed @smoke',
+  async ({ page, context, baseURL }, testInfo) => {
+    await ensureModel(baseURL)
+    const source = process.env.TUNNEL_OPEN_DESIGN_BINDING_DIR
+    const prototype = source ? await context.newPage() : null
+    if (prototype) {
+      const types = { 'space-management.html': 'text/html', 'assembly-management.html': 'text/html',
+        'binding.css': 'text/css', 'workbench.css': 'text/css', 'prototype.js': 'text/javascript' }
+      await prototype.route('**' + bindingPrototypePath + '*', route => {
+        const name = new URL(route.request().url()).pathname.split('/').at(-1)
+        return types[name] ? route.fulfill({ path: join(source, name), contentType: types[name] + '; charset=utf-8' }) : route.abort()
+      })
+    }
+    const screens = [
+      { name: 'space', title: '空间管理', url: spaceHref(segments[0].tagId, 'placements'),
+        tree: '.space-management-grid aside', details: 'section[aria-label="空间详情"]' },
+      { name: 'assembly', title: '装配管理', url: assemblyHref('segment:' + segments[0].tagId),
+        tree: '.assembly-tree', details: '.assembly-surface' },
+    ]
+    const measurements = []
+    for (const screen of screens) {
+      for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 844 }]) {
+        const targets = [{ label: 'packed', page, url: screen.url, tree: screen.tree, details: screen.details }]
+        if (prototype) targets.push({ label: 'open-design', page: prototype,
+          url: bindingPrototypePath + screen.name + '-management.html?space=segment:5117',
+          tree: '.binding-space-tree', details: '.binding-body > section:first-child' })
+        for (const target of targets) {
+          await target.page.setViewportSize(viewport)
+          await target.page.goto(target.url)
+          const heading = target.page.getByRole('heading', { name: screen.title, exact: true })
+          await expect(heading).toBeVisible()
+          const details = target.page.locator(target.details)
+          await expect(details.locator('tbody tr').first()).toBeVisible()
+          if (viewport.width < 900 && screen.name === 'space' && target.label === 'packed') {
+            const reveal = target.page.getByRole('button', { name: '展开空间树' })
+            await expect(reveal).toHaveAttribute('aria-expanded', 'false')
+            await reveal.click()
+            await expect(target.page.locator('#space-management-tree-content')).toBeVisible()
+            await target.page.getByRole('button', { name: '收起空间树' }).click()
+          }
+          await settle(target.page)
+          const tree = await target.page.locator(target.tree).boundingBox()
+          const panel = await details.boundingBox()
+          const sizes = await details.evaluate(node => {
+            const table = node.querySelector('.ant-table-wrapper') ?? node.querySelector('table')
+            return { overflow: document.documentElement.scrollWidth - innerWidth, tableOverflow: table.scrollWidth - table.clientWidth }
+          })
+          expect(sizes.overflow).toBeLessThanOrEqual(1)
+          expect(sizes.tableOverflow).toBeLessThanOrEqual(1)
+          if (viewport.width === 1440) expect(tree.x + tree.width).toBeLessThan(panel.x)
+          else expect(tree.y + tree.height).toBeLessThanOrEqual(panel.y)
+          measurements.push({ screen: screen.name, target: target.label, viewport, tree, panel, ...sizes })
+          await recordShot(testInfo, screen.name + '-' + target.label + '-' + viewport.width, await target.page.screenshot())
+        }
+      }
+    }
+    await record(testInfo, '空间和装配同尺寸原型对照', measurements)
   })
