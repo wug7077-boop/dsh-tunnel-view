@@ -170,13 +170,33 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 `npm test` 运行公开读写入口的[双线回归](test/engineering-objects.test.js)，核对段序、成员范围、摆放身份、待归属与移段。
 
+#### 空间节点与业务实例
+
+资产插件在受保护的 `/twin/api/business-objects` 下提供业务实例和主绑定。单体、线路、段使用原工程对象引用。业务实例拥有独立 ID 和修订，可登记人工状态与更新时间，以及多条资料标题和 HTTP(S) 链接或已有文件引用。空间与业务实例各最多有一个主绑定。绑定变化后，工程成员继续按空间目录查询。
+
+| 方法与路径（相对业务实例前缀） | 用途 |
+| --- | --- |
+| `GET /` | 列出业务实例，可用 `spaceKind=tunnel\|line\|segment` 选取同类实例。 |
+| `GET /:id` | 回读状态、资料及当前绑定。引用失效时返回原空间引用和名称。 |
+| `GET /bindings?ref=segment:123&ref=line:12` | 批量读取业务类型和绑定摘要。无绑定为 `null`，失效为 `invalid`。未知且无绑定的引用省略。 |
+| `POST /` | 同次提交创建并绑定，填写 `{ object: { kind, id }, name }`。 |
+| `PUT /:id/binding` | 用 `{ object, expectRevision }` 绑定现有实例。传 `object: null` 解除绑定，原实例、状态和资料可继续读取。已有有效绑定时先解除，失效时可直接重绑。 |
+| `PATCH /:id` | 用 `{ expectRevision, status?, documents? }` 保存。状态提交文本或 `null`，资料提交 `{ title, reference }[]` 并替换当前列表。 |
+| `GET /events` | 同源事件流。提交后的 `change` 事件携带 `{ kind: 'space' \| 'business' }`，连接和重连时重新读取。 |
+
+接口用 `{ code, data, message }` 信封，写入回执包含 `id` 和 `revision`。目标不存在或已失效时拒绝绑定，主绑定被占用或业务修订落后时返回 409。其他插件用 `dsh-tunnel-view/engineering-objects-contract` 读取 `tunnelEngineeringBusiness` 的同一份摘要、详情及宿主内提交通知。
+
 ### 装配管理
 
 装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。展开单体和线路后选择工程对象。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
 
 从「待归属摆放」打开待处理实例，或从成员清单打开已有摆放，再用「调整归属」选定目标段。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。若保存后显示定位待处理，根据诊断核对目标段与锚点后重新保存。刷新可用当前摆放链接复核路径、修订和定位。
 
+选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。
+
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
+
+业务详情沿用固定的 Open Design 底稿。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑工程段绑定、状态资料、刷新及失效恢复。 [业务详情底稿](https://github.com/wug7077-boop/dsh-tunnel-view/blob/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding/assembly-management.html) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
 ## 独立场景大屏与容器管理
 

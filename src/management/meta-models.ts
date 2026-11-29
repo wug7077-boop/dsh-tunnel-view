@@ -180,7 +180,7 @@ export async function metaRequest(catalog: Catalog, route: string, method: strin
       return { message: '实例已删除。', tagId: row.legacyTagId ?? row.id }
     }
     return failure(405, '元模型实例不支持该操作。')
-  })
+  }, 'space')
   const id = positiveId(head)
   const meta = metaOf(state, id)
   if (!sub && method === 'GET') return metaWire(state, meta, true)
@@ -246,5 +246,5 @@ export async function metaRequest(catalog: Catalog, route: string, method: strin
       return { message: '实例已清空。', deletedCount: before - draft.placements.length }
     }
     return failure(405, '元模型接口不支持该操作。')
-  })
+  }, !sub || sub === 'instances' ? 'space' : undefined)
 }

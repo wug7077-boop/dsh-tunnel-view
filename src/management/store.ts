@@ -3,7 +3,7 @@ import { open, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { HttpDomainError } from '../domain-error.js'
 import type { EngineeringSpaceKind, PlacementAnchor } from '../engineering-objects-contract.js'
-import { replaceSceneJson } from '../scene-config-write.js'
+import { replaceSceneJson, serializeFileWrite } from '../scene-config-write.js'
 import type { RemoteStorage } from './storage.js'
 
 export type Vector = [number, number, number]
@@ -92,8 +92,7 @@ export function requireRevision(value: unknown, revision: number) {
   if (value !== revision) failure(409, '资料已更新，请刷新后重新编辑。')
 }
 
-export function openCatalog(directory: string | undefined, remote?: RemoteStorage) {
-  let pending: Promise<unknown> = Promise.resolve()
+export function openCatalog(directory: string | undefined, remote?: RemoteStorage, onSpaceChange?: () => void) {
   const root = () => directory ?? failure(503, '请在独立 DSH 配置中设置 management.dataDir。')
   const file = () => join(root(), 'catalog.json')
   async function readLocal(): Promise<State> {
@@ -110,21 +109,24 @@ export function openCatalog(directory: string | undefined, remote?: RemoteStorag
     }
   }
   const read = async () => await remote?.read() ?? await readLocal()
-  function write<T>(change: (state: State) => T | Promise<T>): Promise<T> {
-    if (remote) return remote.write(readLocal, change)
-    const operation = pending.then(async () => {
-      const state = await read()
-      const result = await change(state)
+  function withLocalSnapshot<T>(operationOnState: (state: State) => T | Promise<T>): Promise<T> {
+    return serializeFileWrite(file(), async () => operationOnState(await readLocal()))
+  }
+  async function write<T>(change: (state: State) => T | Promise<T>, changed?: 'space'): Promise<T> {
+    const result = await (remote ? remote.write(readLocal, change) : withLocalSnapshot(async state => {
+      const value = await change(state)
       await replaceSceneJson(file(), state)
-      return result
-    })
-    pending = operation.catch(() => undefined)
-    return operation
+      return value
+    }))
+    if (changed) onSpaceChange?.()
+    return result
   }
   const asset = (token: string) => join(root(), 'assets', token + '.glb')
   const keyOf = (resource: Resource) => resource.objectKey ?? 'managed/' + resource.fileToken + '.glb'
   return {
-    read, write, asset,
+    read, write, asset, withLocalSnapshot,
+    readForBinding: async (transaction: Parameters<RemoteStorage['readForBinding']>[0]) =>
+      await remote?.readForBinding(transaction) ?? await readLocal(),
     async publishAsset(resource: Resource, temporary: string) {
       if (remote) await remote.put(temporary, keyOf(resource))
       else await rename(temporary, asset(resource.fileToken))

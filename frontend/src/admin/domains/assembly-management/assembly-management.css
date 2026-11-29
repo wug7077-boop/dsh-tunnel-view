@@ -219,6 +219,58 @@
   margin-block-start: 16px;
 }
 
+.assembly-space-link {
+  display: inline-flex;
+  align-items: center;
+}
+
+.assembly-business,
+.assembly-business-panels > section {
+  margin-block-start: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--assembly-border);
+}
+
+.assembly-business-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 0 16px;
+}
+
+.assembly-documents {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.assembly-documents li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 6px;
+}
+
+.assembly-business-fields {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.assembly-business-fields label {
+  display: grid;
+  gap: 6px;
+}
+
+.assembly-business-fields :is(input, select) {
+  min-width: 0;
+  width: 100%;
+}
+
 @media (max-width: 1050px) {
   .assembly-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -1,6 +1,8 @@
 import type {} from '@deepseek-ai/cordis'
 
 export const engineeringObjectsService = 'tunnelEngineeringObjects'
+export const engineeringBusinessService = 'tunnelEngineeringBusiness'
+export const engineeringBusinessPath = '/twin/api/business-objects'
 
 export type EngineeringSpaceKind = 'tunnel' | 'line' | 'segment'
 export interface EngineeringSpaceRef { kind: EngineeringSpaceKind; id: number }
@@ -60,8 +62,74 @@ export interface EngineeringObjects {
   listPendingPlacements(): Promise<EngineeringPlacementObject[]>
 }
 
+export type BusinessTypeSummary =
+  | { kind: 'space'; spaceKind: EngineeringSpaceKind; name: string }
+  | { kind: 'meta-model'; metaModelId: number; name: string | null }
+  | { kind: 'catalog'; id: number; name: string }
+
+export interface BusinessBindingSummary {
+  object: EngineeringObjectRef
+  objectName: string
+  business: { id: string; name: string }
+  status: 'bound' | 'invalid'
+}
+
+export interface EngineeringBusinessSummary {
+  object: EngineeringObjectRef
+  businessType: BusinessTypeSummary | null
+  binding: BusinessBindingSummary | null
+}
+
+export interface BusinessInstanceSummary {
+  id: string
+  name: string
+  businessType: BusinessTypeSummary
+  binding: BusinessBindingSummary | null
+  revision: number
+}
+
+export interface BusinessDocument {
+  title: string
+  /** An HTTP(S) link or an opaque reference to an existing file. */
+  reference: string
+}
+
+export interface BusinessInstance extends BusinessInstanceSummary {
+  status: { text: string; updatedAt: string } | null
+  documents: BusinessDocument[]
+}
+
+export interface BusinessCreateInput {
+  object: EngineeringObjectRef
+  name: string
+}
+
+export interface BusinessBindingInput {
+  object: EngineeringObjectRef | null
+  expectRevision: number
+}
+
+export interface BusinessInstanceUpdate {
+  expectRevision: number
+  status?: string | null
+  documents?: BusinessDocument[]
+}
+
+export type BusinessWriteReceipt = Pick<BusinessInstance, 'id' | 'revision'>
+
+export type EngineeringAssemblyChange = { kind: 'space' | 'business' }
+
+export interface EngineeringBusiness {
+  listSummaries(refs: EngineeringObjectRef[]): Promise<EngineeringBusinessSummary[]>
+  listInstances(spaceKind?: EngineeringSpaceKind): Promise<BusinessInstanceSummary[]>
+  getInstance(id: string): Promise<BusinessInstance>
+  /** Notifications are emitted by this host after a successful commit. Read current data when subscribing. */
+  subscribe(listener: (change: EngineeringAssemblyChange) => void): () => void
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     tunnelEngineeringObjects: EngineeringObjects
+    tunnelEngineeringBusiness: EngineeringBusiness
   }
 }

@@ -1,10 +1,14 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { ServerResponse } from 'node:http'
 import { isAbsolute } from 'node:path'
 import { HttpDomainError } from '../domain-error.js'
+import { engineeringBusinessPath, type EngineeringAssemblyChange } from '../engineering-objects-contract.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
 import { openRemoteStorage, readStorageSettings } from './storage.js'
 import { acceptAsset, sendAsset } from './assets.js'
+import { openBusinessStore } from './business-store.js'
 import { engineeringObjectRequest, engineeringObjects } from './engineering-objects.js'
+import { engineeringBusiness } from './engineering-business.js'
 import { spatialRequest, type TunnelSpaceSeed } from './spaces.js'
 import { modelRequest } from './models.js'
 import { metaRequest } from './meta-models.js'
@@ -12,20 +16,68 @@ import { currentOf, failure, modelOf, openCatalog, positiveId, resourceOf } from
 
 export interface ManagementConfig { dataDir: string; storageConfigFile?: string; spaceSeed?: TunnelSpaceSeed }
 
+function assemblyChanges(ctx: Context) {
+  const listeners = new Set<(change: EngineeringAssemblyChange) => void>()
+  const streams = new Set<ServerResponse>()
+  const subscribe = (listener: (change: EngineeringAssemblyChange) => void) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  }
+  ctx.effect(() => () => {
+    for (const stream of streams) stream.end()
+    listeners.clear()
+  })
+  return {
+    subscribe,
+    publish(kind: EngineeringAssemblyChange['kind']) {
+      for (const listener of [...listeners]) {
+        try { listener({ kind }) } catch { /* A subscriber must not change a committed result. */ }
+      }
+    },
+    listen(res: ServerResponse) {
+      if (streams.size >= 64) return failure(503, '已达到装配变更连接上限。')
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store, no-transform',
+        'x-accel-buffering': 'no',
+      })
+      streams.add(res)
+      const send = (frame: string) => {
+        if (!res.destroyed && !res.writableEnded && !res.write(frame)) res.end()
+      }
+      const unsubscribe = subscribe(change => send(
+        'event: change\ndata: ' + JSON.stringify({ code: 0, data: change, message: 'ok' }) + '\n\n',
+      ))
+      const keepAlive = setInterval(() => send(': heartbeat\n\n'), 15000)
+      res.once('close', () => {
+        clearInterval(keepAlive)
+        unsubscribe()
+        streams.delete(res)
+      })
+      send(': connected\n\n')
+    },
+  }
+}
+
 export async function registerManagement(ctx: Context, config?: ManagementConfig) {
   if (config && (typeof config.dataDir !== 'string' || !isAbsolute(config.dataDir))) {
     throw new Error('management.dataDir 必须是独立数据目录的绝对路径。')
   }
-  const remote = config?.storageConfigFile
-    ? openRemoteStorage(await readStorageSettings(config.storageConfigFile)) : undefined
+  const settings = config?.storageConfigFile ? await readStorageSettings(config.storageConfigFile) : undefined
+  const remote = settings ? openRemoteStorage(settings) : undefined
   if (remote) {
     ctx.effect(() => () => { void remote.close() })
     await remote.init()
   }
-  const catalog = openCatalog(config?.dataDir, remote)
+  const changes = assemblyChanges(ctx)
+  const catalog = openCatalog(config?.dataDir, remote, () => changes.publish('space'))
+  const businessStore = openBusinessStore(catalog, config?.dataDir, settings?.databaseUrl)
+  ctx.effect(() => () => { void businessStore.close() })
+  await businessStore.init()
+  const business = engineeringBusiness(catalog, businessStore, changes.subscribe, () => changes.publish('business'))
   const objects = engineeringObjects(catalog, () => ctx.get('tunnelLineSnapshots'))
-  for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects']) {
-    const prefix = '/twin/api/' + group
+  for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects', 'business-objects']) {
+    const prefix = group === 'business-objects' ? engineeringBusinessPath : '/twin/api/' + group
     ctx.effect(() => registerProtectedHandler(ctx, prefix, async (req, res) => {
       function json(status: number, message: string, data?: unknown) {
         res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -36,6 +88,15 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
         const path = url.pathname.slice(prefix.length).replace(/\/$/, '')
         const method = req.method ?? 'GET'
         if (group === 'engineering-objects') return json(200, 'ok', await engineeringObjectRequest(objects, path, method))
+        if (group === 'business-objects') {
+          if (path === '/events') {
+            if (method !== 'GET') return failure(405, '变更事件接口只支持订阅。')
+            allowOrigin(req)
+            return changes.listen(res)
+          }
+          const input = method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readInput(req, 512 * 1024) : {}
+          return json(200, 'ok', await business.request(path, method, url.searchParams, input))
+        }
         const file = /^\/assets\/(\d+)$/.exec(path)
         if (group === 'model-versions' && file) {
           const id = positiveId(file[1])
@@ -77,11 +138,11 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
         failure(404, '管理接口不存在。')
       } catch (error) {
         if (res.headersSent) { res.end(); return }
-        const data = group === 'engineering-objects' ? null : undefined
+        const data = group === 'engineering-objects' || group === 'business-objects' ? null : undefined
         if (error instanceof HttpDomainError) return json(error.status, error.message, data)
         json(500, '无法完成管理操作，请检查数据目录及其访问权限。', data)
       }
     }, 'prefix'))
   }
-  return { catalog, objects }
+  return { catalog, objects, business: business.service }
 }
