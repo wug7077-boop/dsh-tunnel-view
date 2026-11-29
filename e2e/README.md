@@ -104,19 +104,15 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/09-assembly-dialogue.spec.mjs` | 从 DSH Web 对话输入中文操作，通过本地脚本模型生成可重复的工具调用。实际调度、对象解析、正式页面执行和回执使用已安装实包。核对所有对象类型的两种动作、重叠续办、回执串线拒绝、未打开页面、多窗口、三屏选格和越界建议 |
 | `specs/10-assembly-business-binding.spec.mjs` | 工程段绑定与失效恢复、逐摆放定型、同类及唯一绑定、元模型原实例号、移段和解绑后状态资料回读。记录 1440×1000、390×844 的段和摆放业务详情截图与布局 |
 
-复跑空间与装配绑定的原型对照时，将 `TUNNEL_OPEN_DESIGN_BINDING_DIR` 指向含 `space-management.html` 和 `assembly-management.html` 的目录。08 记录实包与底稿的 1440×1000、390×844 和 320×844 截图、树和详情区的位置及横向溢出。[工单 #41 固定底稿](https://github.com/wug7077-boop/dsh-tunnel-view/tree/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding)
-
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 
 ### 空间业务绑定
 
-实包用例可同时从固定方案提交读取 Open Design 底稿，核对装配与业务类型字段、同尺寸的状态与资料排列，以及横向溢出。将底稿解包到任一临时目录，再用环境变量指定产物所在目录。 [Open Design 产生文件](https://github.com/wug7077-boop/dsh-tunnel-view/tree/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding)
+从仓库根目录运行以下命令。08 对照两页的空间树和详情区在 1440×1000、390×844 和 320×844 下的排列与横向溢出。10 对照段与摆放的业务类型字段、状态和资料布局。截图和测量值随本轮报告保存。 [正式底稿和生成清单](../docs/explanation/design/space-assembly-binding/README.md)
 
 ```sh
-binding_design_dir=$(mktemp -d)
-binding_design_path='.scratch/assembly-space-business-binding/design/Open Design/space-assembly-binding'
-git archive 3868de46c5f2689cf8984e30d6ff8fba74f08a32 -- "$binding_design_path" | tar -x -C "$binding_design_dir"
-TUNNEL_OPEN_DESIGN_BINDING_DIR="$binding_design_dir/$binding_design_path" npm run test:e2e:smoke -- 10-assembly-business-binding
+TUNNEL_OPEN_DESIGN_BINDING_DIR="$PWD/docs/explanation/design/space-assembly-binding" \
+  npm run test:e2e:smoke -- 08-assembly-management 10-assembly-business-binding
 ```
 
 如需连 PostgreSQL 复跑插件回归，把 `TUNNEL_TEST_POSTGRES_URL` 指向隔离测试服务器。测试连接使用有建库权限的角色，创建并回收本轮临时数据库。 `npm test` 或构建后的 `node --test test/engineering-objects.test.js` 均可运行。

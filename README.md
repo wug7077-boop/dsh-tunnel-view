@@ -192,7 +192,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 ### 装配管理
 
-装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。展开单体和线路后选择工程对象。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
+装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。在「空间对象」树展开单体和线路后选择节点。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
 
 从「待归属摆放」或成员清单打开实例，点击「调整归属与定位」进入空间管理中的对应摆放表单。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。保存后，已打开的空间管理与装配管理自动重读受影响的列表、详情和路径，事件流重连后补读当前值。若定位待处理，可按诊断核对目标段与锚点后重新保存。
 
@@ -200,7 +200,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-manage
 
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
 
-普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [业务详情底稿](https://github.com/wug7077-boop/dsh-tunnel-view/blob/3868de46c5f2689cf8984e30d6ff8fba74f08a32/.scratch/assembly-space-business-binding/design/Open%20Design/space-assembly-binding/assembly-management.html) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
+普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [空间管理与装配管理设计说明、两页底稿及生成清单](docs/explanation/design/space-assembly-binding/README.md) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
 ## 独立场景大屏与容器管理
 

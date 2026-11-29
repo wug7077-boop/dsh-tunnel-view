@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 空间管理 · 绑定设计稿",
+  "entry": "Open Design/space-assembly-binding/space-management.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "workbench.css",
+    "binding.css",
+    "prototype.js"
+  ],
+  "createdAt": "2026-11-29T04:37:17.392Z",
+  "updatedAt": "2026-11-29T04:37:17.392Z",
+  "sourceSkillId": "od:prototype:frontend-design"
+}

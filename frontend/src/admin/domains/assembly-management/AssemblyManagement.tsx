@@ -60,7 +60,7 @@ function TreeBranch({ row, controls }: { row: EngineeringSpaceObject; controls: 
       {members.isError ? <li><Failure error={members.error} retry={members.refetch} /></li>
         : members.isPending ? <li><p className="assembly-message" role="status">正在读取下级对象…</p></li>
         : children.length ? children.map(child => <TreeBranch key={objectId(child.ref)} row={child} controls={controls} />)
-        : <li><p className="assembly-message">没有下级工程对象。</p></li>}
+        : <li><p className="assembly-message">没有下级空间对象。</p></li>}
     </ul>}
   </li>
 }
@@ -84,12 +84,12 @@ function AssemblyTree({ roots, selected, reveal, select }: {
     toggle: row => setOverrides(previous => ({ ...previous, [objectId(row.ref)]: !isOpen(row) })),
   }
   return <section className="panel assembly-tree" aria-labelledby="assembly-tree-title">
-    <h2 id="assembly-tree-title">工程对象</h2>
+    <h2 id="assembly-tree-title">空间对象</h2>
     {roots.isError ? <Failure error={roots.error} retry={roots.refetch} />
-      : roots.isPending ? <p className="assembly-message" role="status">正在读取工程对象…</p>
+      : roots.isPending ? <p className="assembly-message" role="status">正在读取空间对象…</p>
       : roots.data?.length ? <ul className="assembly-list">
         {roots.data.map(row => <TreeBranch key={objectId(row.ref)} row={row} controls={controls} />)}
-      </ul> : <p className="assembly-message">暂无工程对象，请在「空间与对象」导入或创建工程空间。</p>}
+      </ul> : <p className="assembly-message">暂无空间对象，请前往「空间管理」导入或创建空间。</p>}
   </section>
 }
 
@@ -230,7 +230,7 @@ export default function AssemblyManagement() {
     </>
   } else {
     content = <p className="assembly-message" role="status">
-      {ref || roots.isPending ? '正在读取装配明细…' : '选择工程对象或待归属摆放查看明细。'}
+      {ref || roots.isPending ? '正在读取装配明细…' : '选择空间对象或待归属摆放查看装配明细。'}
     </p>
   }
 
