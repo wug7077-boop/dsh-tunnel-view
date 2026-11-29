@@ -1,6 +1,8 @@
-import type {
-  BusinessBindingInput, BusinessCreateInput, BusinessInstance, BusinessInstanceSummary, BusinessInstanceUpdate,
-  BusinessWriteReceipt, EngineeringAssemblyChange, EngineeringBusinessSummary, EngineeringObjectRef, EngineeringSpaceKind,
+import {
+  businessTypeKey, type BusinessBindingInput, type BusinessCatalogType, type BusinessCreateInput, type BusinessInstance,
+  type BusinessInstanceSummary, type BusinessInstanceUpdate, type BusinessTypeRef, type BusinessWriteReceipt,
+  type EngineeringAssemblyChange, type EngineeringBusinessSummary, type EngineeringObjectRef, type EngineeringSpaceKind,
+  type PlacementBusinessTypeInput,
 } from '../../../../src/engineering-objects-contract'
 import { apiClient, resolveApiUrl } from './client'
 
@@ -10,11 +12,25 @@ const objectId = (object: EngineeringObjectRef) => object.kind + ':' + object.id
 
 export const engineeringBusinessApi = {
   async summaries(refs: EngineeringObjectRef[]) {
-    const query = new URLSearchParams(refs.map(ref => ['ref', objectId(ref)]))
-    return (await apiClient.get<{ data: EngineeringBusinessSummary[] }>(prefix + '/bindings?' + query)).data
+    const batches: Array<Promise<{ data: EngineeringBusinessSummary[] }>> = []
+    for (let start = 0; start < refs.length; start += 200) {
+      const query = new URLSearchParams(refs.slice(start, start + 200).map(ref => ['ref', objectId(ref)]))
+      batches.push(apiClient.get<{ data: EngineeringBusinessSummary[] }>(prefix + '/bindings?' + query))
+    }
+    return (await Promise.all(batches)).flatMap(response => response.data)
   },
-  async list(spaceKind?: EngineeringSpaceKind) {
-    return (await apiClient.get<{ data: BusinessInstanceSummary[] }>(prefix, { params: { spaceKind } })).data
+  async list(filter?: BusinessTypeRef | EngineeringSpaceKind) {
+    const params = typeof filter === 'string' ? { spaceKind: filter } : filter ? { type: businessTypeKey(filter) } : undefined
+    return (await apiClient.get<{ data: BusinessInstanceSummary[] }>(prefix, { params })).data
+  },
+  async types() {
+    return (await apiClient.get<{ data: BusinessCatalogType[] }>(prefix + '/types')).data
+  },
+  async addType(name: string) {
+    return (await apiClient.post<{ data: BusinessCatalogType }>(prefix + '/types', { name })).data
+  },
+  async setPlacementType(id: number, input: PlacementBusinessTypeInput) {
+    return (await apiClient.put<{ data: { id: number; revision: number } }>(prefix + '/placements/' + id + '/type', input)).data
   },
   async get(id: string) {
     return (await apiClient.get<{ data: BusinessInstance }>(instance(id))).data

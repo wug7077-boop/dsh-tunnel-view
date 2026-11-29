@@ -5,13 +5,16 @@ import { subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
 import type {
   EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
-import { assemblyKey, assemblyQueries, businessKey, objectId, ownershipProblem, placementType, requestMessage } from './assembly-api'
+import {
+  assemblyKey, assemblyQueries, assemblyTypeName, businessKey, businessQueries, businessTypeName, objectId,
+  ownershipProblem, placementType, requestMessage,
+} from './assembly-api'
 import BusinessDetails from './BusinessDetails'
+import { BusinessDirectory, ObjectBusiness } from './ObjectBusiness'
+import PlacementBusiness from './PlacementBusiness'
 import PlacementDetails from './PlacementDetails'
-import { BusinessDirectory, SpaceBusiness } from './SpaceBusiness'
 import './assembly-management.css'
 
-const kindLabel = { tunnel: '单体', line: '线路', segment: '段' }
 type SelectObject = (ref: EngineeringObjectRef, focusDetails?: boolean) => void
 
 function parseObject(value: string | null): EngineeringObjectRef | undefined {
@@ -49,7 +52,7 @@ function TreeBranch({ row, controls }: { row: EngineeringSpaceObject; controls: 
         aria-controls={open ? listId : undefined} onClick={() => controls.toggle(row)} /> : <span />}
       <button type="button" className="assembly-node" aria-pressed={controls.selected === objectId(row.ref)}
         onClick={() => controls.select(row.ref, false)}>
-        <span>{row.name}</span><small>{kindLabel[row.ref.kind]}</small>
+        <span>{row.name}</span><small>{assemblyTypeName[row.ref.kind]}</small>
       </button>
     </div>
     {open && <ul className="assembly-list" id={listId}>
@@ -105,22 +108,34 @@ function ObjectPath({ ancestors, select }: { ancestors: EngineeringSpaceObject[]
 function MemberTable({ rows, select, label, pending = false }: {
   rows: EngineeringObject[]; select: SelectObject; label: string; pending?: boolean
 }) {
+  const summaries = useQuery(businessQueries.summaries(rows.map(row => row.ref)))
   if (!rows.length) return <p className="assembly-message">{pending ? '没有待归属摆放。' : '当前范围没有成员。'}</p>
-  return <table className="table assembly-table" aria-label={label}>
-    <thead><tr><th scope="col">对象</th><th scope="col">类型</th><th scope="col">对象 ID</th></tr></thead>
-    <tbody>{rows.map(row => {
-      const ref = objectId(row.ref)
-      const placement = 'businessType' in row
-      return <tr key={ref}>
-        <td data-label="对象"><ObjectLink row={row} select={select} /></td>
-        <td data-label="类型"><div>
-          {placement ? placementType(row) : kindLabel[row.ref.kind]}
-          {pending && placement && <small>{ownershipProblem(row.ownership)}</small>}
-        </div></td>
-        <td data-label="对象 ID"><code>{ref}</code></td>
-      </tr>
-    })}</tbody>
-  </table>
+  const byRef = new Map(summaries.data?.map(summary => [objectId(summary.object), summary]))
+  return <>
+    {summaries.isError && <Failure error={summaries.error} retry={summaries.refetch} />}
+    <table className="table assembly-table assembly-members" aria-label={label}>
+      <thead><tr><th scope="col">对象</th><th scope="col">装配对象类型</th>
+        <th scope="col">业务对象类型</th><th scope="col">业务绑定</th><th scope="col">对象 ID</th></tr></thead>
+      <tbody>{rows.map(row => {
+        const ref = objectId(row.ref)
+        const summary = byRef.get(ref)
+        const placement = 'businessType' in row
+        return <tr key={ref}>
+          <td data-label="对象"><ObjectLink row={row} select={select} /></td>
+          <td data-label="装配对象类型"><div>
+            {assemblyTypeName[row.ref.kind]}
+            {pending && placement && <small>{ownershipProblem(row.ownership)}</small>}
+          </div></td>
+          <td data-label="业务对象类型"><div>
+            {summary ? businessTypeName(summary.businessType) : summaries.isPending ? '读取中…' : '—'}
+            {placement && <small>{placementType(row)}</small>}
+          </div></td>
+          <td data-label="业务绑定">{summary ? summary.binding ? '已绑定' : '未绑定' : '—'}</td>
+          <td data-label="对象 ID"><code>{ref}</code></td>
+        </tr>
+      })}</tbody>
+    </table>
+  </>
 }
 
 function Members({ row, expanded, select, switchView }: {
@@ -205,8 +220,9 @@ export default function AssemblyManagement() {
             去空间管理
           </a>
           <Members row={item} expanded={params.get('view') === 'expanded'} select={select} switchView={switchView} />
-          <SpaceBusiness key={objectId(item.ref)} row={item} openInstance={openBusiness} selectObject={select} />
+          <ObjectBusiness key={objectId(item.ref)} object={item.ref} openInstance={openBusiness} selectObject={select} />
         </>}
+      {'businessType' in item && <PlacementBusiness key={'business-' + objectId(item.ref)} row={item} openInstance={openBusiness} selectObject={select} />}
     </>
   } else {
     content = <p className="assembly-message" role="status">

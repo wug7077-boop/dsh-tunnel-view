@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { asRecord } from '../domain-error.js'
-import type {
-  BusinessBindingSummary, BusinessInstance, BusinessInstanceSummary, BusinessTypeSummary, BusinessWriteReceipt,
-  EngineeringBusiness, EngineeringBusinessSummary, EngineeringObjectRef, EngineeringSpaceKind,
+import {
+  businessTypeKey, type BusinessBindingSummary, type BusinessCatalogType, type BusinessInstance, type BusinessInstanceSummary,
+  type BusinessTypeRef, type BusinessTypeSummary, type BusinessWriteReceipt, type EngineeringBusiness,
+  type EngineeringBusinessSummary, type EngineeringObjectRef, type EngineeringSpaceKind,
 } from '../engineering-objects-contract.js'
 import { objectKey, type BusinessRecord, type openBusinessStore } from './business-store.js'
 import { engineeringSpaces } from './engineering-spaces.js'
@@ -18,14 +19,22 @@ function objectRef(kind: unknown, id: unknown): EngineeringObjectRef {
 
 function targetRef(input: unknown) {
   const { kind, id } = asRecord(input)
-  const ref = objectRef(kind, id)
-  if (ref.kind === 'placement') return failure(400, '当前只支持绑定单体、线路和段。')
-  return ref
+  return objectRef(kind, id)
 }
 
 function instanceId(value: string) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(value)) return failure(400, '业务实例标识无效。')
   return value
+}
+
+function typeFilter(value: string): BusinessTypeRef {
+  const [kind, key, extra] = value.split(':')
+  if (extra === undefined) {
+    if (kind === 'space' && isSpaceKind(key)) return { kind, spaceKind: key }
+    if (kind === 'catalog') return { kind, id: positiveId(key) }
+    if (kind === 'meta-model') return { kind, metaModelId: positiveId(key) }
+  }
+  return failure(400, '业务对象类型无效。')
 }
 
 function assemblyView(state: State) {
@@ -49,6 +58,14 @@ function assemblyView(state: State) {
       return { name: row.name, type: { kind: 'space', spaceKind: ref.kind, name: spaceNames[ref.kind] } }
     }
   }
+  function bindingTarget(ref: EngineeringObjectRef, selection?: BusinessCatalogType) {
+    const current = object(ref)
+    if (!current) return failure(404, ref.kind === 'placement' ? '目标摆放已失效或不存在。' : '目标空间已失效或不存在。')
+    const type = current.type ?? selection
+    if (!type) return failure(409, '请先设置摆放的业务对象类型。')
+    if (type.kind === 'meta-model' && type.name === null) return failure(409, '摆放引用的元模型已失效。')
+    return { name: current.name, type }
+  }
   function binding(row: BusinessRecord): BusinessBindingSummary | null {
     if (!row.target) return null
     const current = object(row.target.ref)
@@ -61,7 +78,7 @@ function assemblyView(state: State) {
     const { id, name, businessType, revision } = row
     return { id, name, businessType, revision, binding: binding(row) }
   }
-  return { object, binding, summary }
+  return { object, bindingTarget, binding, summary }
 }
 
 function documentReference(value: unknown) {
@@ -73,23 +90,36 @@ function documentReference(value: unknown) {
 
 export function engineeringBusiness(
   catalog: Catalog, store: ReturnType<typeof openBusinessStore>, subscribe: EngineeringBusiness['subscribe'],
-  onBusinessChange: () => void,
+  onBusinessChange: (placementId?: number) => void,
 ) {
-  const readView = async () => assemblyView(await catalog.read())
+  async function readView() {
+    const state = await catalog.read()
+    if (await store.registerMetaInstances(state)) onBusinessChange()
+    return assemblyView(state)
+  }
   async function listSummaries(refs: EngineeringObjectRef[]): Promise<EngineeringBusinessSummary[]> {
     if (!refs.length) return []
-    const records = new Map<string, BusinessRecord>()
-    for (const row of await store.bindings(refs)) {
-      if (row.target) records.set(objectKey(row.target.ref), row)
-    }
     const view = await readView()
     const unique = new Map(refs.map(ref => [objectKey(ref), ref]))
+    const [bound, selections] = await Promise.all([
+      store.bindings(refs),
+      store.placementTypes([...unique.values()].filter(ref => ref.kind === 'placement').map(ref => ref.id)),
+    ])
+    const records = new Map<string, BusinessRecord>()
+    for (const row of bound) {
+      if (row.target) records.set(objectKey(row.target.ref), row)
+    }
+    const placementTypes = new Map(selections.map(row => [row.placementId, row]))
     const summaries: EngineeringBusinessSummary[] = []
     for (const [key, ref] of unique) {
       const row = records.get(key)
       const object = view.object(ref)
+      const ordinary = ref.kind === 'placement' && object?.type === null
+      const selection = ordinary ? placementTypes.get(ref.id) : undefined
       if (object || row) summaries.push({
-        object: ref, businessType: object?.type ?? row?.businessType ?? null, binding: row ? view.binding(row) : null,
+        object: ref, businessType: object ? object.type ?? selection?.type ?? null : row?.businessType ?? null,
+        ...(ordinary ? { typeRevision: selection?.revision ?? 0 } : {}),
+        binding: row ? view.binding(row) : null,
       })
     }
     return summaries
@@ -97,20 +127,25 @@ export function engineeringBusiness(
 
   const service: EngineeringBusiness = {
     listSummaries, subscribe,
-    async listInstances(spaceKind) {
-      const rows = await store.list(spaceKind)
+    async listInstances(filter) {
       const view = await readView()
+      const type = typeof filter === 'string' ? { kind: 'space' as const, spaceKind: filter }
+        : filter && typeFilter(businessTypeKey(filter))
+      const rows = await store.list(type)
       return rows.map(view.summary).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN') || a.id.localeCompare(b.id))
     },
     async getInstance(id): Promise<BusinessInstance> {
-      const row = requireInstance(await store.get(instanceId(id)))
-      return { ...(await readView()).summary(row), status: row.status, documents: row.documents }
+      const key = instanceId(id)
+      const view = await readView()
+      const row = requireInstance(await store.get(key))
+      return { ...view.summary(row), status: row.status, documents: row.documents }
     },
   }
 
   async function write(
     id: string, target: EngineeringObjectRef | null, plan: Parameters<typeof store.write>[2],
   ): Promise<BusinessWriteReceipt> {
+    if (!target && /^\d+$/.test(id)) await readView()
     const row = await store.write(id, target, plan)
     onBusinessChange()
     return { id: row.id, revision: row.revision }
@@ -124,10 +159,9 @@ export function engineeringBusiness(
     const target = targetRef(input.object)
     const name = label(input.name, '实例名称')
     const id = randomUUID()
-    return write(id, target, (current, state) => {
+    return write(id, target, (current, state, selection) => {
       if (current) return failure(409, '业务实例已存在，请重新提交。')
-      const object = assemblyView(state!).object(target)
-      if (object?.type?.kind !== 'space') return failure(404, '目标空间已失效或不存在。')
+      const object = assemblyView(state!).bindingTarget(target, selection)
       return { id, name, businessType: object.type, target: { ref: target, name: object.name },
         revision: 1, status: null, documents: [] }
     })
@@ -135,15 +169,15 @@ export function engineeringBusiness(
 
   function bind(id: string, input: Record<string, unknown>) {
     const target = input.object === null ? null : targetRef(input.object)
-    return write(id, target, (current, state) => {
+    return write(id, target, (current, state, selection) => {
       const row = requireInstance(current)
       requireRevision(input.expectRevision, row.revision)
       if (!target) return { ...row, target: null, revision: row.revision + 1 }
       const view = assemblyView(state!)
-      const object = view.object(target)
-      if (object?.type?.kind !== 'space') return failure(404, '目标空间已失效或不存在。')
-      if (row.businessType.kind !== 'space' || row.businessType.spaceKind !== target.kind) {
-        return failure(409, '业务实例类型与目标空间类型不匹配。')
+      const object = view.bindingTarget(target, selection)
+      if (businessTypeKey(row.businessType) !== businessTypeKey(object.type)) {
+        const targetLabel = target.kind === 'placement' ? '目标摆放的业务对象类型' : '目标空间类型'
+        return failure(409, '业务实例类型与' + targetLabel + '不匹配。')
       }
       const previous = view.binding(row)
       if (previous?.status === 'bound') {
@@ -151,6 +185,23 @@ export function engineeringBusiness(
       }
       return { ...row, target: { ref: target, name: object.name }, revision: row.revision + 1 }
     })
+  }
+
+  async function createType(input: Record<string, unknown>) {
+    const type = await store.createType(label(input.name, '业务对象类型名称'))
+    onBusinessChange()
+    return type
+  }
+
+  async function setPlacementType(id: number, input: Record<string, unknown>) {
+    const typeId = positiveId(input.typeId)
+    const { expectRevision } = input
+    if (typeof expectRevision !== 'number' || !Number.isSafeInteger(expectRevision) || expectRevision < 0) {
+      return failure(400, '业务对象类型修订无效。')
+    }
+    const result = await store.setPlacementType(id, { typeId, expectRevision })
+    onBusinessChange(id)
+    return result
   }
 
   function update(id: string, input: Record<string, unknown>) {
@@ -180,7 +231,19 @@ export function engineeringBusiness(
       if (method !== 'GET') return failure(405, '业务实例目录不支持该操作。')
       const kind = query.get('spaceKind')
       if (kind !== null && !isSpaceKind(kind)) return failure(400, '空间类型无效。')
-      return service.listInstances(kind ?? undefined)
+      const type = query.get('type')
+      if (type !== null && kind !== null) return failure(400, '请选择一种类型筛选方式。')
+      return service.listInstances(type === null ? kind ?? undefined : typeFilter(type))
+    }
+    if (route === '/types') {
+      if (method === 'POST') return createType(input)
+      if (method === 'GET') return store.listTypes()
+      return failure(405, '类型目录不支持该操作。')
+    }
+    const placementType = /^\/placements\/(\d+)\/type$/.exec(route)
+    if (placementType) {
+      if (method !== 'PUT') return failure(405, '摆放类型接口只支持设置类型。')
+      return setPlacementType(positiveId(placementType[1]), input)
     }
     if (route === '/bindings') {
       if (method !== 'GET') return failure(405, '绑定摘要接口只支持读取。')

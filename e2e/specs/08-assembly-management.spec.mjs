@@ -11,7 +11,7 @@ const prototypePath = '/__e2e__/assembly-management-prototype/'
 const prototypeDir = new URL('../../docs/explanation/design/assembly-management-prototype/', import.meta.url)
 const data = async (origin, url, method, body) => must(await call(origin, url, { method, body }), 200, url).body.data
 const view = page => page.getByRole('region', { name: '装配明细' })
-const member = (region, ref) => region.getByRole('row').filter({ has: region.page().getByRole('cell', { name: ref, exact: true }) })
+const member = (region, ref) => region.getByRole('row').filter({ has: region.page().getByText(ref, { exact: true }) })
 const chainage = (lineId, metres) => ({ kind: 'chainage', lineId, metres, lateral: 0, vertical: 0, heading: 0 })
 
 async function layout(page) {
