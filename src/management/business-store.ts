@@ -256,6 +256,11 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
   }
   return {
     async init() {
+      const { rows } = await pool.query(`SELECT
+        to_regclass('tunnel_view.business_instances') IS NOT NULL
+        AND to_regclass('tunnel_view.business_types') IS NOT NULL
+        AND to_regclass('tunnel_view.business_placement_types') IS NOT NULL AS ready`)
+      if (rows[0]?.ready) return
       await pool.query(`CREATE TABLE IF NOT EXISTS tunnel_view.business_instances (
         id text PRIMARY KEY,
         revision bigint NOT NULL,
