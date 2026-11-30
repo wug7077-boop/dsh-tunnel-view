@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
 import { openAssemblyBoard, openAssemblyChat } from '../harness/assembly-chat-browser.mjs'
 import { seedDialogueBoard } from '../harness/dialogue-runner.mjs'
@@ -105,6 +105,9 @@ function assertOverlap(run, version) {
 }
 
 test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版本入组及仅重跑批次失败项 @packed @smoke @webgl', async ({ page, context }, info) => {
+  const homes = [state.hosts.a, workbench, runner, empty].map(host => resolve(host.profileDir, '../..'))
+  expect(new Set(homes).size).toBe(homes.length)
+  await record(info, '会话宿主隔离目录', homes)
   await page.setViewportSize(narrow)
   await page.goto(path)
   const catalog = await get(workbench.origin, '/catalog')

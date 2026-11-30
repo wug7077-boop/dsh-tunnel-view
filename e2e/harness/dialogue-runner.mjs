@@ -86,12 +86,14 @@ async function viewportState(canvas) {
   }), null, { timeout: 5_000 })
 }
 
-async function evidenceOf(row, canvas) {
+async function evidenceOf(row, canvas, chat) {
   const evidence = []
-  if (canvas) {
+  const shots = [[canvas, '本轮执行后视口'], [row.error && chat, 'DSH 会话现场']]
+  for (const [target, label] of shots) {
+    if (!target) continue
     try {
-      const image = await canvas.screenshot({ type: 'jpeg', quality: 72, timeout: 5_000 })
-      evidence.push({ kind: 'screenshot', label: '本轮执行后视口', mime: 'image/jpeg',
+      const image = await target.screenshot({ type: 'jpeg', quality: 72, timeout: 5_000 })
+      evidence.push({ kind: 'screenshot', label, mime: 'image/jpeg',
         data: 'data:image/jpeg;base64,' + image.toString('base64') })
     } catch (error) {
       row.captureError = errorMessage(error)
@@ -107,6 +109,7 @@ async function executeJob(run, host, job, executablePath, environment, signal) {
   const directory = await mkdtemp(join(run.root, 'dialogue-browser-'))
   const jobFile = join(host.profileDir, 'dialogue-job.json')
   let context
+  let chat
   const abort = () => void context?.close().catch(() => {})
   try {
     await writeFile(jobFile, JSON.stringify(job.rounds.map(({ phrase, call }) => ({ phrase, call }))), { mode: 0o600 })
@@ -122,7 +125,7 @@ async function executeJob(run, host, job, executablePath, environment, signal) {
       ? route.continue() : route.abort('blockedbyclient'))
     await context.routeWebSocket('**/*', socket => new URL(socket.url()).host === new URL(host.origin).host
       ? socket.connectToServer() : socket.close())
-    const chat = context.pages()[0]
+    chat = context.pages()[0]
     const send = await openAssemblyChat(chat, host)
     const receipts = observeAssemblyReceipts(context)
     const boards = new Map()
@@ -155,13 +158,17 @@ async function executeJob(run, host, job, executablePath, environment, signal) {
         row.error = errorMessage(error)
       }
       if (canvas) viewport.after = await viewportState(canvas).catch(() => undefined)
-      row.evidence = await evidenceOf(row, canvas)
+      row.evidence = await evidenceOf(row, canvas, chat)
       response.rounds.push(row)
       if (row.error) break
     }
   } catch (error) {
     const round = job.rounds[0]
-    if (!response.rounds.length) response.rounds.push({ index: round.index, phrase: round.phrase, error: errorMessage(error) })
+    if (!response.rounds.length) {
+      const row = { index: round.index, phrase: round.phrase, error: errorMessage(error) }
+      row.evidence = await evidenceOf(row, undefined, chat)
+      response.rounds.push(row)
+    }
   } finally {
     signal.removeEventListener('abort', abort)
     await context?.close().catch(() => {})

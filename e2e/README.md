@@ -45,7 +45,7 @@ npm run test:e2e:packed -- 03-environment-presets 05-vegetation-admin 07-scene-v
 5. 执行 Playwright 用例。各浏览器上下文只连对应装配的宿主。选中会话工作台时额外装配管理宿主、单插件空态宿主和执行用例的隔离运行器。
 6. 停宿主、回收临时根，并比对运行前后调用者目录的摘要。宿主先收 SIGTERM，10 秒内进程组没退完就整组 SIGKILL，之后各等至多 5 秒确认进程组清空与句柄关闭。
 
-临时根是 `/tmp/dsh-tunnel-view-e2e-*`。tarball、pnpm 存储、`DSH_HOME`、各插件的 `dataDir` 与状态文件、SQLite 数据库、日志都在其下；`TMPDIR` 也指向它，Playwright 的浏览器用户目录随之落在那里。宿主监听回环地址上的空闲端口，用例拦截并记录发往本轮宿主之外的请求。
+临时根是 `/tmp/dsh-tunnel-view-e2e-*`。tarball、pnpm 存储、`DSH_HOME`、各插件的 `dataDir` 与状态文件、SQLite 数据库、日志都在其下；`TMPDIR` 也指向它，Playwright 的浏览器用户目录随之落在那里。会话工作台的管理、空态和运行宿主各有独立的 `DSH_HOME`。DSH Web 装配使用宿主临时目录登记会话工作区。宿主监听回环地址上的空闲端口，用例拦截并记录发往本轮宿主之外的请求。
 
 运行前后对 `~/dsh-tunnel-view-data` 和 `~/.dsh/profiles` 各做一次只读摘要，逐文件记路径、大小与修改时间。期间若有别的进程写了这两个目录，报告会列出变动的条目，并按故障退出。
 

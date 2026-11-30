@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
 export const name = 'assembly-chat-model'
-export const inject = ['llm']
+export const inject = ['llm', 'workspaceRegistry']
 const tool = 'tw_assembly_view'
 const provider = 'e2e-assembly'
 const model = { provider, id: 'assembly-fixture', name: 'Assembly fixture' }
@@ -64,7 +64,9 @@ async function* stream(options, resolveArguments) {
 }
 
 // 仅替换模型生成。DSH 的 Web 对话、工具暴露、工具调用和结果回灌都走正式宿主。
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
+  // 预先登记宿主的临时目录，浏览器冷启动时有确定的工作区可进入。
+  await ctx.workspaceRegistry.create(process.cwd(), 'Isolated E2E workspace')
   const run = options => stream(options, config?.versionedJob ? versionedArguments : argumentsOf)
   ctx.llm.registerAdapter([provider], {
     providerInfo: () => ({ id: provider, name: 'E2E fixture' }),

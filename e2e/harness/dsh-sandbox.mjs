@@ -63,8 +63,13 @@ export function check(run, what) {
 }
 
 /** 子进程环境：DSH_HOME、临时目录与 npm、pnpm 的缓存和日志都指向本轮临时根。 */
-const childEnv = run => ({ ...process.env, DSH_HOME: join(run.root, 'dsh-home'), TMPDIR: join(run.root, 'tmp'),
-  XDG_CACHE_HOME: join(run.root, 'cache'), npm_config_cache: join(run.root, 'npm-cache'), npm_config_logs_dir: join(run.root, 'logs', 'npm') })
+const childEnv = (run, scenario) => ({
+  ...process.env,
+  // DSH 会话、工作区和设置属于 home；仅切换 profile 会让多个宿主共用这些状态。
+  DSH_HOME: Object.hasOwn(dialogueAssemblies, scenario) ? join(run.root, 'dialogue-homes', scenario) : join(run.root, 'dsh-home'),
+  TMPDIR: join(run.root, 'tmp'), XDG_CACHE_HOME: join(run.root, 'cache'),
+  npm_config_cache: join(run.root, 'npm-cache'), npm_config_logs_dir: join(run.root, 'logs', 'npm'),
+})
 
 /** 运行一条外部命令并留证：命令、工作目录、退出码、耗时与完整输出。
  * 命令自成进程组：本轮被打断时整组强杀，它不会再往临时根里写；被打断的命令以拒绝返回。 */
@@ -157,7 +162,7 @@ function entries(scenario, host, port) {
 
 /** 经 `dsh plugin add` 把两份 tarball 装进本轮的临时 DSH_HOME，并生成最小种子。 */
 export async function install(run, scenario, tarballs, { runnerUrl, profile: targetProfile, seed: seedVersion, testLifecycle = false } = {}) {
-  const { profile, mode, chat, workbench, empty } = assemblyOf(scenario), env = childEnv(run)
+  const { profile, mode, chat, workbench, empty } = assemblyOf(scenario), env = childEnv(run, scenario)
   const step = await exec(run, `安装 ${profile}`, 'dsh', ['plugin', '--profile', profile, 'add',
     '--store-dir', join(run.root, 'pnpm-store'), tarballs.main.path, tarballs.renderer.path], { env })
   if (step.exitCode !== 0) throw new Error(`${step.name}失败（退出码 ${step.exitCode}）`)
@@ -251,26 +256,27 @@ async function startOnce(run, scenario) {
   const { chat, workbench, empty } = assemblyOf(scenario)
   const what = `宿主 ${host.profile}`
   const port = await freePort()
+  const cwd = join(run.root, 'run', scenario)
+  await mkdir(cwd, { recursive: true })
   const patches = [{ insert: entries(scenario, host, port) }]
   if (chat) patches.push(
     { insert: [{ id: 'assembly-chat-model', name: './assembly-chat-model.mjs',
       config: { versionedJob: scenario === dialogueRunnerScenario } }] },
     { id: 'agent-default-model', config: { provider: 'e2e-assembly', model: 'assembly-fixture' } },
+    { id: 'workspace-controller', config: { documentsDirectory: cwd } },
     { id: 'session-title-llm', disabled: true },
     { id: 'llm-deepseek', disabled: true },
     { id: 'llm-deepseek-account', disabled: true },
     { id: 'llm-pi-ai', disabled: true },
   )
   await writeFile(join(host.profileDir, 'cordis.patch.yml'), JSON.stringify(patches, null, 2) + '\n')
-  const cwd = join(run.root, 'run', scenario)
-  await mkdir(cwd, { recursive: true })
   check(run, what)
   const log = join(run.root, 'logs', scenario + '.log'), output = openSync(log, 'w')
   // detached 让宿主自成进程组：回收时整组终止，宿主拉起的子进程不残留。
   const args = ['--profile', host.profile, '--no-open']
   if (chat) args.push('--host', '127.0.0.1', '--port', String(port))
   const child = spawn('dsh', args, { cwd, detached: true,
-    stdio: ['ignore', output, output], env: { ...childEnv(run), DSH_TELEMETRY_DISABLED: '1' } })
+    stdio: ['ignore', output, output], env: { ...childEnv(run, scenario), DSH_TELEMETRY_DISABLED: '1' } })
   closeSync(output)
   let spawnError
   const state = { child, exited: false }

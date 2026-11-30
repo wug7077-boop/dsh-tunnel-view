@@ -10,6 +10,7 @@ export async function openAssemblyChat(chat, host) {
   const composer = chat.locator('[data-composer-input][contenteditable="true"]')
   await preview.or(composer).first().waitFor({ state: 'visible', timeout: 30_000 })
   if (await preview.isVisible()) await preview.getByRole('button', { name: 'Continue', exact: true }).click()
+  await composer.waitFor({ state: 'visible', timeout: 30_000 })
   const send = chat.getByRole('button', { name: 'Send message', exact: true })
   let lastCall
   return async phrase => {
