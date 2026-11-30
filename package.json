@@ -27,6 +27,14 @@
       "types": "./dist/formal-scene-plugin.d.ts",
       "default": "./dist/formal-scene-plugin.js"
     },
+    "./dialogue-workbench": {
+      "types": "./dist/dialogue-workbench-plugin.d.ts",
+      "default": "./dist/dialogue-workbench-plugin.js"
+    },
+    "./dialogue-workbench-contract": {
+      "types": "./dist/dialogue-workbench-contract.d.ts",
+      "default": "./dist/dialogue-workbench-contract.js"
+    },
     "./assets": {
       "types": "./dist/management-plugin.d.ts",
       "default": "./dist/management-plugin.js"
@@ -109,6 +117,7 @@
     "check:shared-sync": "node scripts/check-shared-sync.mjs",
     "test": "npm run check:architecture && npm run check:types && npm run check:dead-modules && npm run check:shared-sync && npm run build && npm run build:vegetation && node --test \"test/**/*.test.js\" && npm --prefix packages/dsh-seedthree-renderer test",
     "prepack": "npm run build",
+    "dialogue:runner": "node e2e/dialogue-runner.mjs",
     "test:e2e:packed": "node e2e/run.mjs packed",
     "test:e2e:smoke": "node e2e/run.mjs smoke",
     "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",

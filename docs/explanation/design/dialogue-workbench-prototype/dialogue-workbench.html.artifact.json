@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 会话能力工作台",
+  "entry": "Open Design/dsh-tunnel-view-html-css-dsh-profile-zk8-009-zk8-000-010-zk8/dialogue-workbench.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "workbench.css",
+    "prototype.js"
+  ],
+  "createdAt": "2026-11-30T01:25:10.133Z",
+  "updatedAt": "2026-11-30T01:25:10.133Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "sources": [
+    {
+      "path": ".scratch/dsh-dialogue-capabilities-regression/spec.md",
+      "sha256": "111482453dd1b1d4abba69804358b6e918876958f776ff23d159eb261f673744"
+    }
+  ],
+  "metadata": {
+    "brief": {
+      "text": "DSH 会话能力工作台原型。沿用隧道工作台布局，展示能力目录、逐轮用例录入、版本化试跑及回归集、运行证据与失败项复跑。使用田东隧道 ZK8+009 重叠桩号样例，核对桌面 1440×1000 和窄窗 390×844。",
+      "assumptions": [
+        "工作台是同 npm 包内独立装配的 DSH 插件。",
+        "原型使用合成用例与页面回执。"
+      ]
+    }
+  }
+}

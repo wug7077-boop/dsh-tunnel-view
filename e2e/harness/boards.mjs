@@ -7,8 +7,8 @@ const settled = () => [...document.querySelectorAll('.formal-part')]
   .every(part => !['loading', 'recovering'].includes(part.dataset.state))
 
 /** 打开一块大屏，等全部分格离开加载态。 */
-export async function openBoard(page, path) {
-  const response = await page.goto((await runContext()).hosts.a.origin + path)
+export async function openBoard(page, path, origin = runContext().hosts.a.origin) {
+  const response = await page.goto(origin + path)
   await page.locator('.formal-part').first().waitFor({ timeout: 60_000 })
   await page.waitForFunction(settled, null, { timeout: 90_000 })
   return response

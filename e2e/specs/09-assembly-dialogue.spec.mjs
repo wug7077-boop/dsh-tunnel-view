@@ -1,18 +1,15 @@
 // AC4/AC5：从真实 DSH Web 对话发令，核对正式大屏执行回执和画布。
 import { expect, record, recordShot, test } from '../harness/assertions.mjs'
-import { openBoard } from '../harness/boards.mjs'
-import { readWebLaunch } from '../harness/dsh-sandbox.mjs'
+import { assemblyClientPath as clientPath, observeAssemblyReceipts, openAssemblyBoard, openAssemblyChat } from '../harness/assembly-chat-browser.mjs'
 import { bindSpaces, call, clearPlacements, ensureModel, leftLine, leftSegments, line, minimalGlb, must, segments, tunnel } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 
 const overviewPath = '/twin/scene-overview'
 const workPath = '/twin/scene-triple'
-const clientPath = '/twin/api/formal-scene/client'
 const placementsPath = '/twin/api/spaces/placements'
 const ref = (kind, id) => ({ kind, id })
 const ids = rows => rows.map(row => row.id).sort((a, b) => a - b)
 const world = position => ({ kind: 'world', position, rotation: [0, 0, 0] })
-const replyPrefix = 'E2E_ASSEMBLY_RESULT '
 let seed
 
 test.use({ locale: 'en-US' })
@@ -54,42 +51,21 @@ async function seedObjects(origin) {
 }
 
 async function dialogue(chat) {
-  await chat.goto(readWebLaunch(runContext().hosts.a))
-  const preview = chat.getByRole('dialog', { name: 'Preview Notice' })
-  const composer = chat.locator('[data-composer-input][contenteditable="true"]')
-  await expect(preview.or(composer).first()).toBeVisible({ timeout: 30_000 })
-  if (await preview.isVisible()) await preview.getByRole('button', { name: 'Continue', exact: true }).click()
-  await expect(composer).toBeEditable({ timeout: 30_000 })
-  const output = chat.locator('pre code').filter({ hasText: replyPrefix })
-  const send = chat.getByRole('button', { name: 'Send message', exact: true })
-  let lastCall
+  const send = await openAssemblyChat(chat, runContext().hosts.a)
   return async prompt => {
-    await chat.bringToFront()
-    await composer.click({ timeout: 15_000 })
-    await chat.keyboard.insertText(prompt)
-    await expect(send).toBeEnabled({ timeout: 15_000 })
-    await send.click()
-    let reply
-    await expect.poll(async () => {
-      const rendered = (await output.allTextContents()).at(-1)
-      if (!rendered?.startsWith(replyPrefix)) return false
-      try { reply = JSON.parse(rendered.slice(replyPrefix.length)) } catch { return false }
-      return Boolean(reply.callId && reply.callId !== lastCall)
-    }, { timeout: 35_000, message: 'DSH 工具回执 · ' + prompt }).toBe(true)
-    lastCall = reply.callId
+    const reply = await send(prompt)
     expect(reply.tool).toBe('tw_assembly_view')
-    return { prompt, ...reply }
+    expect(reply.prompt).toBe(prompt)
+    return reply
   }
 }
 
 async function board(page, path) {
   const layoutId = path === overviewPath ? 'layout-overview' : 'layout-work'
-  const connection = page.waitForResponse(response => response.url().includes(clientPath + '?') && response.ok())
   const scene = page.waitForResponse(response => response.url().endsWith('/twin/api/formal-scene?layout=' + layoutId))
-  await openBoard(page, path)
-  await connection
+  const [response] = await Promise.all([scene, openAssemblyBoard(page, runContext().hosts.a.origin, path, layoutId)])
   await expect(page.locator('.formal-part:not([data-phase="settled"])')).toHaveCount(0)
-  const slots = (await (await scene).json()).slots
+  const { slots } = await response.json()
   return { page, path, layoutId, slots: Object.fromEntries(slots.map(slot => [slot.baseline.slot.id, slot])) }
 }
 
@@ -98,16 +74,6 @@ const state = locator => locator.evaluate(({ dataset }) => ({
   position: JSON.parse(dataset.cameraPosition), target: JSON.parse(dataset.cameraTarget),
   selected: JSON.parse(dataset.selectedPlacementIds ?? '[]'),
 }))
-
-function collectReceipts(context) {
-  const receipts = []
-  context.on('response', response => {
-    if (response.url().endsWith(clientPath) && response.request().method() === 'POST' && response.ok()) {
-      receipts.push({ path: new URL(response.request().frame().url()).pathname, ...response.request().postDataJSON() })
-    }
-  })
-  return receipts
-}
 
 async function applied(row, receipts, board, slot, action, object, expected, previous) {
   const { result } = row
@@ -133,7 +99,7 @@ test.beforeAll(async () => { seed = await seedObjects((await runContext()).hosts
 test('AC4：单体、左右线、工程段、ZK/YK 和两类摆放可在全线大屏选中及聚焦 @packed @smoke @webgl',
   async ({ context, page }, testInfo) => {
     const { rightA, rightB, leftA, leftB } = seed
-    const receipts = collectReceipts(context)
+    const receipts = observeAssemblyReceipts(context)
     const overview = await board(await context.newPage(), overviewPath)
     const send = await dialogue(page)
     const evidence = []
@@ -166,7 +132,7 @@ test('AC4：单体、左右线、工程段、ZK/YK 和两类摆放可在全线�
 test('AC4：重叠消歧续办及指定格，误指范围、多窗口和未打开页面有实际反馈 @packed @smoke @webgl',
   async ({ context, page, baseURL }, testInfo) => {
     const { rightA, leftA, leftB } = seed
-    const receipts = collectReceipts(context)
+    const receipts = observeAssemblyReceipts(context)
     const send = await dialogue(page)
     const evidence = []
     const issue = async prompt => {

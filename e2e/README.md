@@ -42,10 +42,10 @@ npm run test:e2e:packed -- 03-environment-presets 05-vegetation-admin 07-scene-v
 2. `npm pack` 打出主包和渲染包，prepack 会先构建。
 3. 对每种装配执行一次 `dsh plugin add`，把两份 tarball 装进临时 DSH_HOME 下各自的 profile，并生成最小种子。
 4. 写好 `cordis.patch.yml` 后启动宿主，等页面接口返回 200；C 另等重复挂载守卫报错。
-5. 执行 Playwright 用例。浏览器用例只连装配 A 的宿主。
+5. 执行 Playwright 用例。各浏览器上下文只连对应装配的宿主。选中会话工作台时额外装配管理宿主、单插件空态宿主和执行用例的隔离运行器。
 6. 停宿主、回收临时根，并比对运行前后调用者目录的摘要。宿主先收 SIGTERM，10 秒内进程组没退完就整组 SIGKILL，之后各等至多 5 秒确认进程组清空与句柄关闭。
 
-临时根是 `/tmp/dsh-tunnel-view-e2e-*`。tarball、pnpm 存储、`DSH_HOME`、各插件的 `dataDir` 与状态文件、SQLite 数据库、日志都在其下；`TMPDIR` 也指向它，Playwright 的浏览器用户目录随之落在那里。宿主监听回环地址上的空闲端口，用例拦截并记录发往本轮宿主之外的请求。
+临时根是 `/tmp/dsh-tunnel-view-e2e-*`。tarball、pnpm 存储、`DSH_HOME`、各插件的 `dataDir` 与状态文件、SQLite 数据库、日志都在其下；`TMPDIR` 也指向它，Playwright 的浏览器用户目录随之落在那里。会话工作台的管理、空态和运行宿主各有独立的 `DSH_HOME`。DSH Web 装配使用宿主临时目录登记会话工作区。宿主监听回环地址上的空闲端口，用例拦截并记录发往本轮宿主之外的请求。
 
 运行前后对 `~/dsh-tunnel-view-data` 和 `~/.dsh/profiles` 各做一次只读摘要，逐文件记路径、大小与修改时间。期间若有别的进程写了这两个目录，报告会列出变动的条目，并按故障退出。
 
@@ -103,6 +103,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/08-assembly-management.spec.mjs` | 展开双线及工程段，核对成员范围、待归属回跳和双向定位。从空间表单跨线改段，核对已打开的装配页同步更新、重连补读、定位诊断、修订冲突和稳定摆放 ID。记录桌面与窄屏的页面布局 |
 | `specs/09-assembly-dialogue.spec.mjs` | 从 DSH Web 对话输入中文操作，通过本地脚本模型生成可重复的工具调用。实际调度、对象解析、正式页面执行和回执使用已安装实包。核对所有对象类型的两种动作、重叠续办、回执串线拒绝、未打开页面、多窗口、三屏选格和越界建议 |
 | `specs/10-assembly-business-binding.spec.mjs` | 工程段绑定与失效恢复、逐摆放定型、同类及唯一绑定、元模型原实例号、移段和解绑后状态资料回读。记录 1440×1000、390×844 的段和摆放业务详情截图与布局 |
+| `specs/11-dialogue-workbench.spec.mjs` | 工作台显式和单插件装配、在线停用、真实浏览器两轮试跑、预期反例、版本入组、批次失败项复跑、逐轮比较，以及两个尺寸的原型对照 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 
@@ -116,6 +117,16 @@ TUNNEL_OPEN_DESIGN_BINDING_DIR="$PWD/docs/explanation/design/space-assembly-bind
 ```
 
 如需连 PostgreSQL 复跑插件回归，把 `TUNNEL_TEST_POSTGRES_URL` 指向隔离测试服务器。测试连接使用有建库权限的角色，创建并回收本轮临时数据库。 `npm test` 或构建后的 `node --test test/engineering-objects.test.js` 均可运行。
+
+### 会话能力与用例复跑
+
+```sh
+npm run test:e2e:smoke -- 01-packed-assembly 02-workspace-shell 09-assembly-dialogue 11-dialogue-workbench
+```
+
+11 从 [Open Design 归档](../docs/explanation/design/dialogue-workbench-prototype/dialogue-workbench.html)读取原型，在 1440×1000 和 390×844 分别捕获目录、逐轮编辑和失败报告。布局记录包含实际浏览器尺寸、主区排列和横向溢出。390×844 在实包页面完成录入、查看证据和失败项复跑。
+
+两次试跑对照真实 DSH 新会话、同一构建与种子、同一候选集合及相同初始镜头。整组用例暂时改变隔离宿主中单体格的空间绑定，触发真实的越界失败，并在失败项复跑前恢复绑定。报告保留逐轮浏览器证据及批次的版本关联。
 
 ## 证据与失败排查
 

@@ -19,20 +19,23 @@ const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'r
 const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
-    'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract']
+    'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
+    'dialogue-workbench-contract', 'dialogue-workbench-rules']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
-    'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer']
+    'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer', 'dialogue-capability-registry']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
   ...[environment, 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
   ...[formal, 'src/formal-scene.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
-    'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts'].map(m => [m, 'L3:formal']),
+    'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts', 'src/formal-dialogue-capabilities.ts'].map(m => [m, 'L3:formal']),
   ...[verification, 'src/scene-verification.ts', 'src/scene-stage.ts', 'src/scene-presets.ts'].map(m => [m, 'L3:verification']),
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
+  ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']
+    .map(m => [m, 'L3:workbench']),
   [main, 'L4'],
   [legacyBundle, 'L4'],
 ])
@@ -68,7 +71,7 @@ const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
-    'vegetation', 'vegetation-contract'].map(name => 'dsh-tunnel-view/' + name)]
+    'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
@@ -145,6 +148,8 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'
   if (specifier === 'dsh-tunnel-view/vegetation') return vegetation
   if (specifier === 'dsh-tunnel-view/vegetation-contract') return 'src/vegetation-contract.ts'
+  if (specifier === 'dsh-tunnel-view/dialogue-workbench') return 'src/dialogue-workbench-plugin.ts'
+  if (specifier === 'dsh-tunnel-view/dialogue-workbench-contract') return 'src/dialogue-workbench-contract.ts'
   if (specifier === 'dsh-tunnel-view') return main
   const alias = from.startsWith('frontend/src/') &&
     Object.keys(aliases).find(prefix => specifier === prefix || specifier.startsWith(prefix + '/'))
