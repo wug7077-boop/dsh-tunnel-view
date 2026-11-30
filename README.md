@@ -11,7 +11,7 @@ npm test
 
 `npm test` 会检查插件依赖、编译 TypeScript，并用 Cordis 验证插件加载和卸载。用 `npm run build` 构建大屏，独立森林插件在 `packages/dsh-seedthree-renderer` 下分别执行 `npm ci` 和 `npm pack`。
 
-隔离实包回归使用 `npm run test:e2e:smoke` 跑代表性子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器运行八组流程。它们需要 DSH CLI 和具备 WebGL2 的浏览器。按业务查覆盖与专项入口见 [产品流程索引](docs/reference/product-flows.md)，运行前提、种子和报告见 [隔离实包回归](e2e/README.md)。
+隔离实包回归使用 `npm run test:e2e:smoke` 跑代表性子集，`npm run test:e2e:packed` 跑全集。两者都从当前检出打出主包和渲染包，装进本轮临时 DSH_HOME，经公开接口和真实浏览器执行用例。它们需要 DSH CLI 和具备 WebGL2 的浏览器。按业务查覆盖与专项入口见 [产品流程索引](docs/reference/product-flows.md)，运行前提、种子和报告见 [隔离实包回归](e2e/README.md)。
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
@@ -286,6 +286,12 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
 隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在七个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合，运行方式见 [隔离实包回归](e2e/README.md)。
+
+## 会话能力与用例复跑
+
+从「场景运维 → 会话能力」打开 `/twin/dialogue-workbench`，可查看同一 profile 中已登记能力的示例、依赖和适用视口。新建用例时逐轮填写原话，选择动作和视口，填写执行目标与独立的预期。确认候选轮沿用上一轮的操作与视口。保存后可试跑草稿；该版本通过后，点击「加入回归集」。编辑会生成新版本，回归集仍使用原版本，直到手动加入通过试跑的新版本。
+
+「运行记录」展示每轮工具参数、浏览器页回执、视口前后状态和截图。可在历史批次中仅复跑失败项，或按用例与上一次结果比较。运行通过预置种子和固定工具参数执行，每条用例使用新的 DSH 会话。 [工作台插件装配](docs/reference/plugins.md#会话能力工作台装配) · [Open Design 原型](docs/explanation/design/dialogue-workbench-prototype/dialogue-workbench.html) · [实包验证与前端对照](e2e/README.md#会话能力与用例复跑)
 
 ## 线路目录
 

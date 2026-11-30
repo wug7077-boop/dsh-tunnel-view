@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
+import { dialogueWorkbenchPage } from './dialogue-workbench-contract.js'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
 import { formalViewportModuleUrl } from './formal-scene-contract.js'
 import { ensureWorkspaceShell } from './workspace-shell.js'
@@ -24,7 +25,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets'
+type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -61,6 +62,10 @@ const scopes: Record<Scope, ScopePages> = {
       { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏', group: 'stage-screen', order: 20 },
       { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏', group: 'stage-screen', order: 30 },
     ],
+  },
+  dialogueWorkbench: {
+    home: dialogueWorkbenchPage, shared: dialogueWorkbenchPage + '/assets/',
+    pages: [{ path: dialogueWorkbenchPage, file: 'dialogue-workbench.html', title: '会话能力', group: 'scene-ops', order: 50 }],
   },
   assets: {
     home: '/twin/meta-models', shared: '/twin/assets/static/',
@@ -113,6 +118,10 @@ const assets = {
     ['/twin/formal-scene/assets/scene-viewport.js', 'scene-viewport.js'],
     ['/twin/formal-scene/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/formal-scene/assets/three.core.min.js', 'three.core.min.js'],
+  ],
+  dialogueWorkbench: [
+    [dialogueWorkbenchPage + '/assets/dialogue-workbench.js', 'dialogue-workbench.js'],
+    [dialogueWorkbenchPage + '/assets/dialogue-workbench.css', 'dialogue-workbench.css'],
   ],
   assets: [
     ['/twin/admin-assets/management.js', 'management.js'],

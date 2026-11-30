@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerAdminPages } from './admin-pages.js'
+import { registerFormalDialogueCapabilities } from './formal-dialogue-capabilities.js'
 import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
 import { registerFormalScene } from './formal-scene.js'
@@ -30,6 +31,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     containers: environmentContainers(catalog).map(({ id, name }) => ({ id, name })),
   })
   registerAdminPages(ctx, 'formal')
+  // 会话能力登记不依赖 DSH 工具服务是否在线：缺依赖时工作台显示未装配原因。
+  registerFormalDialogueCapabilities(ctx)
   const viewportClients = registerViewportClients(ctx, catalog)
   await ctx.inject(['tools'], scope => registerAssemblyTool(scope, viewportClients)).await()
   registerSceneEnvironmentAudio(ctx, '/twin/api/formal-scene/ambient-audio')

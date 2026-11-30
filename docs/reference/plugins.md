@@ -1,6 +1,6 @@
 # DSH 插件结构与开发约定
 
-本仓维护两个单独打包的 npm 包。大屏包提供七个 DSH 插件入口，森林渲染包提供一个入口。profile 可以分别装配，也可以沿用主插件的组合配置。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
+本仓维护两个单独打包的 npm 包。大屏包提供多个 DSH 插件入口，森林渲染包提供一个入口。profile 可以分别装配，也可以沿用主插件的组合配置。本机验证 profile 另装配官方 WebServer 插件。验证基线使用 DSH `0.2.2-rc.1`。
 
 | 层级 | 装配入口或代码位置 | 负责的能力与依赖 |
 | --- | --- | --- |
@@ -14,6 +14,7 @@
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境和 DSH 工具服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
+| 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
@@ -21,6 +22,7 @@
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名、接口类型与 `PresetReferenceProvider` 反向引用协议。 |
 | 普通包导出 | `dsh-tunnel-view/image-adjustments-contract` | 提供图像调整只读服务名与快照类型。 |
+| 普通包导出 | `dsh-tunnel-view/dialogue-workbench-contract` | 提供能力登记表 `tunnelDialogueCapabilities`、工作台服务名和运行任务与结果类型。 |
 
 ## 职责与维护时机
 
@@ -120,6 +122,27 @@
 正式场景插件在 DSH `tools` 服务可用时注册 `tw_assembly_view`。选中与聚焦共用 `tunnelEngineeringObjects` 和 `tunnelLineSnapshots`。重叠桩号返回 Assembly 身份和以米计的区间。续办 ID 绑定原对话和候选集，确认后沿用原操作及视口。
 
 每份正式大屏文档通过同源受保护的 `GET /twin/api/formal-scene/client?layout=…` 建立事件流。命令只发给指定布局的唯一窗口及指定槽位。浏览器调用 `operateFormalViewport`，随后用同路径的 `POST` 上报执行结果。路由核对命令 ID、页面 ID、布局、槽位、动作和对象，并在工具结果中返回匹配的回执。页面关闭或超时导致回执缺失时，会提示无法确认执行。对越界返回，已打开且唯一的页面会检查各格实际已装配的摆放，并据此给出可用视口。
+
+## 会话能力工作台装配
+
+业务插件通过公开 Cordis 服务 `tunnelDialogueCapabilities.register(provider)` 登记例句、适用视口、工具和依赖。登记方以 `ctx.effect` 托管注销函数，工作台读目录时重新查询装配状态。正式场景插件登记 `tw_assembly_view` 的选中和聚焦能力；已有工具在工作台装卸期间可继续处理会话请求。
+
+在候选源码检出运行 `npm run dialogue:runner -- --port 17864`，等待打印运行器地址、构建摘要、隔离 profile 和种子版本。命令用主包与渲染包的打包产物启动临时 DSH profile。管理工作台装配在业务 profile 中，由工作台后端调用回环运行器。给每个管理 profile 指定独立的可写 `stateFile`。示例假设该 profile 已装配 WebServer。
+
+```yaml
+- insert:
+    - id: tunnel-dialogue-workbench
+      name: dsh-tunnel-view/dialogue-workbench
+      config:
+        stateFile: /path/to/dialogue-workbench.json
+        runnerUrl: http://127.0.0.1:17864/run
+        profile: e2e-dialogue-runner
+        seed: tiandong-dialogue-v1
+```
+
+`profile` 与 `seed` 可省略；配置后，运行器核对它们与实际隔离环境是否一致。`runnerTimeoutMs` 默认 15 分钟。存储文件保存版本和逐轮证据，由一个 DSH 实例写入。会话、WebGL 页面与固定种子使用运行器自己的临时目录。
+
+[工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组与历史失败项的入口分别是 `POST /suite/run` 和 `POST /runs/:id/retry-failed`。比较使用 `GET /runs/:id/compare?caseId=…`。
 
 ## 视口内核与扩展
 

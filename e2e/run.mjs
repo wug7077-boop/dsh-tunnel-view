@@ -175,6 +175,7 @@ async function main() {
     return 2
   }
   const { grep, scenarios } = modes[mode]
+  const includeDialogue = !specs.length || specs.includes('11-dialogue-workbench')
   const runId = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z-' + mode
   const artifacts = join(sandbox.repoRoot, 'e2e', 'artifacts', runId)
   await mkdir(dirname(artifacts), { recursive: true })
@@ -189,9 +190,11 @@ async function main() {
   console.log(`本轮 ${runId}：模式 ${mode}（${grep}），证据目录 ${artifacts}`)
 
   let before = null
+  let dialogueRunner
   /** 停宿主、回收临时根、核对调用者目录：主流程收尾时执行一次，这时在途的命令都已结束，没有谁再往临时根里写。 */
   const teardown = async () => {
-    for (const scenario of sandbox.scenarios) {
+    await dialogueRunner?.close().catch(error => report.failures.push(`停止会话运行器失败：${error.message}`))
+    for (const scenario of Object.keys(run.hosts)) {
       await sandbox.stop(run, scenario).catch(error => report.failures.push(`停止 ${scenario} 的宿主失败：${error.message}`))
     }
     report.sandbox.reclaimed = await sandbox.reclaim(run).then(rootRemoved => ({ rootRemoved }),
@@ -264,6 +267,18 @@ async function main() {
       for (const scenario of scenarios) {
         const host = await sandbox.start(run, scenario)
         console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
+      }
+      if (includeDialogue) {
+        const { startDialogueRunner } = await import('./harness/dialogue-runner.mjs')
+        dialogueRunner = await startDialogueRunner(run, tarballs, findBrowser().executablePath)
+        console.log(`会话运行器 ${dialogueRunner.environment.profile} 就绪`)
+        await sandbox.install(run, 'dialogue-workbench', tarballs, { runnerUrl: dialogueRunner.url,
+          profile: dialogueRunner.environment.profile, seed: dialogueRunner.environment.seed, testLifecycle: true })
+        await sandbox.install(run, 'dialogue-empty', tarballs)
+        for (const scenario of ['dialogue-workbench', 'dialogue-empty']) {
+          const host = await sandbox.start(run, scenario)
+          console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
+        }
       }
       const state = { runId, mode, grep, specs, repoRoot: sandbox.repoRoot, root: run.root, artifacts, candidate: report.candidate,
         environment: report.environment, tarballs, hosts: run.hosts }
