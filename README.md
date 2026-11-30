@@ -15,6 +15,10 @@ npm test
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
+## 协枢交付验证
+
+`candidate-test` 在 PR 的组合提交和合并队列中运行 `npm test`。协枢批准合并后重跑同一 Actions 工作流，按本轮回执核对候选提交、目标基线和实际受测提交。回执可在 Actions 的 Artifacts 中下载。
+
 ## 文件布局
 
 | 路径 | 用途 |
