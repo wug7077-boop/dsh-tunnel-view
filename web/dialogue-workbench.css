@@ -333,7 +333,7 @@
 .db-evidence + .db-evidence {
   margin-top: 8px;
 }
-.db-evidence summary {
+.db-evidence > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -345,10 +345,10 @@
   font-weight: 650;
   overflow-wrap: anywhere;
 }
-.db-evidence summary::-webkit-details-marker {
+.db-evidence > summary::-webkit-details-marker {
   display: none;
 }
-.db-evidence summary::before {
+.db-evidence > summary::before {
   content: "›";
   color: var(--accent);
   margin-right: 2px;
@@ -356,7 +356,7 @@
 .db-evidence[open] > summary::before {
   transform: rotate(90deg);
 }
-.db-evidence summary strong {
+.db-evidence > summary strong {
   flex: 1;
   min-width: 0;
 }
@@ -422,6 +422,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.db-raw-evidence > summary {
+  color: var(--accent);
+  cursor: pointer;
+  padding-block: 8px;
+}
+.db-raw-evidence .db-code + .db-code {
+  margin-top: 6px;
+}
 .db-evidence img {
   display: block;
   max-width: 100%;
@@ -464,6 +472,7 @@
   border-radius: 6px;
   background: var(--ink);
   color: var(--raised);
+  overflow-wrap: anywhere;
   box-shadow: var(--lift);
 }
 .db-notice[data-tone="danger"] {

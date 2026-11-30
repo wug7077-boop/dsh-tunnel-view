@@ -415,8 +415,9 @@ function resultText(result) {
 
 function viewportText(viewport) {
   if (!viewport) return '未采集'
+  const vector = values => '[' + values.map(value => Number(value.toFixed(2))).join(', ') + ']'
   const camera = state => state?.camera
-    ? `相机 ${JSON.stringify(state.camera.position)} → ${JSON.stringify(state.camera.target)}；选中 ${JSON.stringify(state.selected)}`
+    ? `相机 ${vector(state.camera.position)} → ${vector(state.camera.target)}；选中 ${JSON.stringify(state.selected)}`
     : '未采集'
   return `${viewport.path} · ${viewport.layoutId}/${viewport.slotId}；操作前 ${camera(viewport.before)}；操作后 ${camera(viewport.after)}`
 }
@@ -425,6 +426,11 @@ function evidenceBlock(round, index, passed) {
   const images = (round.evidence ?? []).filter(item => item.kind === 'screenshot' &&
     typeof item.data === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(item.data))
   const texts = (round.evidence ?? []).filter(item => item.kind === 'json' && item.text)
+  const raw = [
+    round.result !== undefined ? `<pre class="db-code" aria-label="工具结果原文">${escapeHtml(json(round.result, 6000))}</pre>` : '',
+    round.browserReceipt !== undefined ? `<pre class="db-code" aria-label="浏览器上报的回执">${escapeHtml(json(round.browserReceipt))}</pre>` : '',
+    ...texts.map(item => `<pre class="db-code" aria-label="${escapeHtml(item.label)}">${escapeHtml(item.text.slice(0, 4000))}</pre>`),
+  ].join('')
   return `<details class="db-evidence"${!round.pass || (passed && index === 0) ? ' open' : ''}>
     <summary><strong>第 ${index + 1} 轮 · ${escapeHtml(round.phrase)}</strong>
       ${badge(round.pass ? '通过' : '失败', tone(round.pass))}</summary>
@@ -448,11 +454,9 @@ function evidenceBlock(round, index, passed) {
         <div><dt>浏览器视口</dt><dd>${escapeHtml(viewportText(round.viewport))}</dd></div>
       </dl>
       ${round.arguments !== undefined ? `<pre class="db-code" aria-label="工具参数">${escapeHtml(json(round.arguments, 2000))}</pre>` : ''}
-      ${round.result !== undefined ? `<pre class="db-code" aria-label="工具结果原文">${escapeHtml(json(round.result, 6000))}</pre>` : ''}
-      ${round.browserReceipt !== undefined ? `<pre class="db-code" aria-label="浏览器上报的回执">${escapeHtml(json(round.browserReceipt))}</pre>` : ''}
-      ${texts.map(item => `<pre class="db-code" aria-label="${escapeHtml(item.label)}">${escapeHtml(item.text.slice(0, 4000))}</pre>`).join('')}
-      ${images.map(item => `<figure><img src="${escapeHtml(item.data)}" alt="${escapeHtml(item.label)}" loading="lazy">
+      ${images.map(item => `<figure><img src="${escapeHtml(item.data)}" alt="${escapeHtml(item.label)}">
         <figcaption class="muted">${escapeHtml(item.label)}</figcaption></figure>`).join('')}
+      ${raw ? `<details class="db-raw-evidence"><summary>查看原始证据</summary>${raw}</details>` : ''}
     </div>
   </details>`
 }
