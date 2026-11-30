@@ -2,6 +2,9 @@ name: Xieshu delivery checks
 on:
   pull_request:
     branches: ["main"]
+    types: [opened, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
 permissions:
   contents: read
 jobs:
@@ -9,9 +12,52 @@ jobs:
     name: "candidate-test"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - id: checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.run_attempt > 1 && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
       - run: npm ci --ignore-scripts
       - run: npm test
+      - id: verify
+        name: Record tested revision
+        env:
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          EVENT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          TESTED_SHA: ${{ steps.checkout.outputs.commit }}
+          TEST_SUITE: npm test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          BASE_SHA="$EVENT_BASE_SHA"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+              BASE_SHA="$(git rev-parse HEAD^1)"
+            else
+              test "$TESTED_SHA" = "$GITHUB_SHA"
+            fi
+            test "$(git show -s --format=%P HEAD)" = "$BASE_SHA $CANDIDATE_SHA"
+          else
+            test "$TESTED_SHA" = "$GITHUB_SHA"
+            test "$CANDIDATE_SHA" = "$TESTED_SHA"
+            git merge-base --is-ancestor "$BASE_SHA" "$TESTED_SHA"
+          fi
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg event "$GITHUB_EVENT_NAME" \
+            --arg run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg head "$CANDIDATE_SHA" --arg base "$BASE_SHA" --arg tested "$TESTED_SHA" --arg suite "$TEST_SUITE" \
+            '{repository:$repo,event:$event,runId:$run,attempt:$attempt,headSha:$head,baseSha:$base,testedSha:$tested,mode:"full",suites:[$suite],status:"passed"}' \
+            > "$RUNNER_TEMP/delivery-verification.json"
+          printf 'artifact=delivery-verification-%s-%s-%s-%s-%s\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$CANDIDATE_SHA" "$BASE_SHA" "$TESTED_SHA" >> "$GITHUB_OUTPUT"
+          printf '### 交付验证\n\n已执行 `%s`。候选 `%s`，基线 `%s`，实际受测 `%s`。\n' \
+            "$TEST_SUITE" "$CANDIDATE_SHA" "$BASE_SHA" "$TESTED_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.verify.outputs.artifact }}
+          path: ${{ runner.temp }}/delivery-verification.json
+          if-no-files-found: error
