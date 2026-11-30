@@ -508,7 +508,7 @@
             <text x="266" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• dsh-sandbox.mjs</text>
             <text x="266" y="94" font-size="11" fill="var(--muted-foreground, #475569)">mkdtemp Home · 动态空闲端口</text>
             <text x="266" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 真实 CLI 装包与 Profile</text>
-            <text x="266" y="136" font-size="11" fill="var(--muted-foreground, #475569)">场景 A 拆分 / B 旧包 / C 互斥</text>
+            <text x="266" y="136" font-size="11" fill="var(--muted-foreground, #475569)">A/B/C · 管理 / 空态 / 运行</text>
             <text x="266" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• -PGID 回收 + 公共断言</text>
             <text x="266" y="178" font-size="11" fill="var(--muted-foreground, #475569)">静音 Chrome · SHA256 · PNG diff</text>
           </g>
@@ -524,8 +524,8 @@
             <text x="514" y="94" font-size="11" fill="var(--muted-foreground, #475569)">验证产物 0 正式代码 · 重复拦截</text>
             <text x="514" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• @cross-page 壳层与联动</text>
             <text x="514" y="136" font-size="11" fill="var(--muted-foreground, #475569)">6 页菜单 · BroadcastChannel</text>
-            <text x="514" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• @webgl 大屏真实渲染</text>
-            <text x="514" y="178" font-size="11" fill="var(--muted-foreground, #475569)">首帧三角形 · 视角 · 空间同步</text>
+            <text x="514" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 大屏渲染与会话工作台</text>
+            <text x="514" y="178" font-size="11" fill="var(--muted-foreground, #475569)">固定用例 · DSH Web · 正式大屏</text>
           </g>
 
           <line x1="712" y1="111" x2="744" y2="111" stroke="var(--muted-foreground, #64748b)" stroke-width="2" marker-end="url(#ta-arrow-r)"/>
@@ -538,7 +538,7 @@
             <text x="762" y="76" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 轻量流程索引</text>
             <text x="762" y="94" font-size="11" fill="var(--muted-foreground, #475569)">product-flows.md</text>
             <text x="762" y="118" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• 自动留存现场</text>
-            <text x="762" y="136" font-size="11" fill="var(--muted-foreground, #475569)">失败截图 / Trace</text>
+            <text x="762" y="136" font-size="11" fill="var(--muted-foreground, #475569)">截图 / Trace / 逐轮回执</text>
             <text x="762" y="160" font-size="11.5" font-weight="700" fill="var(--foreground, #0f172a)">• PR / 发版引用</text>
             <text x="762" y="178" font-size="11" fill="var(--muted-foreground, #475569)">结构化 JSON 摘要</text>
           </g>
@@ -548,7 +548,7 @@
         <div class="ta-stage-main">
           <strong id="stage-title">2. 隔离沙箱底座 (Harness)</strong>
           <div id="stage-desc" style="margin-top:4px;color:var(--muted-foreground, #475569)">
-            把手工验收命令参数化为可重入的 Node 模块：每次运行创建独立 mkdtemp 目录与随机空闲端口，在本轮宿主串行执行用例，结束后核对进程组、端口与临时根的回收结果。
+            在临时 DSH_HOME 中实装 A/B/C。选中会话工作台用例时，另起管理宿主、仅装工作台的空态宿主及执行用例的隔离运行宿主，各用独立 DSH_HOME 和数据目录。结束后核对进程组、端口与临时根的回收结果。
           </div>
         </div>
         <div class="ta-stage-meta" id="stage-meta">e2e/harness/{dsh-sandbox.mjs, assertions.mjs}</div>
@@ -669,11 +669,11 @@
         },
         L2: {
           title: 'L2：隔离实包 E2E 用例库（本次重点建设）',
-          duty: '验证打包后 .tgz 产物真实形态、宿主 CLI 装包三场景（拆分/兼容包/互斥拦停）、工作台导航、预设和植被编辑、WebGL2 首帧及跨页场景联动。',
+          duty: '验证打包后 .tgz 产物真实形态、宿主 CLI 装包三场景（拆分/兼容包/互斥拦停）、工作台导航、预设和植被编辑、WebGL2 首帧、跨页场景联动及会话工作台的隔离复跑。',
           cover: '关键跨进程与浏览器契约；统一放在受管目录 e2e/specs/ 并带标签筛选。',
           forbid: '连接开发者真实库（~/dsh-tunnel-view-data 或本机 PG/MinIO）、把 L1 能测尽的表单穷举搬进 Playwright。',
           env: 'mkdtemp 隔离沙箱 + 极简种子 + 静音 Chrome；改入口/视口/壳层/打包时及发版前必跑。',
-          repo: 'e2e/specs/ 的七组用例与 docs/reference/product-flows.md'
+          repo: 'e2e/specs/ 与 docs/reference/product-flows.md'
         },
         L3: {
           title: 'L3：专项性能与真库验收（按需专项层）',
@@ -693,17 +693,17 @@
         },
         S2: {
           title: '2. 隔离沙箱底座 (e2e/harness/)',
-          desc: '全参数化 Node Harness：动态申请空闲回环端口、mkdtemp 建隔离 DSH_HOME、dsh plugin add 实装，并在 finally 按 -PGID 彻底回收进程与目录。',
+          desc: '在临时 DSH_HOME 中实装 A/B/C。选中会话工作台用例时，另起管理宿主、仅装工作台的空态宿主及执行用例的隔离运行宿主，各用独立 DSH_HOME 和数据目录。结束后核对进程组、端口与临时根的回收结果。',
           meta: 'e2e/harness/{dsh-sandbox.mjs, seed-minimal.mjs, assertions.mjs}'
         },
         S3: {
           title: '3. 按域拆分且去重的 Test-as-Code 用例层',
-          desc: '七组用例覆盖装配、导航、环境预设、图像调整、植被管理、正式大屏和场景验证。@smoke 在装配 A 中跑代表性路径。',
+          desc: '实包用例覆盖装配、导航、场景与会话工作台。工作台管理宿主把固定用例版本交给隔离运行器。每次试跑用同一种子、新 DSH 会话和新浏览器上下文，经 DSH Web 与正式大屏执行。脚本模型提交固定工具参数，确认轮使用当前会话的续办标识。',
           meta: 'npm run test:e2e:smoke  |  npm run test:e2e:packed'
         },
         S4: {
           title: '4. 轻索引追溯与自动化证据闭环',
-          desc: '实包安装和 DSH 启动失败时保留命令、诊断与日志。浏览器用例另留截图与 Trace。产品流程索引关联各层测试。报告记录候选版本、结果和隔离回收。',
+          desc: '实包安装和 DSH 启动失败时保留命令、诊断与日志。工作台按逐轮工具结果、匹配的浏览器页面回执和实际视口变化判定，失败轮仍保留原话、工具参数和采集到的证据。实包报告记录候选版本、结果和隔离回收。',
           meta: 'docs/reference/product-flows.md  <->  e2e/artifacts/<运行号>/report.json'
         }
       };
@@ -713,6 +713,7 @@
         { name: 'e2e/playwright.config.mjs', tag: 'Runner', desc: '串行运行用例，配置静音浏览器、失败截图和 Trace，由 reporter 写结构化报告。' },
         { name: 'e2e/harness/dsh-sandbox.mjs', tag: '沙箱契约', desc: '封装 build/pack -> mkdtemp -> dsh plugin add -> 写配置补丁 -> 动态端口探活 -> -PGID 安全回收。迁入时替换安装、配置与就绪检查。' },
         { name: 'e2e/harness/seed-minimal.mjs', tag: '沙箱契约', desc: '生成合成 GLB 与验证基线，复制可写目录，并经公开接口发布正式模型。' },
+        { name: 'e2e/harness/dialogue-runner.mjs', tag: '会话运行器', desc: '在独立 DSH 运行 profile 中接收固定用例版本，按轮采集 DSH 工具结果、页面回执和正式大屏的视口状态。' },
         { name: 'e2e/harness/assertions.mjs', tag: '沙箱契约', desc: '监视脚本异常、意外 HTTP 状态和外部请求，记录预期拒绝、截图及画布差异。' },
         { name: 'e2e/specs/01-packed-assembly.spec.mjs', tag: '@packed @smoke', desc: '验证双包清单（9 个 dist 必备、3 个视口源文件禁含）、A/B/C 三种装配场景与验证入口零正式代码泄漏。' },
         { name: 'e2e/specs/02-workspace-shell.spec.mjs', tag: '@packed @cross-page', desc: '核对六个管理页与大屏导航的分组、顺序、目标及当前页状态。在 390px 宽度打开抽屉并跟随链接。' },
@@ -721,6 +722,7 @@
         { name: 'e2e/specs/05-vegetation-admin.spec.mjs', tag: '@packed @smoke', desc: '验证编辑器 ESM 导出、草稿恢复、修订回读和 390px 工作台增删改。' },
         { name: 'e2e/specs/06-formal-boards.spec.mjs', tag: '@packed @webgl', desc: '覆盖空目录提示、最小模型注入后 WebGL2 真实三角形渲染、视角就地切换与空间绑定保存后三屏同步。' },
         { name: 'e2e/specs/07-scene-verification.spec.mjs', tag: '@packed @webgl', desc: '核对合成场景首帧、聚焦轨迹、环境效果回执、多格竞态与停用容器的引用保护。' },
+        { name: 'e2e/specs/11-dialogue-workbench.spec.mjs', tag: '@packed @smoke @webgl', desc: '验证管理和空态 profile、独立会话试跑、逐轮失败证据、版本入组、仅复跑失败项和窄屏操作。' },
         { name: 'docs/reference/product-flows.md', tag: '流程索引', desc: '按流程 ID 或入口路径查找测试与复跑命令。Node 快速门禁核对路径和 L2 文件覆盖。' }
       ];
 
