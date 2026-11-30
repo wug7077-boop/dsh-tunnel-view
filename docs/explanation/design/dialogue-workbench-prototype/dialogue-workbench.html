@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH 会话能力工作台</title>
+  <link rel="stylesheet" href="workbench.css">
+  <script defer src="prototype.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">跳转到工作区</a>
+  <div class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">隧</span>
+        <strong>隧道工作台</strong>
+      </div>
+      <div class="topbar-actions">
+        <span class="sample">演示数据</span>
+        <button id="nav-toggle" class="button secondary" aria-controls="sidebar" aria-expanded="false">页面导航</button>
+      </div>
+    </header>
+    <aside id="sidebar" class="sidebar" aria-label="工作台导航">
+      <p class="sidebar-title">场景运维</p>
+      <a class="sidebar-link" href="#catalog" aria-current="page">
+        <span class="nav-symbol" aria-hidden="true"></span>会话能力
+      </a>
+      <div class="sidebar-meta">
+        <p class="sidebar-title">测试环境</p>
+        <dl>
+          <dt>隔离 profile</dt><dd><code>e2e-a</code></dd>
+          <dt>测试种子</dt><dd>田东隧道 · 最小数据</dd>
+        </dl>
+      </div>
+    </aside>
+
+    <main id="workspace" tabindex="-1">
+      <div class="page-title">
+        <div>
+          <p class="breadcrumb">场景运维 <span aria-hidden="true">/</span> 会话能力</p>
+          <h1>DSH 会话能力</h1>
+        </div>
+        <button type="button" class="button primary" data-action="new-case"><span aria-hidden="true">＋</span> 新建用例</button>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="会话工作台">
+        <button type="button" id="tab-catalog" role="tab" aria-controls="catalog" aria-selected="true" data-tab="catalog">能力目录</button>
+        <button type="button" id="tab-cases" role="tab" aria-controls="cases" aria-selected="false" data-tab="cases" tabindex="-1">测试用例</button>
+        <button type="button" id="tab-runs" role="tab" aria-controls="runs" aria-selected="false" data-tab="runs" tabindex="-1">运行记录</button>
+      </div>
+
+      <section id="catalog" role="tabpanel" aria-labelledby="tab-catalog" data-od-id="capability-catalog">
+        <div class="split catalog-split">
+          <section class="panel">
+            <header class="panel-head">
+              <div>
+                <h2>当前 profile 的能力</h2>
+                <p class="muted">由已装配的业务插件登记</p>
+              </div>
+              <span class="status success" id="mounted-count">2 项已装配</span>
+            </header>
+            <div class="filter-line">
+              <input id="query" type="search" aria-label="搜索能力" placeholder="搜索能力、工具或视口">
+            </div>
+            <div id="capability-list"></div>
+          </section>
+          <section class="panel" id="capability-detail" aria-label="能力详情"></section>
+        </div>
+      </section>
+
+      <section id="cases" role="tabpanel" aria-labelledby="tab-cases" data-od-id="test-cases" hidden>
+        <section id="case-list" class="panel">
+          <header class="panel-head">
+            <div>
+              <h2>测试用例</h2>
+              <p class="muted" id="suite-summary"></p>
+            </div>
+            <button type="button" class="button secondary" data-action="run-suite">运行回归集</button>
+          </header>
+          <div id="case-rows"></div>
+        </section>
+
+        <form id="case-editor" hidden>
+          <section class="panel editor-intro">
+            <header class="panel-head">
+              <div>
+                <h2 id="editor-title">新建用例</h2>
+                <p class="muted">执行回归按表单配置发令，依据视口实际结果判定。</p>
+              </div>
+              <button class="button secondary" type="button" data-action="back-cases">返回用例列表</button>
+            </header>
+            <div class="editor-fields">
+              <label class="field">用例名称<input id="case-name" required maxlength="60" placeholder="例如 重叠桩号聚焦"></label>
+              <div class="environment"><span class="muted">隔离测试种子</span><strong>田东隧道 · 最小数据</strong></div>
+            </div>
+          </section>
+
+          <div id="rounds" aria-label="对话轮次"></div>
+          <div class="editor-actions">
+            <button class="button secondary" type="button" data-action="add-round">＋ 添加一轮</button>
+            <div class="button-group">
+              <button class="button primary" type="submit">保存草稿</button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section id="runs" role="tabpanel" aria-labelledby="tab-runs" data-od-id="run-history" hidden>
+        <div class="split runs-split">
+          <section class="panel">
+            <header class="panel-head">
+              <div>
+                <h2>运行历史</h2>
+                <p class="muted">执行回归 · 隔离 profile</p>
+              </div>
+            </header>
+            <div id="run-list"></div>
+          </section>
+          <section class="panel" id="run-detail" aria-label="运行详情"></section>
+        </div>
+      </section>
+      <div role="status" class="notice" id="notice" hidden></div>
+    </main>
+  </div>
+</body>
+</html>
