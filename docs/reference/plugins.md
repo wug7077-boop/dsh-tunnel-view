@@ -142,6 +142,8 @@
 
 `profile` 与 `seed` 可省略；配置后，运行器核对它们与实际隔离环境是否一致。`runnerTimeoutMs` 默认 15 分钟。存储文件保存版本和逐轮证据，由一个 DSH 实例写入。会话、WebGL 页面与固定种子使用运行器自己的临时目录。
 
+用当前正式模型复验时，可在运行命令后加 `--scene-snapshot /path/to/snapshot.json`。清单的 `seed` 标识本次模型与空间绑定快照，`entries` 是装配该快照的 Cordis 业务插件条目。把已发布的 GLB、资产目录、线路快照和空间绑定复制到独立数据目录，配置资产插件读取该目录，并装配正式场景和渲染器。工作台的 `seed` 填清单中的标识，运行结果会记录它。省略清单时使用默认的最小测试种子。
+
 [工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组与历史失败项的入口分别是 `POST /suite/run` 和 `POST /runs/:id/retry-failed`。比较使用 `GET /runs/:id/compare?caseId=…`。
 
 ## 视口内核与扩展

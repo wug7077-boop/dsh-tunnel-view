@@ -127,6 +127,7 @@ export async function pack(run) {
 }
 
 function entries(scenario, host, port) {
+  if (host.sceneSnapshot) return host.sceneSnapshot.entries
   const { legacy, assetsFirst, mode, chat, minimal, workbench, empty } = assemblyOf(scenario)
   const { seed, workbenchConfig, testLifecycle } = host
   const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] }
@@ -161,8 +162,11 @@ function entries(scenario, host, port) {
 }
 
 /** 经 `dsh plugin add` 把两份 tarball 装进本轮的临时 DSH_HOME，并生成最小种子。 */
-export async function install(run, scenario, tarballs, { runnerUrl, profile: targetProfile, seed: seedVersion, testLifecycle = false } = {}) {
+export async function install(run, scenario, tarballs, {
+  runnerUrl, profile: targetProfile, seed: seedVersion, testLifecycle = false, sceneSnapshot,
+} = {}) {
   const { profile, mode, chat, workbench, empty } = assemblyOf(scenario), env = childEnv(run, scenario)
+  if (sceneSnapshot && scenario !== dialogueRunnerScenario) throw new Error('场景快照仅用于对话运行器。')
   const step = await exec(run, `安装 ${profile}`, 'dsh', ['plugin', '--profile', profile, 'add',
     '--store-dir', join(run.root, 'pnpm-store'), tarballs.main.path, tarballs.renderer.path], { env })
   if (step.exitCode !== 0) throw new Error(`${step.name}失败（退出码 ${step.exitCode}）`)
@@ -178,9 +182,9 @@ export async function install(run, scenario, tarballs, { runnerUrl, profile: tar
     await copyFile(new URL('./dialogue-lifecycle-fixture.mjs', import.meta.url), join(profileDir, 'dialogue-lifecycle-fixture.mjs'))
   }
   const dataDir = join(run.root, 'data', scenario)
-  const seed = empty ? null : await writeSeed(dataDir, repoRoot)
+  const seed = empty || sceneSnapshot ? null : await writeSeed(dataDir, repoRoot)
   const workbenchConfig = workbench ? { stateFile: join(dataDir, 'cases.json'), runnerUrl, profile: targetProfile, seed: seedVersion } : undefined
-  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle }
+  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot }
   return run.hosts[scenario]
 }
 
