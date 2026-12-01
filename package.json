@@ -39,6 +39,10 @@
       "types": "./dist/plugin-manager-plugin.d.ts",
       "default": "./dist/plugin-manager-plugin.js"
     },
+    "./plugin-detail-contract": {
+      "types": "./dist/plugin-detail-contract.d.ts",
+      "default": "./dist/plugin-detail-contract.js"
+    },
     "./dictionaries": {
       "types": "./dist/dictionaries-plugin.d.ts",
       "default": "./dist/dictionaries-plugin.js"
