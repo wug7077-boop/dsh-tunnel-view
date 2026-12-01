@@ -195,6 +195,28 @@ test('五层默认拒绝白名单拦截越层依赖、横向插件互引和未�
   ]) assert.ok(reported.includes(chain), chain)
 })
 
+test('视口交互插件双向隔离，正式场景可读契约，验证视口和内核保持通用', t => {
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/index.ts': 'import "dsh-tunnel-view/viewport-interaction"',
+    'src/formal-scene.ts': 'import "dsh-tunnel-view/viewport-interaction-contract"',
+    'src/viewport-interaction-plugin.ts': 'import "./management-plugin.js"',
+    'src/viewport-interaction-store.ts': 'import "../web/formal-interaction.js"',
+    'src/viewport-interaction-rules.ts': 'import "three"',
+    'web/viewport-core.js': 'import "dsh-tunnel-view/viewport-interaction-contract"',
+    'web/verification-viewport.js': 'import "./viewport-core.js"',
+  }), { strictLayers: true })
+  const reported = violations.map(({ chain }) => chain.join(' '))
+  for (const chain of [
+    'src/index.ts src/viewport-interaction-plugin.ts',
+    'src/viewport-interaction-plugin.ts src/management-plugin.ts',
+    'src/viewport-interaction-store.ts web/formal-interaction.js',
+    'src/viewport-interaction-rules.ts three',
+    'web/viewport-core.js src/viewport-interaction-contract.ts',
+    'web/verification-viewport.js web/viewport-core.js src/viewport-interaction-contract.ts',
+  ]) assert.ok(reported.includes(chain), chain)
+  assert.ok(!reported.some(chain => chain.startsWith('src/formal-scene.ts ')))
+})
+
 test('e2e 只导入内置模块、playwright、e2e 内模块与包公开导出，不穿透两包源码', t => {
   const spec = 'e2e/specs/'
   const privateSource = renderer + 'src/index.js'

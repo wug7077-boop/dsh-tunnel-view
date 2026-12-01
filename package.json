@@ -79,6 +79,14 @@
       "types": "./dist/image-adjustments-contract.d.ts",
       "default": "./dist/image-adjustments-contract.js"
     },
+    "./viewport-interaction": {
+      "types": "./dist/viewport-interaction-plugin.d.ts",
+      "default": "./dist/viewport-interaction-plugin.js"
+    },
+    "./viewport-interaction-contract": {
+      "types": "./dist/viewport-interaction-contract.d.ts",
+      "default": "./dist/viewport-interaction-contract.js"
+    },
     "./vegetation": {
       "types": "./dist/vegetation-plugin.d.ts",
       "default": "./dist/vegetation-plugin.js"

@@ -10,10 +10,12 @@ const assets = 'src/management-plugin.ts'
 const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
 const imageAdjustments = 'src/image-adjustments-plugin.ts'
+const viewportInteraction = 'src/viewport-interaction-plugin.ts'
 const vegetation = 'src/vegetation-plugin.ts'
 const pluginManager = 'src/plugin-manager-plugin.ts'
 const dictionaries = 'src/dictionaries-plugin.ts'
 const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
+const viewportInteractionPrivate = [viewportInteraction, 'src/viewport-interaction-store.ts']
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
 // 五层单向依赖白名单（L0 纯领域 -> L1 契约 -> L2 壳层/基础设施 -> L3 各独立插件 -> L4 组合入口）。
@@ -22,7 +24,8 @@ const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
-    'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract']
+    'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract',
+    'viewport-interaction-contract', 'viewport-interaction-rules']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer', 'dialogue-capability-registry']
@@ -36,6 +39,7 @@ const srcLayers = new Map([
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
+  ...viewportInteractionPrivate.map(m => [m, 'L3:viewportInteraction']),
   ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']
     .map(m => [m, 'L3:workbench']),
   ...[pluginManager, 'src/plugin-manager-catalog.ts', 'src/plugin-manager-runtime.ts']
@@ -77,7 +81,7 @@ const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
     'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager',
-    'dictionaries', 'dictionaries-contract'].map(name => 'dsh-tunnel-view/' + name)]
+    'dictionaries', 'dictionaries-contract', 'viewport-interaction', 'viewport-interaction-contract'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
@@ -91,11 +95,19 @@ function boundaries(modules) {
       rejects: target => target === imageAdjustments },
     { from: [imageAdjustments], rule: '图像调整插件独立提供设置和管理页面。',
       rejects: target => [main, formal, assets, verification, environment, 'src/formal-scene.ts'].includes(target) },
+    { from: modules.filter(module => /^(src|web|frontend)\//.test(module) && !viewportInteractionPrivate.includes(module)),
+      rule: '视口交互插件由 Profile 或插件管理独立装配，其他模块只使用公开契约与纯规则。', direct: true,
+      rejects: target => viewportInteractionPrivate.includes(target) },
+    { from: viewportInteractionPrivate, rule: '视口交互插件通过下层契约读取正式容器和资产，不依赖其它插件或浏览器实现。',
+      rejects: target => /^(web|frontend)\//.test(target) || layerOf(target) === 'L4' ||
+        (layerOf(target)?.startsWith('L3:') && !viewportInteractionPrivate.includes(target)) },
+    { from: ['src/viewport-interaction-rules.ts'], rule: '视口交互纯规则只依赖领域错误和视口交互契约。', direct: true,
+      rejects: target => !['src/domain-error.ts', 'src/viewport-interaction-contract.ts'].includes(target) },
     { from: [main, formal, 'web/scene-viewport.js'], rule: '宿主通过服务发现渲染器，构建时独立于森林实现。',
       rejects: seedthreeImplementation },
     { from: ['web/viewport-core.js', 'web/verification-viewport.js'],
-      rule: '视口内核与单模型验证入口只含通用视口能力，不得依赖正式场景实现、图像后处理或森林实现。',
-      rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\./.test(target) || seedthreeImplementation(target) },
+      rule: '视口内核与单模型验证入口只含通用视口能力，不得依赖正式场景实现、图像后处理、视口交互插件或森林实现。',
+      rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\.|viewport-interaction[.-]/.test(target) || seedthreeImplementation(target) },
     { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
       rejects: target => target === environment },
     { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',
@@ -156,6 +168,8 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/environment') return environment
   if (specifier === 'dsh-tunnel-view/image-adjustments') return imageAdjustments
   if (specifier === 'dsh-tunnel-view/image-adjustments-contract') return 'src/image-adjustments-contract.ts'
+  if (specifier === 'dsh-tunnel-view/viewport-interaction') return viewportInteraction
+  if (specifier === 'dsh-tunnel-view/viewport-interaction-contract') return 'src/viewport-interaction-contract.ts'
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'
   if (specifier === 'dsh-tunnel-view/vegetation') return vegetation
   if (specifier === 'dsh-tunnel-view/vegetation-contract') return 'src/vegetation-contract.ts'
