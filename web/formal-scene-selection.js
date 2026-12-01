@@ -1,5 +1,5 @@
 import { Box3, BufferAttribute, BufferGeometry, EdgesGeometry, Group, LineBasicMaterial,
-  LineSegments, MathUtils, Matrix4, Sphere, Vector3, WireframeGeometry } from 'three'
+  LineSegments, Matrix4, Vector3, WireframeGeometry } from 'three'
 
 export function placementAt(mesh, index = 0) {
   const placements = mesh.userData.placements
@@ -30,19 +30,6 @@ function meshOutline(mesh) {
   return { edges, box: geometry.boundingBox }
 }
 
-function bendBox(box, bend) {
-  if (!bend) return box
-  const { min, max } = box
-  const nearX = bend.x - MathUtils.clamp(bend.x, min.x, max.x)
-  const nearZ = bend.z - MathUtils.clamp(bend.z, min.z, max.z)
-  const farX = Math.max(Math.abs(bend.x - min.x), Math.abs(bend.x - max.x))
-  const farZ = Math.max(Math.abs(bend.z - min.z), Math.abs(bend.z - max.z))
-  const result = box.clone()
-  result.min.y -= (farX ** 2 + farZ ** 2) / (2 * bend.radius)
-  result.max.y -= (nearX ** 2 + nearZ ** 2) / (2 * bend.radius)
-  return result
-}
-
 export function createFormalOutline(model, placementIds, camera) {
   const requested = new Set(placementIds)
   const outlined = new Set()
@@ -51,9 +38,8 @@ export function createFormalOutline(model, placementIds, camera) {
   const material = new LineBasicMaterial({ color: 0x4fc3f7, transparent: true, depthTest: false,
     depthWrite: false, toneMapped: false, fog: false })
   const byGeometry = new Map()
-  const meshes = []
+  const bounds = new Box3()
   const instance = new Matrix4()
-  let bent = false
   model.traverseVisible(mesh => {
     if (!mesh.isMesh || !mesh.geometry.attributes.position?.count ||
         !mesh.userData.placements?.some(place => requested.has(place.placementId))) return
@@ -80,31 +66,15 @@ export function createFormalOutline(model, placementIds, camera) {
       line.onAfterRender = (renderer, scene, renderedCamera) => {
         if (renderedCamera === camera && renderer.getRenderTarget() === null) drawn.add(id)
       }
-      meshes.push({ line, worldBox })
+      bounds.union(worldBox)
       root.add(line)
       outlined.add(id)
     }
   })
 
   return {
-    root, material, drawn, placementIds: [...requested].filter(id => outlined.has(id)),
-    bounds(bend) {
-      const box = new Box3()
-      for (const { worldBox } of meshes) box.union(bendBox(worldBox, bend))
-      return box
-    },
-    beforeDraw(bend) {
-      drawn.clear()
-      if (bent === Boolean(bend)) return
-      bent = Boolean(bend)
-      // 地形着色器在世界坐标中弯曲网格；让线框的裁剪体也覆盖变形后的范围。
-      const inverse = new Matrix4()
-      for (const { line, worldBox } of meshes) {
-        line.frustumCulled = !bent || line.matrix.determinant() !== 0
-        line.boundingSphere = bent && line.frustumCulled ? bendBox(worldBox, bend)
-          .applyMatrix4(inverse.copy(line.matrix).invert()).getBoundingSphere(new Sphere()) : undefined
-      }
-    },
+    root, drawn, placementIds: [...requested].filter(id => outlined.has(id)),
+    bounds: () => bounds.clone(),
     dispose() {
       root.removeFromParent()
       for (const { edges } of byGeometry.values()) edges.dispose()

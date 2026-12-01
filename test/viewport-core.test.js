@@ -33,6 +33,7 @@ export class WebGLRenderer {
   dispose() {}
   forceContextLoss() {}
   render(scene, camera) {
+    this.domElement.camera = camera
     this.domElement.poses.push(camera.position.toArray())
     this.info.render.triangles = 0
     scene.traverseVisible(mesh => {
@@ -164,7 +165,10 @@ test('扩展在首帧前就位，钩子按帧序触发，卸载后不再触发',
   assert.deepEqual(events, ['camera', ...frame])
   assert.equal(core.autoFrame, true)
   controls.dispatchEvent({ type: 'start' })
+  assert.equal(core.autoFrame, true)
+  controls.dispatchEvent({ type: 'change' })
   assert.equal(core.autoFrame, false)
+  controls.dispatchEvent({ type: 'end' })
 
   // 有扩展能挺过上下文丢失：转而等待恢复，恢复后补一帧并放行交互。
   events.length = 0
@@ -318,6 +322,55 @@ test('模型下载失败时回执带上服务端原因', async t => {
   assert.deepEqual(urls, ['/models/custom.glb'])
 })
 
+for (const mode of ['自动取景', '单击拾取', '用户拖动', '预设切换']) {
+  test('无地形渐进装配在' + mode + '后保留正确镜头', async t => {
+    const { createSceneContainerInstance } = await import('../web/scene-viewport.js')
+    const { refresh } = browserFrames(t)
+    t.mock.method(GLTFLoader.prototype, 'parseAsync', async () => ({ scene: new Mesh(new BoxGeometry(), new MeshBasicMaterial()) }))
+    const tail = Promise.withResolvers()
+    const geometries = [0, 100].map((x, index) => ({ assetKey: String(index), modelId: index + 1,
+      placementId: index + 1, position: [x, 0, 0], rotation: [0, 0, 0], transform: { upAxis: 'y', forwardAxis: 'z' } }))
+    const host = createHost()
+    const run = createRun({ geometries, autoFrame: true, assetBuffer: key => key === '0' ? new ArrayBuffer(0) : tail.promise })
+    const instance = createSceneContainerInstance(host, run, assert.fail)
+    t.after(() => instance.dispose())
+    const [canvas] = host.children
+    const mounted = instance.mount()
+    await setImmediate()
+    assert.equal(canvas.dataset.mountedCount, '1')
+    assert.ok(Number(canvas.dataset.firstFrameTriangles) > 0)
+    refresh()
+    await setImmediate()
+    assert.ok(canvas.dataset.interactiveAt)
+    if (mode === '用户拖动' || mode === '单击拾取') {
+      const end = mode === '用户拖动' ? 130 : 100
+      for (const [target, type, x] of [[canvas, 'pointerdown', 100], [canvas.ownerDocument, 'pointermove', end],
+        [canvas.ownerDocument, 'pointerup', end]]) {
+        target.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x, clientY: 100 }))
+      }
+    } else if (mode === '预设切换') {
+      instance.setCamera({ position: [5, 10, 20], target: [1, 0, 0] })
+    }
+    const previous = [canvas.dataset.cameraPosition, canvas.dataset.cameraTarget]
+    refresh()
+    tail.resolve(new ArrayBuffer(0))
+    await setImmediate()
+    refresh()
+    await mounted
+    assert.equal(canvas.dataset.mountedCount, '2')
+    assert.deepEqual(JSON.parse(canvas.dataset.boundsMax), [100.5, 0.5, 0.5])
+    if (mode === '自动取景' || mode === '单击拾取') {
+      assert.deepEqual(JSON.parse(canvas.dataset.cameraTarget), [50, 0, 0])
+      const { camera } = canvas
+      camera.updateMatrixWorld()
+      for (const x of [-0.5, 100.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+        assert.ok(new Vector3(x, y, z).project(camera).toArray().every(n => Math.abs(n) <= 1))
+      }
+      assert.ok(camera.far < 45000)
+    } else assert.deepEqual([canvas.dataset.cameraPosition, canvas.dataset.cameraTarget], previous)
+  })
+}
+
 test('内核与验证入口不含正式实现，验证产物不打包正式代码', () => {
   // 禁止的不只是导入：内核里不留按 run.geometries 分流的双模分支，也不出现正式场景的概念。
   for (const name of ['viewport-core.js', 'verification-viewport.js']) {
@@ -327,13 +380,21 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
   const formal = readFileSync(new URL('../dist/web/scene-viewport.js', import.meta.url), 'utf8')
   const verification = readFileSync(new URL('../dist/web/verification-viewport.js', import.meta.url), 'utf8')
   for (const bundle of [formal, verification]) assert.match(bundle, /from"\.\/three\.module\.min\.js"/)
-  for (const name of ['createFormalTerrain', 'mountSeedthreeCover', 'createSceneImageAdjustments', 'loadFormalModels']) {
+  const extension = readFileSync(new URL('../dist/web/terrain/viewport-extension.js', import.meta.url), 'utf8')
+  for (const uniform of ['terrainBendStart', 'terrainBendRadius', 'terrainFadeEnd']) {
+    assert.ok(extension.includes(uniform), uniform)
+    assert.ok(!formal.includes(uniform) && !verification.includes(uniform), uniform)
+  }
+  for (const bundle of [formal, verification]) assert.ok(!bundle.includes('formalBendActive'))
+  assert.ok(formal.includes('terrainModuleUrl'))
+  assert.doesNotMatch(verification, /terrain/i)
+  for (const name of ['terrainModuleUrl', 'createTerrainViewportExtension', 'mountSeedthreeCover', 'createSceneImageAdjustments', 'loadFormalModels']) {
     assert.equal(verification.includes(name), false, name)
   }
   // 压缩会改写顶层函数名。泄漏以压缩后仍保留的属性名、着色器 uniform 和 data-* 键为准，
   // 每组先确认正式产物里确有这些标记。
   for (const [label, marker] of [
-    ['正式地形', /formalBendActive|terrainBend|firstFrameTerrain/],
+    ['正式地形', /firstFrameTerrain/],
     ['植被覆盖', /mountSeedthreeCover|seedthreePrimitive|vegetationEnabled/],
     ['图像后处理', /imageAdjustmentsError|DisplayBloomTransfer|UnrealBloom/],
     ['渐进首帧', /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/],

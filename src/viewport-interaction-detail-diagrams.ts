@@ -104,8 +104,8 @@ export function viewportInteractionArchitecture() {
         bounds: [42, 61, 202, 48], source: 'web/viewport-extension.js#attachPicking',
       },
       {
-        id: 'curved-terrain', name: '射线拾取', subtitle: '跳过弯曲地形网格',
-        description: '按射线命中距离读取摆放。启用地形弯曲时跳过弯曲地形网格，同一摆放只保留最近的命中。',
+        id: 'curved-terrain', name: '射线拾取', subtitle: '仅拾取带摆放身份的工程模型',
+        description: '仅拾取带摆放身份的工程模型，按射线命中距离排序，同一摆放只保留最近的命中。',
         bounds: [42, 126, 202, 48], source: 'web/scene-viewport.js#raycast',
       },
       {

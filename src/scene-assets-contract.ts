@@ -14,7 +14,6 @@ export interface SceneAssetQuery {
   legacyComponentId?: number
   reportMissingSpaces?: boolean
   legacyAssets: SceneAssetInput[]
-  meshPrefixes: { modelId: number; meshPattern: string }[]
 }
 
 export interface SceneAsset {
@@ -32,7 +31,6 @@ export interface SceneAsset {
   position: SceneVector
   rotation: SceneVector
   transform: { upAxis: string; forwardAxis: string; scale: number; offset?: SceneVector }
-  terrainPattern?: string
   vegetationBound?: boolean
   vegetationEnabled?: boolean
 }

@@ -337,9 +337,16 @@ export function createViewportCore(host, run, onContextLost, {
     onContextLost()
   }
 
-  function stopAutoFrame() { keepInFrame = false }
+  let orbitGesture = false
+  let framing = false
+  function startOrbit() { orbitGesture = true }
+  function endOrbit() { orbitGesture = false }
   const cameraChange = extensions.find(extension => extension.onCameraChange)?.onCameraChange
-  function onCameraChange() { cameraChange ? cameraChange(draw) : draw() }
+  function onCameraChange() {
+    // 单击拾取也会触发 start/end。仅当手势真的改变镜头时退出自动取景。
+    if (orbitGesture && !framing) keepInFrame = false
+    cameraChange ? cameraChange(draw) : draw()
+  }
   function contextRestored() {
     if (canvas.dataset.contextState !== 'lost') return
     awaitingRestoredFrame = true
@@ -372,7 +379,8 @@ export function createViewportCore(host, run, onContextLost, {
       distance: radius * 1.12 / Math.sin(halfFov) })
     controls.target.copy(center)
     camera.position.copy(center).addScaledVector(direction, distance)
-    controls.update()
+    framing = true
+    try { controls.update() } finally { framing = false }
   }
 
   function recordBounds() {
@@ -452,15 +460,15 @@ export function createViewportCore(host, run, onContextLost, {
     frameBounds,
     async focus() {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)])
-      const { center, radius } = sphere.clone()
-      const targetBounds = bounds.clone()
       keepInFrame = autoFrame
       frameBounds()
       await nextFrame(signal)
       draw()
       await finishDeferredDraw(signal)
       // 校验真实视口的投影及目标，防止用户移动镜头后收到上一帧的落位回执。
-      if (!boundsInView(targetBounds)) {
+      // 渐进挂载可能在等待绘制期间扩大取景范围，核对本帧的目标。
+      const { center, radius } = sphere
+      if (!boundsInView(bounds)) {
         throw new Error('聚焦后模型仍超出视口，请重新验证。')
       }
       if (controls.target.distanceTo(center) > Math.max(1e-6, radius * 1e-5)
@@ -492,7 +500,8 @@ export function createViewportCore(host, run, onContextLost, {
       observer.disconnect()
       canvas.removeEventListener('webglcontextlost', contextLost)
       controls.removeEventListener('change', onCameraChange)
-      controls.removeEventListener('start', stopAutoFrame)
+      controls.removeEventListener('start', startOrbit)
+      controls.removeEventListener('end', endOrbit)
       controls.dispose()
       disposeModel(placement)
       shadows.dispose()
@@ -518,7 +527,8 @@ export function createViewportCore(host, run, onContextLost, {
   for (const extension of extensions) extension.onEnvironmentChanged?.(environment, core)
   canvas.addEventListener('webglcontextlost', contextLost)
   canvas.addEventListener('webglcontextrestored', contextRestored, { signal: lifetime.signal })
-  controls.addEventListener('start', stopAutoFrame)
+  controls.addEventListener('start', startOrbit)
+  controls.addEventListener('end', endOrbit)
   controls.addEventListener('change', onCameraChange)
   observer.observe(host)
   resize()

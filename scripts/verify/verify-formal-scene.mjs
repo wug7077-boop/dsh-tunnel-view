@@ -102,8 +102,8 @@ try {
   await ready('a')
   const overviewData = await (await page.request.get(overviewSpec)).json()
   const scene = await rendered('a', 'scene-s0', overviewData.slots[0].geometries.length)
-  assert.ok(Number(scene.terrainMeshes) > 0)
-  assert.equal(scene.terrainBend, 'true')
+  const slot = overviewData.slots[0]
+  assert.equal(Number(scene.terrainMeshes) > 0, Boolean(slot.terrain))
   await fit('a', 1, 1)
   await page.screenshot({ path: resolve(directory, '全线大屏-1920.png') })
   await assertDisplayChrome()
@@ -112,9 +112,9 @@ try {
   const [control, viewport] = await Promise.all([view.boundingBox(), canvas('a').boundingBox()])
   assert.ok(control && viewport && control.width >= 250 && control.y + control.height <= viewport.y)
   await view.selectOption({ label: '恩上大桥' })
-  assert.equal(await canvas('a').getAttribute('data-terrain-bend'), 'false')
+  assert.deepEqual(JSON.parse(await canvas('a').getAttribute('data-camera-target')), slot.cameras.find(row => row.name === '恩上大桥').target)
   await view.selectOption({ label: '总览' })
-  assert.equal(await canvas('a').getAttribute('data-terrain-bend'), 'true')
+  assert.deepEqual(JSON.parse(await canvas('a').getAttribute('data-camera-target')), slot.cameras.find(row => row.name === '总览').target)
 
   const onFrames = await shadowFrames('开启阴影')
   await page.route(overviewSpec, async route => {

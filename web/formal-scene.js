@@ -14,6 +14,8 @@ const pageLifetime = new AbortController()
 const slots = new Map()
 let sceneLoad
 let displayedScene
+let terrainSnapshot
+let terrainCheck
 
 /** @type {import('dsh-tunnel-view/formal-scene-contract').OperateFormalViewport} */
 export async function operateFormalViewport(command, signal) {
@@ -45,10 +47,34 @@ async function locateObject(object, signal) {
   return [...slots.values()].filter(slot => slot.canSelect(ids)).map(slot => slot.id)
 }
 
-function requestScene() {
+async function readLayout(signal) {
+  const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal })
+  const data = await response.json()
+  signal.throwIfAborted()
+  if (!response.ok) throw new Error(data.error)
+  return data
+}
+
+function requestScene(data) {
+  terrainCheck?.abort()
   sceneLoad?.abort()
   sceneLoad = new AbortController()
-  void loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]))
+  terrainSnapshot = undefined
+  void loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]), data)
+}
+
+async function checkTerrain() {
+  // 初次布局或空间变更在途时，重新读取可同时取得最新空间和地形。
+  if (terrainSnapshot === undefined) return requestScene()
+  terrainCheck?.abort()
+  terrainCheck = new AbortController()
+  const signal = AbortSignal.any([terrainCheck.signal, pageLifetime.signal])
+  try {
+    const data = await readLayout(signal)
+    if (!signal.aborted && JSON.stringify(data.terrainState ?? null) !== terrainSnapshot) requestScene(data)
+  } catch (error) {
+    if (!signal.aborted) console.warn('无法核对地形状态。', error)
+  }
 }
 
 function startBoard() {
@@ -58,6 +84,10 @@ function startBoard() {
   channel?.addEventListener('message', ({ data: containerId }) => {
     if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
   })
+
+  const terrainChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-terrain') : null
+  terrainChannel?.addEventListener('message', checkTerrain)
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkTerrain() }, { signal: pageLifetime.signal })
 
   document.querySelector('nav a[href="' + location.pathname + '"]')?.setAttribute('aria-current', 'page')
   fullscreen.addEventListener('click', async () => {
@@ -82,13 +112,15 @@ function startBoard() {
     if (event.persisted) return
     pageLifetime.abort()
     channel?.close()
+    terrainChannel?.close()
+    terrainCheck?.abort()
     sizing.disconnect()
   })
   requestScene()
 }
 
 function addCameraSelect(spec, slotId) {
-  if (!spec.cameras.length) return
+  if (!spec.cameras.length && spec.terrain) return
   const label = document.createElement('label')
   label.className = 'formal-camera-field'
   label.textContent = layout === 'layout-overview' ? '视角' : spec.name + '视角'
@@ -98,8 +130,9 @@ function addCameraSelect(spec, slotId) {
   select.dataset.slot = slotId
   if (layout === 'layout-overview') select.setAttribute('aria-label', '取景预设')
   select.disabled = true
+  if (!spec.terrain) select.add(new Option('主体自动取景', 'auto'))
   for (const [index, camera] of spec.cameras.entries()) select.add(new Option(camera.name, String(index)))
-  select.value = String(Math.max(0, spec.cameras.findIndex(camera => camera.name === spec.baseline.camera.name)))
+  select.value = spec.terrain ? String(Math.max(0, spec.cameras.findIndex(camera => camera.name === spec.baseline.camera.name))) : 'auto'
   label.append(select)
   cameraControls.append(label)
   cameraControls.hidden = false
@@ -148,6 +181,10 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     if (!issues.hidden) issues.querySelector('summary').textContent = '资产问题（' + list.children.length + '）'
   }
   report(spec.issues)
+  if (!spec.geometries.length && !spec.terrain) {
+    showError('当前容器未绑定工程主体且地形未启用。')
+    return
+  }
 
   let instance
   let settled = false
@@ -205,10 +242,15 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     note.textContent = ''
     if (cameras) cameras.disabled = false
   }
-  const changeCamera = () => instance.setCamera(spec.cameras[Number(cameras.value)])
+  const onCameraChange = () => {
+    if (cameras.value !== 'auto') return instance.setCamera(spec.cameras[Number(cameras.value)])
+    void instance.focus().catch(error => {
+      if (!signal.aborted && cameras.value === 'auto') report([{ message: error.message || '无法自动取景。' }])
+    })
+  }
   function dispose() {
     signal.removeEventListener('abort', dispose)
-    cameras?.removeEventListener('change', changeCamera)
+    cameras?.removeEventListener('change', onCameraChange)
     slots.delete(instance)
     instance?.dispose()
   }
@@ -247,7 +289,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     slots.set(instance, { id: slot.id, containerId: container.id, submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
-    cameras?.addEventListener('change', changeCamera)
+    cameras?.addEventListener('change', onCameraChange)
     const mounted = await instance.mount()
     signal.throwIfAborted()
     report(mounted.failures)
@@ -276,13 +318,12 @@ async function loadViewportInteraction(snapshot, signal) {
   }
 }
 
-async function loadScene(signal) {
+async function loadScene(signal, snapshot) {
   if (signal.aborted) return
   try {
-    const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal })
-    const data = await response.json()
+    const data = snapshot ?? await readLayout(signal)
     signal.throwIfAborted()
-    if (!response.ok) throw new Error(data.error)
+    terrainSnapshot = JSON.stringify(data.terrainState ?? null)
     displayedScene?.abort()
     displayedScene = new AbortController()
     const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])

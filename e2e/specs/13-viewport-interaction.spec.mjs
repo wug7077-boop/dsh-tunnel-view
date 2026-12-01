@@ -128,6 +128,7 @@ test('AC-B2.1 默认 bundle 启动视口交互，模块与实包字节一致 @pa
   expect(response.headers.get('content-type')).toContain('application/javascript')
   expect(response.bytes.equals(bytes)).toBe(true)
   const geometries = scene.slots[0].geometries
+  expect(geometries.some(row => row.placementId === seed.groundPlacement.id)).toBe(false)
   for (const [place, isDecorative] of [[seed.front, false], [seed.decoration, true]]) {
     expect(geometries.find(row => row.placementId === place.id)).toMatchObject({
       metaModelId: place.metaModelId, isDecorative, spaceId: place.spaceId,
@@ -172,7 +173,7 @@ test('AC-B2.2–3 拾取过滤、三档画布描边、待归属回退与原地�
   const results = []
   for (const [kind, objectId, expected] of [
     ['placement', rear.id, [rear]], ['segment', rear.spaceId, [rear, peer]],
-    ['tunnel', tunnel.id, [rear, peer, across, front, groundPlacement]],
+    ['tunnel', tunnel.id, [rear, peer, across, front]],
   ]) {
     await update({ selectionGranularity: kind })
     await clickAt(page, overlap)
@@ -215,10 +216,12 @@ async function trackAnimation(canvas) {
   return () => canvas.evaluate(element => element.e2eMotion)
 }
 
-test('AC-B2.4 双击配对、近侧抬升与限距、弯曲校正、拖拽及真实工具打断 @packed @webgl', async ({ page, context: browserContext }, info) => {
+test('AC-B2.4 固定预设下双击配对、限距、拖拽及真实工具打断 @packed @webgl', async ({ page, context: browserContext }, info) => {
   const { front, rear, peer } = seed
   const config = await configureOnBoard(page, { focus: { enabled: true, maxDistance: 45 } })
   const board = canvasFor(page)
+  const viewSelect = page.getByLabel('取景预设')
+  await viewSelect.selectOption({ label: '总览' })
   const start = await cameraState(board)
   const [a, b] = await clickPositions(board, [front, peer])
   const samples = await trackAnimation(board)
@@ -226,7 +229,6 @@ test('AC-B2.4 双击配对、近侧抬升与限距、弯曲校正、拖拽及真
     await clickAt(page, point)
     await clickAt(page, point)
   }
-  const viewSelect = page.getByLabel('取景预设')
   async function resetCamera() {
     await viewSelect.selectOption({ label: '高位' })
     await viewSelect.selectOption({ label: '总览' })
@@ -256,17 +258,15 @@ test('AC-B2.4 双击配对、近侧抬升与限距、弯曲校正、拖拽及真
 
   await resetCamera()
   await beginPair(a)
-  await expect(board).toHaveAttribute('data-terrain-bend', 'true')
   await expect(board).not.toHaveAttribute('data-camera-animating', 'true')
   const landed = await cameraState(board)
   const frames = await samples()
   expect(frames.some(frame => frame.running && frame.position[2] < start.position[2] && frame.position[2] > landed.position[2])).toBe(true)
-  const y = 30 - (115 ** 2 + 15 ** 2 + 85 ** 2) / (4 * terrain.radius)
   expect(landed.target[0]).toBeCloseTo(0, 5)
-  expect(landed.target[1]).toBeCloseTo(y, 5)
+  expect(landed.target[1]).toBeCloseTo(30, 5)
   expect(landed.target[2]).toBeCloseTo(55, 5)
   expect(landed.position[1] - landed.target[1]).toBeCloseTo(3, 5)
-  expect(landed.position[2] - landed.target[2]).toBeCloseTo(165 / Math.hypot(165, y - 10) * 45, 5)
+  expect(landed.position[2] - landed.target[2]).toBeCloseTo(165 / Math.hypot(165, 20) * 45, 5)
 
   // 给软件 WebGL 与真实 DSH 请求留足发送时间，默认 200ms 过渡已在上一步取样。
   const extended = await configure(page, { focus: { enabled: true, maxDistance: 45, transitionMs: 6000 } })
@@ -621,7 +621,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
   for (const slot of ['screen-b', 'screen-c']) await expectPick(canvasFor(workPage, slot), null, [])
   await overviewPage.bringToFront()
   await clickAt(overviewPage, overlap)
-  await expectPick(board, ref('tunnel', tunnel.id), ids([rear, peer, across, front, groundPlacement]))
+  await expectPick(board, ref('tunnel', tunnel.id), ids([rear, peer, across, front]))
   await clickAt(overviewPage, pendingPoint)
   await clickAt(overviewPage, pendingPoint)
   await expectPick(board, ref('placement', pending.id), [pending.id], fallback)

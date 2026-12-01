@@ -87,7 +87,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
   instance = createSceneContainerInstance(host, {
     id: 'run', baseline: { slot: { id: 'slot', containerId: 'view' }, container: { id: 'view' },
       camera: { position: [0, 0, 4], target: [0, 0, 0] }, model },
-    geometries: [{ ...model, assetKey: 'ground', modelId: 1, versionId: 2, vegetationBound: Boolean(config),
+    geometries: [{ ...model, assetKey: 'ground', placementId: 17, modelId: 1, versionId: 2, vegetationBound: Boolean(config),
       vegetationEnabled: config?.enabled === true,
       transform: { upAxis: 'y', forwardAxis: 'z' } }],
     vegetationInputs: config && { '1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
@@ -151,6 +151,7 @@ test('主体首绘后才挂载植被，多视口状态隔离且拾取保留发�
     }))
   }
   assert.equal(picks.length, 1)
+  assert.equal(picks[0].placementId, 17)
   assert.equal(picks[0].modelId, 1)
   assert.equal(picks[0].versionId, 2)
   assert.equal(first.canvas.dataset.pickedModel, undefined)

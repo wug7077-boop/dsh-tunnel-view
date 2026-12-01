@@ -130,7 +130,6 @@
     "fixtures/formal-scene/catalog.json",
     "!web/formal-scene-models.js",
     "!web/formal-scene-selection.js",
-    "!web/formal-scene-terrain.js",
     "fixtures/vegetation/terrain.json",
     "fixtures/vegetation/editor-v1.json",
     "fixtures/vegetation/scene-s0.json",

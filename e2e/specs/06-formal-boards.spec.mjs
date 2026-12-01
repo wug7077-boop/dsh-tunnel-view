@@ -29,6 +29,46 @@ test('空目录：总览与三屏都显示无可绘模型 @packed', async ({ pag
   }
 })
 
+test('地形消息和前台核对处理首次加载竞争及后续修订 @packed', async ({ page }) => {
+  let requests = 0
+  let revision = 0
+  const releaseFirst = Promise.withResolvers()
+  await page.route('**/twin/api/formal-scene?layout=*', async route => {
+    const number = ++requests
+    const response = await route.fetch()
+    const data = await response.json()
+    // 每次响应有新的槽位 id，只有采纳这份布局时 DOM 才会被替换。
+    data.terrainState = { online: true, containers: { 'scene-s0': { revision } } }
+    if (number === 1) await releaseFirst.promise
+    await route.fulfill({ response, json: data }).catch(error => {
+      if (number !== 1) throw error
+    })
+  })
+  const notify = () => page.evaluate(() => {
+    const channel = new BroadcastChannel('tunnel-terrain')
+    channel.postMessage('changed')
+    channel.close()
+  })
+  await page.goto(base + '/twin/scene-overview', { waitUntil: 'domcontentloaded' })
+  try {
+    await expect.poll(() => requests).toBe(1)
+    revision = 1
+    await notify()
+    await page.locator('.formal-part').waitFor()
+  } finally { releaseFirst.resolve() }
+  const part = page.locator('.formal-part')
+  await part.evaluate(node => { node.dataset.original = 'yes' })
+  const check = page.waitForResponse(response => response.url().includes('/twin/api/formal-scene?layout='))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await (await check).finished()
+  await expect(part).toHaveAttribute('data-original', 'yes')
+  expect(requests).toBe(3)
+  revision = 2
+  await notify()
+  await expect(part).not.toHaveAttribute('data-original', 'yes')
+  expect(requests).toBe(4)
+})
+
 test('发布并绑定最小模型后，s0 与 s1 以 WebGL2 就绪且三角形数大于零 @packed @smoke @webgl', async ({ page }, testInfo) => {
   const { model, placement } = await ensureModel(base)
   const parts = []
@@ -58,8 +98,10 @@ test('切换视角在原画布出现可观察的画面变化 @packed @webgl', as
   const select = page.locator('#formal-camera-controls select').first()
   const options = await select.locator('option').allTextContents()
   expect(options.length).toBeGreaterThan(1)
-  const current = Number(await select.inputValue())
-  const next = (current + 1) % options.length
+  expect(options[0]).toBe('主体自动取景')
+  const current = await select.locator('option:checked').textContent()
+  expect(current).toBe('主体自动取景')
+  const next = 1
   const camera = await cameraOf(page)
   // 只比较原画布范围内的画面：画布外的控件（下拉框自己就会变）变了，不能算作画布内容变了。画布没有可见范围就无从比较。
   const canvas = page.locator('.formal-part canvas').first()
@@ -78,8 +120,11 @@ test('切换视角在原画布出现可观察的画面变化 @packed @webgl', as
   await recordShot(testInfo, `canvas-${leaf(options[next])}`, after)
   const part = (await readParts(page))[0]
   const diff = await pixelDiff(browser, before, after)
-  await record(testInfo, '切换视角', { from: options[current], to: options[next], canvas: box, diff, part })
-  expect(Number(await select.inputValue())).toBe(next)
+  await record(testInfo, '切换视角', { from: current, to: options[next], canvas: box, diff, part })
+  expect(await select.locator('option:checked').textContent()).toBe(options[next])
+  await select.selectOption({ label: '主体自动取景' })
+  await expect(select.locator('option:checked')).toHaveText('主体自动取景')
+  expect((await readParts(page))[0].kept).toBe(true)
   expect(Number(part.metrics.triangles)).toBeGreaterThan(0)
   expect(await documentIdentity(page)).toEqual(identity)
   expect(part.kept).toBe(true)

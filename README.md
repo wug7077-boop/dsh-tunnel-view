@@ -210,7 +210,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从 Admin 菜单打开「场景容器」，列表区分正式容器与验证容器。选中正式容器后，可选择一个隧道、线路或线段。场景读取所选节点及其下级空间中的摆放实例，管理页只展示空间节点。选择「沿用原场景范围」可恢复原布局的模型范围与固定对象。验证容器使用独立基线，支持编辑名称、启停、环境预设、灯光区域及初始镜头。下方可为验证大屏布局设置各槽位的默认容器。
 
-正式空间绑定保存在正式场景插件 `spaceBindingsFile` 指定的文件中，旧组合配置沿用主插件的 `formalScene.spaceBindingsFile`，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，沿用原地形，其他模型随空间摆放加载。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
+正式空间绑定保存在正式场景插件 `spaceBindingsFile` 指定的文件中，旧组合配置沿用主插件的 `formalScene.spaceBindingsFile`，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，工程模型随空间摆放加载，地形取自该容器在地形插件中的绑定。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
 
 部署时将 [场景目录](fixtures/scene-stage/catalog.json) 复制到独立 profile 的数据目录，并将 `sceneStage.catalogFile` 配置为该文件的绝对路径。设置 `sceneStage.editableCatalogFile` 开启管理页保存，首次保存生成独立可写副本，此后大屏与管理页共用该副本。模型默认复用 `sceneVerification.baselineFile`，也可单独配置 `sceneStage.baselineFile`。当前目录提供同一个真实拱圈 GLB 的三个容器视角。
 
@@ -239,7 +239,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 两种大屏和正式场景容器页由 `dsh-tunnel-view/formal-scene` 装配，依赖资产插件。独立装配时可沿用现有绑定文件，完整的线路定位按需装配主插件的线路数据。[profile 配置示例](docs/reference/plugins.md#正式场景装配)
 
-`/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。保留「总览」和「恩上大桥」取景。地形按原 `Wutong_Terrain` 网格范围识别，保留原高度阈值、弯曲半径和径向淡出。
+`/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。无地形时默认「主体自动取景」，加载后续模型时会补全取景范围。拖动、缩放或选用「总览」「恩上大桥」预设后，镜头由操作者控制。启用容器地形后，地形插件按配置的世界距离下弯与淡出。
 
 `/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。有已配置取景的容器在页面顶部显示视角选择。环境配置从管理菜单的「环境预设」进入。
 
@@ -368,7 +368,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ## 植被运行验证
 
-在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。此时地形和中间绿化带共六个面参与种植，其中一个竖直封口面有零个树位。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
+在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。正式大屏按工程轨上的林带模型装配植被。验收夹具另保留了旧地形的逐面绑定记录。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
 
 正式大屏会先绘制主体并开放交互，其他模型和森林继续加载。复测时检查各槽位的资产问题、装配数量和植被颜色绘制记录；缺少右侧林带的运行不能用来评估完整森林。固定桥底与近树镜头的冷启动和拖动测试见[正式入口性能复跑说明](scripts/verify/verify-seedthree-performance.md)。
 

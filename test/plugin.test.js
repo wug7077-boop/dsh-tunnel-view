@@ -403,7 +403,7 @@ test('资产插件可独立挂载和卸载，提供场景查询与管理页面',
     const service = ctx.get(sceneAssetsService)
     assert.deepEqual(await service.listSpaces(), [])
     const [result] = await service.resolve([{
-      spaceIds: [1], reportMissingSpaces: true, legacyAssets: [], meshPrefixes: [],
+      spaceIds: [1], reportMissingSpaces: true, legacyAssets: [],
     }])
     assert.deepEqual(result.assets, [])
     assert.match(result.issues[0].message, /空间节点 #1 不存在/)

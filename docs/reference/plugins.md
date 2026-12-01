@@ -11,11 +11,11 @@
 | 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
 | 可选业务插件（默认 bundle 装配） | `dsh-tunnel-view/viewport-interaction` | 保存拾取、颗粒度与双击聚焦配置，提供正式大屏按需加载的浏览器模块和受保护的配置、候选、调试接口。[视口交互装配与 API](#视口交互配置) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
-| 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
+| 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断工程资产轨选中的模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
-| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境和 DSH 工具服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，按需接入地形、环境和 DSH 工具服务。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dictionaries` | 维护字典类别与条目，内置顶层类型、设备类型和设施与构件类型的种子。依赖 `webServer`，提供 `tunnelDictionaries` 与受保护的 `/twin/api/dictionaries`。按 profile 显式装配，可独立启停。[字典入口](../../src/dictionaries-plugin.ts) |
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
@@ -43,7 +43,7 @@
 | Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用基础样式，导航按当前装配显示。两个场景各用一个视口入口，同建于视口内核。[页面注册](../../src/admin-pages.ts) · [视口内核](../../web/viewport-core.js) · [正式视口](../../web/scene-viewport.js) · [验证视口](../../web/verification-viewport.js) |
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
-| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的摆放和模型资源。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
+| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过可选的 `tunnelTerrain` 读取容器地形。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |
 | 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
 | 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过 `tunnelViewportInteraction` 读取可选配置快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
@@ -151,13 +151,19 @@
 
 ## 正式场景装配
 
+正式大屏的工程主体取自资产服务。旧 `catalogFile` 可省略 `terrainRules`，已有数组仅供目录兼容。旧目录中地形网格引用指向的模型会从历史资产和空间摆放两处过滤，资产库继续保留原始记录。显式绑定空间时，工程主体仅取所选空间的摆放。
+
+`GET /twin/api/formal-scene` 按容器调用可选服务 `tunnelTerrain.resolveForContainer`。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
+
+无有效地形时，视角默认「主体自动取景」。后续批次扩大主体包围盒时，镜头随之更新。用户拖动、缩放或切换到预设后保留所选镜头。选回「主体自动取景」可恢复跟随。启用地形时，地形只扩大裁剪范围，远裁剪面下限为 45000。纯地形容器若没有预设，首次按已加载地形设置镜头，主体包围盒保持为空。
+
 图像调整菜单、页面与写入接口共用一个插件。三者管理同一组容器设置，共用修订和卸载周期。正式场景通过可选只读服务获得设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
 正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
 
-对使用着色器弯曲的地形，`terrainBend` 回调在启用时返回 `{ x, z, radius }`，停用时返回 `null`。中心和半径与 `createFormalTerrain` 相同，采样在三角形顶点应用同一弯曲，再插值得到地表高度与法线。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
+植被覆盖沿用工程模型入画后的世界矩阵。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
 
 从渲染包 1.2.0 起，宿主在模块加载和环境切换时调用 `setSeedthreeMountainFog(renderer, fog, sunFrame)`，把本视口解析出的山地雾同步给树卡。雾色沿用环境预设的 sRGB 色值，太阳颜色使用灯光帧的线性 RGB。切到线性雾、关闭雾或释放视口时，宿主清除该视口的树卡山地雾。
 
@@ -240,7 +246,7 @@
 | 部分 | 位置 | 负责的能力 |
 | --- | --- | --- |
 | 视口内核 | [`viewport-core.js`](../../web/viewport-core.js) | WebGL 渲染器、相机与轨道控制、尺寸监听、基础环境栈（阴影、雾、天空、环境声、云）、取景、环境切换、WebGL 上下文丢失与恢复。 |
-| 正式场景入口 | [`scene-viewport.js`](../../web/scene-viewport.js) | 在内核上装配正式地形、模型合批与渐进首帧加载、植被覆盖、图像后处理、可替换拾取、选中描边与可打断运镜。 |
+| 正式场景入口 | [`scene-viewport.js`](../../web/scene-viewport.js) | 按槽位加载独立地形扩展，在内核上装配模型合批与渐进首帧加载、植被覆盖、图像后处理、可替换拾取、选中描边与可打断运镜。 |
 | 单模型验证入口 | [`verification-viewport.js`](../../web/verification-viewport.js) | 只装配内核，按 `modelUrl` 加载单个 GLB 并给出首帧回执。 |
 
 两个入口都导出 `createSceneContainerInstance`，共有 `mount`、`setEnvironment`、`setCamera`、`focus`、`dispose` 方法。正式页面另外在 `setImageAdjustments` 更新图像调整，在 `applySelection` 应用已解析的摆放命令。页面按 `/twin/scene-verification/assets/scene-viewport.js` 加载验证入口，按 `/twin/formal-scene/assets/scene-viewport.js` 加载正式入口。
@@ -298,7 +304,7 @@
 
 正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
 
-点击后的业务对象写入 `canvas.dataset.selectedObject`，已描边的摆放写入 `selectedPlacementIds`，回退时附 `selectionFallback`。默认 500ms 内两次有效点击命中同一业务对象时触发聚焦。相机距离按半径、`sizeFactor`、`minDistance` 和 `maxDistance` 计算，异常半径使用 `fallbackDistance`，落位再应用近侧抬升与地形修正。默认过渡 200ms，后台页即时落位。按下、滚轮、视角切换或程序指令可中断过渡。`operateFormalViewport('focus')` 仍按即时取景提交，核对实际入镜和描边后才返回回执。
+点击后的业务对象写入 `canvas.dataset.selectedObject`，已描边的摆放写入 `selectedPlacementIds`，回退时附 `selectionFallback`。默认 500ms 内两次有效点击命中同一业务对象时触发聚焦。相机距离按半径、`sizeFactor`、`minDistance` 和 `maxDistance` 计算，异常半径使用 `fallbackDistance`，落位以刚性位移后的世界包围盒为准，再应用近侧抬升。默认过渡 200ms，后台页即时落位。按下、滚轮、视角切换或程序指令可中断过渡。`operateFormalViewport('focus')` 仍按即时取景提交，核对实际入镜和描边后才返回回执。
 
 下表路径相对 `/twin/api/viewport-interaction`。所有路由由 `webServer` 认证，返回 `{ code, data, message }` 和 `Cache-Control: no-store`。写入通过同源校验，配置写入的 `expectRevision` 必须等于最近读到的修订。修订过期或拾取规则重复时返回 HTTP 409。
 

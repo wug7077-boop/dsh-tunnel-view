@@ -40,16 +40,12 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
       result.issues.push({ ...diagnostic, message: '生效模型版本缺少可读取的文件。' })
       return
     }
-    const terrainPattern = query.meshPrefixes.find(ref => ref.modelId === input.modelId)?.meshPattern
-    if (terrainPattern && !version.meshes?.some(mesh => mesh.name.startsWith(terrainPattern))) {
-      result.issues.push({ ...diagnostic, message: '地形资源中缺少网格前缀 ' + terrainPattern + '。' })
-    }
     const metaModelId = place?.metaModelId ?? undefined
     result.assets.push({
       ...input, ...diagnostic, metaModelId, spaceId: place?.spaceId ?? undefined,
       isDecorative: metaModelId === undefined ? undefined : metaModels.get(metaModelId)?.isDecorative,
       versionId: version.id, assetKey: version.sha256,
-      url: resourceBase + version.id, bytes: version.fileSize, name: model.name, transform: version.transform, terrainPattern,
+      url: resourceBase + version.id, bytes: version.fileSize, name: model.name, transform: version.transform,
     })
   }
   for (const place of state.placements) {
