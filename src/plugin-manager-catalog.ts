@@ -68,7 +68,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     summary: '组装全线大屏、作业三屏和正式容器，提供空间与环境绑定，并向 DSH 对话注册视口操作工具。',
     services: ['tunnelFormalContainerDirectory', 'tunnelFormalEnvironmentBindings', 'tunnelDialogueCapabilities'],
     required: ['webServer', 'tunnelSceneAssets'], optional: ['tunnelSceneEnvironment', 'tunnelSceneVegetation',
-      'tunnelImageAdjustments', 'seedThreeRenderer', 'tools', 'agents', 'tunnelEngineeringObjects', 'tunnelLineSnapshots'],
+      'tunnelImageAdjustments', 'tunnelViewportInteraction', 'seedThreeRenderer', 'tools', 'agents', 'tunnelEngineeringObjects', 'tunnelLineSnapshots'],
     pages: [
       { title: '场景容器', path: '/twin/scene-containers' }, { title: '全线大屏', path: '/twin/scene-overview' },
       { title: '作业三屏', path: '/twin/scene-triple' },
@@ -109,7 +109,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',
     services: ['tunnelViewportInteraction'], required: ['webServer'],
     optional: ['tunnelFormalContainerDirectory', 'tunnelEngineeringObjects', 'tunnelSceneAssets'],
-    pages: [], api: ['/twin/api/viewport-interaction'],
+    pages: [], api: ['/twin/api/viewport-interaction', '/twin/viewport-interaction/assets/viewport-extension.js'],
     configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
   },
   {

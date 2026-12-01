@@ -107,6 +107,7 @@
     "!web/scene-viewport.js",
     "!web/verification-viewport.js",
     "!web/viewport-core.js",
+    "!web/viewport-extension.js",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",

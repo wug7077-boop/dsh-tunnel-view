@@ -1,4 +1,4 @@
-import { Box3, Group, MathUtils, Raycaster, Vector2, Vector3 } from 'three'
+import { Box3, Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels } from './formal-scene-models.js'
@@ -8,6 +8,22 @@ export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalTerrain } from './formal-scene-terrain.js'
 import { createFormalOutline, placementAt } from './formal-scene-selection.js'
 
+function defaultPicking({ canvas, signal, isInteractive, raycast, select }) {
+  let start
+  const reset = () => { start = undefined }
+  canvas.addEventListener('pointerdown', event => {
+    start = isInteractive() && event.button === 0 ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined
+  }, { signal })
+  canvas.addEventListener('pointerup', event => {
+    if (!start || start.id !== event.pointerId || event.button !== 0) return
+    const { x, y } = start
+    reset()
+    if (Math.hypot(event.clientX - x, event.clientY - y) <= 4) void select(raycast(event.clientX, event.clientY)[0])
+  }, { signal })
+  canvas.addEventListener('pointercancel', reset, { signal })
+  return reset
+}
+
 // 正式场景入口：在视口内核上装配正式地形、合批模型的渐进首帧加载、植被覆盖、图像后处理与模型拾取。
 // 模型逐批入画，主体首帧提交后才放行交互，其余批次在后台继续。
 export function createSceneContainerInstance(host, run, onContextLost) {
@@ -16,7 +32,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let terrain
   let backgroundFrame
   let interactive = false
-  let pointerStart
+  let interactionLifetime
+  let resetPicking
+  let animation
   let outline
   let outlineFrame = 0
   let forest
@@ -80,40 +98,59 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     onCameraChange: draw => forest.drawOnCameraChange(draw),
   }
 
-  function startPick(event) {
-    pointerStart = interactive && core.controls.enabled && event.button === 0
-      ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined
+  function isInteractive() {
+    return interactive && !core.signal.aborted && core.controls.enabled && !core.renderer.getContext().isContextLost()
   }
 
-  function selectPick(event) {
-    const start = pointerStart
-    if (start?.id !== event.pointerId || event.button !== 0) return
-    pointerStart = undefined
-    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4 || !model) return
+  function raycast(clientX, clientY) {
+    if (!isInteractive()) return []
     const rect = core.canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return []
     const ray = new Raycaster()
-    ray.setFromCamera(new Vector2((event.clientX - rect.left) / rect.width * 2 - 1,
-      1 - (event.clientY - rect.top) / rect.height * 2), core.camera)
-    const hit = ray.intersectObject(model).find(row => row.object.userData.placements &&
-      !(core.canvas.dataset.terrainBend === 'true' && row.object.userData.formalTerrain))
-    if (!hit) return run.onClearPick?.()
-    const place = placementAt(hit.object, hit.instanceId)
-    if (place) run.onPick({ name: place.name, placementId: place.placementId, modelId: place.modelId,
-      versionId: place.versionId, meshName: hit.object.name })
+    const bend = terrain?.bend()
+    core.camera.updateMatrixWorld()
+    ray.setFromCamera(new Vector2((clientX - rect.left) / rect.width * 2 - 1,
+      1 - (clientY - rect.top) / rect.height * 2), core.camera)
+    const seen = new Set()
+    const hits = []
+    for (const hit of ray.intersectObject(model)) {
+      if (bend && hit.object.userData.formalTerrain) continue
+      const place = placementAt(hit.object, hit.instanceId)
+      if (!place || seen.has(place)) continue
+      seen.add(place)
+      const { name, placementId, modelId, versionId, metaModelId, isDecorative, spaceId } = place
+      hits.push({ name, placementId, modelId, versionId, metaModelId, isDecorative, spaceId, meshName: hit.object.name })
+    }
+    return hits
   }
 
-  function cancelPick() { pointerStart = undefined }
-  const picking = run.onPick && {
-    onInit({ canvas }) {
-      canvas.addEventListener('pointerdown', startPick)
-      canvas.addEventListener('pointerup', selectPick)
-      canvas.addEventListener('pointercancel', cancelPick)
-    },
-    onContextLost: cancelPick,
+  function interruptInteraction(reason) {
+    animation?.cancel(reason)
+    resetPicking?.()
+  }
+
+  function setInteraction(attach = defaultPicking) {
+    interruptInteraction('extension-change')
+    interactionLifetime?.abort()
+    interactionLifetime = new AbortController()
+    const signal = AbortSignal.any([interactionLifetime.signal, core.signal])
+    resetPicking = attach({
+      canvas: core.canvas, containerId: baseline.container.id, signal, isInteractive,
+      raycast, resolveBounds, currentCamera, animateCameraTo,
+      select(hit, selection, actionSignal = signal) {
+        const lifetime = AbortSignal.any([signal, actionSignal])
+        if (lifetime.aborted) return
+        if (!hit && run.onClearPick) return run.onClearPick(lifetime)
+        return run.onPick?.(hit, selection, lifetime)
+      },
+    })
+  }
+
+  const interactionLifecycle = {
+    onContextLost() { interruptInteraction('context-loss') },
     dispose() {
-      core.canvas.removeEventListener('pointerdown', startPick)
-      core.canvas.removeEventListener('pointerup', selectPick)
-      core.canvas.removeEventListener('pointercancel', cancelPick)
+      interruptInteraction('disposed')
+      interactionLifetime?.abort()
     },
   }
 
@@ -256,6 +293,92 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     return { position: core.camera.position.toArray(), target: core.controls.target.toArray() }
   }
 
+  function describeBounds(box) {
+    if (box.isEmpty()) return null
+    const { center, radius } = box.getBoundingSphere(new Sphere())
+    return { center: center.toArray(), radius }
+  }
+
+  function resolveBounds(placementIds) {
+    if (!model) return null
+    if (outline?.placementIds.length === placementIds.length && placementIds.every(id => outline.placementIds.includes(id))) {
+      return describeBounds(outline.bounds(terrain?.bend()))
+    }
+    const candidate = createFormalOutline(model, placementIds, core.camera)
+    try { return describeBounds(candidate.bounds(terrain?.bend())) }
+    finally { candidate.dispose() }
+  }
+
+  function correctLanding(pose, fit) {
+    if (!terrain || !outline || !fit) return pose
+    const bend = terrain.bend()
+    const landingBend = terrain.bendAt(pose.position[1])
+    if (Boolean(bend) === Boolean(landingBend)) return pose
+    // 过渡的高度单调变化。预先按落位的弯曲状态重算，避免最后一帧跳向另一组边界。
+    const bounds = outline.bounds(landingBend)
+    const corrected = fit(describeBounds(bounds))
+    if (Boolean(terrain.bendAt(corrected.position[1])) === Boolean(landingBend)) return corrected
+    return fit(describeBounds(bounds.union(outline.bounds(bend))))
+  }
+
+  async function animateCameraTo({ position, target, fit }, durationMs) {
+    animation?.cancel('superseded')
+    if (!isInteractive()) return { status: 'unavailable' }
+    const from = currentCamera()
+    const to = correctLanding({ position, target }, fit)
+    const { camera, controls, canvas } = core
+    const document = canvas.ownerDocument
+    if (durationMs === 0 || document.hidden) {
+      core.setCamera(to)
+      return { status: 'applied' }
+    }
+    if (core.autoFrame) core.setCamera(from)
+    const start = performance.now()
+    const startPosition = new Vector3().fromArray(from.position)
+    const startTarget = new Vector3().fromArray(from.target)
+    const endPosition = new Vector3().fromArray(to.position)
+    const endTarget = new Vector3().fromArray(to.target)
+
+    controls.enabled = false
+    canvas.dataset.cameraAnimating = 'true'
+    return new Promise((resolve, reject) => {
+      let frame
+      function cleanup() {
+        cancelAnimationFrame(frame)
+        animation = undefined
+        controls.enabled = true
+        delete canvas.dataset.cameraAnimating
+      }
+      function step(now) {
+        const progress = document.hidden ? 1 : MathUtils.clamp((now - start) / durationMs, 0, 1)
+        // power2.inOut 是三次缓入缓出。
+        const eased = progress < .5 ? 4 * progress ** 3 : 1 - (-2 * progress + 2) ** 3 / 2
+        try {
+          controls.target.lerpVectors(startTarget, endTarget, eased)
+          camera.position.lerpVectors(startPosition, endPosition, eased)
+          camera.lookAt(controls.target)
+          core.draw()
+          if (progress < 1) frame = requestAnimationFrame(step)
+          else {
+            cleanup()
+            resolve({ status: 'applied' })
+          }
+        } catch (error) {
+          cleanup()
+          reject(error)
+        }
+      }
+      animation = {
+        cancel(reason) {
+          cleanup()
+          resolve({ status: 'interrupted', reason })
+        },
+        finish() { cancelAnimationFrame(frame); step(start + durationMs) },
+      }
+      frame = requestAnimationFrame(step)
+    })
+  }
+
   async function applySelection(action, placementIds, signal) {
     signal = AbortSignal.any([signal, core.signal])
     signal.throwIfAborted()
@@ -319,9 +442,17 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [imageAdjustments, terrainExtension, selection, vegetation, picking].filter(Boolean),
+    extensions: [imageAdjustments, terrainExtension, selection, vegetation, interactionLifecycle].filter(Boolean),
   })
   core.controls.enabled = false
+  // 先恢复轨道控制，再让 OrbitControls 的同一次输入接管镜头。
+  for (const type of ['pointerdown', 'wheel']) {
+    core.canvas.addEventListener(type, () => animation?.cancel(type), { capture: true, signal: core.signal })
+  }
+  core.canvas.ownerDocument.addEventListener('visibilitychange', () => {
+    if (core.canvas.ownerDocument.hidden) animation?.finish()
+  }, { signal: core.signal })
+  if (run.onPick) setInteraction()
 
   return {
     mount: core.mount,
@@ -333,8 +464,16 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       core.draw()
     },
     setEnvironment: core.setEnvironment,
-    setCamera: core.setCamera,
-    focus: core.focus,
+    setCamera(preset) {
+      interruptInteraction('camera-change')
+      core.setCamera(preset)
+    },
+    focus() {
+      interruptInteraction('viewport-operation')
+      return core.focus()
+    },
+    setInteraction,
+    interruptInteraction,
     applySelection,
     canSelect(placementIds) {
       if (core.signal.aborted || !interactive || core.renderer.getContext().isContextLost() ||

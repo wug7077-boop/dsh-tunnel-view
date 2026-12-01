@@ -156,6 +156,33 @@ test('主体首绘后才挂载植被，多视口状态隔离且拾取保留发�
   assert.equal(first.canvas.dataset.pickedModel, undefined)
 })
 
+test('正式平滑聚焦在后台即时落位，切到后台可结束在途过渡', async t => {
+  const { instance, canvas, frames } = await mountViewport(t, null)
+  let viewport
+  instance.setInteraction(controls => { viewport = controls })
+  const document = canvas.ownerDocument
+  const first = { position: [0, 0, 6], target: [0, 0, 0] }
+  document.hidden = true
+  assert.deepEqual(await viewport.animateCameraTo(first, 200), { status: 'applied' })
+  const landed = viewport.currentCamera()
+  assert.deepEqual(landed.target, first.target)
+  assert.ok(landed.position.every((value, i) => Math.abs(value - first.position[i]) < 1e-9))
+  assert.equal(frames.size, 0)
+
+  document.hidden = false
+  const second = { position: [0, 0, 8], target: [0, 0, 0] }
+  const pending = viewport.animateCameraTo(second, 200)
+  assert.equal(canvas.dataset.cameraAnimating, 'true')
+  assert.equal(viewport.isInteractive(), false)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.deepEqual(await pending, { status: 'applied' })
+  assert.deepEqual(viewport.currentCamera(), second)
+  assert.equal(viewport.isInteractive(), true)
+  assert.equal(canvas.dataset.cameraAnimating, undefined)
+  assert.equal(frames.size, 0)
+})
+
 test('等待森林帧的拖动遇到连续异常后仍绘出新镜头，后续输入直接绘制', async t => {
   let fail = false
   const { canvas, refresh, move, frames, issues } = await mountViewport(t, {

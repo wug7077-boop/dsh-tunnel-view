@@ -3,6 +3,8 @@
       name: dsh-tunnel-view
     - id: tunnel-image-adjustments
       name: dsh-tunnel-view/image-adjustments
+    - id: tunnel-viewport-interaction
+      name: dsh-tunnel-view/viewport-interaction
     - id: tunnel-plugin-manager
       name: dsh-tunnel-view/plugin-manager
     - id: tunnel-dictionaries

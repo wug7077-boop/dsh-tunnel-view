@@ -9,7 +9,7 @@ import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { call, leftLine, line, tunnel, writeSeed } from './seed-minimal.mjs'
+import { call, leftLine, line, tunnel, writeSeed, writeViewportSeed } from './seed-minimal.mjs'
 
 export const repoRoot = fileURLToPath(new URL('../..', import.meta.url))
 const rendererPackage = 'packages/dsh-seedthree-renderer'
@@ -33,10 +33,12 @@ const dialogueAssemblies = {
 }
 // 仅装配数据字典的宿主：没有资产与线路域，核对独立装配与原型对照；与资产联动的用例在 A 上执行。
 export const dictionariesScenario = 'dictionaries-standalone'
-const dictionariesAssemblies = {
+export const viewportDefaultScenario = 'viewport-default'
+const standaloneAssemblies = {
   [dictionariesScenario]: { profile: 'e2e-dictionaries-standalone', dictionariesOnly: true, mode: 'ready-http' },
+  [viewportDefaultScenario]: { profile: 'e2e-viewport-default', mode: 'ready-http', chat: true, defaultBundle: true },
 }
-const assemblyOf = scenario => assemblies[scenario] ?? dialogueAssemblies[scenario] ?? dictionariesAssemblies[scenario]
+const assemblyOf = scenario => assemblies[scenario] ?? dialogueAssemblies[scenario] ?? standaloneAssemblies[scenario]
 // 宿主子进程句柄与退出状态不能写进报告，按场景另行持有。
 const processes = new Map()
 
@@ -135,6 +137,7 @@ function entries(scenario, host, port) {
   if (host.sceneSnapshot) return host.sceneSnapshot.entries
   const { legacy, assetsFirst, mode, chat, minimal, workbench, empty, dictionariesOnly } = assemblyOf(scenario)
   const { seed, workbenchConfig, testLifecycle, dictionariesConfig } = host
+  if (scenario === viewportDefaultScenario) return []
   const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] }
   const web = chat ? [] : [
     { id: 'local-web', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port } },
@@ -174,15 +177,16 @@ function entries(scenario, host, port) {
 export async function install(run, scenario, tarballs, {
   runnerUrl, profile: targetProfile, seed: seedVersion, testLifecycle = false, sceneSnapshot,
 } = {}) {
-  const { profile, mode, chat, workbench, empty, dictionariesOnly } = assemblyOf(scenario), env = childEnv(run, scenario)
+  const { profile, mode, chat, workbench, empty, dictionariesOnly, defaultBundle } = assemblyOf(scenario), env = childEnv(run, scenario)
   if (sceneSnapshot && scenario !== dialogueRunnerScenario) throw new Error('场景快照仅用于对话运行器。')
   const step = await exec(run, `安装 ${profile}`, 'dsh', ['plugin', '--profile', profile, 'add',
     '--store-dir', join(run.root, 'pnpm-store'), tarballs.main.path, tarballs.renderer.path], { env })
   if (step.exitCode !== 0) throw new Error(`${step.name}失败（退出码 ${step.exitCode}）`)
   const profileDir = join(env.DSH_HOME, 'profiles', profile)
-  // 主包的自动装配改为显式入口；需要会话的场景保留 DSH Web 应用。
+  // 默认视口场景保留安装得到的 bundle，其余场景使用显式入口。
   const manifest = join(profileDir, 'package.json'), json = JSON.parse(await readFile(manifest, 'utf8'))
-  json.dsh.profile.bundles = chat ? ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] : []
+  const dshWeb = chat ? ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] : []
+  json.dsh.profile.bundles = defaultBundle ? [...new Set([...dshWeb, ...json.dsh.profile.bundles])] : dshWeb
   await writeFile(manifest, JSON.stringify(json, null, 2) + '\n')
   if (chat) {
     await copyFile(new URL('./assembly-chat-model.mjs', import.meta.url), join(profileDir, 'assembly-chat-model.mjs'))
@@ -192,10 +196,11 @@ export async function install(run, scenario, tarballs, {
   }
   const dataDir = join(run.root, 'data', scenario)
   const seed = empty || dictionariesOnly || sceneSnapshot ? null : await writeSeed(dataDir, repoRoot)
+  const viewportCatalog = defaultBundle ? await writeViewportSeed(seed, repoRoot) : undefined
   // 数据字典的状态文件落在各场景数据目录的根下，不进资产的数据目录。
   if (dictionariesOnly) await mkdir(dataDir, { recursive: true })
   const workbenchConfig = workbench ? { stateFile: join(dataDir, 'cases.json'), runnerUrl, profile: targetProfile, seed: seedVersion } : undefined
-  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot,
+  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot, viewportCatalog,
     dictionariesConfig: { stateFile: join(dataDir, 'dictionaries.json') } }
   return run.hosts[scenario]
 }
@@ -275,6 +280,14 @@ async function startOnce(run, scenario) {
   const cwd = join(run.root, 'run', scenario)
   await mkdir(cwd, { recursive: true })
   const patches = [{ insert: entries(scenario, host, port) }]
+  if (scenario === viewportDefaultScenario) {
+    const { seed } = host
+    patches.push({ id: 'dsh-tunnel-view', config: {
+      lineSnapshotFiles: seed.lines,
+      management: { dataDir: seed.management, spaceSeed: { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] } },
+      formalScene: { catalogFile: host.viewportCatalog, spaceBindingsFile: seed.formalSpaces },
+    } })
+  }
   if (chat) patches.push(
     { insert: [{ id: 'assembly-chat-model', name: './assembly-chat-model.mjs',
       config: { versionedJob: scenario === dialogueRunnerScenario } }] },
@@ -324,6 +337,7 @@ async function startOnce(run, scenario) {
   // 空态与仅数据字典的宿主没有线路与资产域，不探这两个页面接口。
   const probes = empty || dictionariesOnly ? [] : ['/twin/meta-models', '/twin/scene-overview']
   if (scenario === 'a') probes.push('/twin/api/plugins', '/twin/api/dictionaries')
+  if (scenario === viewportDefaultScenario) probes.push('/twin/api/plugins', '/twin/api/viewport-interaction')
   if (workbench) probes.push('/twin/dialogue-workbench', '/twin/api/dialogue-workbench/catalog')
   if (dictionariesOnly) probes.push('/twin/dictionaries', '/twin/api/dictionaries')
   const served = async () => (await Promise.all(probes.map(path =>

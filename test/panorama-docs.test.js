@@ -85,6 +85,7 @@ test('非插件模块全景图与服务端 L0~L2、视口核心、前端隔离�
     ...manifest.viewport.entries,
     ...manifest.viewport.baseEnvStack,
     ...manifest.viewport.formalExtensions,
+    ...manifest.viewport.pluginExtensions,
   ]) {
     assert.ok((await stat(new URL(file, root))).isFile(), `视口文件不存在：${file}`)
   }

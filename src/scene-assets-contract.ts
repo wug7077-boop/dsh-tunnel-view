@@ -19,6 +19,9 @@ export interface SceneAssetQuery {
 
 export interface SceneAsset {
   placementId?: number
+  metaModelId?: number
+  isDecorative?: boolean
+  spaceId?: number
   tagId: number
   modelId: number
   versionId: number

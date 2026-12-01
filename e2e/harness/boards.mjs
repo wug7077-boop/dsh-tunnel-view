@@ -39,3 +39,40 @@ export const readParts = page => page.evaluate(() => [...document.querySelectorA
     renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : null,
   }
 }))
+
+// 用已知 GLB 的中心和浏览器记下的相机位姿确定每次摆放所在的像素区域。
+export const screenPositions = (canvas, positions) => canvas.evaluate(async (element, { threeUrl, positions }) => {
+  const { PerspectiveCamera, Vector3 } = await import(threeUrl)
+  const { cameraPosition, cameraTarget, verticalFov, aspect } = element.dataset
+  const camera = new PerspectiveCamera(Number(verticalFov), Number(aspect))
+  camera.position.fromArray(JSON.parse(cameraPosition))
+  camera.lookAt(new Vector3().fromArray(JSON.parse(cameraTarget)))
+  camera.updateMatrixWorld()
+  return positions.map(([x, y, z]) => {
+    const point = new Vector3(x, y + 30, z).project(camera)
+    return { x: (1 + point.x) / 2, y: (1 - point.y) / 2 }
+  })
+}, { positions, threeUrl: '/twin/formal-scene/assets/three.module.min.js' })
+
+// 统计实际画布新增的青色像素，只接受颜色接近旧描边且确与无选中画面不同的像素。
+export const outlinePixels = (page, before, after, cuts) => page.evaluate(async ({ a, b, cuts }) => {
+  const read = async encoded => {
+    const png = new Blob([Uint8Array.from(atob(encoded), char => char.charCodeAt(0))], { type: 'image/png' })
+    const bitmap = await createImageBitmap(png)
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
+    context.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    return context.getImageData(0, 0, context.canvas.width, context.canvas.height)
+  }
+  const [initial, next] = await Promise.all([read(a), read(b)])
+  if (initial.width !== next.width || initial.height !== next.height) throw new Error('画布尺寸不同。')
+  const counts = Array(cuts.length + 1).fill(0)
+  for (let i = 0; i < next.data.length; i += 4) {
+    const red = next.data[i], green = next.data[i + 1], blue = next.data[i + 2]
+    if (red > 120 || green < 167 || blue < 219 || blue - green < 25) continue
+    if (initial.data[i] === red && initial.data[i + 1] === green && initial.data[i + 2] === blue) continue
+    const x = (i / 4 % next.width) / next.width
+    counts[cuts.filter(cut => x >= cut).length]++
+  }
+  return counts
+}, { a: before.toString('base64'), b: after.toString('base64'), cuts })

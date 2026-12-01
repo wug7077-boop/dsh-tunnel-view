@@ -10,6 +10,7 @@ import { environmentContainers, type FormalCatalog, type Slot } from './formal-s
 import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationService, type VegetationView } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
+import { viewportInteractionService } from './viewport-interaction-contract.js'
 
 type Asset = { url: string; bytes: number }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
@@ -115,9 +116,14 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
       const layout = catalog.layouts.find(entry => entry.id === id)
       if (!layout) throw new HttpDomainError(404, '找不到原场景布局。')
       const imageProvider = ctx.get(imageAdjustmentsService)
-      const [environment, spaceSettings, imageAdjustments] = await Promise.all([
+      const interactionProvider = ctx.get(viewportInteractionService)
+      const [environment, spaceSettings, imageAdjustments, interaction] = await Promise.all([
         bindings.read(), spaces.read(), imageProvider?.read().catch(() => null),
+        interactionProvider?.read().catch(() => undefined),
       ])
+      const viewportInteraction = interaction && {
+        revision: interaction.revision, config: interaction.config, moduleUrl: interaction.extensionModuleUrl,
+      }
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService)
@@ -160,7 +166,7 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
           }
         }
       }
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs, imageAdjustments,
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs, imageAdjustments, viewportInteraction,
         surfacePresets: [...surfacePresets.values()],
         vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })

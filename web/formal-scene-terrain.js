@@ -83,13 +83,17 @@ export function createFormalTerrain(root, config, center) {
   attach(root)
 
   const shadowTarget = new Vector3()
+  const bend = { x: center.x, z: center.z, radius: radius.value }
+  function isBentAt(cameraY) {
+    return config.enabled && (config.mode === 'static' || cameraY >= config.altitude.enterHeight ||
+      (active.value === 1 && cameraY > config.altitude.exitHeight))
+  }
   return {
     attach,
+    bendAt: cameraY => isBentAt(cameraY) ? bend : null,
     styleOutline(material) { bendMaterial(material, false) },
     update(cameraY) {
-      if (!config.enabled) return false
-      if (config.mode === 'static' || cameraY >= config.altitude.enterHeight) active.value = 1
-      else if (cameraY <= config.altitude.exitHeight) active.value = 0
+      active.value = isBentAt(cameraY) ? 1 : 0
       return active.value === 1
     },
     shadowTarget(gaze, bounds) {
@@ -100,7 +104,7 @@ export function createFormalTerrain(root, config, center) {
       const bend = ((x - origin.value.x) ** 2 + (z - origin.value.y) ** 2) / (2 * radius.value)
       return shadowTarget.set(x, Math.max(gaze.y, bounds.min.y - bend), z)
     },
-    bend() { return active.value ? { x: origin.value.x, z: origin.value.y, radius: radius.value } : null },
+    bend() { return active.value ? bend : null },
     dispose() { for (const material of depthMaterials.values()) material.dispose() },
   }
 }

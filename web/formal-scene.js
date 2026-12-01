@@ -152,24 +152,38 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   let instance
   let settled = false
   let queued = Promise.resolve()
-  function submit(action, object, pickedIds, callerSignal) {
+  function submit(action, object, pick, callerSignal) {
+    if (!pick && !signal.aborted && !callerSignal?.aborted) instance.interruptInteraction('viewport-operation')
     const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, instanceId: spec.id, action, object }
     const execute = async () => {
       const phase = part.dataset.phase
-      if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pickedIds && phase === 'interactive'))) {
+      if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pick && phase === 'interactive'))) {
         return { ...receipt, status: 'unavailable', message: '目标视口尚未就绪。' }
       }
       const signals = [signal, AbortSignal.timeout(8000)]
       if (callerSignal) signals.push(callerSignal)
       const deadline = AbortSignal.any(signals)
       try {
-        let ids = pickedIds ?? []
-        if (!pickedIds && object) {
+        let ids = pick?.placementIds ?? []
+        if (!pick && object) {
           const members = await readPlacementIds(object, deadline)
           if (!members.ids) return { ...receipt, status: 'not-found', message: members.message }
           ids = members.ids
         }
         const result = await instance.applySelection(action, ids, deadline)
+        if (result.status === 'applied') {
+          const { dataset } = host.querySelector('canvas')
+          if (object) dataset.selectedObject = JSON.stringify(object)
+          else delete dataset.selectedObject
+          if (pick?.fallback) dataset.selectionFallback = JSON.stringify(pick.fallback)
+          else delete dataset.selectionFallback
+          if (pick) {
+            const { hit } = pick
+            part.dataset.pickedModel = String(hit?.modelId ?? '')
+            part.dataset.pickedVersion = String(hit?.versionId ?? '')
+            part.dataset.pickedPlacement = String(hit?.placementId ?? '')
+          }
+        }
         return { ...receipt, ...result }
       } catch (error) {
         if (signal.aborted || part.dataset.phase === 'recovering' || part.dataset.phase === 'error') {
@@ -220,14 +234,12 @@ async function mountSlot(spec, assetBuffer, signal, data) {
         note.textContent = '图形设备已中断，正在等待恢复。长时间没有画面时，请刷新页面。'
         note.hidden = false
       },
-      onPick(hit) {
-        part.dataset.pickedModel = String(hit.modelId)
-        part.dataset.pickedVersion = String(hit.versionId)
-        part.dataset.pickedPlacement = String(hit.placementId ?? '')
-        if (hit.placementId) void submit('select', { kind: 'placement', id: hit.placementId }, [hit.placementId])
-        else void submit('clear', null, [])
+      onPick(hit, selection, pickSignal) {
+        const object = selection?.object ?? (hit?.placementId ? { kind: 'placement', id: hit.placementId } : null)
+        return submit(object ? 'select' : 'clear', object, {
+          hit, placementIds: selection?.placementIds ?? (object ? [object.id] : []), fallback: selection?.fallback,
+        }, pickSignal)
       },
-      onClearPick() { void submit('clear', null, []) },
     }, () => {
       dispose()
       showError('当前格的 3D 视口已中断。')
@@ -244,6 +256,23 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   } catch (error) {
     dispose()
     if (!signal.aborted) showError(error.message)
+  }
+}
+
+async function loadViewportInteraction(snapshot, signal) {
+  if (!snapshot?.moduleUrl) return
+  const install = attach => {
+    if (signal.aborted) return
+    for (const instance of slots.keys()) instance.setInteraction(attach)
+  }
+  try {
+    const url = new URL(snapshot.moduleUrl, location.href)
+    if (url.origin !== location.origin) return
+    const { watchViewportInteraction } = await import(url.href)
+    if (!signal.aborted) watchViewportInteraction(snapshot, install, signal)
+  } catch {
+    // 插件未装配、已停用或模块不可用时，仍接收基础单击选中。
+    install()
   }
 }
 
@@ -265,6 +294,7 @@ async function loadScene(signal) {
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
       const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data))
+      void loadViewportInteraction(data.viewportInteraction, lifetime)
       if (data.imageAdjustments !== undefined) watchImageSettings(data.imageAdjustments, slots, lifetime)
       await Promise.all(mounts)
     } finally { assetBuffer.clear() }
