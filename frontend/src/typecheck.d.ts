@@ -30,7 +30,7 @@ declare global {
   }
 
   interface ImportMeta {
-    /** 由构建脚本的 esbuild `define` 注入，见 scripts/build-management.mjs。 */
+    /** 由构建脚本的 esbuild `define` 注入，见 scripts/build/build-management.mjs。 */
     env: { VITE_API_BASE?: string }
   }
 }

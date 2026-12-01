@@ -58,7 +58,7 @@ def main():
     if fixture:
         wrapper = directory / "fixture"
         wrapper.mkdir()
-        source = Path(__file__).resolve().parent / "fixtures" / "seedthree-profile-assets.mjs"
+        source = Path(__file__).resolve().parent.parent / "fixtures" / "seedthree-profile-assets.mjs"
         (wrapper / "index.js").write_bytes(source.read_bytes())
         write_json(wrapper / "package.json", {"name": "issue8-profile-assets", "version": "1.0.0",
                                              "type": "module", "exports": "./index.js", "private": True})

@@ -1,4 +1,4 @@
-// Browser contract test: node scripts/verify-vegetation-admin.mjs
+// Browser contract test: node scripts/verify/verify-vegetation-admin.mjs
 // Uses an isolated mock server via Playwright routes; never writes a real catalog.
 import assert from 'node:assert/strict'
 import { readFile, mkdir } from 'node:fs/promises'

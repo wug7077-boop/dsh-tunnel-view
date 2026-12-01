@@ -20,7 +20,7 @@ const { values } = parseArgs({ options: {
   'verify-sun': { type: 'boolean' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host || !values.renderer || !values['texture-proof']) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--reference-inputs manifest.json] [--focus-reference diagnostic-report.json] [--diagnose] [--sun-probe|--verify-sun] [--evidence DIRECTORY]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private login> node scripts/verify/verify-vegetation-admin-preview-species.mjs --base http://127.0.0.1:PORT --host host.tgz --renderer renderer.tgz --texture-proof textures.json --phase assets|species|effects|failure [--only id,id,...] [--reference-inputs manifest.json] [--focus-reference diagnostic-report.json] [--diagnose] [--sun-probe|--verify-sun] [--evidence DIRECTORY]')
   console.log('assets uses a GPU-disabled browser to read the installed editor vocabulary and verify HTTP bytes. Other phases run one cold draft preview at a time, without changing the saved catalog.')
   process.exit(values.help ? 0 : 2)
 }

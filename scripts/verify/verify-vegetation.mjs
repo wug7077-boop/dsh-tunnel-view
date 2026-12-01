@@ -11,7 +11,7 @@ const output = process.env.VEGETATION_EVIDENCE
 if (output) await mkdir(output, { recursive: true })
 const [snapshot, glb] = process.argv.slice(2)
 if (Boolean(snapshot) !== Boolean(glb)) throw new Error('Pass both the AC1 terrain.json and its released GLB.')
-const root = new URL('../', import.meta.url)
+const root = new URL('../../', import.meta.url)
 const files = new Map()
 if (snapshot) {
   const data = await readFile(snapshot)
@@ -21,7 +21,7 @@ if (snapshot) {
   files.set('/input.json', ['application/json', data])
   files.set('/terrain.glb', ['model/gltf-binary', model])
 }
-const code = await build({ entryPoints: [fileURLToPath(new URL('./fixtures/vegetation-harness.js', import.meta.url))],
+const code = await build({ entryPoints: [fileURLToPath(new URL('../fixtures/vegetation-harness.js', import.meta.url))],
   bundle: true, write: false, minify: true, format: 'esm', external: ['/seedthree-viewport.js'],
   plugins: [{ name: 'harness-three', setup(build) {
     build.onResolve({ filter: /^three$/ }, () => ({ path: 'three', external: true }))

@@ -21,7 +21,7 @@ await mkdir(values.evidence, { recursive:true })
 const out = await mkdtemp(join(resolve(values.evidence), 'leaf-tint-'))
 const dump = (file, data) => writeFile(join(out, file), JSON.stringify(data, null, 2) + '\n')
 const root = '/twin/vegetation-config', api = '/twin/api/vegetation/admin'
-const sourceRoot = resolve(values.source ?? fileURLToPath(new URL('../', import.meta.url)))
+const sourceRoot = resolve(values.source ?? fileURLToPath(new URL('../../', import.meta.url)))
 const exec = promisify(execFile)
 const run = randomUUID(), own = []
 const warm = { leafColorize:0xc98f3e, leafTintAmount:0.35 }

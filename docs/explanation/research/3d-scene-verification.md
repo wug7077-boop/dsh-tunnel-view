@@ -22,7 +22,7 @@
 ## 可以直接复用哪些东西
 
 - 独立验证容器已有真正的十米拱圈，固定模型 6428、资源版本 6431、GLB 哈希、原位姿、灯光和镜头。服务端持久化运行、步骤和环境回执，支持缺模型反例及未完成记录。[基线](../../../fixtures/scene-verification/baseline-v2.json) · [运行记录实现](../../../src/scene-verification.ts)
-- 现有验证脚本已拍落位图、缺模型图，并对阴影、雾、云等做效果断言。部分输出文件名只按效果命名，复用同一输出目录可能覆盖历史图。正式大屏已有真实摆放、实例拾取、全屏、多尺寸和恩上大桥阴影对照。[隔离场景回归](../../../scripts/verify-scene.mjs) · [正式大屏回归](../../../scripts/verify-formal-scene.mjs)
+- 现有验证脚本已拍落位图、缺模型图，并对阴影、雾、云等做效果断言。部分输出文件名只按效果命名，复用同一输出目录可能覆盖历史图。正式大屏已有真实摆放、实例拾取、全屏、多尺寸和恩上大桥阴影对照。[隔离场景回归](../../../scripts/verify/verify-scene.mjs) · [正式大屏回归](../../../scripts/verify/verify-formal-scene.mjs)
 - 当前 PR 作业运行 npm test，涵盖架构、构建和 Node 测试。浏览器脚本需另行启动 DSH、提供数据并执行。仓内已固定清单；本机的 GLB、正式库与 MinIO 是单独依赖。[CI 配置](../../../.github/workflows/xieshu-delivery.yml) · [本机部署及命令](../../../README.md#admin-场景验证与复跑)
 
 ## 遮挡和取景怎样处理

@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Client } from 'minio'
 import pg from 'pg'
-import { inspectGlb } from '../dist/management/assets.js'
-import { openRemoteStorage, readStorageSettings } from '../dist/management/storage.js'
+import { inspectGlb } from '../../dist/management/assets.js'
+import { openRemoteStorage, readStorageSettings } from '../../dist/management/storage.js'
 
 const [settingsFile, baselineFile, manifestFile, oldAddress, reportFile] = process.argv.slice(2)
 assert.ok(settingsFile && baselineFile && manifestFile && oldAddress && reportFile,

@@ -43,6 +43,6 @@ GLB 解析时记录 `userData.gltfPrimitive` 的 `gltfNodeIndex`、`gltfMeshInde
 
 ## 验收入口
 
-旧集成基线为 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d`，独立包冻结源码为 `1979b76746b96e8ce47909c938042cb67c3d6f56`。最终 `npm test` 通过 104 项，七个实包 HTTP profile 与六个串行正式浏览器 profile 均通过。协枢交付关联工单 #8，启动标记 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`，协调运行 `run_fe4f00cd550f`。[实包结果与复跑命令](../../scripts/verify-seedthree-performance.md#独立安装访问控制与正式视口)
+旧集成基线为 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d`，独立包冻结源码为 `1979b76746b96e8ce47909c938042cb67c3d6f56`。最终 `npm test` 通过 104 项，七个实包 HTTP profile 与六个串行正式浏览器 profile 均通过。协枢交付关联工单 #8，启动标记 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`，协调运行 `run_fe4f00cd550f`。[实包结果与复跑命令](../../scripts/verify/verify-seedthree-performance.md#独立安装访问控制与正式视口)
 
-同一 AMD 设备上的六组近树冷导航均完成 3,669 项、六面和目标面 48 株近层的真实绘制。拆分前后拖动 P95 中位数为 133.3 / 133.4 毫秒，静止 P95 中位数为 183.4 / 250.0 毫秒，每侧三组且部分静止窗含中层首次着色。未过滤的作业三屏两端均通过。3,675 项的恩上大桥在两端均发生设备丢失，拆分后的满场绘制可见，最终截图失败。[定量结果与缺测记录](../../scripts/verify-seedthree-performance.md#3669-个共同摆放的冷导航)
+同一 AMD 设备上的六组近树冷导航均完成 3,669 项、六面和目标面 48 株近层的真实绘制。拆分前后拖动 P95 中位数为 133.3 / 133.4 毫秒，静止 P95 中位数为 183.4 / 250.0 毫秒，每侧三组且部分静止窗含中层首次着色。未过滤的作业三屏两端均通过。3,675 项的恩上大桥在两端均发生设备丢失，拆分后的满场绘制可见，最终截图失败。[定量结果与缺测记录](../../scripts/verify/verify-seedthree-performance.md#3669-个共同摆放的冷导航)

@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
-import { dshVersion, fileSha256, prepareAdminProfile, startAdminHost } from './fixtures/vegetation-admin-profile.mjs'
+import { dshVersion, fileSha256, prepareAdminProfile, startAdminHost } from '../fixtures/vegetation-admin-profile.mjs'
 
 const [archiveArg, sourceArg, cliArg, evidenceParent = tmpdir()] = process.argv.slice(2)
 if (archiveArg === '--help' || !archiveArg || !sourceArg || !cliArg) {
-  console.log('Usage: node scripts/verify-vegetation-admin-http.mjs <project.tgz> <local-management-directory> <DSH-CLI> [evidence-parent]')
+  console.log('Usage: node scripts/verify/verify-vegetation-admin-http.mjs <project.tgz> <local-management-directory> <DSH-CLI> [evidence-parent]')
   console.log('The source directory supplies catalog.json and both published scene-s0 GLBs in assets/. Writes use a private copy.')
   process.exit(archiveArg === '--help' ? 0 : 2)
 }

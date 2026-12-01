@@ -60,14 +60,14 @@ function layerAllows(fromLayer, targetLayer) {
 }
 
 const layerRule = '五层单向依赖约束（默认拒绝）：仅允许上层依赖下层，同层 L3 插件禁止横向互引，下层禁止回引 L4 组合入口。'
-const unclassifiedRule = '新增 src/ 模块必须在 scripts/check-architecture.mjs 的五层架构表（L0～L4）登记所属层级。'
+const unclassifiedRule = '新增 src/ 模块必须在 scripts/checks/check-architecture.mjs 的五层架构表（L0～L4）登记所属层级。'
 const renderer = 'packages/dsh-seedthree-renderer'
 const rendererEntries = ['index', 'plugin', 'contract', 'browser'].map(name => renderer + '/src/' + name + '.ts')
 const rendererPublic = ['dist/index.js', 'dist/contract.js', 'dist/public/renderer.js'].map(path => renderer + '/' + path)
 const rendererRule = '主仓只经公开包导出或 dist/public/renderer.js 产物使用渲染包，不引用其私有源码。'
 const domainPattern = /^frontend\/src\/admin\/domains\/([^/]+)\//
 // 白盒取证脚本按名称放行对渲染包私有源码的引用；新增条目须写明不能迁入渲染包的原因。
-const whiteBox = ['scripts/diagnose-vegetation-bridge.mjs']
+const whiteBox = ['scripts/diagnostics/diagnose-vegetation-bridge.mjs']
 const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/src', 'e2e']
 // e2e 是黑盒回归：只经 Node 内置模块、Playwright、e2e 内模块与两个包的公开导出协作，读取 tarball 与公开资源靠路径字符串，不靠导入。
 const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与两个包的公开导出，不穿透到主包或渲染包的源码。'
@@ -404,7 +404,7 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = fileURLToPath(new URL('..', import.meta.url))
+  const root = fileURLToPath(new URL('../..', import.meta.url))
   const { modules, violations } = checkArchitecture(root, { strictLayers: true })
   for (const { chain: [from, ...path], line, rule } of violations) {
     console.error(`${from}:${line} → ${path.join(' → ')}\n  ${rule}`)

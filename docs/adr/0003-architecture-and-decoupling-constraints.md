@@ -10,7 +10,7 @@
 
 ### 1. 五层单向依赖模型（默认拒绝白名单）
 
-`src/` 全部模块必须归属于以下五层之一，由 `scripts/check-architecture.mjs` 默认拒绝校验（未登记层级的新增模块直接报错）：
+`src/` 全部模块必须归属于以下五层之一，由 `scripts/checks/check-architecture.mjs` 默认拒绝校验（未登记层级的新增模块直接报错）：
 
 | 层级 | 职责 | 允许导入的 `src/` 层级 |
 | --- | --- | --- |
@@ -71,4 +71,4 @@
 ## 后果
 
 - **正面**：新增业务插件与新隧道项目接入成本大幅降低；前端类型错误、架构越界、跨包穿透与共享 Schema 漂移在本地 `npm test` 即时拦截。
-- **代价**：新增 `src/` 文件必须在 `scripts/check-architecture.mjs` 的层级表中声明归属；双包新增共享配置模块须在 `scripts/check-shared-sync.mjs` 登记并双侧同步；新增视口入口须在视口边界的架构规则与 [`scripts/build-viewport.mjs`](../../scripts/build-viewport.mjs) 的双入口构建里登记。
+- **代价**：新增 `src/` 文件必须在 `scripts/checks/check-architecture.mjs` 的层级表中声明归属；双包新增共享配置模块须在 `scripts/checks/check-shared-sync.mjs` 登记并双侧同步；新增视口入口须在视口边界的架构规则与 [`scripts/build/build-viewport.mjs`](../../scripts/build/build-viewport.mjs) 的双入口构建里登记。

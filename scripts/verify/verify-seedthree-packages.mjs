@@ -7,7 +7,7 @@ import { loadArtifactDigests, PROFILE_IDS, validateManifest, verifyProfile } fro
 
 const [manifestPath, outputArg, selectedProfile] = process.argv.slice(2)
 if (!manifestPath || manifestPath === '--help') {
-  console.log('Usage: node scripts/verify-seedthree-packages.mjs <manifest.json> [evidence-root] [profile-id]')
+  console.log('Usage: node scripts/verify/verify-seedthree-packages.mjs <manifest.json> [evidence-root] [profile-id]')
   console.log('Reads local DSH profiles only. Login URLs are supplied through each profile.loginUrlEnv.')
   process.exit(manifestPath === '--help' ? 0 : 2)
 }

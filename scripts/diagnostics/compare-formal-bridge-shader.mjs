@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { launch, setup, captureRelease } from './verify-seedthree-performance-browser.mjs'
-import { explicitRelease } from './verify-seedthree-performance-summary.mjs'
-import { observeBridgeShader } from './fixtures/bridge-shader-timing.mjs'
+import { launch, setup, captureRelease } from '../verify/verify-seedthree-performance-browser.mjs'
+import { explicitRelease } from '../verify/verify-seedthree-performance-summary.mjs'
+import { observeBridgeShader } from '../fixtures/bridge-shader-timing.mjs'
 
 const { values } = parseArgs({
   options: Object.fromEntries(

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { checkSharedSync } from '../scripts/check-shared-sync.mjs'
+import { checkSharedSync } from '../scripts/checks/check-shared-sync.mjs'
 
 const renderer = 'packages/dsh-seedthree-renderer/'
 const sides = ['frontend/src/shared', renderer + 'src/frontend/src/shared']
@@ -30,9 +30,9 @@ function fixture(t) {
     writeFileSync(path(side, file), content)
   }
   for (const file of files) for (const side of [0, 1]) write(side, file, file)
-  mkdirSync(join(root, 'scripts'))
-  copyFileSync(new URL('../scripts/check-shared-sync.mjs', import.meta.url), join(root, 'scripts/check-shared-sync.mjs'))
-  const run = () => spawnSync(process.execPath, [join(root, 'scripts/check-shared-sync.mjs')], { encoding: 'utf8' })
+  mkdirSync(join(root, 'scripts/checks'), { recursive: true })
+  copyFileSync(new URL('../scripts/checks/check-shared-sync.mjs', import.meta.url), join(root, 'scripts/checks/check-shared-sync.mjs'))
+  const run = () => spawnSync(process.execPath, [join(root, 'scripts/checks/check-shared-sync.mjs')], { encoding: 'utf8' })
   return { root, path, write, run }
 }
 

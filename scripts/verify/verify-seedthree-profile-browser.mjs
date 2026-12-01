@@ -14,7 +14,7 @@ const [manifestPath, profileId, evidenceRoot = '/tmp/issue8-seedthree-browser'] 
 const selectedProfiles = ['host-only', 'no-renderer', 'api-major-mismatch', 'package-a', 'package-b', 'disabled']
 const manifestNotes = []
 if (!manifestPath || !profileId || profileId === '--help') {
-  console.log('Usage: node scripts/verify-seedthree-profile-browser.mjs <manifest.json> <profile-id> [evidence-root]')
+  console.log('Usage: node scripts/verify/verify-seedthree-profile-browser.mjs <manifest.json> <profile-id> [evidence-root]')
   console.log(`Runs exactly one browser case. Supported profile ids: ${selectedProfiles.join(', ')}`)
   process.exit(profileId === '--help' ? 0 : 2)
 }

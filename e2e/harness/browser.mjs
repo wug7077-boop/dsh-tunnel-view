@@ -13,7 +13,7 @@ const executable = file => {
   try { accessSync(file, constants.X_OK); return file } catch { return null }
 }
 
-/** 依次取 PLAYWRIGHT_CHROMIUM_EXECUTABLE 指定的可执行文件（与 scripts/verify-*.mjs 同名）、Playwright 自带的 Chromium、PATH 上的 Chrome 或 Chromium。 */
+/** 依次取 PLAYWRIGHT_CHROMIUM_EXECUTABLE 指定的可执行文件（与 scripts/verify/verify-*.mjs 同名）、Playwright 自带的 Chromium、PATH 上的 Chrome 或 Chromium。 */
 export function findBrowser() {
   const bundled = chromium?.executablePath()
   const candidates = [

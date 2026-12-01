@@ -11,7 +11,7 @@ const projects = [
   { scan: 'frontend', tsconfig: 'tsconfig.frontend.json' },
   { scan: renderer + '/src/frontend', tsconfig: renderer + '/tsconfig.frontend.json' },
 ]
-// 入口与别名同 scripts/build-management.mjs、scripts/build-vegetation-admin.mjs、packages/dsh-seedthree-renderer/scripts/build.mjs。
+// 入口与别名同 scripts/build/build-management.mjs、scripts/build/build-vegetation-admin.mjs、packages/dsh-seedthree-renderer/scripts/build.mjs。
 const management = { '@shared': './frontend/src/shared', '@admin': './frontend/src/admin' }
 const builds = [
   { entry: 'frontend/src/admin/management.tsx', alias: management },
@@ -69,9 +69,9 @@ export async function checkDeadModules(root) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { scanned, dead } = await checkDeadModules(fileURLToPath(new URL('..', import.meta.url)))
+  const { scanned, dead } = await checkDeadModules(fileURLToPath(new URL('../..', import.meta.url)))
   for (const file of dead) {
-    console.error(`${file}\n  未被任何构建入口、test/ 或 scripts/ 引用：删除，或接入入口；确需保留的在 scripts/check-dead-modules.mjs 的 allow 登记理由。`)
+    console.error(`${file}\n  未被任何构建入口、test/ 或 scripts/ 引用：删除，或接入入口；确需保留的在 scripts/checks/check-dead-modules.mjs 的 allow 登记理由。`)
   }
   if (dead.length) process.exitCode = 1
   else console.log(`孤儿模块检查通过，已扫描 ${scanned} 个源码文件。`)

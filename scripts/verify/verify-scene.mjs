@@ -12,9 +12,9 @@ if (!['localhost', '127.0.0.1', '[::1]'].includes(base.hostname) || !/^https?:$/
   throw new Error('请使用独立验证实例的本机 HTTP 或 HTTPS 地址。')
 }
 const output = outputDir ? resolve(outputDir) : await mkdtemp(join(tmpdir(), 'dsh-scene-evidence-'))
-const baseline = JSON.parse(await readFile(new URL('../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
-const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/presets.json', import.meta.url)))
-const original = JSON.parse(await readFile(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url)))
+const baseline = JSON.parse(await readFile(new URL('../../fixtures/scene-verification/baseline-v2.json', import.meta.url)))
+const catalog = JSON.parse(await readFile(new URL('../../fixtures/scene-verification/presets.json', import.meta.url)))
+const original = JSON.parse(await readFile(new URL('../../fixtures/scene-verification/environment-presets.json', import.meta.url)))
 const { file: assetFilename, ...publicModel } = baseline.model
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({

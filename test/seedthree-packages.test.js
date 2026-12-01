@@ -17,7 +17,7 @@ import {
   sha256,
   validateManifest,
   verifyProfile,
-} from '../scripts/verify-seedthree-packages-lib.mjs'
+} from '../scripts/verify/verify-seedthree-packages-lib.mjs'
 
 const acceptedPreset = 'f88c3723-45f4-4362-9d74-28256779dbf4'
 const renderer = version => ({

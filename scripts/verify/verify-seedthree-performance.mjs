@@ -20,7 +20,7 @@ import {
 
 const [file, output] = process.argv.slice(2)
 if (!file || !output)
-  throw Error('Usage: node scripts/verify-seedthree-performance.mjs PROFILE.json OUTPUT_DIR')
+  throw Error('Usage: node scripts/verify/verify-seedthree-performance.mjs PROFILE.json OUTPUT_DIR')
 const cfg = JSON.parse(await readFile(file, 'utf8'))
 
 const camera = cfg.camera ?? { name: '恩上大桥', position: [-240, 283, 620], target: [94, 82, 300] }

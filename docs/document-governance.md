@@ -12,6 +12,7 @@
 | 测试覆盖与复用 | [产品流程索引](reference/product-flows.md)、[Test-as-Code 设计](explanation/design/test-as-code.md) | 测试入口或专项去留变化时更新索引；分层、宿主、种子和断言契约变化时同步更新设计与离线图。 |
 | 迁移实施进度与批次验收 | [README 迁移清单](../README.md#迁移清单) | 开工前说明本批来源、范围、依赖与验收方式；验收后补记提交号、结果和已知边界，清单更新可单独提交。 |
 | 当前技术债 | [TECH_DEBT.md](other/TECH_DEBT.md) | 新增延期项、取得新证据或恢复条件变化时更新；恢复并验收后结档。 |
+| 脚本目录、运行位置与路径约定 | [脚本目录索引](../scripts/README.md) | 脚本新增、移动或改名时随对应改动更新。 |
 | 需求、验收和任务依赖 | [GitHub Issue 与方案约定](agents/issue-tracker.md) | 工单正文记录目标、范围、方案和验收条件。返修结论回到同一 Issue。 |
 | 分诊角色与标签 | [分诊标签映射](agents/triage-labels.md) | 标签改名或分诊职责调整时同步更新。 |
 | 开工与执行 | [任务卡要求](agents/task-card.md) | 登记时固定工单版本、执行范围、允许路径和验收项。 |

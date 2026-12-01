@@ -9,7 +9,7 @@
 ```sh
 export PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome
 # 在私有 shell 环境提供 SEEDPERF_OLD_AUTH_URL，值为隔离 DSH 首次启动的登录 URL。
-node scripts/verify-seedthree-performance.mjs /tmp/seedperf-profile.json /tmp/seedperf-evidence
+node scripts/verify/verify-seedthree-performance.mjs /tmp/seedperf-profile.json /tmp/seedperf-evidence
 node --test test/seedthree-performance.test.js
 ```
 
@@ -70,7 +70,7 @@ node --test test/seedthree-performance.test.js
 
 ## 烟测与崩溃留证
 
-    node scripts/verify-seedthree-performance-smoke.mjs /tmp/seedperf-profile.json /tmp/seedperf-evidence new-overview new-triple old-overview
+    node scripts/verify/verify-seedthree-performance-smoke.mjs /tmp/seedperf-profile.json /tmp/seedperf-evidence new-overview new-triple old-overview
 
 每个入口使用独立 Chromium 进程。JSONL 逐次记录文档阶段、视口几何、镜头、已绘制面、森林状态、资源请求与传输字节、可用内存及 browser CDP Target.targetCrashed 的 status/errorCode。JSON 汇总最后一次可读取状态。程序可接受 new-overview-disabled，仅在该浏览器的正式规格响应中恢复两条红枫的原始停用开关；覆盖前后分别验证启用与源快照摘要，核对完整挂载和真实拖动。三屏要求三个正式槽位均 ready。启用烟测、同镜头、覆盖身份与画面一致后再运行完整交替。
 
@@ -104,12 +104,12 @@ node --test test/seedthree-performance.test.js
 模型 1 位于原点，9757 位于 [0,105.2,70]。节点 71 的 primitive 0 未绑定。两个已启用红枫预设都保留种子 8812，间距分别为 4–8、5–6。两端固定同一绘图缓冲区和 DPR，并保留各自正式投影、光照、后处理及界面。
 
 ```sh
-P=scripts/verify-seedthree-performance-six.json
+P=scripts/verify/verify-seedthree-performance-six.json
 OUT=/tmp/seedperf-evidence
 jq '.requiredRing="far" | .overrideCamera=false | del(.camera)' "$P" > /tmp/seedperf-bridge.json
-node scripts/verify-seedthree-performance-smoke.mjs /tmp/seedperf-bridge.json "$OUT" new-overview new-triple old-overview
-node scripts/verify-seedthree-performance-smoke.mjs "$P" "$OUT" old-overview new-overview
-node scripts/verify-seedthree-performance-smoke.mjs "$P" "$OUT" abbaab
+node scripts/verify/verify-seedthree-performance-smoke.mjs /tmp/seedperf-bridge.json "$OUT" new-overview new-triple old-overview
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$P" "$OUT" old-overview new-overview
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$P" "$OUT" abbaab
 ```
 
 桥底沿用两端的“恩上大桥”预设，五个非空面各自须有实际远层颜色 draw。近景位置为 [-1.209,128.5,29.712]，目标为 [-1.209,112.5,-8.288]。近景只在浏览器读取正式配置时加这一个观察预设，旧侧经 axios 的相机规则，候选侧经 fetch 的全线规格。HTTP 资源请求与缓存遵从浏览器正常行为。采样前核对相机位置与目标或光轴，拖动期间再读取位置验证输入。每面树位、就绪远卡、pending 和实际近树绘制需可追溯，六面稳定至少一秒后开始预热。新侧另查 3675 项全部挂载，任何格的错误提示或资产明细都会使该组失败。
@@ -142,15 +142,15 @@ node scripts/verify-seedthree-performance-smoke.mjs "$P" "$OUT" abbaab
 现场旧实例中实际挂载 3669 个摆放。未过滤的新全线规格有 3675 个摆放，额外六项来自旧模型接口返回 404 的四个验收资产。等量命令按模型、版本和摆放身份校验 1001874、1001875、1001879、1001884、1001885、1001889，在隔离 Chromium 读取正式规格 JSON 时删除这六项。浏览器核对过滤前后全体几何项的 SHA-256。独有资产从当前规格移除，对其 URL 的任何请求都会使该组失败。这六项在 040ee59 共用仍有业务实例引用的 6304，独有下载清单为空。
 
 ```sh
-P=scripts/verify-seedthree-performance-six.json
+P=scripts/verify/verify-seedthree-performance-six.json
 OUT=/tmp/seedperf-final-rerun
 mkdir -p "$OUT"
 curl -fsS 'http://127.0.0.1:49001/twin/api/formal-scene?layout=layout-overview' > "$OUT/original.json"
-node scripts/verify-seedthree-performance-match.mjs "$P" "$OUT/original.json" "$OUT/matched.json"
-node scripts/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" abbaab
-node scripts/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" old-overview-reload new-overview-reload
+node scripts/verify/verify-seedthree-performance-match.mjs "$P" "$OUT/original.json" "$OUT/matched.json"
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" abbaab
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/matched.json" "$OUT" old-overview-reload new-overview-reload
 jq '.sampleOrbit=false | .overrideCamera=false | .requiredRing="far" | .camera={"name":"恩上大桥","position":[-240,283,620],"target":[94,82,300],"fov":45}' "$P" > "$OUT/bridge.json"
-node scripts/verify-seedthree-performance-smoke.mjs "$OUT/bridge.json" "$OUT" new-overview new-triple
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/bridge.json" "$OUT" new-overview new-triple
 ```
 
 各次定姿验证实际 FOV 45°、位置与目标或光轴、六面树位、近层 48 株及其颜色提交。旧侧从各 InstancedModelGroup 共用的状态读取已安装成员数，每组只计一次，独立动画部署根另计。新侧读取正式视口的 mountedCount。分段执行可使用 `abbaab 1 1` 和 `abbaab 2 6`，保留原组号，汇总时先按组号还原顺序。
@@ -161,8 +161,8 @@ reload 用例在同一个 Chromium profile、上下文和标签页中导航两�
 
 ```sh
 jq '.old.captureTransforms=true | .new.captureFormalMembers=true' "$P" > "$OUT/replay-deploy.json"
-node scripts/verify-seedthree-performance-match.mjs "$OUT/replay-deploy.json" "$OUT/original.json" "$OUT/replay.json" "$OLD_MEMBERS"
-node scripts/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" old-overview new-overview
+node scripts/verify/verify-seedthree-performance-match.mjs "$OUT/replay-deploy.json" "$OUT/original.json" "$OUT/replay.json" "$OLD_MEMBERS"
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" old-overview new-overview
 ```
 
 旧成员文件的每条记录按数组编码，依次为模型与实例键、场景锚点，可选第三项为旧批次的摆放矩阵。新侧补充核验通过 Three 的 observe 事件读取已挂业务网格的 placements，按共享的摆放对象去重。新成员文件记录身份、位置、旋转与模型变换。未逐顶点核验的材质、裁剪、后处理与界面仍须结合固定截图解释。
@@ -184,7 +184,7 @@ node scripts/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" ol
 
 ## 工单 8 · 独立渲染包
 
-本轮复核相同正式大屏安装包连接不同渲染发行包时的行为，以及拆分前后的同机负载。装配矩阵、浏览器依赖和回滚次序见 [ADR 0001](../docs/adr/0001-seedthree-renderer.md)。原始运行和发布回执由[工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8)关联，协枢启动运行编号为 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`。
+本轮复核相同正式大屏安装包连接不同渲染发行包时的行为，以及拆分前后的同机负载。装配矩阵、浏览器依赖和回滚次序见 [ADR 0001](../../docs/adr/0001-seedthree-renderer.md)。原始运行和发布回执由[工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8)关联，协枢启动运行编号为 `6f7275ac-95ca-4142-b277-4ddfe32e98ec`。
 
 ### 冻结的代码与包
 
@@ -199,7 +199,7 @@ node scripts/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" ol
 
 在两份独立源码目录各运行 `npm ci --ignore-scripts && npm pack`。只保留宿主源码时生成相同的 1,069,914 字节大屏包；只保留渲染包目录时生成相同的 39,212,100 字节渲染包。后者包含浏览器模块、28 张 PNG 与三份第三方许可，前者包含通用 Three 模块与正式视口。B 和不兼容包从同一冻结源码另行打包，仅修改发行版本，以及不兼容包的接口主版本。
 
-在独立的 DSH `0.2.2-rc.5` profile 中只安装渲染 tarball 和其原宿主依赖，按 bundle 自动装配。模块 GET 200，692,769 字节，SHA-256 为 `dd4e6c9ac34d414fcac411367c27c95639ee908a70aa84ae41257e80971c7992`，模块 HEAD 200 且正文为零。叶片 PNG GET 200，1,147,778 字节，宿主入口返回 404。该版本 WebServer 的访问控制边界见 [ADR 0001](../docs/adr/0001-seedthree-renderer.md#部署矩阵)。
+在独立的 DSH `0.2.2-rc.5` profile 中只安装渲染 tarball 和其原宿主依赖，按 bundle 自动装配。模块 GET 200，692,769 字节，SHA-256 为 `dd4e6c9ac34d414fcac411367c27c95639ee908a70aa84ae41257e80971c7992`，模块 HEAD 200 且正文为零。叶片 PNG GET 200，1,147,778 字节，宿主入口返回 404。该版本 WebServer 的访问控制边界见 [ADR 0001](../../docs/adr/0001-seedthree-renderer.md#部署矩阵)。
 
 附加的 AMD Vulkan 单层像素试验使用 `npm run build:vegetation` 后的模块，命令为 `VEGETATION_VULKAN=1 PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:vegetation -- fixtures/vegetation/terrain.json <模型1-v9779.glb>`。真实面 1718569 在固定近、中、远镜头分别有 63,254、5,297、1,754 个像素随目标图层开关改变。独立上下文恢复后有 3,303 个像素变化；另一视口持有的远卡预算为 1,048,572 字节，末引用释放后归零。该试验使用隔离 harness，正式页面的发现和 HTTP 取数由下列实包验收覆盖。
 
@@ -240,18 +240,18 @@ cp scripts/fixtures/seedthree-{profiles,variant-build}.json "$RUN/"
 ln -s "$TERRAIN" "$RUN/terrain.glb"
 npx playwright install chromium
 cd "$RUN"
-node "$REPO/scripts/verify-seedthree-packages-build-variants.mjs" seedthree-variant-build.json
+node "$REPO/scripts/verify/verify-seedthree-packages-build-variants.mjs" seedthree-variant-build.json
 npm install --prefix dsh-runtime --save-exact @deepseek-ai/dsh@0.2.3-alpha.2
 for id in host-only old-host-renderer no-renderer package-a package-b api-major-mismatch disabled
 do
-  python3 "$REPO/scripts/prepare-seedthree-profile.py" seedthree-profiles.json "$id" \
+  python3 "$REPO/scripts/diagnostics/prepare-seedthree-profile.py" seedthree-profiles.json "$id" \
     "$RUN/profiles/$id" "$RUN/dsh-runtime/node_modules/.bin/dsh" "$RUN/private/auth.json"
 done
-ISSUE8_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify-seedthree-packages.mjs" \
+ISSUE8_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify/verify-seedthree-packages.mjs" \
   seedthree-profiles.json "$RUN/http"
 for id in package-a package-b no-renderer api-major-mismatch disabled host-only
 do
-  SEEDTHREE_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify-seedthree-profile-browser.mjs" \
+  SEEDTHREE_AUTH_FILE="$RUN/private/auth.json" node "$REPO/scripts/verify/verify-seedthree-profile-browser.mjs" \
     seedthree-profiles.json "$id" "$RUN/browser"
 done
 for pidfile in "$RUN"/profiles/*/server.pid
@@ -289,7 +289,7 @@ done
 | 桥底截图、卸载与帧耗时 | 满场截图和主动卸载缺测，P95 缺测。 | 最终截图只有背景，判失败。90.986 秒才安装主动卸载探针，离页前上下文已经丢失，P95 缺测。 |
 | 作业三屏 | 3.126 秒三格就绪，分别挂载 3,670 / 16 / 1 项。 | 2.676 秒三格就绪，三格挂载数与 A 相同。 |
 
-两端三屏的实际缓冲区分别为 726×540、342×234、342×234，提交 3,303,022 / 12,500 / 244 个三角形。两端在三组近树和一次三屏上均观察到活动画布离页后脱离、上下文释放及 WebGL 删除调用。驱动级显存回收量未测。桥底两端各有一次 `DEVICE_LOST`，无完整无错的成对样本。[设备丢失跟踪](../docs/other/TECH_DEBT.md#恩上大桥满载时的-gpu-设备丢失)
+两端三屏的实际缓冲区分别为 726×540、342×234、342×234，提交 3,303,022 / 12,500 / 244 个三角形。两端在三组近树和一次三屏上均观察到活动画布离页后脱离、上下文释放及 WebGL 删除调用。驱动级显存回收量未测。桥底两端各有一次 `DEVICE_LOST`，无完整无错的成对样本。[设备丢失跟踪](../../docs/other/TECH_DEBT.md#恩上大桥满载时的-gpu-设备丢失)
 
 原始归档位于本机 `/tmp/issue8-ac3-final.avaNaspU/evidence.tgz`，包含 `REPORT.md`、`REPLAY.md`、逐组 JSON、浏览器事件、截图、负载和复跑工具，由协枢运行 `run_fe4f00cd550f` 关联本工单。归档 SHA-256 为 `4d0f4edad0afaff41373a28812fce64e2edc23b8d0755c958e48bd2e5a171d24`。[工单定量回执](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8#issuecomment-7185524690)
 
@@ -322,11 +322,11 @@ A 为 `1979b76`（宿主 0.2.0、渲染器 1.0.0），B 为 `78712e7`（宿主 0
 
 未过滤桥底的 A 在 117.824 秒挂满 3,675 项，117.868 秒丢失上下文。B 最后挂载 3,585 项，模型 9776 报 `signal timed out`，浏览器没有报告上下文丢失。两端均缺少合格桥底截图、完整卸载及成对帧耗。
 
-逐组截图、GL 调用、负载、热缓存及 CPU 复算脚本随工单归档，归档 SHA-256 为 `d8b0aeb552153cf1e87432aea6510d4fee5b84fd4f7281a647e3383ffbd92223`。从包内 `REPLAY.md` 可复算或复测。树种逐种颜色的对照基线是旧工作台 `febf821b`。[工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) · [管理预览记录](../docs/history/vegetation-admin-preview/验收.md)
+逐组截图、GL 调用、负载、热缓存及 CPU 复算脚本随工单归档，归档 SHA-256 为 `d8b0aeb552153cf1e87432aea6510d4fee5b84fd4f7281a647e3383ffbd92223`。从包内 `REPLAY.md` 可复算或复测。树种逐种颜色的对照基线是旧工作台 `febf821b`。[工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) · [管理预览记录](../../docs/history/vegetation-admin-preview/验收.md)
 
 ## 工单 11 · 最终配置与渲染实包
 
-在相同 AMD Renoir、DSH 正式入口和 45° 近镜头上复测 A `1979b767` 与 B `43f686b2`。B 为修正巨人柱、垂柳和更远环太阳后的最终渲染包，随同新版配置宿主安装。用 ABBAAB 顺序分别测量三个冷组，每组均为 3,669 个共同摆放、相同的 23 份 GLB 和六个启用覆盖，目标面 71 个树位中有 48 根非零近树干实际提交颜色。卸载后六组的画布均已脱离并释放。[运行代码与包摘要](../docs/history/vegetation-admin-preview/工作台与绑定.md)
+在相同 AMD Renoir、DSH 正式入口和 45° 近镜头上复测 A `1979b767` 与 B `43f686b2`。B 为修正巨人柱、垂柳和更远环太阳后的最终渲染包，随同新版配置宿主安装。用 ABBAAB 顺序分别测量三个冷组，每组均为 3,669 个共同摆放、相同的 23 份 GLB 和六个启用覆盖，目标面 71 个树位中有 48 根非零近树干实际提交颜色。卸载后六组的画布均已脱离并释放。[运行代码与包摘要](../../docs/history/vegetation-admin-preview/工作台与绑定.md)
 
 | 指标（三组中位） | A | B |
 | --- | ---: | ---: |
@@ -338,7 +338,7 @@ A 为 `1979b76`（宿主 0.2.0、渲染器 1.0.0），B 为 `78712e7`（宿主 0
 
 每个冷组在同文档首帧前都完成了六个脚本和一份 GLB。独立 renderer 的请求于首帧后 0.9–7.3 毫秒开始，首张植被贴图于首帧后 1.287–1.727 秒开始。三组在静止窗口前后从 7,715,242 增至 8,521,438 个三角形，其余三组在两端采样点均为 8,521,438。首轮与最终轮的静止 P95 变化方向相反。测试没有将首帧和静止帧间隔的差异归因于单一组件。
 
-原生作业三屏分别在 4.030 秒和 3.989 秒就绪，各挂载 3,670 / 16 / 1 项，并完成主动卸载。原生桥底两侧均丢失 WebGL 上下文。A 挂满 3,675 项后于 19.366 秒丢失上下文，截图只剩背景。B 首见五个非空面的远色时为 78.513 秒，最后活动样本为 3,673 / 3,675，87.338 秒丢失上下文，到 220 秒观察期限仍未恢复。两侧均缺有效满载截图、桥底帧耗及完整主动卸载证据。[满载稳定性跟踪](../docs/other/TECH_DEBT.md#恩上大桥满载时的-gpu-设备丢失)
+原生作业三屏分别在 4.030 秒和 3.989 秒就绪，各挂载 3,670 / 16 / 1 项，并完成主动卸载。原生桥底两侧均丢失 WebGL 上下文。A 挂满 3,675 项后于 19.366 秒丢失上下文，截图只剩背景。B 首见五个非空面的远色时为 78.513 秒，最后活动样本为 3,673 / 3,675，87.338 秒丢失上下文，到 220 秒观察期限仍未恢复。两侧均缺有效满载截图、桥底帧耗及完整主动卸载证据。[满载稳定性跟踪](../../docs/other/TECH_DEBT.md#恩上大桥满载时的-gpu-设备丢失)
 
 同标签页热回访两端均挂载 3,669 项，各有 15 / 72 个响应命中 HTTP 缓存，冷、热两次离页均有显式释放。热回访程序首帧为 2.660 / 2.575 秒，六面结算为 24.156 / 24.749 秒。
 
@@ -360,7 +360,7 @@ A 为 `1979b76`（宿主 0.2.0、渲染器 1.0.0），B 为 `78712e7`（宿主 0
 | 输入至首次新姿态业务颜色 P95 | 163.5 毫秒 | 152.9 毫秒 |
 | 新姿态帧完成间隔 P95 | 273.5 毫秒 | 250.1 毫秒 |
 
-六轮近景的透射列表均为空，主画布同步栅栏调用为零。首个基线组派发 64 个输入事件，两个监听器均实收 62 个；其余各组实收 64 个。所有实收事件都找到了新姿态的业务颜色提交。另一组独立实验曾对所有森林帧启用回压，拖动窗实际颜色提交从 8.59 降至 5.27 次/秒。正式实现只在有活动植被且主相机实际发起透射遍时施加回压。[桥底定位与冷启动复验](../docs/history/formal-bridge-gpu/验收.md) · [返修工单](https://github.com/wug7077-boop/dsh-tunnel-view/issues/13)
+六轮近景的透射列表均为空，主画布同步栅栏调用为零。首个基线组派发 64 个输入事件，两个监听器均实收 62 个；其余各组实收 64 个。所有实收事件都找到了新姿态的业务颜色提交。另一组独立实验曾对所有森林帧启用回压，拖动窗实际颜色提交从 8.59 降至 5.27 次/秒。正式实现只在有活动植被且主相机实际发起透射遍时施加回压。[桥底定位与冷启动复验](../../docs/history/formal-bridge-gpu/验收.md) · [返修工单](https://github.com/wug7077-boop/dsh-tunnel-view/issues/13)
 
 ### 原始桥底的冷启动与持续绘制
 

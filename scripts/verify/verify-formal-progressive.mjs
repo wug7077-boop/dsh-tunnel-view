@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
-const path = name => fileURLToPath(new URL('../' + name, import.meta.url))
+const path = name => fileURLToPath(new URL('../../' + name, import.meta.url))
 const address = 'http://formal-scene.test'
 const triangle = Buffer.from(new Float32Array([-1, -1, 0, 1, -1, 0, 0, 1, 0]).buffer)
 const description = Buffer.from(JSON.stringify({

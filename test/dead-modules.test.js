@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
-import { checkDeadModules } from '../scripts/check-dead-modules.mjs'
+import { checkDeadModules } from '../scripts/checks/check-dead-modules.mjs'
 
 const renderer = 'packages/dsh-seedthree-renderer'
 

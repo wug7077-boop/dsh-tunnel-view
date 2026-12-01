@@ -20,6 +20,7 @@
 | 使用说明与迁移规则 | [README.md](README.md) |
 | DSH 插件结构与开发约定 | [插件参考](docs/reference/plugins.md) |
 | 技术债与恢复条件 | [TECH_DEBT.md](docs/other/TECH_DEBT.md) |
+| 脚本目录、运行位置与路径约定 | [脚本目录索引](scripts/README.md) |
 
 ## 现行约束
 

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { catalogRule, checkArchitecture } from '../scripts/check-architecture.mjs'
+import { catalogRule, checkArchitecture } from '../scripts/checks/check-architecture.mjs'
 
 test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => {
   const root = mkdtempSync(join(tmpdir(), 'tunnel-architecture-'))
@@ -145,7 +145,7 @@ test('主仓不得引用渲染包私有源码，公开产物与包内白盒脚�
     'src/url.ts': urlSource,
     'scripts/build-thing.mjs': buildSource,
     'test/white-box.test.js': `import "../${privateSource}"`,
-    'scripts/diagnose-vegetation-bridge.mjs': urlSource,
+    'scripts/diagnostics/diagnose-vegetation-bridge.mjs': urlSource,
     'src/public.ts': `import "../${renderer}dist/index.js"\nimport "../${renderer}dist/public/renderer.js"`,
     [renderer + 'src/index.ts']: 'export const create = 1',
     [renderer + 'scripts/verify-thing.mjs']: 'import "../src/index.js"',

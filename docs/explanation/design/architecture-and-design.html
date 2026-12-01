@@ -657,7 +657,7 @@
           cover: 'src/、frontend/src/、packages/*/src/、web/ 静态模块图与 TypeScript 编译期检查。',
           forbid: '任何进程拉起、真实磁盘数据库读写、真实浏览器调用或网络请求。',
           env: '纯 Node CLI；每次 PR 执行。',
-          repo: 'scripts/check-architecture.mjs · check:types · check:dead-modules · check:shared-sync'
+          repo: 'scripts/checks/check-architecture.mjs · check:types · check:dead-modules · check:shared-sync'
         },
         L1: {
           title: 'L1：单元与进程内契约测试（主力快速层）',
@@ -681,7 +681,7 @@
           cover: '高成本硬件相关场景与大资产视觉回归。',
           forbid: '绑定日常分支门禁或因缺乏特定硬件导致普通功能开发 PR 被阻塞。',
           env: '特定 GPU 环境与独立真实资产副本；渲染调优或大版本发版前执行。',
-          repo: 'scripts/verify-seedthree-performance*.mjs · verify-formal-scene.mjs · diagnose-formal-bridge-*.mjs'
+          repo: 'scripts/verify/verify-seedthree-performance*.mjs · verify-formal-scene.mjs · scripts/diagnostics/diagnose-formal-bridge-*.mjs'
         }
       };
 

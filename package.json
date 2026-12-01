@@ -104,7 +104,7 @@
     "fixtures/vegetation/editor-v1.json",
     "fixtures/vegetation/scene-s0.json",
     "fixtures/vegetation/acceptance.patch.yml",
-    "scripts/export-vegetation.mjs"
+    "scripts/tools/export-vegetation.mjs"
   ],
   "dsh": {
     "bundle": {
@@ -112,22 +112,22 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-viewport.mjs && node scripts/build-management.mjs && node scripts/build-vegetation-admin.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build/build-viewport.mjs && node scripts/build/build-management.mjs && node scripts/build/build-vegetation-admin.mjs",
     "build:vegetation": "npm --prefix packages/dsh-seedthree-renderer run build",
-    "verify:vegetation": "node scripts/verify-vegetation.mjs",
-    "check:architecture": "node scripts/check-architecture.mjs",
+    "verify:vegetation": "node scripts/verify/verify-vegetation.mjs",
+    "check:architecture": "node scripts/checks/check-architecture.mjs",
     "check:types": "tsc -p tsconfig.frontend.json --noEmit && tsc -p packages/dsh-seedthree-renderer/tsconfig.frontend.json --noEmit",
-    "check:dead-modules": "node scripts/check-dead-modules.mjs",
-    "check:shared-sync": "node scripts/check-shared-sync.mjs",
+    "check:dead-modules": "node scripts/checks/check-dead-modules.mjs",
+    "check:shared-sync": "node scripts/checks/check-shared-sync.mjs",
     "test": "npm run check:architecture && npm run check:types && npm run check:dead-modules && npm run check:shared-sync && npm run build && npm run build:vegetation && node --test \"test/**/*.test.js\" && npm --prefix packages/dsh-seedthree-renderer test",
     "prepack": "npm run build",
     "dialogue:runner": "node e2e/dialogue-runner.mjs",
     "test:e2e:packed": "node e2e/run.mjs packed",
     "test:e2e:smoke": "node e2e/run.mjs smoke",
-    "snapshot:export": "npm run build && node scripts/export-line-snapshot.mjs",
-    "verify:scene": "node scripts/verify-scene.mjs",
-    "verify:scene-stage": "node scripts/verify-scene-stage.mjs",
-    "vegetation:export": "node scripts/export-vegetation.mjs"
+    "snapshot:export": "npm run build && node scripts/tools/export-line-snapshot.mjs",
+    "verify:scene": "node scripts/verify/verify-scene.mjs",
+    "verify:scene-stage": "node scripts/verify/verify-scene-stage.mjs",
+    "vegetation:export": "node scripts/tools/export-vegetation.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5"

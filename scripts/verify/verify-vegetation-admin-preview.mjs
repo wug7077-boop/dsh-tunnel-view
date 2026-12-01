@@ -18,7 +18,7 @@ const { values } = parseArgs({ options: {
   timeout: { type: 'string', default: '180000' }, 'temporary-binding': { type: 'boolean' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private bootstrap URL> node scripts/verify-vegetation-admin-preview.mjs --base http://127.0.0.1:PORT --host host.tgz [--renderer renderer.tgz --temporary-binding] [--evidence DIRECTORY]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private bootstrap URL> node scripts/verify/verify-vegetation-admin-preview.mjs --base http://127.0.0.1:PORT --host host.tgz [--renderer renderer.tgz --temporary-binding] [--evidence DIRECTORY]')
   console.log('Use one isolated profile. For a disabled saved preset, --temporary-binding forks the exported config onto 1718569 and restores the original binding and preset list. Omit --renderer to exercise the genuinely absent/incompatible renderer.')
   process.exit(values.help ? 0 : 2)
 }

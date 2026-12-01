@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { launch, setup } from './verify-seedthree-performance-browser.mjs'
+import { launch, setup } from '../verify/verify-seedthree-performance-browser.mjs'
 import { installBridgeDrawProbe } from './diagnose-formal-bridge-probe.mjs'
 
 const [manifest, out, variant = 'clean', windowArg = '22'] = process.argv.slice(2)

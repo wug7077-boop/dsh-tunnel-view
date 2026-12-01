@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build } from 'esbuild'
 import * as THREE from 'three'
-import { clipPolygon, pixelArea } from './fixtures/bridge-clip.mjs'
-import { loadPackedAtlas, packedSampleProbe } from './fixtures/bridge-packed-samples.mjs'
+import { clipPolygon, pixelArea } from '../fixtures/bridge-clip.mjs'
+import { loadPackedAtlas, packedSampleProbe } from '../fixtures/bridge-packed-samples.mjs'
 
 const { values } = parseArgs({
   options: Object.fromEntries(
@@ -20,7 +20,7 @@ assert.ok(
 )
 const atlas = values.atlas ? await loadPackedAtlas(values.atlas) : null
 const dir = fileURLToPath(
-  new URL('../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/', import.meta.url),
+  new URL('../../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/', import.meta.url),
 )
 const bundle = await build({
   stdin: {

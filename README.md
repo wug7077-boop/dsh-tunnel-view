@@ -129,9 +129,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene -- \
 田东隧道迁移使用 PostgreSQL 独立快照恢复和对象镜像。恢复后的 `public` 保留旧库原始记录。应用目录保留原模型、实例和标签的身份关系，并使用旧定位只读接口一次采集生效坐标。存量冲突与缺失对象在报告中保留，管理接口返回缺失状态。赋值来源未知的旧标签仅供对账使用。
 
 ```sh
-node scripts/verify-storage-objects.mjs /path/to/source.json /path/to/target.json /path/to/objects.sha256.json
+node scripts/tools/verify-storage-objects.mjs /path/to/source.json /path/to/target.json /path/to/objects.sha256.json
 npm run build
-node scripts/migrate-legacy-storage.mjs /path/to/target.json /path/to/space-catalog.json \
+node scripts/tools/migrate-legacy-storage.mjs /path/to/target.json /path/to/space-catalog.json \
   /path/to/objects.sha256.json http://127.0.0.1:3080 /path/to/migration-report.json
 ```
 
@@ -146,7 +146,7 @@ node scripts/migrate-legacy-storage.mjs /path/to/target.json /path/to/space-cata
 从摆放实例进入网格目录时保留实例、模型和资源版本。查看网格定位可以反查空间路径及实例原点，旧版本网格引用显式标记为失效。浏览器回归在独立可写 profile 执行。
 
 ```sh
-PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-management.mjs \
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify-management.mjs \
   http://127.0.0.1:4196 /path/to/test.glb spaces
 ```
 
@@ -258,7 +258,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 [原布局与容器快照](fixtures/formal-scene/catalog.json)保存旧配置。摆放、模型及实际资源版本以新库为准，GLB 从 MinIO 读取。页面共享相同资源的下载，重复几何在各格内部合批。槽位使用原归一化矩形，每格按实际画布尺寸更新镜头宽高比。原拱圈验证和容器管理仍从既有入口访问。
 
 ```sh
-PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal-scene.mjs \
+PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify-formal-scene.mjs \
   http://127.0.0.1:4178 /tmp/dsh-formal-scene-evidence
 ```
 
@@ -283,7 +283,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 管理导航按线路工程、场景运维、资源管理、系统管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
 
-视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
+视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
 隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在八个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
 
@@ -350,7 +350,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。此时地形和中间绿化带共六个面参与种植，其中一个竖直封口面有零个树位。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
 
-正式大屏会先绘制主体并开放交互，其他模型和森林继续加载。复测时检查各槽位的资产问题、装配数量和植被颜色绘制记录；缺少右侧林带的运行不能用来评估完整森林。固定桥底与近树镜头的冷启动和拖动测试见[正式入口性能复跑说明](scripts/verify-seedthree-performance.md)。
+正式大屏会先绘制主体并开放交互，其他模型和森林继续加载。复测时检查各槽位的资产问题、装配数量和植被颜色绘制记录；缺少右侧林带的运行不能用来评估完整森林。固定桥底与近树镜头的冷启动和拖动测试见[正式入口性能复跑说明](scripts/verify/verify-seedthree-performance.md)。
 
 `npm run build:vegetation` 后运行 `npm run verify:vegetation`，在独立浏览器中检查真实树模、元素贴图、分层流送、共享远卡、像素变化和上下文恢复。可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE` 指定 Chrome。附加固定绑定快照和本地 GLB 两个参数时，也核对模型摘要、已发布 primitive、停用预设，以及三次主动切换镜头的单层像素差异。`VEGETATION_EVIDENCE` 可指定报告和截图目录，Linux Vulkan 验收可设 `VEGETATION_VULKAN=1`。用 `node packages/dsh-seedthree-renderer/scripts/verify-vegetation-layout.mjs <terrain.json> <terrain.glb> <旧仓根目录>` 逐面比较两棵代码树对同一份 GLB 算出的全部树位矩阵。运行时模块的宿主调用与预算口径见[正式场景装配](docs/reference/plugins.md#正式场景装配)。
 
@@ -417,12 +417,12 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | 40 全线大屏、作业三屏与尺寸适配 | 已完成 | 迁入旧布局和四个容器，复用新库真实摆放和模型资源。独立页面保留原三格比例、取景、全屏与地形弯曲。 | 真实浏览器核对 3,669 / 3,664 / 16 / 1 个摆放、三种窗口尺寸、全屏、聚焦与车道指示器拾取。 |
 | 41 环境参数与全线阴影对齐 | 已完成 | 对比旧库 5 条完整预设，沿用原参数和容器绑定。大屏和三屏就地进入绑定预设的总览或详情档。高空总览修正阴影相机落位，地形弯曲同时用于画面和阴影深度。 | 浏览器全屏对照验证总览和恩上大桥都能绘出阴影，并核对大屏与三屏配置页的阴影开关和数值。 |
 | 42 环境预设表单 | 已完成 | 移除原始配置和文本编辑入口。沿用旧参数面板，补全深浅主题覆盖、逐项继承和渐变色列表。 | 浏览器核对旧版本预设可打开、两个主题与两个灯光档分别保存、继承与取消、保存后回读和场景生效。 |
-| 43 SeedThree 森林与大屏加载 | 已验证加载与近景拖动，桥底稳定性待复核 | 从旧仓迁入真实植被绑定、确定性树位、分层实例流送与远景图集。正式大屏优先绘制地形与已启用林带，共享同资源下载和重复摆放的实例批次。 | 集成包 `040ee59f7042b1d40a3f88af6ce0b618073d3bc7` 通过 89 项测试。Renoir、1424×805、45° 近景，等量六组冷启动的中位数：地形首绘 13.51→1.50 秒，六面就绪 52.35→22.48 秒，拖动 P95 帧间隔 233.2→116.7 毫秒。桥位对齐的单对复验见性能说明。[绑定与验收配置](fixtures/vegetation/README.md) · [三层实际绘制和资源回收](docs/history/seedthree-runtime/验收.md) · [大屏性能复跑](scripts/verify-seedthree-performance.md) |
+| 43 SeedThree 森林与大屏加载 | 已验证加载与近景拖动，桥底稳定性待复核 | 从旧仓迁入真实植被绑定、确定性树位、分层实例流送与远景图集。正式大屏优先绘制地形与已启用林带，共享同资源下载和重复摆放的实例批次。 | 集成包 `040ee59f7042b1d40a3f88af6ce0b618073d3bc7` 通过 89 项测试。Renoir、1424×805、45° 近景，等量六组冷启动的中位数：地形首绘 13.51→1.50 秒，六面就绪 52.35→22.48 秒，拖动 P95 帧间隔 233.2→116.7 毫秒。桥位对齐的单对复验见性能说明。[绑定与验收配置](fixtures/vegetation/README.md) · [三层实际绘制和资源回收](docs/history/seedthree-runtime/验收.md) · [大屏性能复跑](scripts/verify/verify-seedthree-performance.md) |
 | 插件解耦 01 · 场景验证 | 已完成 | 验证大屏、容器目录和执行回执独立装配。正式容器的空间及环境绑定使用显式路径，沿用原有数据。 | 隔离 DSH 验证单独装配、组合装配和旧配置。浏览器核对无环境插件时两次真实模型运行、验证大屏、正式绑定及正式两种大屏。 |
 | 插件解耦 02 · 资产与空间 | 已完成 | 元模型、模型版本、Mesh、空间和摆放由独立插件维护。正式场景按布局查询定位后的资源，存储结构由资产插件管理。 | 35 项自动测试通过。独立 DSH 浏览器核对真实 GLB 发布、元模型批量实例、坐标变换和资源下载，组合实例读取正式视口资源。 |
 | 插件解耦 03 · 正式场景 | 已完成 | 正式容器、空间绑定、全线大屏和作业三屏随正式场景插件启停。通过公开服务装配资产和环境，保持原页面地址和绑定文件格式。 | 36 项自动测试通过。隔离 DSH 核对显式装配和旧组合配置，浏览器验证正式两种大屏、空间绑定和验证分屏回归。 |
 | 插件解耦 04 · 独立森林渲染 | 本地拆包验收 | 从已验收基线 `a9de76d30a1b2049f041db39eaae2d5471a1fb4d` 分离森林浏览器模块、贴图和发行版本。 | [职责、装配和验证记录](docs/adr/0001-seedthree-renderer.md) · [工单 #8](https://github.com/wug7077-boop/dsh-tunnel-view/issues/8) |
-| 植被配置工作台 | 已接入管理菜单、逐面绑定与按需预览，桥底满载稳定性待复核 | 20 种树种的完整词表随数据插件安装。草稿和已保存预设可在真实发布面并排预览。 | 宿主 0.3.0、渲染包 1.1.0。[配置与渲染边界](docs/adr/0002-vegetation-editor.md) · [真实模型验收](docs/history/vegetation-admin-preview/验收.md) · [正式大屏复跑](scripts/verify-seedthree-performance.md#工单-11--植被工作台首轮冻结包) · [工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) |
+| 植被配置工作台 | 已接入管理菜单、逐面绑定与按需预览，桥底满载稳定性待复核 | 20 种树种的完整词表随数据插件安装。草稿和已保存预设可在真实发布面并排预览。 | 宿主 0.3.0、渲染包 1.1.0。[配置与渲染边界](docs/adr/0002-vegetation-editor.md) · [真实模型验收](docs/history/vegetation-admin-preview/验收.md) · [正式大屏复跑](scripts/verify/verify-seedthree-performance.md#工单-11--植被工作台首轮冻结包) · [工单 #11](https://github.com/wug7077-boop/dsh-tunnel-view/issues/11) |
 
 ### 批次 02 交付范围
 

@@ -1,7 +1,7 @@
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual, parseArgs } from 'node:util'
-import { loadLineSnapshots } from '../dist/line-snapshot.js'
+import { loadLineSnapshots } from '../../dist/line-snapshot.js'
 
 function positiveId(text) {
   const id = Number(text)

@@ -14,7 +14,7 @@ const { values } = parseArgs({ options: {
   prototype: { type: 'string' }, evidence: { type: 'string' }, help: { type: 'boolean' },
 } })
 if (values.help || !values.base || !values.host || !values.evidence) {
-  console.log('VEGETATION_ADMIN_LOGIN_URL=<private URL> node scripts/verify-vegetation-admin-packed.mjs --base http://127.0.0.1:PORT --host HOST.tgz [--renderer RENDERER.tgz] --evidence DIR [--prototype approved.zip|index.html]')
+  console.log('VEGETATION_ADMIN_LOGIN_URL=<private URL> node scripts/verify/verify-vegetation-admin-packed.mjs --base http://127.0.0.1:PORT --host HOST.tgz [--renderer RENDERER.tgz] --evidence DIR [--prototype approved.zip|index.html]')
   console.log('Use an isolated DSH profile with the published scene-s0 models. Test presets are removed after the run. Without --renderer, the script verifies editing and resource detection on a renderer-free profile.')
   process.exit(values.help ? 0 : 2)
 }
@@ -752,7 +752,7 @@ async function probeResources() {
 }
 
 async function prototypePage() {
-  const defaultZip = fileURLToPath(new URL('../docs/explanation/design/vegetation-editor-prototype.zip', import.meta.url))
+  const defaultZip = fileURLToPath(new URL('../../docs/explanation/design/vegetation-editor-prototype.zip', import.meta.url))
   const source = resolve(values.prototype ?? defaultZip)
   let html = source
   if (source.endsWith('.zip')) {

@@ -7,7 +7,7 @@ import { build } from 'esbuild'
 
 const [legacyAddress, legacyCheckout, destination] = process.argv.slice(2)
 assert.ok(legacyAddress && legacyCheckout && destination,
-  'Usage: node scripts/export-vegetation-vocabulary.mjs <legacy URL> <legacy source checkout> <output.json>')
+  'Usage: node scripts/tools/export-vegetation-vocabulary.mjs <legacy URL> <legacy source checkout> <output.json>')
 const base = new URL(legacyAddress)
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Use a local legacy instance')
 

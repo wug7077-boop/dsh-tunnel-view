@@ -6,7 +6,7 @@ const index = new URL('../docs/reference/product-flows.md', import.meta.url)
 const layers = [
   /^\.\.\/\.\.\/(?:packages\/dsh-seedthree-renderer\/)?test\/[\w-]+\.test\.js$/,
   /^\.\.\/\.\.\/e2e\/specs\/[\w-]+\.spec\.mjs$/,
-  /^\.\.\/\.\.\/scripts\/[\w-]+\.mjs$/,
+  /^\.\.\/\.\.\/scripts\/[\w-]+\/[\w-]+\.mjs$/,
 ]
 const links = cell => [...cell.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)].map(([, path]) => path)
 

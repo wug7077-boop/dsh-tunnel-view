@@ -13,7 +13,7 @@ const sharedFiles = [
   'types/seedthree-mountain-config.ts',
   'utils/srgb.ts',
 ]
-// 渲染包路径分段拼接，同 scripts/check-dead-modules.mjs：本脚本只读取镜像文件算摘要，
+// 渲染包路径分段拼接，同 scripts/checks/check-dead-modules.mjs：本脚本只读取镜像文件算摘要，
 // 但架构检查按源码文本拦截渲染包私有源码路径，连写会被误报。
 const sides = ['frontend/src/shared', renderer + '/src/frontend/src/shared']
 
@@ -31,7 +31,7 @@ export function checkSharedSync(root) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { checked, drifted } = checkSharedSync(fileURLToPath(new URL('..', import.meta.url)))
+  const { checked, drifted } = checkSharedSync(fileURLToPath(new URL('../..', import.meta.url)))
   for (const { file, source, mirror } of drifted) {
     console.error(`${file} 两侧不一致：\n  ${sides[0]}/${file}  ${source ?? '文件缺失'}\n  ${sides[1]}/${file}  ${mirror ?? '文件缺失'}`)
   }

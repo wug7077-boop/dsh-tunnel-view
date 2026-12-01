@@ -17,7 +17,7 @@ const { values } = parseArgs({ options: {
   timeout: { type: 'string', default: '180000' }, help: { type: 'boolean' },
 } })
 if (values.help) {
-  console.log('node scripts/verify-vegetation-legacy-reference.mjs --legacy OLD_CHECKOUT --glb MODEL_9779.glb --inputs reference-inputs.json [--preflight] [--only redMaple,far-balanced] [--poses CASE_TO_EYE_TARGET_FOV.json] [--output EVIDENCE_DIR]')
+  console.log('node scripts/verify/verify-vegetation-legacy-reference.mjs --legacy OLD_CHECKOUT --glb MODEL_9779.glb --inputs reference-inputs.json [--preflight] [--only redMaple,far-balanced] [--poses CASE_TO_EYE_TARGET_FOV.json] [--output EVIDENCE_DIR]')
   process.exit()
 }
 for (const key of ['legacy', 'glb', 'inputs']) assert.ok(values[key], 'Missing --' + key)
@@ -58,7 +58,7 @@ const modules = join(legacy, 'dsh-plugin/node_modules')
 const sourceRoot = join(legacy, 'frontend/src')
 const bundle = await build({
   absWorkingDir: legacy,
-  entryPoints: [fileURLToPath(new URL('fixtures/vegetation-legacy-reference.jsx', import.meta.url))],
+  entryPoints: [fileURLToPath(new URL('../fixtures/vegetation-legacy-reference.jsx', import.meta.url))],
   bundle: true, write: false, minify: true, format: 'esm', platform: 'browser', target: 'chrome110',
   jsx: 'automatic', tsconfig: join(legacy, 'tsconfig.json'), metafile: true,
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.VITE_API_BASE': '"/api"', 'import.meta.env.DEV': 'false', 'import.meta.env': '{}' },

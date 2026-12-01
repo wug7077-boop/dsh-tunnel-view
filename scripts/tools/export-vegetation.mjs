@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 
 const [address, output, containerId = 'scene-s0'] = process.argv.slice(2)
-assert.ok(address && output, 'Usage: node scripts/export-vegetation.mjs <legacy URL> <new output file> [container ID]')
+assert.ok(address && output, 'Usage: node scripts/tools/export-vegetation.mjs <legacy URL> <new output file> [container ID]')
 const base = new URL(address)
 assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(base.hostname), 'Use the local legacy instance')
 

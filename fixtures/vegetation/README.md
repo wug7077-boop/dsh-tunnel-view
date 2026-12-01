@@ -54,7 +54,7 @@ cmp fixtures/vegetation/scene-s0.json /tmp/vegetation-export.json
 以下命令在本仓执行。第二个参数指向旧仓源码，复现此版本时使用提交 `febf821b4fd16f0f3168cd770b911662d2f5b6cc` 并连接相应的本地旧实例。先导出副本，再比较结果。
 
 ```sh
-node scripts/export-vegetation-vocabulary.mjs http://127.0.0.1:3080 /path/to/tunnel-view-dsh /tmp/editor-v1.json
+node scripts/tools/export-vegetation-vocabulary.mjs http://127.0.0.1:3080 /path/to/tunnel-view-dsh /tmp/editor-v1.json
 cmp /tmp/editor-v1.json fixtures/vegetation/editor-v1.json
 ```
 

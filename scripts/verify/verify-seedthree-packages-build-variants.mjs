@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url'
 
 const manifestPath = process.argv[2]
 if (!manifestPath || manifestPath === '--help') {
-  console.log('Usage: node scripts/verify-seedthree-packages-build-variants.mjs <external-build-manifest.json>')
+  console.log('Usage: node scripts/verify/verify-seedthree-packages-build-variants.mjs <external-build-manifest.json>')
   process.exit(manifestPath === '--help' ? 0 : 2)
 }
 const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
 for (const key of ['sourceCommit', 'sourcePackagePath', 'contractPath', 'releaseDirectory', 'outputDirectory', 'fixedArtifacts', 'variants'])
   if (!manifest[key]) throw new Error(`Build manifest is missing ${key}`)
-const repository = resolve(manifest.repository ?? fileURLToPath(new URL('..', import.meta.url)))
+const repository = resolve(manifest.repository ?? fileURLToPath(new URL('../..', import.meta.url)))
 const outputDirectory = resolve(manifest.outputDirectory)
 const commit = execFileSync('git', ['rev-parse', manifest.sourceCommit], { cwd: repository, encoding: 'utf8' }).trim()
 if (commit !== manifest.sourceCommit) throw new Error('Resolved source commit does not match the manifest pin')

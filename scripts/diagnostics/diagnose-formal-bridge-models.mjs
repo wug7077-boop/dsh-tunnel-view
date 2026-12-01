@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { clipPolygon, pixelArea } from './fixtures/bridge-clip.mjs'
-import { traceBridgeGlass } from './fixtures/bridge-glass-occlusion.mjs'
-import { loadFormalModels } from '../web/formal-scene-models.js'
+import { clipPolygon, pixelArea } from '../fixtures/bridge-clip.mjs'
+import { traceBridgeGlass } from '../fixtures/bridge-glass-occlusion.mjs'
+import { loadFormalModels } from '../../web/formal-scene-models.js'
 
 const { values } = parseArgs({
   options: Object.fromEntries(

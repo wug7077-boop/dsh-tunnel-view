@@ -11,7 +11,7 @@ import {
   poseMatches,
   studyReady,
   stableWindow,
-} from '../scripts/verify-seedthree-performance-summary.mjs'
+} from '../scripts/verify/verify-seedthree-performance-summary.mjs'
 
 test('old alternating schedule, nearest indexed percentile, no dropping outliers or missing group', () => {
   assert.equal(order.join(','), 'old,new,new,old,old,new')
@@ -92,7 +92,7 @@ test('missing run never yields an input comparison', () => {
 })
 
 test('formal receipt distinguishes a drawn frame at zero from null, queued work and confirmed empty seam', async () => {
-  const { formalCoverage } = await import('../scripts/verify-seedthree-performance-summary.mjs')
+  const { formalCoverage } = await import('../scripts/verify/verify-seedthree-performance-summary.mjs')
   const planted = {
     slots: 100,
     tiers: [{ near: 3, far: 5 }],
@@ -163,7 +163,7 @@ test('camera acceptance reads the live vertical FOV as well as pose', () => {
 })
 
 test('matched overview removes exactly the approved model/placement pairs and only their exclusive assets', async () => {
-  const { matchedPlacementManifest } = await import('../scripts/verify-seedthree-performance-match.mjs')
+  const { matchedPlacementManifest } = await import('../scripts/verify/verify-seedthree-performance-match.mjs')
   const ids = [
     [1001874, 1001871],
     [1001875, 1001871],
@@ -195,7 +195,7 @@ test('matched overview removes exactly the approved model/placement pairs and on
 })
 
 test('bridge replay requires an observed position for every matched member and preserves the source snapshot', async () => {
-  const { matchedPlacementManifest } = await import('../scripts/verify-seedthree-performance-match.mjs')
+  const { matchedPlacementManifest } = await import('../scripts/verify/verify-seedthree-performance-match.mjs')
   const regular = Array.from({ length: 3667 }, (_, i) => ({
     modelId: i + 20,
     tagId: i + 10,

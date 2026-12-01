@@ -1,6 +1,6 @@
 # 恩上大桥远卡提交、透射与着色对照
 
-工单 #13 的产品采用宿主 `40b98971c9d249ce82dcd0189696896c4c8006c4` 的在途帧限制和既有 renderer 1.1.0。正式桥底的 GPU 时间主要花在远卡等深颜色回放。单独跳过背光法线标准直射的候选 `1c535c34e2f725a65d02a49a446714876b843979` 做到了同图，反序计时没有复现稳定收益。该提交仅作为对照留档。[工单 13](https://github.com/wug7077-boop/dsh-tunnel-view/issues/13) [大屏性能与稳定性记录](../docs/other/TECH_DEBT.md)
+工单 #13 的产品采用宿主 `40b98971c9d249ce82dcd0189696896c4c8006c4` 的在途帧限制和既有 renderer 1.1.0。正式桥底的 GPU 时间主要花在远卡等深颜色回放。单独跳过背光法线标准直射的候选 `1c535c34e2f725a65d02a49a446714876b843979` 做到了同图，反序计时没有复现稳定收益。该提交仅作为对照留档。[工单 13](https://github.com/wug7077-boop/dsh-tunnel-view/issues/13) [大屏性能与稳定性记录](../../docs/other/TECH_DEBT.md)
 
 ## 输入与边界
 
@@ -15,7 +15,7 @@
 
 面积是 alpha、地形和深度测试之前的几何覆盖。桥底最大面有 74,299 个远树位，另五面合计 923 个。所有面的 64 个入镜池在每个目标各执行覆盖率深度预写和等深颜色回放，共 128 次、457,932 个索引。真实透射材质让 Three 再绘制一次不透明场景，主色和离屏合计 256 次、915,864 个索引。[树位与池复算](diagnose-vegetation-bridge.mjs) [模型与玻璃复算](diagnose-formal-bridge-models.mjs)
 
-管理中心 GLB 的 28 个玻璃 primitive、1,332 个三角形均真实投影到桥底画面。在 64×32 像素的玻璃区域内以四个固定子样本对纯不透明模型进行深度测试，覆盖玻璃的 804 个像素中有 364 个像素至少一处子样本显示玻璃在前。测试没有加入叶片 alpha 或影像遮挡。主场景的 4096 阴影保持启用，在初装和相机目标更新等失效事件后重绘。均衡远卡自己的山影分支在正式颜色 draw 中 `uNearSunParams.x=0`，方向匹配值 0.61566，也低于 0.999 的门槛。[玻璃遮挡取样](fixtures/bridge-glass-occlusion.mjs)
+管理中心 GLB 的 28 个玻璃 primitive、1,332 个三角形均真实投影到桥底画面。在 64×32 像素的玻璃区域内以四个固定子样本对纯不透明模型进行深度测试，覆盖玻璃的 804 个像素中有 364 个像素至少一处子样本显示玻璃在前。测试没有加入叶片 alpha 或影像遮挡。主场景的 4096 阴影保持启用，在初装和相机目标更新等失效事件后重绘。均衡远卡自己的山影分支在正式颜色 draw 中 `uNearSunParams.x=0`，方向匹配值 0.61566，也低于 0.999 的门槛。[玻璃遮挡取样](../fixtures/bridge-glass-occlusion.mjs)
 
 ## 反序对照
 
@@ -27,7 +27,7 @@
 | 同一套覆盖率深度预写 | 63.49 ms | 59.83 ms |
 | 颜色时间 / 预写时间 | 22.22 | 22.16 |
 
-八像素步长复采真实图集、原树位、光向与逐卡视图混合，桥底 1,475,712 个受覆盖法线采样中有 305,025 个标准直射辐照度为零。其中 299,235 个仍有叶片透光，候选保留了这项运算。名义颜色时间降幅为 3.43%，预写降幅为 5.76%。反序后半的两轮颜色中位数为候选 1,469.00 ms、原包 1,386.39 ms。当前产品继续采用原包。[载入正式 atlas 后的采样算法](fixtures/bridge-packed-samples.mjs)
+八像素步长复采真实图集、原树位、光向与逐卡视图混合，桥底 1,475,712 个受覆盖法线采样中有 305,025 个标准直射辐照度为零。其中 299,235 个仍有叶片透光，候选保留了这项运算。名义颜色时间降幅为 3.43%，预写降幅为 5.76%。反序后半的两轮颜色中位数为候选 1,469.00 ms、原包 1,386.39 ms。当前产品继续采用原包。[载入正式 atlas 后的采样算法](../fixtures/bridge-packed-samples.mjs)
 
 ## 复跑
 
@@ -38,15 +38,15 @@ archive="$HOME/.local/share/dsh-tunnel-view/evidence/issue-13/renderer-bridge-43
 replay="$archive/replay"
 atlas="$archive/../formal-bridge-gpu-40b98971/natural/official-jO7ZoI/textures/manifest.json"
 result=$(mktemp -d)
-node scripts/diagnose-formal-bridge-models.mjs --evidence "$replay" \
+node scripts/diagnostics/diagnose-formal-bridge-models.mjs --evidence "$replay" \
   --native-dir "$replay/runs/native" --near-dir "$replay/runs/near" --output "$result/models.json"
-node scripts/diagnose-vegetation-bridge.mjs --layout "$replay/inputs/B-before-overview.json" \
+node scripts/diagnostics/diagnose-vegetation-bridge.mjs --layout "$replay/inputs/B-before-overview.json" \
   --glb "$replay/terrain.glb" --bridge "$replay/runs/native/new-overview.jsonl" \
   --near "$replay/runs/near/3-new-overview.jsonl" --atlas "$atlas" --output "$result/new-cards.json"
-node scripts/diagnose-vegetation-bridge.mjs --layout "$replay/inputs/A-before-overview.json" \
+node scripts/diagnostics/diagnose-vegetation-bridge.mjs --layout "$replay/inputs/A-before-overview.json" \
   --glb "$replay/terrain.glb" --bridge "$replay/runs/native/old-overview.jsonl" \
   --near "$replay/runs/near/1-old-overview.jsonl" --output "$result/old-cards.json"
-python3 scripts/summarize-formal-bridge-shader.py --output "$result/timing.json" \
+python3 scripts/diagnostics/summarize-formal-bridge-shader.py --output "$result/timing.json" \
   "$archive/gpu/bridge-ab-NV7l8A/report.json" "$archive/gpu/bridge-ab-Dorh3k/report.json"
 ```
 
@@ -55,7 +55,7 @@ GPU 复跑使用已装固定宿主、原 renderer 和完整资产的本机 55827
 ```bash
 export PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome
 for order in ABAB BABA; do
-  node scripts/compare-formal-bridge-shader.mjs --manifest "$replay/native.json" \
+  node scripts/diagnostics/compare-formal-bridge-shader.mjs --manifest "$replay/native.json" \
     --origin http://127.0.0.1:55827 --original "$archive/packages/A/dsh-seedthree-renderer-1.1.0.tgz" \
     --candidate "$archive/packages/B/dsh-seedthree-renderer-1.1.0.tgz" --output "$result" --order "$order"
 done
