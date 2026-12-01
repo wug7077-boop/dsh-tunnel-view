@@ -59,11 +59,13 @@ function renderProfile({ profileConfigSpecs, runtimeConfig }) {
 function graphNode(element) {
   const title = element.querySelector(':scope > title')?.textContent.trim()
   const [label, ...description] = title?.split(' · ') ?? []
+  const source = element.getAttribute('data-source')
   return {
     element,
     label: element.getAttribute('aria-label') || label || element.textContent.trim() || element.dataset.nodeId,
     description: description.join(' · '),
     status: element.dataset.status,
+    source,
   }
 }
 
@@ -88,6 +90,7 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   const canvas = graph.querySelector('.plugin-graph-canvas')
   const largeLink = graph.querySelector('.plugin-graph-large')
   const nodeDetails = graph.querySelector('.plugin-node-inspector')
+  const nodeSource = nodeDetails.querySelector('.plugin-node-source')
   const graphLabels = { ...labels, online: '在线', offline: '未就绪' }
   const profileDisclosure = byId('plugin-profile-disclosure')
   const configCard = byId('plugin-config-card')
@@ -149,6 +152,8 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     nodeDetails.querySelector('.plugin-node-upstream').textContent = [...upstream].join('、') || '无'
     nodeDetails.querySelector('.plugin-node-downstream').textContent = [...downstream].join('、') || '无'
     nodeDetails.querySelector('.plugin-node-description').textContent = selected?.description || '—'
+    nodeSource.textContent = selected?.source || '通用图节点'
+    nodeSource.title = selected?.source || ''
   }
 
   function renderGraph(plugin) {

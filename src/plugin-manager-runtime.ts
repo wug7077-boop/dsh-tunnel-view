@@ -1,6 +1,8 @@
 import { types } from 'node:util'
 import { FiberState, type Context, type Fiber, type Plugin } from '@deepseek-ai/cordis'
 import { HttpDomainError } from './domain-error.js'
+import { detailDiagram, diagramStatusLabels as statusLabel, type DiagramTab } from './plugin-detail-diagram.js'
+import { architectureOf } from './plugin-detail-diagram-specs.js'
 import type {
   PluginDetailImpact, PluginDetailJson, PluginDetailProvider, PluginDetailStatus, PluginDetailTabs,
 } from './plugin-detail-contract.js'
@@ -179,61 +181,74 @@ function panelModuleUrl(value: string | undefined) {
     ![...url.searchParams.keys()].some(sensitiveKey)) return value
 }
 
-const statusLabel: Record<PluginDetailStatus, string> = {
-  running: '运行中', disabled: '已停用', pending: '等待依赖', failed: '启动失败',
-  unassembled: '未装配', exclusive: '互斥不可用', starting: '启动中', stopping: '停用中',
-}
-
 interface DiagramNode {
   id: string
   label: string
+  /** 节点上可见的副标题。 */
+  subtitle: string
+  /** 写入 title 的完整说明，供悬浮提示和节点详情读取。 */
   caption: string
-  status: string
+  status: PluginDetailStatus | 'online' | 'offline'
+  /** 可选依赖和尚未接通的消费方用虚线连接。 */
+  dashed?: boolean
 }
 
-function escapeHtml(text: string) {
-  return text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
-}
+// 三个分组框各占一列：依赖、当前插件、服务与消费方。画布宽度固定，列数不足时水平居中。
+const diagramLayout = { node: 258, height: 48, step: 56, group: 282, width: 970 }
+const diagramTop = 37
 
-function availabilityNode(id: string, label: string, caption: string, online: boolean): DiagramNode {
-  return { id, label, caption: `${caption} · ${online ? '在线' : '未就绪'}`, status: online ? 'online' : 'offline' }
-}
-
-function renderDiagram(kind: 'topology' | 'architecture', hub: DiagramNode, inputs: DiagramNode[], outputs: DiagramNode[]) {
-  const title = kind === 'topology' ? '架构拓扑' : '功能架构图'
-  const nodeWidth = 284
-  const nodeHeight = 46
-  const step = 56
-  const columnWidth = nodeWidth + 50
-  const height = Math.max(inputs.length, outputs.length, 1) * step + 16
-  const hubY = (height - nodeHeight) / 2
-  const marker = `${kind}-${hub.id}-arrow`
-  const node = ({ id, label, caption, status }: DiagramNode, x: number, y: number) => {
-    const shorten = (line: string) => line.length > 40 ? line.slice(0, 39) + '…' : line
-    return `<g data-node-id="${escapeHtml(id)}" data-status="${escapeHtml(status)}" transform="translate(${x} ${y})">
-      <title>${escapeHtml(label)} · ${escapeHtml(caption)}</title>
-      <rect width="${nodeWidth}" height="${nodeHeight}" rx="6" fill="#fff" stroke="#94a3b8"/>
-      <text x="10" y="18" fill="#0f172a" font-size="12">${escapeHtml(shorten(label))}</text>
-      <text x="10" y="35" fill="#475569" font-size="11">${escapeHtml(shorten(caption))}</text>
-    </g>`
+/** 按字宽估算截断到可用宽度，完整文本保留在 title。 */
+function fit(text: string, budget: number, size: number) {
+  const width = (char: string) => char.charCodeAt(0) > 0x2e7f ? size : size * 0.56
+  let used = size * 0.56
+  let kept = 0
+  for (const char of text) {
+    used += width(char)
+    if (used > budget) return [...text].slice(0, kept).join('') + '…'
+    kept++
   }
-  const edge = (from: string, to: string, x: number, y: number, endY: number) =>
-    `<line data-from="${escapeHtml(from)}" data-to="${escapeHtml(to)}" x1="${x + nodeWidth}" y1="${y + nodeHeight / 2}" x2="${x + columnWidth}" y2="${endY + nodeHeight / 2}" stroke="#64748b" marker-end="url(#${marker})"/>`
-  const rowY = (index: number, count: number) => (height - (count - 1) * step - nodeHeight) / 2 + index * step
-  const left = 8
-  const middle = left + columnWidth
-  const right = middle + columnWidth
-  return `<figure><figcaption>${title}</figcaption>
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${right + nodeWidth + left} ${height}" role="img" aria-label="${title}">
-      <defs><marker id="${marker}" markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">
-        <path d="M0 0L6 3L0 6Z" fill="#64748b"/>
-      </marker></defs>
-      ${inputs.map((input, i) => edge(input.id, hub.id, left, rowY(i, inputs.length), hubY)).join('')}
-      ${outputs.map((output, i) => edge(hub.id, output.id, middle, hubY, rowY(i, outputs.length))).join('')}
-      ${inputs.map((input, i) => node(input, left, rowY(i, inputs.length))).join('')}
-      ${node(hub, middle, hubY)}
-      ${outputs.map((output, i) => node(output, right, rowY(i, outputs.length))).join('')}
-    </svg></figure>`
+  return text
+}
+
+function availabilityNode(id: string, label: string, role: string, online: boolean): DiagramNode {
+  return { id, label, subtitle: role, caption: `${role} · ${online ? '在线' : '未就绪'}`, status: online ? 'online' : 'offline' }
+}
+
+function renderDiagram(
+  kind: DiagramTab, layer: string, hub: DiagramNode, inputs: DiagramNode[], outputs: DiagramNode[], consumers: DiagramNode[],
+) {
+  const { node, height, step, group, width } = diagramLayout
+  const stack = (count: number) => diagramTop + count * step - (step - height) + 12
+  const consumersY = 12 + (outputs.length ? stack(outputs.length) + 24 : 0)
+  // 画布高度取左右两列中较高的一列，当前插件节点垂直居中。
+  const rightHeight = consumers.length ? consumersY + stack(consumers.length) - 12
+    : outputs.length ? stack(outputs.length) : 0
+  const canvasHeight = 24 + Math.max(rightHeight, inputs.length ? stack(inputs.length) : 0)
+  const hubY = Math.round((canvasHeight - height) / 2)
+  // 没有依赖时当前插件占第一列。
+  const columns = 1 + Number(inputs.length > 0) + Number(outputs.length + consumers.length > 0)
+  const inputX = Math.round((width - (columns * group + (columns - 1) * 50)) / 2)
+  const hubX = inputX + (inputs.length ? group + 50 : 0)
+  const inputY = Math.max(12, hubY + height / 2 - (inputs.length * step - (step - height)) / 2 - diagramTop)
+  const blocks = [
+    ...(inputs.length ? [{ name: '依赖', x: inputX, y: inputY, nodes: inputs }] : []),
+    { name: `当前插件 · ${layer}`, x: hubX, y: hubY - diagramTop, nodes: [hub] },
+    ...(outputs.length ? [{ name: '服务 · 页面 · API', x: hubX + group + 50, y: 12, nodes: outputs }] : []),
+    ...(consumers.length ? [{ name: '消费方', x: hubX + group + 50, y: consumersY, nodes: consumers }] : []),
+  ]
+  return detailDiagram(kind, {
+    height: canvasHeight, width,
+    groups: blocks.map(({ name, x, y, nodes }) => [name, [x, y, group, stack(nodes.length)]]),
+    edges: [
+      ...inputs.map(({ id, dashed }) => ({ from: id, to: hub.id, dashed })),
+      ...[...outputs, ...consumers].map(({ id, dashed }) => ({ from: hub.id, to: id, dashed })),
+    ],
+    nodes: blocks.flatMap(({ x, y, nodes }) => nodes.map(({ id, label, subtitle, caption, status }, index) => ({
+      id, status, description: caption, bounds: [x + 12, y + diagramTop + index * step, node, height],
+      name: fit(label, node - 32 - statusLabel[status].length * 12, 14),
+      subtitle: fit(subtitle, node - 24, 12),
+    }))),
+  })
 }
 
 function requirePlugin(id: string) {
@@ -319,11 +334,15 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
     const { fiber, resume } = state
     const scope = fiber?.ctx ?? resume?.parent ?? ctx.root
     const hub: DiagramNode = {
-      id: current.id, label: current.name, caption: `${current.layer} · ${statusLabel[current.status]}`, status: current.status,
+      id: current.id, label: current.name, subtitle: current.entry, caption: `${current.layer} · ${statusLabel[current.status]}`,
+      status: current.status,
     }
     const services = new Set([...current.required, ...current.optional])
-    const inputs = [...services].map(service => availabilityNode(`dependency:${service}`, service,
-      current.required.includes(service) ? '必需依赖' : '可选依赖', scope.get(service) !== undefined))
+    const inputs = [...services].map(service => ({
+      ...availabilityNode(`dependency:${service}`, service, current.required.includes(service) ? '必需依赖' : '可选依赖',
+        scope.get(service) !== undefined),
+      dashed: !current.required.includes(service),
+    }))
     const outputs = [
       ...current.services.map(service => availabilityNode(`service:${service}`, service,
         '提供服务', current.status === 'running' && scope.get(service) !== undefined)),
@@ -342,12 +361,15 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
       }))
       return [{
         id: `consumer:${consumer.id}`, label: consumer.name, status: peer.status,
+        subtitle: `消费方${connected ? ' · 已连接' : ''} · ${uses.join('、')}`,
         caption: `消费方 · ${statusLabel[peer.status]}${connected ? ' · 已连接' : ''} · ${uses.join('、')}`,
+        dashed: !connected,
       }]
     })
     return {
-      topology: topology ?? renderDiagram('topology', hub, inputs, [...outputs, ...consumers]),
-      architecture: architecture ?? renderDiagram('architecture', { ...hub, caption: current.entry }, inputs, outputs),
+      topology: topology ?? renderDiagram('topology', current.layer, hub, inputs, outputs, consumers),
+      architecture: architecture ?? (current.status === 'running' ? architectureOf(current.id) : undefined) ??
+        renderDiagram('architecture', current.layer, { ...hub, caption: current.entry }, inputs, outputs, []),
     }
   }
 

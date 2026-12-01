@@ -16,6 +16,7 @@ import * as manager from 'dsh-tunnel-view/plugin-manager'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import { viewportInteractionConfigModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 import { ensurePluginDetailRegistry } from '../dist/plugin-detail-registry.js'
+import { architectureOf } from '../dist/plugin-detail-diagram-specs.js'
 import * as renderer from '../packages/dsh-seedthree-renderer/dist/index.js'
 
 const api = '/twin/api/plugins'
@@ -82,8 +83,14 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
     assert.equal(view.diagnostics.status, plugin.status)
     assert.equal(view.diagnostics.canClear, false)
     assert.match(view.topology, new RegExp(`data-node-id="${plugin.id}" data-status="${plugin.status}"`))
-    assert.match(view.architecture, /<figure><figcaption>功能架构图<\/figcaption>\s*<svg/)
-    assert.ok(view.architecture.includes(plugin.entry))
+    assert.match(view.architecture, /<figure class="plugin-detail-diagram"><figcaption>功能架构图<\/figcaption>\s*<svg/)
+    if (plugin.status !== 'running' || plugin.id.startsWith('seedthree') || plugin.id === 'viewport-interaction') {
+      assert.ok(view.architecture.includes(plugin.entry))
+      assert.doesNotMatch(view.architecture, /data-source=/)
+    } else {
+      assert.match(view.architecture, /data-source=/)
+      assert.doesNotMatch(view.architecture, new RegExp(`data-node-id="${plugin.id}" `))
+    }
     assert.equal(view.profileConfigSpecs.description, plugin.configuration)
     assert.equal(view.runtimeConfig.profileValues, null)
   }
@@ -113,6 +120,7 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
   assert.match(pending.topology, /data-node-id="dependency:tunnelSceneAssets" data-status="offline"/)
   assert.match(pending.topology, /data-node-id="dependency:tunnelSceneEnvironment"[^>]*>[\s\S]*?可选依赖/)
   assert.match(pending.architecture, /data-node-id="api:\/twin\/api\/formal-scene"/)
+  assert.match(pending.architecture, /data-node-id="dependency:webServer"/)
   const { data: failed } = await detail('environment')
   assert.equal(failed.status, 'failed')
   assert.equal(failed.diagnostics.fiber.state, 'failed')
@@ -143,7 +151,8 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   assert.deepEqual(assetView.diagnostics.impacts, asset.impacts)
   assert.match(assetView.topology, /data-node-id="consumer:formal-scene" data-status="running"/)
   assert.match(assetView.topology, /消费方 · 运行中 · 已连接 · tunnelSceneAssets/)
-  assert.match(assetView.architecture, /data-node-id="page:\/twin\/models" data-status="online"/)
+  assert.match(assetView.architecture, /data-node-id="api:api-business"/)
+  assert.match(assetView.architecture, /data-node-id="service:scene-assets"/)
   assert.equal(row(before, 'legacy-bundle').status, 'exclusive')
   assert.match((await change('legacy-bundle', 'enable', { status: 409 })).message, /互斥/)
   assert.match((await change('assets', 'disable', { status: 409 })).message, /确认依赖影响/)
@@ -468,4 +477,54 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     fs.readFileSync = originalRead
     syncBuiltinESMExports()
   }
+})
+
+test('专属功能架构图的结构与代码锚点可核对，停用后恢复通用图', async t => {
+  const ids = ['core', 'legacy-bundle', 'assets', 'formal-scene', 'scene-verification', 'environment',
+    'image-adjustments', 'vegetation', 'dialogue-workbench', 'dictionaries', 'plugin-manager']
+  for (const id of ids) {
+    const markup = architectureOf(id)
+    assert.ok(markup, `${id} 缺少专属功能架构图`)
+    const svg = /viewBox="0 0 (\d+) (\d+)"/.exec(markup)
+    assert.ok(svg, `${id} 缺少 SVG 画布`)
+    const [, width, height] = svg.map(Number)
+    const nodes = [...markup.matchAll(/data-node-id="([^"]+)" data-status="([^"]+)"(?: data-source="([^"]+)")? transform="translate\((\d+) (\d+)\)"[\s\S]*?<rect width="(\d+)" height="(\d+)"/g)]
+      .map(([, nodeId, status, source, x, y, w, h]) => ({ nodeId, status, source,
+        bounds: [Number(x), Number(y), Number(w), Number(h)] }))
+    const idsInGraph = new Set(nodes.map(node => node.nodeId))
+    assert.equal(idsInGraph.size, nodes.length, `${id} 存在重复节点 ID`)
+    assert.ok(nodes.length >= 8 && nodes.length <= 20, `${id} 节点数异常：${nodes.length}`)
+    for (const node of nodes) {
+      assert.ok(node.source, `${id}/${node.nodeId} 缺少代码锚点`)
+      const [file, symbol] = node.source.split('#')
+      assert.ok(symbol, `${id}/${node.nodeId} 锚点格式错误：${node.source}`)
+      assert.ok(fs.existsSync(new URL('../' + file, import.meta.url)), `${id}/${node.nodeId} 锚点文件不存在：${file}`)
+      assert.ok(await readFile(new URL('../' + file, import.meta.url), 'utf8').then(code => code.includes(symbol)),
+        `${id}/${node.nodeId} 锚点标识符不在文件中：${node.source}`)
+      const [x, y, w, h] = node.bounds
+      assert.ok(x >= 0 && y >= 0 && x + w <= width && y + h <= height, `${id}/${node.nodeId} 节点越界`)
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const [ax, ay, aw, ah] = nodes[i].bounds
+        const [bx, by, bw, bh] = nodes[j].bounds
+        assert.ok(ax + aw <= bx || bx + bw <= ax || ay + ah <= by || by + bh <= ay,
+          `${id} 节点重叠：${nodes[i].nodeId} / ${nodes[j].nodeId}`)
+      }
+    }
+    const edges = [...markup.matchAll(/data-from="([^"]+)" data-to="([^"]+)"/g)]
+    assert.ok(edges.length >= 8, `${id} 连线过少`)
+    for (const [, from, to] of edges) {
+      assert.ok(idsInGraph.has(from) && idsInGraph.has(to), `${id} 连线端点不存在：${from} → ${to}`)
+    }
+  }
+  assert.equal(architectureOf('seedthree-renderer'), undefined)
+  const { change, detail } = await open(t)
+  await change('dictionaries', 'enable')
+  const { data: running } = await detail('dictionaries')
+  assert.match(running.architecture, /data-source="src\/dictionaries-plugin\.ts#apply"/)
+  await change('dictionaries', 'disable')
+  const { data: stopped } = await detail('dictionaries')
+  assert.match(stopped.architecture, /data-node-id="dependency:webServer"/)
+  assert.match(stopped.architecture, /data-node-id="api:\/twin\/api\/dictionaries"/)
 })

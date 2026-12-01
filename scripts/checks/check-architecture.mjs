@@ -25,7 +25,7 @@ const srcLayers = new Map([
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
     'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract', 'plugin-detail-contract',
-    'viewport-interaction-contract', 'viewport-interaction-rules']
+    'viewport-interaction-contract', 'viewport-interaction-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
@@ -362,11 +362,16 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
     .filter(entry => entry.isFile() && !/\.d\.ts$/.test(entry.name) && /\.(?:[cm]?[jt]sx?)$/.test(entry.name))
     .map(entry => relative(root, join(entry.parentPath, entry.name)).split('\\').join('/'))
     .filter(module => !/[\\/](?:node_modules|dist)\//.test(module) && !module.startsWith('e2e/artifacts/'))
+  const filesSet = new Set(files)
   const sources = new Map(files.map(module => [module, readFileSync(join(root, module), 'utf8')]))
   const dependencies = new Map([...sources].map(([module, code]) => [module,
-    ts.preProcessFile(code, true, true).importedFiles.map(item => ({
-      target: moduleId(root, module, item.fileName), line: code.slice(0, item.pos).split('\n').length, specifier: item.fileName,
-    }))]))
+    ts.preProcessFile(code, true, true).importedFiles.map(item => {
+      const target = moduleId(root, module, item.fileName)
+      // 包自引用既能解析到 src/ 源码，也能解析到 dist/ 产物；架构检查只看源码依赖。
+      const source = target.startsWith('dsh-tunnel-view/') ? 'src/' + target.slice('dsh-tunnel-view/'.length) + '.ts' : target
+      return { target: filesSet.has(source) ? source : target, line: code.slice(0, item.pos).split('\n').length,
+        specifier: item.fileName }
+    })]))
   const modules = [...dependencies.keys()]
   const violations = []
   // 五层默认拒绝白名单：逐边校验已登记的 src/ 模块，strictLayers 下未登记的 src/ 文件也直接报错。

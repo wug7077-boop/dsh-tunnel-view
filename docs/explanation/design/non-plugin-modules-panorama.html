@@ -311,7 +311,7 @@
             <!-- L1 -->
             <g class="node-btn" data-layer="L1">
               <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
-              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（17 个非插件模块）</text>
+              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（19 个非插件模块）</text>
               <text x="32" y="282" font-size="11.5" fill="#134e4a">11 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话工作台与视口交互纯规则</text>
               <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
             </g>
@@ -494,7 +494,9 @@
         { "path": "src/workspace-shell-contract.ts", "note": "公开包导出 ./workspace-shell-contract：微内核工作台导航与菜单分组契约" },
         { "path": "src/dialogue-workbench-contract.ts", "note": "公开包导出 ./dialogue-workbench-contract：会话能力登记表与工作台运行契约" },
         { "path": "src/plugin-detail-contract.ts", "note": "公开包导出 ./plugin-detail-contract：插件详情提供方与四 Tab 数据契约" },
-        { "path": "src/dialogue-workbench-rules.ts", "note": "会话用例版本、回归判定与比较纯规则（零 Node I/O）" }
+        { "path": "src/dialogue-workbench-rules.ts", "note": "会话用例版本、回归判定与比较纯规则（零 Node I/O）" },
+        { "path": "src/plugin-detail-diagram.ts", "note": "插件详情图共用构造器：分组、节点、连线与状态字，供通用兜底图和各插件专属图使用" },
+        { "path": "src/plugin-detail-diagram-specs.ts", "note": "各插件专属功能架构图的声明式规格：三列泳道、真实代码锚点与处理步骤" }
       ],
       "L2": [
         { "path": "src/web-resource.ts", "note": "受保护 HTTP 路由注册（auth: required）、同源校验 allowOrigin 与请求体读取" },
@@ -585,7 +587,7 @@
         files: manifest.serverBase.L0,
       },
       L1: {
-        title: 'L1 公开契约、领域错误与纯规则（17 个模块）',
+        title: 'L1 公开契约、领域错误与纯规则（19 个模块）',
         allow: 'L0、L1',
         deny: '禁止 node:*、L2、L3、L4',
         gate: 'check:architecture（L1 零 Node 内置模块拦截）',

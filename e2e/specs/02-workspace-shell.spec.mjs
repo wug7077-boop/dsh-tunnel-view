@@ -270,7 +270,7 @@ test('插件详情恢复 URL，双图节点可交互并可在新标签页查看 
   const diagrams = []
   for (const [id, name, output] of [
     ['topology', '架构拓扑', 'consumer:formal-scene'],
-    ['architecture', '功能架构图', 'service:tunnelSceneAssets'],
+    ['architecture', '功能架构图', 'api:api-meta'],
   ]) {
     const tab = detail.getByRole('tab', { name, exact: true })
     await tab.click()
@@ -278,21 +278,29 @@ test('插件详情恢复 URL，双图节点可交互并可在新标签页查看 
     const panel = detail.getByRole('tabpanel', { name })
     const canvas = panel.getByRole('region', { name: `${name}画布` })
     const inspector = panel.getByRole('complementary', { name: '节点详情' })
-    const hub = canvas.locator('[data-node-id="assets"]')
-    const upstream = canvas.locator('[data-from="dependency:webServer"][data-to="assets"]')
-    const downstream = canvas.locator(`[data-from="assets"][data-to="${output}"]`)
-    const input = canvas.locator('[data-node-id="dependency:webServer"]')
+    const hubId = id === 'topology' ? 'assets' : 'entry:register-management'
+    const upstreamId = id === 'topology' ? 'dependency:webServer' : 'entry:apply'
+    const inputId = id === 'topology' ? 'dependency:webServer' : 'entry:register-management'
+    const hub = canvas.locator(`[data-node-id="${hubId}"]`)
+    const upstream = canvas.locator(`[data-from="${upstreamId}"][data-to="${hubId}"]`)
+    const downstream = canvas.locator(`[data-from="${hubId}"][data-to="${output}"]`)
+    const input = canvas.locator(`[data-node-id="${inputId}"]`)
     await input.click()
     await expect(input).toHaveAttribute('aria-pressed', 'true')
-    await expect(inspector.locator('.plugin-node-name')).toHaveText('webServer')
-    await expect(inspector.locator('.plugin-node-downstream')).toHaveText('资产与空间管理')
-    await expect(upstream).toHaveAttribute('data-connected', '')
-    await expect(downstream).not.toHaveAttribute('data-connected', '')
+    await expect(inspector.locator('.plugin-node-name')).toHaveText(id === 'topology' ? 'webServer' : '路由装配')
+    await expect(inspector.locator('.plugin-node-downstream')).toHaveText(
+      id === 'topology' ? '资产与空间管理' : '资产目录存储、业务实例存储、元模型 API')
+    if (id === 'architecture') {
+      // 专属图的下游对称性由单测核对结构，这里只核对节点选中与来源展示。
+      await expect(inspector.locator('.plugin-node-source')).toHaveText('src/management/index.ts#registerManagement')
+    } else {
+      await expect(downstream).not.toHaveAttribute('data-connected', '')
+    }
     await hub.focus()
     await hub.press('Enter')
     await expect(hub).toHaveAttribute('aria-pressed', 'true')
-    await expect(inspector.locator('.plugin-node-upstream')).toContainText('webServer')
-    await expect(downstream).toHaveAttribute('data-connected', '')
+    await expect(inspector.locator('.plugin-node-upstream')).toContainText(id === 'topology' ? 'webServer' : '装配入口')
+    if (id === 'architecture') await expect(downstream).toHaveAttribute('data-connected', '')
     await expect(upstream).toHaveCSS('stroke', 'rgb(23, 89, 167)')
 
     const [large] = await Promise.all([
@@ -301,8 +309,8 @@ test('插件详情恢复 URL，双图节点可交互并可在新标签页查看 
     await expect(large).toHaveURL(`/twin/plugins?plugin=assets&tab=${id}&diagram=large`)
     await expect(large.locator('.plugin-graph-title')).toHaveText(name)
     await expect(large.getByRole('tablist')).toBeHidden()
-    await large.locator('[data-node-id="dependency:webServer"]').click()
-    await expect(large.locator('.plugin-node-name')).toHaveText('webServer')
+    await large.locator(`[data-node-id="${inputId}"]`).click()
+    await expect(large.locator('.plugin-node-name')).toHaveText(id === 'topology' ? 'webServer' : '路由装配')
     await expect(large.getByRole('link', { name: '返回插件详情' })).toHaveAttribute('href', `/twin/plugins?plugin=assets&tab=${id}`)
     diagrams.push({ tab: id, upstream: true, downstream: true, expanded: new URL(large.url()).search })
     await large.close()

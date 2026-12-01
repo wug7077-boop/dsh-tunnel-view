@@ -79,13 +79,15 @@
 | 字段 | 通用内容与扩展 |
 | --- | --- |
 | `topology` | HTML/SVG 片段，标注插件层级与状态、上下游依赖、服务、页面和 API。 |
-| `architecture` | HTML/SVG 片段，呈现包入口与服务、页面、API 前缀和依赖的关系。两张通用图均用 `data-node-id`、`data-status` 标注节点，以 `data-from`、`data-to` 连接节点。 |
+| `architecture` | HTML/SVG 片段，呈现包入口与服务、页面、API 前缀和依赖的关系。两张通用图均用 `data-node-id`、`data-status` 标注节点，以 `data-from`、`data-to` 连接节点；提供方只覆盖其中一段时，其余段自动使用通用图。 |
 | `profileConfigSpecs` 和 `runtimeConfig` | 部署级配置说明和当前 Profile 值。后者的 `profileSource` 区分当前 Fiber、实例停用时保留的配置和无配置来源。`profileValues` 采用有限深度、字段数与值大小的 JSON 副本。敏感键、含认证信息的 URL、过长值及非 JSON 值以 `[已脱敏]` 代替。外置配置文件只展示其路径字段。提供方可补充同源 `panelModuleUrl` 与脱敏后的业务 `values`。 |
 | `diagnostics` | 通用 Fiber 状态、缺失必需依赖、停用影响、状态提示和 `canClear`。启动失败的原始异常保存在宿主日志。提供方可补充 `summary` 和 `events`。事件可携带 `containerId`、`slotId` 与 `event` 类型。 |
 
 仓内提供方通过 L2 的 `ensurePluginDetailRegistry(ctx)` 获取根作用域服务，以 `ctx.effect(() => registry.register(provider))` 托管注销。独立包可从 L1 导入 `pluginDetailRegistryService`，在 `ctx.inject([pluginDetailRegistryService], scope => { ... })` 的子作用域获取服务并登记，业务插件可独立启动。每个 `pluginId` 只允许一条登记，提供方卸载后对应详情段恢复为通用内容。回调按请求执行，省略或返回 `undefined` 时采用对应兜底。提供方应生成受信任的 HTML、提供同源受保护的配置模块、避免在文本或事件里记录凭据，并使用内存数据或异步 I/O。
 
-详情页以 `/twin/plugins?plugin=<id>&tab=<tab>` 定位，`tab` 可选 `topology`、`architecture`、`config`、`diagnostics`，默认展示架构拓扑。图中的 `data-node-id` 可通过键盘和鼠标选择，SVG 节点的直属 `title` 可用「名称 · 说明」提供完整文本。图的 `data-status`、`data-from`、`data-to` 供状态色标和连接高亮使用。
+详情页以 `/twin/plugins?plugin=<id>&tab=<tab>` 定位，`tab` 可选 `topology`、`architecture`、`config`、`diagnostics`，默认展示架构拓扑。图中的 `data-node-id` 可通过键盘和鼠标选择，SVG 节点的直属 `title` 可用「名称 · 说明」提供完整文本。图的 `data-status`、`data-from`、`data-to` 供状态色标和连接高亮使用。专属节点可用 `data-source="相对路径#标识符"` 标注真实代码位置，详情页会在节点详情面板展示该锚点。
+
+主包各插件的功能架构图统一由 L1 `plugin-detail-diagram.ts` 的声明式构造器生成，规格集中在 `plugin-detail-diagram-specs.ts`：三列泳道按入口、处理步骤与页面接口组织，每个节点用代码锚点标明来源，由单测核对文件、标识符、边端点和节点布局。专属图仅在运行中的插件详情展示，停用、等待依赖或未装配时回落到通用图。视口交互插件自行提供两张专属图；渲染包保持独立，使用通用图。
 
 配置页的部署级表格展示接口返回的字段说明与脱敏 Profile 值，可从现值识别 JSON 类型。详情接口未提供默认值时显示「未声明」。运行中的插件可通过 `panelModuleUrl` 提供具名 ESM 导出 `mountPluginConfigPanel(container, { pluginId, values, signal })`。有业务面板时，部署级配置默认折叠，可按需展开。`values` 为接口提供的脱敏初始业务值，配置的读取、编辑和保存由该模块负责。函数可异步挂载并返回清理函数。切换插件、退出配置 Tab 或停用时，管理页中止 `signal`、移除挂载容器并调用清理函数。轮询详情时保留现有表单和编辑中的输入。
 

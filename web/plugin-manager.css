@@ -168,37 +168,37 @@
 .plugin-diagram-page .plugin-graph-canvas svg { min-width: 968px; }
 .plugin-diagram-page .plugin-graph-large { display: none; }
 
-.viewport-interaction-diagram .vi-diagram-group rect {
+
   fill: color-mix(in srgb, var(--color-primary-soft) 28%, var(--color-surface-panel));
   stroke: var(--color-border);
 }
-.viewport-interaction-diagram .vi-diagram-group text {
+.plugin-detail-diagram .diagram-group text {
   fill: var(--color-info);
   font-size: 14px;
   font-weight: 650;
 }
-.viewport-interaction-diagram [data-node-id] > rect { stroke-width: 1.25; }
-.viewport-interaction-diagram [data-node-id]:focus-visible { outline: none; }
-.viewport-interaction-diagram .vi-diagram-name {
+.plugin-detail-diagram [data-node-id] > rect { stroke-width: 1.25; }
+.plugin-detail-diagram [data-node-id]:focus-visible { outline: none; }
+.plugin-detail-diagram .diagram-name {
   fill: var(--color-text-strong);
   font-size: 14px;
   font-weight: 650;
 }
-.viewport-interaction-diagram :is(.vi-diagram-subtitle, .vi-diagram-state) {
+.plugin-detail-diagram :is(.diagram-subtitle, .diagram-state) {
   fill: var(--color-text-muted);
   font-size: 12px;
 }
-.viewport-interaction-diagram .vi-diagram-state { font-weight: 650; }
-.viewport-interaction-diagram :is([data-status="online"], [data-status="running"]) .vi-diagram-state { fill: var(--color-success); }
-.viewport-interaction-diagram [data-from][data-to] {
+.plugin-detail-diagram .diagram-state { font-weight: 650; }
+.plugin-detail-diagram :is([data-status="online"], [data-status="running"]) .diagram-state { fill: var(--color-success); }
+.plugin-detail-diagram [data-from][data-to] {
   stroke: color-mix(in srgb, var(--color-primary) 42%, var(--color-text-muted));
   stroke-width: 1.5;
   opacity: .72;
 }
-.viewport-interaction-diagram :is([data-node-id] > rect, .vi-diagram-group rect, [data-from][data-to]) {
+.plugin-detail-diagram :is([data-node-id] > rect, .diagram-group rect, [data-from][data-to]) {
   vector-effect: non-scaling-stroke;
 }
-.viewport-interaction-diagram marker path {
+.plugin-detail-diagram marker path {
   fill: var(--color-text-muted);
   fill: context-stroke;
 }
