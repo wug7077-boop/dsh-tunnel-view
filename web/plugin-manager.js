@@ -1,3 +1,5 @@
+import { createPluginDetail, pluginUrl } from './plugin-manager-detail.js'
+
 const api = '/twin/api/plugins'
 const grid = document.getElementById('plugin-grid')
 const cardTemplate = document.getElementById('plugin-card')
@@ -7,6 +9,8 @@ const refreshButton = document.getElementById('plugin-refresh')
 const feedback = document.getElementById('plugin-feedback')
 const empty = document.getElementById('plugin-empty')
 const nav = document.getElementById('admin-menu')
+const listView = document.getElementById('plugin-list-view')
+const listTitle = document.title
 
 const labels = {
   running: '运行中', disabled: '已停用', pending: '等待依赖', failed: '启动失败',
@@ -20,6 +24,10 @@ let reading = false
 let pending = null
 let cardError = null
 let menuSource
+let route
+
+const actionBusy = () => Boolean(pending || (!route && snapshot?.operation))
+const detailView = createPluginDetail({ request, api, labels, impactText, change, busy: actionBusy, navigate })
 
 function element(tag, text) {
   const node = document.createElement(tag)
@@ -46,7 +54,9 @@ function cardFor(plugin) {
   const find = selector => card.querySelector(selector)
   const title = find('h3')
   title.id = `plugin-${plugin.id}`
-  title.textContent = plugin.name
+  const link = find('.plugin-card-link')
+  link.textContent = plugin.name
+  link.href = pluginUrl(plugin.id)
   card.dataset.plugin = plugin.id
   card.setAttribute('aria-labelledby', title.id)
   find('.plugin-entry').textContent = plugin.entry
@@ -85,6 +95,7 @@ function cardFor(plugin) {
 }
 
 function updateButtons() {
+  detailView.updateActions()
   refreshButton.disabled = reading || Boolean(pending)
   const operation = pending ?? snapshot?.operation
   const plugins = new Map(snapshot?.plugins.map(plugin => [plugin.id, plugin]))
@@ -107,7 +118,7 @@ function render() {
     [plugin.name, plugin.entry, plugin.layer].some(value => value.toLowerCase().includes(query)))
   const open = new Set([...grid.querySelectorAll('details[open]')].map(details => details.closest('.plugin-card').dataset.plugin))
   const focused = document.activeElement.closest('.plugin-card')
-  const focusTarget = focused && document.activeElement.matches('summary') ? 'summary' : '.plugin-action'
+  const focusTarget = ['summary', '.plugin-card-link', '.plugin-action'].find(selector => document.activeElement.matches(selector))
   grid.replaceChildren(...visible.map(plugin => {
     const card = cardFor(plugin)
     card.querySelector('details').open = open.has(plugin.id)
@@ -119,7 +130,7 @@ function render() {
       snapshot.plugins.filter(plugin => plugin.status === stat.dataset.stat).length
   }
   updateButtons()
-  if (focused) grid.querySelector(`[data-plugin="${focused.dataset.plugin}"] ${focusTarget}`)?.focus({ preventScroll: true })
+  if (focused && focusTarget) grid.querySelector(`[data-plugin="${focused.dataset.plugin}"] ${focusTarget}`)?.focus({ preventScroll: true })
 }
 
 function accept(data) {
@@ -170,39 +181,83 @@ async function refresh(manual = false) {
 }
 
 async function change(plugin, button) {
-  if (pending || snapshot?.operation || plugin.blockedBy) return
-  if (plugin.impacts.length && !confirm(`停用「${plugin.name}」将使${impactText(plugin.impacts)}。继续停用？`)) return
+  if (actionBusy() || plugin.blockedBy) return
+  if (plugin.action === 'disable' && plugin.impacts.length &&
+      !confirm(`停用「${plugin.name}」将使${impactText(plugin.impacts)}。继续停用？`)) return
   const focusOnReturn = document.activeElement === button
+  const announceChange = (message, tone) => {
+    if (route?.id === plugin.id) detailView.announceAction(message, tone)
+    else announce(message, tone)
+  }
   const params = new URLSearchParams()
-  for (const impact of plugin.impacts) params.append('impact', `${impact.id}:${impact.kind}`)
+  if (plugin.action === 'disable') {
+    for (const impact of plugin.impacts) params.append('impact', `${impact.id}:${impact.kind}`)
+  }
   revision++
   pending = { id: plugin.id, action: plugin.action }
   cardError = null
   updateButtons()
   const action = plugin.action === 'enable' ? '启用' : '停用'
-  announce(`正在${action}「${plugin.name}」…`)
+  announceChange(`正在${action}「${plugin.name}」…`)
   try {
     const data = await request(`${api}/${plugin.id}/${plugin.action}?${params}`, { method: 'POST' })
     accept(data)
     const next = data.plugins.find(row => row.id === plugin.id)
-    announce(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。`)
+    announceChange(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。`)
   } catch (error) {
     cardError = { id: plugin.id, message: error.message }
     try { accept(await request(api)) } catch { /* 保留操作错误，仍可手动刷新。 */ }
     render()
-    announce(`「${plugin.name}」${action}失败。${error.message}`, 'danger')
+    announceChange(`「${plugin.name}」${action}失败。${error.message}`, 'danger')
   } finally {
     pending = null
     updateButtons()
-    if (focusOnReturn && document.activeElement === document.body) {
+    if (route) void detailView.refresh({ supersede: true })
+    if (!route && focusOnReturn && document.activeElement === document.body) {
       grid.querySelector(`[data-plugin="${plugin.id}"] .plugin-action`)?.focus({ preventScroll: true })
     }
   }
 }
 
+function showLocation(focus = false) {
+  const previous = route
+  route = detailView.readLocation()
+  listView.hidden = Boolean(route)
+  detailView.show(route, focus)
+  if (route) {
+    if (focus && (previous?.id !== route.id || previous?.large !== route.large)) scrollTo(0, 0)
+  } else {
+    document.title = listTitle
+    if (previous || !snapshot) void refresh()
+    if (previous && focus) {
+      const link = grid.querySelector(`[data-plugin="${CSS.escape(previous.id)}"] .plugin-card-link`)
+      ;(link ?? document.getElementById('plugin-list-heading')).focus()
+    }
+  }
+}
+
+function navigate(url) {
+  if (url === location.pathname + location.search + location.hash) return
+  history.pushState(null, '', url)
+  showLocation(true)
+}
+
+function refreshVisible() {
+  if (document.hidden || pending) return
+  if (route) void detailView.refresh()
+  else void refresh()
+}
+
 search.addEventListener('input', render)
 filter.addEventListener('change', render)
 refreshButton.addEventListener('click', () => void refresh(true))
-document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh() })
-setInterval(() => { if (!document.hidden) void refresh() }, 5000)
-void refresh()
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[data-plugin-location]')
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  navigate(link.getAttribute('href'))
+})
+addEventListener('popstate', () => showLocation(true))
+document.addEventListener('visibilitychange', refreshVisible)
+setInterval(refreshVisible, 5000)
+showLocation()

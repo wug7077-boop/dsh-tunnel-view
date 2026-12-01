@@ -1,0 +1,157 @@
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  /* containers */
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  /* stacked information: each piece is its own line — never sibling inline spans */
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  /* media keeps its intrinsic ratio by default; never a distorted or cropped
+     cover by accident. height:auto lets the ratio win over an <img height="…">
+     attribute. Cropping to a uniform box is an explicit opt-in: set --od-ratio
+     AND add .od-media-cover together (per the core rule, only where a crop is
+     deliberate — tile thumbs, decorative fills — never on full-frame content). */
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  /* functional inline SVG icons opt into bounded geometry; content SVGs keep their own */
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  /* data text only — authored copy is rewritten to its budget instead */
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }   /* block-level reservation for a shared baseline */
+  .od-nowrap  { white-space: nowrap; }           /* 数字+单位 · 价格+起 · 日期+星期 */
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; } /* CJK labels break at spaces / <wbr> first */
+
+  /* screen skeleton (optional): bars take their own space, the middle scrolls — no padding guessed for chrome */
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  /* horizontal rail: the next item peeks at the edge; trailing room survives overflow */
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+:root {
+  --color-bg-original:#edf2f7; --color-surface-raised:#fff; --color-surface-panel:#f5f8fb;
+  --color-text:#182c40; --color-text-muted:#4d6175; --color-border:#d6e0eb;
+  --color-primary:#1759a7; --color-primary-soft:#e4effc; --color-success:#185e4f;
+  --color-warning:#774500; --color-danger:#972b37;
+  --radius:12px; --gutter:24px; --edge:#718ba5; --success-soft:#e5f4ee;
+}
+* {box-sizing:border-box}
+body {margin:0;background:var(--color-bg-original);color:var(--color-text);font:16px/1.5 system-ui,sans-serif}
+h1,h2,h3,p,dl,dd {margin:0}
+h1 {font-size:32px;line-height:1.2;letter-spacing:-.025em}
+h2 {font-size:20px} h3 {font-size:16px}
+a {color:var(--color-primary);text-underline-offset:4px}
+button,select {font:inherit;color:inherit}
+button,select,.button {border:1px solid var(--color-border);border-radius:8px;background:var(--color-surface-raised);padding:8px 12px;min-height:44px}
+button,.button {cursor:pointer}
+.button {display:inline-flex;align-items:center;gap:8px;text-decoration:none;white-space:nowrap;font-size:14px}
+button:hover,.button:hover {background:var(--color-primary-soft)}
+:focus-visible {outline:2px solid var(--color-primary);outline-offset:3px}
+.shell {background:var(--color-primary-soft);border-bottom:1px solid var(--color-border);padding:12px var(--gutter);display:flex;align-items:center;gap:24px;justify-content:space-between}
+.brand {display:flex;align-items:center;gap:10px;font-weight:680}
+.brand b {display:grid;place-items:center;width:44px;height:36px;border-radius:8px;background:var(--color-primary);color:white;font:700 13px system-ui}
+.shell nav {display:flex;gap:8px;align-items:center;font-size:14px;color:var(--color-text-muted)}
+.shell nav span,.shell nav a {padding:6px 12px}
+.shell nav a {background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:8px;text-decoration:none;font-weight:650}
+.environment,.status {display:inline-flex;align-items:center;gap:8px;border-radius:999px;font-size:13px;font-weight:650;padding:4px 10px;white-space:nowrap}
+.environment {border:1px solid var(--color-border);background:var(--color-surface-panel)}
+.status {background:var(--success-soft);color:var(--color-success)}
+.status::before {content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+main {margin-inline:auto;max-width:1600px;padding:20px var(--gutter) 32px}
+.back {display:inline-flex;align-items:center;min-height:44px;font-size:14px;text-decoration:none}
+.intro {display:grid;gap:10px;margin:8px 0 24px}
+.title-row,.toolbar,.legend,.actions {display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.meta,.muted {color:var(--color-text-muted)}
+.meta {display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+code {font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere}
+.meta code {background:var(--color-surface-panel);border:1px solid var(--color-border);border-radius:6px;padding:2px 8px}
+.tabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.tabs button {font-weight:620;font-size:14px}
+.tabs [aria-selected=true] {color:var(--color-primary);background:var(--color-primary-soft);border-color:var(--color-primary)}
+.card {background:var(--color-surface-raised);border:1px solid var(--color-border);border-radius:var(--radius);padding:20px;min-width:0}
+.card + .card {margin-top:16px}
+.card-head {display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+.card-head p {margin-top:4px;font-size:14px}
+.graph-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(248px,27%);gap:16px}
+.figure,.inspector {min-width:0;border:1px solid var(--color-border);border-radius:var(--radius);background:var(--color-surface-panel)}
+.canvas {overflow-x:auto;border-radius:var(--radius) var(--radius) 0 0;background:radial-gradient(var(--color-border) 1px,transparent 1px) 0 0/16px 16px}
+.diagram {display:block;width:100%;min-width:680px;height:auto;max-height:460px}
+.diagram text {fill:var(--color-text);font-family:system-ui,sans-serif}
+.diagram .caption,.diagram .lane {fill:var(--color-text-muted);font-size:13px}
+.diagram .lane {font-weight:650}
+.diagram .edge {fill:none;stroke:var(--edge);stroke-width:1.5}
+.diagram marker path {fill:var(--edge)}
+.diagram .node {cursor:pointer}
+.diagram .node rect {fill:var(--color-surface-raised);stroke:var(--edge)}
+.diagram .node:hover rect,.diagram .node[aria-pressed=true] rect,.diagram .node:focus-visible rect {fill:var(--color-primary-soft);stroke:var(--color-primary);stroke-width:2}
+.diagram .node:focus-visible {outline:none}
+.diagram .node circle,.dot {fill:var(--color-success);background:var(--color-success)}
+.diagram .core circle,.dot.core {fill:var(--color-primary);background:var(--color-primary)}
+.legend {border-top:1px solid var(--color-border);padding:10px 14px;color:var(--color-text-muted);font-size:13px}
+.legend span {display:inline-flex;align-items:center;gap:6px}
+.dot {display:inline-block;width:7px;height:7px;border-radius:50%}
+.inspector {padding:16px}
+.inspector h3 {padding-bottom:12px;border-bottom:1px solid var(--color-border)}
+.inspector dt {font-size:13px;color:var(--color-text-muted);margin-top:16px}
+.inspector dd {margin-top:4px;overflow-wrap:anywhere}
+.table-wrap {overflow-x:auto;border:1px solid var(--color-border);border-radius:var(--radius)}
+table {border-collapse:collapse;width:100%;min-width:640px;text-align:left;font-size:14px}
+th,td {padding:12px 14px;vertical-align:top}
+th {background:var(--color-surface-panel);font-weight:650}
+td {border-top:1px solid var(--color-border)}
+.empty {padding:20px 16px;border:1px dashed var(--edge);border-radius:var(--radius);background:var(--color-surface-panel);color:var(--color-text-muted)}
+.checks {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.checks > div {background:var(--color-surface-panel);border:1px solid var(--color-border);border-radius:var(--radius);padding:14px}
+.checks dt {color:var(--color-text-muted);font-size:14px;margin-bottom:6px}
+.toolbar {margin-bottom:12px}
+.toolbar label {display:flex;align-items:center;gap:8px}
+.events {margin:0;padding:0;list-style:none}
+.events li {display:flex;gap:12px;flex-wrap:wrap;padding:10px 4px;border-bottom:1px solid var(--color-border)}
+.event-note {min-height:24px;margin-top:8px;color:var(--color-text-muted);font-size:13px}
+.viewer .graph-grid {grid-template-columns:minmax(0,1fr)}
+.viewer .diagram {max-height:none}
+.viewer .shell,.viewer .intro,.viewer .tabs,.viewer .back,.viewer .inspector,.viewer .card-head .button {display:none}
+@media(max-width:900px) {.graph-grid {grid-template-columns:minmax(0,1fr)} .checks {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px) {
+  :root {--gutter:14px}
+  .shell {flex-wrap:wrap;gap:8px}
+  .shell nav {order:3;width:100%;border-top:1px solid var(--color-border);padding-top:8px}
+  .shell nav span {display:none}
+  .brand {font-size:14px}
+  main {padding-top:12px}
+  h1 {font-size:26px}
+  .tabs {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .card {padding:12px}
+  .diagram {width:680px}
+}

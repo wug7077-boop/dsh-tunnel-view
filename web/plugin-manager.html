@@ -11,43 +11,115 @@
 <body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
   <main class="line-workspace plugin-workspace" data-surface="layout">
-    <header class="page-head">
-      <div class="crumb">系统管理 / 插件管理</div>
-      <h1>{{admin-title}}</h1>
-    </header>
-    <p class="plugin-instance-note">启停对当前 DSH 实例即时生效。重启后仍需生效时，请同步修改对应 Profile 的 <code>cordis.patch.yml</code>。</p>
-    <dl class="plugin-stats" aria-label="插件统计">
-      <div><dt>全部</dt><dd data-stat="total">—</dd></div>
-      <div><dt>运行中</dt><dd data-stat="running">—</dd></div>
-      <div><dt>已停用</dt><dd data-stat="disabled">—</dd></div>
-      <div><dt>未装配</dt><dd data-stat="unassembled">—</dd></div>
-    </dl>
-    <section aria-labelledby="plugin-list-title">
-      <div class="plugin-catalog-bar">
-        <h2 id="plugin-list-title">插件列表</h2>
-        <div class="plugin-filters">
-          <input id="plugin-search" type="search" data-control-kind="input" aria-label="搜索插件" placeholder="搜索名称或入口">
-          <select id="plugin-status-filter" aria-label="筛选插件状态" data-control-kind="input">
-            <option value="">全部状态</option>
-            <option value="running">运行中</option>
-            <option value="disabled">已停用</option>
-            <option value="pending">等待依赖</option>
-            <option value="failed">启动失败</option>
-            <option value="unassembled">未装配</option>
-            <option value="exclusive">互斥不可用</option>
-          </select>
-          <button class="btn" type="button" id="plugin-refresh" data-control-kind="button" data-variant="secondary">刷新</button>
+    <div id="plugin-list-view">
+      <header class="page-head">
+        <div class="crumb">系统管理 / 插件管理</div>
+        <h1 id="plugin-list-heading" tabindex="-1">{{admin-title}}</h1>
+      </header>
+      <p class="plugin-instance-note">启停对当前 DSH 实例即时生效。重启后仍需生效时，请同步修改对应 Profile 的 <code>cordis.patch.yml</code>。</p>
+      <dl class="plugin-stats" aria-label="插件统计">
+        <div><dt>全部</dt><dd data-stat="total">—</dd></div>
+        <div><dt>运行中</dt><dd data-stat="running">—</dd></div>
+        <div><dt>已停用</dt><dd data-stat="disabled">—</dd></div>
+        <div><dt>未装配</dt><dd data-stat="unassembled">—</dd></div>
+      </dl>
+      <section aria-labelledby="plugin-list-title">
+        <div class="plugin-catalog-bar">
+          <h2 id="plugin-list-title">插件列表</h2>
+          <div class="plugin-filters">
+            <input id="plugin-search" type="search" data-control-kind="input" aria-label="搜索插件" placeholder="搜索名称或入口">
+            <select id="plugin-status-filter" aria-label="筛选插件状态" data-control-kind="input">
+              <option value="">全部状态</option>
+              <option value="running">运行中</option>
+              <option value="disabled">已停用</option>
+              <option value="pending">等待依赖</option>
+              <option value="failed">启动失败</option>
+              <option value="unassembled">未装配</option>
+              <option value="exclusive">互斥不可用</option>
+            </select>
+            <button class="btn" type="button" id="plugin-refresh" data-control-kind="button" data-variant="secondary">刷新</button>
+          </div>
         </div>
+        <p class="plugin-feedback" id="plugin-feedback" role="status" aria-live="polite">正在读取插件状态…</p>
+        <p class="panel plugin-empty" id="plugin-empty" hidden>没有符合条件的插件。</p>
+        <div class="plugin-grid" id="plugin-grid"></div>
+      </section>
+    </div>
+    <div id="plugin-detail-view" hidden>
+      <a id="plugin-detail-back" class="plugin-detail-back" href="/twin/plugins" data-plugin-location>← 返回插件列表</a>
+      <header class="plugin-detail-head">
+        <div class="plugin-detail-title">
+          <h1 id="plugin-detail-heading" tabindex="-1">插件详情</h1>
+          <span id="plugin-detail-state" class="plugin-badge" hidden></span>
+        </div>
+        <code id="plugin-detail-entry" class="plugin-entry"></code>
+        <p id="plugin-detail-summary" class="plugin-summary"></p>
+      </header>
+      <div id="plugin-detail-tabs" class="plugin-detail-tabs" role="tablist" aria-label="插件详情" hidden>
+        <button class="btn" type="button" role="tab" id="plugin-tab-topology" aria-controls="plugin-panel-topology" data-tab="topology" aria-selected="true">架构拓扑</button>
+        <button class="btn" type="button" role="tab" id="plugin-tab-architecture" aria-controls="plugin-panel-architecture" data-tab="architecture" aria-selected="false" tabindex="-1">功能架构图</button>
+        <button class="btn" type="button" role="tab" id="plugin-tab-config" aria-controls="plugin-panel-config" data-tab="config" aria-selected="false" tabindex="-1">插件配置项</button>
+        <button class="btn" type="button" role="tab" id="plugin-tab-diagnostics" aria-controls="plugin-panel-diagnostics" data-tab="diagnostics" aria-selected="false" tabindex="-1">调试与故障诊断</button>
       </div>
-      <p class="plugin-feedback" id="plugin-feedback" role="status" aria-live="polite">正在读取插件状态…</p>
-      <p class="panel plugin-empty" id="plugin-empty" hidden>没有符合条件的插件。</p>
-      <div class="plugin-grid" id="plugin-grid"></div>
-    </section>
+      <p id="plugin-detail-feedback" class="plugin-feedback" role="status"></p>
+      <button id="plugin-detail-retry" class="btn" type="button" hidden>重试读取详情</button>
+      <section id="plugin-panel-topology" class="panel plugin-detail-card" role="tabpanel" aria-labelledby="plugin-tab-topology" tabindex="0" hidden></section>
+      <section id="plugin-panel-architecture" class="panel plugin-detail-card" role="tabpanel" aria-labelledby="plugin-tab-architecture" tabindex="0" hidden></section>
+      <section id="plugin-panel-config" class="plugin-detail-stack" role="tabpanel" aria-labelledby="plugin-tab-config" tabindex="0" hidden>
+        <section class="panel plugin-detail-card" aria-labelledby="plugin-profile-heading">
+          <h2 id="plugin-profile-heading">部署级 Profile 配置</h2>
+          <p id="plugin-profile-description" class="plugin-detail-note"></p>
+          <p id="plugin-profile-source" class="plugin-detail-note"></p>
+          <div id="plugin-profile-scroll" class="plugin-table-scroll" role="region" aria-label="部署级 Profile 配置表" tabindex="0">
+            <table>
+              <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">默认值</th><th scope="col">当前脱敏生效值</th><th scope="col">说明</th></tr></thead>
+              <tbody id="plugin-profile-rows"></tbody>
+            </table>
+          </div>
+          <p id="plugin-profile-empty" class="plugin-detail-note" hidden>接口未提供字段级 Profile 配置。</p>
+        </section>
+        <section class="panel plugin-detail-card" aria-labelledby="plugin-config-heading">
+          <h2 id="plugin-config-heading">业务配置</h2>
+          <p id="plugin-config-note" class="plugin-detail-note" role="status"></p>
+          <p id="plugin-config-feedback" class="plugin-feedback" role="status"></p>
+          <button id="plugin-config-enable" class="btn" type="button" data-variant="primary" aria-describedby="plugin-config-note" hidden>一键启用</button>
+          <div id="plugin-config-panel"></div>
+        </section>
+      </section>
+      <section id="plugin-panel-diagnostics" class="plugin-detail-stack" role="tabpanel" aria-labelledby="plugin-tab-diagnostics" tabindex="0" hidden>
+        <section class="panel plugin-detail-card" aria-labelledby="plugin-diagnostics-heading">
+          <h2 id="plugin-diagnostics-heading">运行诊断</h2>
+          <dl class="plugin-diagnostic-checks">
+            <div><dt>状态</dt><dd><span id="plugin-diagnostic-state" class="plugin-badge"></span></dd></div>
+            <div><dt>缺失依赖</dt><dd id="plugin-diagnostic-missing"></dd></div>
+            <div><dt>启动错误</dt><dd id="plugin-diagnostic-error"></dd></div>
+            <div><dt>停用影响</dt><dd id="plugin-diagnostic-impact"></dd></div>
+          </dl>
+          <p id="plugin-diagnostic-summary" class="plugin-detail-note"></p>
+        </section>
+        <section class="panel plugin-detail-card" aria-labelledby="plugin-events-heading">
+          <div class="plugin-detail-card-head">
+            <h2 id="plugin-events-heading">调试事件流</h2>
+            <div class="plugin-diagnostic-tools">
+              <label for="plugin-event-level">级别</label>
+              <select id="plugin-event-level" data-control-kind="input">
+                <option value="">全部</option><option value="debug">调试</option><option value="warn">告警</option><option value="error">故障</option>
+              </select>
+              <button id="plugin-diagnostic-refresh" class="btn" type="button">手动刷新</button>
+              <button id="plugin-diagnostic-clear" class="btn" type="button" aria-describedby="plugin-events-note">清空</button>
+            </div>
+          </div>
+          <p id="plugin-events-note" class="plugin-detail-note" role="status"></p>
+          <p id="plugin-events-feedback" class="plugin-feedback" role="status"></p>
+          <ul id="plugin-events" class="plugin-events" hidden></ul>
+        </section>
+      </section>
+    </div>
   </main>
   <template id="plugin-card">
     <article class="panel plugin-card">
       <header class="plugin-card-head">
-        <div><h3></h3><code class="plugin-entry"></code></div>
+        <div><h3><a class="plugin-card-link" data-plugin-location></a></h3><code class="plugin-entry"></code></div>
         <span class="plugin-badge"></span>
       </header>
       <p class="plugin-meta"><span class="plugin-layer"></span><span class="plugin-package"></span></p>
@@ -61,6 +133,38 @@
         <button type="button" class="btn plugin-action" data-control-kind="button"></button>
       </footer>
     </article>
+  </template>
+  <template id="plugin-graph-template">
+    <div class="plugin-graph">
+      <div class="plugin-detail-card-head">
+        <div>
+          <h2 class="plugin-graph-title"></h2>
+          <p class="plugin-detail-note">选择节点查看上下游。在画布内滚动查看全部节点。</p>
+        </div>
+        <a class="btn plugin-graph-large" target="_blank" rel="noopener" data-control-kind="button">新标签页查看大图 ↗</a>
+      </div>
+      <div class="plugin-graph-grid">
+        <div>
+          <div class="plugin-graph-canvas" tabindex="0" role="region"></div>
+          <p class="plugin-graph-legend">
+            <span class="plugin-badge" data-state="running">运行 / 在线</span>
+            <span class="plugin-badge" data-state="pending">等待 / 停用</span>
+            <span class="plugin-badge" data-state="failed">故障 / 互斥</span>
+            <span class="plugin-badge">未装配 / 未就绪</span>
+          </p>
+        </div>
+        <aside class="plugin-node-inspector" aria-label="节点详情">
+          <h3>节点详情</h3>
+          <dl aria-live="polite">
+            <dt>名称</dt><dd class="plugin-node-name"></dd>
+            <dt>状态</dt><dd><span class="plugin-node-state plugin-badge"></span></dd>
+            <dt>上游</dt><dd class="plugin-node-upstream"></dd>
+            <dt>下游</dt><dd class="plugin-node-downstream"></dd>
+            <dt>说明</dt><dd class="plugin-node-description"></dd>
+          </dl>
+        </aside>
+      </div>
+    </div>
   </template>
   <script type="module" src="/twin/plugins/assets/plugin-manager.js"></script>
 </body>

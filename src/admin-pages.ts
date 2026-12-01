@@ -134,6 +134,7 @@ const assets = {
   ],
   pluginManager: [
     ['/twin/plugins/assets/plugin-manager.js', 'plugin-manager.js'],
+    ['/twin/plugins/assets/plugin-manager-detail.js', 'plugin-manager-detail.js'],
     ['/twin/plugins/assets/plugin-manager.css', 'plugin-manager.css'],
   ],
   dictionaries: [
