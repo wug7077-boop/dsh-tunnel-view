@@ -291,6 +291,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从「系统管理 → 插件管理」打开 `/twin/plugins`。可按名称、入口或状态定位插件，展开卡片查看 Cordis 服务、必需与可选依赖、路由和配置项。停用时页面会列出受影响的插件，确认后卡片状态和侧栏随实例刷新。启停即时作用于当前 DSH 实例。要让重启后的装配与操作一致，请同步修改对应 Profile 的 `cordis.patch.yml`。 [装配与 API](docs/reference/plugins.md#插件管理装配) · [Open Design 原型](docs/explanation/design/plugin-manager-prototype/README.md)
 
+受保护的 `GET /twin/api/plugins/:id/detail` 提供架构拓扑、功能架构图、脱敏配置和运行诊断。 [详情契约](docs/reference/plugins.md#插件详情契约)
+
 ## 数据字典
 
 装配数据字典插件后，从「系统管理 → 数据字典」打开 `/twin/dictionaries`。左侧是字典类别，右侧是所选类别的条目。内置三个类别：顶层类型（设备、构件）、设备类型（射流风机、灯具、控制器、CO传感器、车道指示器、交通信号灯）和设施与构件类型（疏散指示牌、限速标志、护栏、消防栓、紧急电话、可变情报板、检修门）。内置类别不可删除；内置条目可停用或调整名称与排序，不能删除。自定义类别与条目可增删改，类别编码与条目键创建后不可修改。

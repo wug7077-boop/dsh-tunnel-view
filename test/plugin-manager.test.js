@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -13,14 +13,15 @@ import * as environment from 'dsh-tunnel-view/environment'
 import * as formal from 'dsh-tunnel-view/formal-scene'
 import * as legacy from 'dsh-tunnel-view/legacy-bundle'
 import * as manager from 'dsh-tunnel-view/plugin-manager'
+import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
+import { ensurePluginDetailRegistry } from '../dist/plugin-detail-registry.js'
 import * as renderer from '../packages/dsh-seedthree-renderer/dist/index.js'
 
 const api = '/twin/api/plugins'
 const row = (data, id) => data.plugins.find(plugin => plugin.id === id)
 const impactArgs = plugin => new URLSearchParams(plugin.impacts.map(({ id, kind }) => ['impact', `${id}:${kind}`]))
 
-async function open(t) {
-  const ctx = new Context()
+async function open(t, ctx = new Context()) {
   const routes = new Map()
   ctx.provide('webServer', {
     register(route) {
@@ -31,7 +32,7 @@ async function open(t) {
     },
   })
   t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(manager).await()
+  const managerFiber = await ctx.plugin(manager).await()
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     const route = routes.get(url.pathname) ?? [...routes.values()].find(candidate =>
@@ -54,14 +55,17 @@ async function open(t) {
     assert.equal(typeof body.message, 'string')
     return body
   }
-  return { ctx, request, list: async () => (await envelope(api, {}, 200)).data,
+  return { ctx, managerFiber, request, list: async () => (await envelope(api, {}, 200)).data,
+    detail: (id, status = 200) => envelope(`${api}/${id}/detail`, {}, status),
+    clear: (id, { status = 200, headers } = {}) =>
+      envelope(`${api}/${id}/diagnostics/clear`, { method: 'POST', headers }, status),
     change: (id, action, { impact, status = 200, headers } = {}) =>
       envelope(`${api}/${id}/${action}${impact ? '?' + impact : ''}`, { method: 'POST', headers }, status),
   }
 }
 
-test('目录覆盖两个包的全部插件入口，识别运行、等待依赖、启动失败和未装配', async t => {
-  const { ctx, list, change } = await open(t)
+test('目录与详情覆盖两个包的全部插件入口，识别运行、等待依赖、启动失败、未装配和停用', async t => {
+  const { ctx, list, change, detail, request } = await open(t)
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
   const entries = Object.keys(manifest.exports).filter(path => !/(-contract|\.yml|\.json)$/.test(path))
     .map(path => manifest.name + path.slice(1))
@@ -69,7 +73,24 @@ test('目录覆盖两个包的全部插件入口，识别运行、等待依赖�
   assert.deepEqual(data.plugins.map(plugin => plugin.entry).sort(), [...entries, 'dsh-seedthree-renderer'].sort())
   assert.ok(data.plugins.every(plugin => plugin.summary && plugin.layer && plugin.configuration && plugin.package))
   assert.equal(row(data, 'plugin-manager').status, 'running')
+  assert.ok(row(data, 'plugin-manager').services.includes(pluginDetailRegistryService))
   assert.equal(row(data, 'environment').status, 'unassembled')
+  for (const plugin of data.plugins) {
+    const { data: view } = await detail(plugin.id)
+    assert.equal(view.status, plugin.status)
+    assert.equal(view.diagnostics.status, plugin.status)
+    assert.equal(view.diagnostics.canClear, false)
+    assert.match(view.topology, new RegExp(`data-node-id="${plugin.id}" data-status="${plugin.status}"`))
+    assert.match(view.architecture, /<figure><figcaption>功能架构图<\/figcaption>\s*<svg/)
+    assert.ok(view.architecture.includes(plugin.entry))
+    assert.equal(view.profileConfigSpecs.description, plugin.configuration)
+    assert.equal(view.runtimeConfig.profileValues, null)
+  }
+  assert.match((await detail('seedthree-renderer')).data.architecture, /\/seedthree\/&lt;version&gt;\//)
+  assert.equal((await detail('does-not-exist', 404)).data, null)
+  const wrongMethod = await request(`${api}/environment/detail`, { method: 'POST' })
+  assert.equal(wrongMethod.status, 405)
+  assert.equal(wrongMethod.headers.get('allow'), 'GET')
   assert.match((await change('environment', 'enable', { status: 409 })).message, /catalogFile/)
   assert.match((await change('seedthree-renderer', 'enable', { status: 409 })).message, /安装 dsh-seedthree-renderer/)
 
@@ -83,7 +104,25 @@ test('目录覆盖两个包的全部插件入口，识别运行、等待依赖�
   assert.equal(row(live, 'environment').status, 'failed')
   assert.equal(row(live, 'seedthree-renderer').status, 'running')
   assert.deepEqual(row(live, 'seedthree-renderer').api, [renderer.describe().moduleUrl, renderer.describe().textureRoot])
+  const { data: pending } = await detail('formal-scene')
+  assert.equal(pending.status, 'pending')
+  assert.equal(pending.diagnostics.fiber.state, 'pending')
+  assert.deepEqual(pending.diagnostics.missing, ['tunnelSceneAssets'])
+  assert.match(pending.topology, /data-node-id="dependency:webServer" data-status="online"/)
+  assert.match(pending.topology, /data-node-id="dependency:tunnelSceneAssets" data-status="offline"/)
+  assert.match(pending.topology, /data-node-id="dependency:tunnelSceneEnvironment"[^>]*>[\s\S]*?可选依赖/)
+  assert.match(pending.architecture, /data-node-id="api:\/twin\/api\/formal-scene"/)
+  const { data: failed } = await detail('environment')
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.diagnostics.fiber.state, 'failed')
+  assert.match(failed.diagnostics.statusMessage, /启动失败/)
+  const { data: running } = await detail('seedthree-renderer')
+  assert.equal(running.diagnostics.fiber.state, 'running')
+  assert.ok(running.architecture.includes(renderer.describe().moduleUrl))
   await change('environment', 'disable')
+  const { data: disabled } = await detail('environment')
+  assert.equal(disabled.status, 'disabled')
+  assert.equal(disabled.diagnostics.fiber, null)
   assert.match((await change('environment', 'enable', { status: 500 })).message, /插件启动失败/)
   assert.equal(row(await list(), 'environment').status, 'failed')
 })
@@ -91,7 +130,7 @@ test('目录覆盖两个包的全部插件入口，识别运行、等待依赖�
 test('停用组合内的资产会卸载页面并让正式场景等待依赖，按原父作用域和配置恢复', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tunnel-plugin-manager-assets-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const { ctx, list, change, request } = await open(t)
+  const { ctx, list, change, detail, request } = await open(t)
   const config = { dataDir: directory }
   const owner = await ctx.plugin(core, { management: config }).await()
   const [original] = ctx.registry.get(assets).fibers
@@ -99,6 +138,11 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   const asset = row(before, 'assets')
   assert.equal(asset.status, 'running')
   assert.deepEqual(asset.impacts.find(impact => impact.id === 'formal-scene'), { id: 'formal-scene', name: '正式场景', kind: 'pending' })
+  const { data: assetView } = await detail('assets')
+  assert.deepEqual(assetView.diagnostics.impacts, asset.impacts)
+  assert.match(assetView.topology, /data-node-id="consumer:formal-scene" data-status="running"/)
+  assert.match(assetView.topology, /消费方 · 运行中 · 已连接 · tunnelSceneAssets/)
+  assert.match(assetView.architecture, /data-node-id="page:\/twin\/models" data-status="online"/)
   assert.equal(row(before, 'legacy-bundle').status, 'exclusive')
   assert.match((await change('legacy-bundle', 'enable', { status: 409 })).message, /互斥/)
   assert.match((await change('assets', 'disable', { status: 409 })).message, /确认依赖影响/)
@@ -108,6 +152,9 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   assert.equal(original.uid, null)
   assert.equal(row(stopped, 'assets').status, 'disabled')
   assert.equal(row(stopped, 'formal-scene').status, 'pending')
+  const { data: stoppedView } = await detail('assets')
+  assert.match(stoppedView.topology, /data-node-id="consumer:formal-scene" data-status="pending"/)
+  assert.deepEqual(stoppedView.runtimeConfig, { profileSource: 'suspended', profileValues: config })
   assert.doesNotMatch(stopped.menu, /href="\/twin\/(?:models|scene-containers)"/)
   assert.equal((await request('/twin/models')).status, 404)
   assert.equal((await request('/twin/scene-containers')).status, 404)
@@ -135,12 +182,13 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
 })
 
 test('保护管理入口与互斥组合，拒绝跨域、未知路径和重复挂载', async t => {
-  const { ctx, list, change, request } = await open(t)
+  const { ctx, list, change, detail, request } = await open(t)
   await ctx.plugin(legacy, { modules: { assets: false, formal: false } }).await()
   await assert.rejects(ctx.plugin(manager).await(), /插件管理已在当前作用域装配/)
   const data = await list()
   assert.match(row(data, 'plugin-manager').blockedBy, /当前页面.*不可停用/)
   assert.equal(row(data, 'core').status, 'exclusive')
+  assert.equal((await detail('core')).data.diagnostics.status, 'exclusive')
   assert.match((await change('core', 'enable', { status: 409 })).message, /旧组合兼容.*互斥/)
   assert.match((await change('plugin-manager', 'disable', { status: 409 })).message, /不可停用/)
   await change('does-not-exist', 'enable', { status: 404 })
@@ -175,6 +223,165 @@ test('启停串行保护，卸载未完成时只允许读状态', async t => {
     await first
   }
   assert.equal(row(await list(), 'image-adjustments').status, 'disabled')
+})
+
+test('专属详情跨装配次序共享，逐段覆盖并随提供方启停恢复', async t => {
+  const ctx = new Context()
+  const id = 'dictionaries'
+  const topology = '<figure>专属架构拓扑</figure>'
+  const architecture = '<figure>专属功能架构图</figure>'
+  const specs = { description: '专属 Profile 说明', fields: [{ key: 'stateFile', description: '字典状态路径' }] }
+  const event = { timestamp: '2026-01-01T00:00:00Z', level: 'info', message: '字典已加载' }
+  let clearCount = 0
+  await ctx.plugin({
+    name: 'dsh-tunnel-dictionaries',
+    apply(scope) {
+      const registry = ensurePluginDetailRegistry(scope)
+      const events = [event]
+      scope.effect(() => registry.register({
+        pluginId: id,
+        topology: () => topology,
+        architecture: async () => architecture,
+        profileConfigSpecs: () => specs,
+        runtimeConfig: () => ({ panelModuleUrl: '/twin/dictionaries/config.js', values: { enabled: true, token: 'fixture' } }),
+        diagnostics: () => ({ summary: `${events.length} 条事件`, events }),
+        async clearDiagnostics() {
+          await Promise.resolve()
+          clearCount++
+          events.length = 0
+        },
+      }))
+    },
+  }, { stateFile: 'profile-fixture.json' }).await()
+
+  const registry = ctx.get(pluginDetailRegistryService)
+  assert.equal(ensurePluginDetailRegistry(ctx.isolate(pluginDetailRegistryService)), registry)
+  const { managerFiber, detail, clear, change, request } = await open(t, ctx)
+  assert.throws(() => registry.register({ pluginId: id }), /详情已登记/)
+  const { data: view } = await detail(id)
+  assert.equal(view.topology, topology)
+  assert.equal(view.architecture, architecture)
+  assert.deepEqual(view.profileConfigSpecs, specs)
+  assert.deepEqual(view.runtimeConfig, {
+    profileSource: 'fiber', profileValues: { stateFile: 'profile-fixture.json' },
+    panelModuleUrl: '/twin/dictionaries/config.js', values: { enabled: true, token: '[已脱敏]' },
+  })
+  assert.equal(view.diagnostics.canClear, true)
+  assert.equal(view.diagnostics.fiber.state, 'running')
+  assert.deepEqual(view.diagnostics.events, [event])
+
+  await clear(id, { headers: { origin: 'https://other.example' }, status: 403 })
+  await clear(id, { headers: { 'sec-fetch-site': 'same-site' }, status: 403 })
+  const wrongMethod = await request(`${api}/${id}/diagnostics/clear`)
+  assert.equal(wrongMethod.status, 405)
+  assert.equal(wrongMethod.headers.get('allow'), 'POST')
+  assert.equal(clearCount, 0)
+  const { data: cleared } = await clear(id, { headers: { origin: new URL(wrongMethod.url).origin } })
+  assert.equal(clearCount, 1)
+  assert.deepEqual(cleared.events, [])
+  assert.equal(cleared.summary, '0 条事件')
+  assert.deepEqual((await detail(id)).data.diagnostics, cleared)
+  assert.match((await clear('plugin-manager', { status: 501 })).message, /不支持清空诊断/)
+  assert.equal((await clear('unknown', { status: 404 })).data, null)
+
+  await managerFiber.dispose()
+  assert.equal(ctx.get(pluginDetailRegistryService), registry)
+  assert.equal((await request(`${api}/${id}/detail`)).status, 404)
+  await ctx.plugin(manager).await()
+  assert.equal((await detail(id)).data.topology, topology)
+
+  await change(id, 'disable')
+  assert.equal(registry.get(id), undefined)
+  const { data: fallback } = await detail(id)
+  assert.equal(fallback.status, 'disabled')
+  assert.match(fallback.topology, /架构拓扑/)
+  assert.match(fallback.architecture, /功能架构图/)
+  assert.equal(fallback.profileConfigSpecs.description, fallback.configuration)
+  assert.equal(fallback.runtimeConfig.panelModuleUrl, undefined)
+  assert.deepEqual(fallback.diagnostics.events, [])
+  assert.equal(fallback.diagnostics.canClear, false)
+  assert.match((await clear(id, { status: 409 })).message, /插件未运行/)
+  await change(id, 'enable')
+  assert.equal((await detail(id)).data.topology, topology)
+  assert.deepEqual((await detail(id)).data.diagnostics.events, [event])
+})
+
+test('管理入口先装配时，可按需登记和单独覆盖详情段', async t => {
+  const { ctx, detail, clear } = await open(t)
+  const id = 'image-adjustments'
+  const registry = ctx.get(pluginDetailRegistryService)
+  const topology = '<figure>部分覆盖</figure>'
+  const unregister = registry.register({ pluginId: id, topology: () => topology, clearDiagnostics() {
+    assert.fail('未装配的插件不可清空')
+  } })
+  const { data: partial } = await detail(id)
+  assert.equal(partial.topology, topology)
+  assert.match(partial.architecture, /功能架构图/)
+  assert.equal(partial.diagnostics.canClear, false)
+  await clear(id, { status: 409 })
+  unregister()
+  const unregisterNext = registry.register({ pluginId: id, topology: () => '<figure>新提供方</figure>' })
+  unregister()
+  assert.equal((await detail(id)).data.topology, '<figure>新提供方</figure>')
+  unregisterNext()
+  assert.match((await detail(id)).data.topology, /架构拓扑/)
+})
+
+test('详情仅返回受控的 Profile JSON，隐藏凭据且请求期不读凭据文件或同步读文件', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tunnel-plugin-manager-profile-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { ctx, detail, clear } = await open(t)
+  const storageConfigFile = join(directory, 'storage-fixture.json')
+  await writeFile(storageConfigFile, '{"password":"credential-file-marker"}')
+  const fiber = await ctx.plugin({ name: 'dsh-tunnel-dictionaries', apply() {} }, { ignoredValue: 'validated-fixture' }).await()
+  let accessorCalls = 0
+  const config = {
+    storageConfigFile, title: '普通配置', enabled: true, attempts: 3, empty: null,
+    storage: [{ PASSWORD: 'password-marker', api_key: 'key-marker', sessionToken: 'token-marker' }],
+    userSecret: 'secret-marker', key: 'private-marker', credential: { file: 'credential-marker' }, dsn: 'dsn-marker',
+    'connection.String': 'connection-marker', databaseUrl: 'db-marker', runnerUrl: 'https://name:auth-marker@example.org/run',
+    callbackUrl: 'https://example.org/callback?token=query-marker', certificate: 'x'.repeat(513),
+    span: Array(65).fill(1), date: new Date(), big: 1n, nan: NaN, fn() {}, symbol: Symbol('x'),
+    proxy: new Proxy({}, { ownKeys() { accessorCalls++; return [] } }),
+    get getter() { accessorCalls++; return 'getter-marker' },
+    toJSON() { accessorCalls++; return { password: 'toJSON-marker' } },
+  }
+  config.circular = config
+  Object.defineProperty(fiber, 'rawConfig', { value: config })
+  const unregister = ctx.get(pluginDetailRegistryService).register({ pluginId: 'dictionaries', clearDiagnostics() {} })
+  t.after(unregister)
+  const syncRead = fs.readFileSync
+  const asyncRead = fs.promises.readFile
+  let syncReads = 0
+  let credentialReads = 0
+  fs.readFileSync = () => { syncReads++; throw new Error('请求期同步读文件') }
+  fs.promises.readFile = (path, ...args) => {
+    if (String(path) === storageConfigFile) credentialReads++
+    return asyncRead(path, ...args)
+  }
+  syncBuiltinESMExports()
+  try {
+    const { data: view } = await detail('dictionaries')
+    const { profileSource, profileValues } = view.runtimeConfig
+    const mask = '[已脱敏]'
+    assert.equal(profileSource, 'fiber')
+    assert.deepEqual(profileValues, {
+      storageConfigFile, title: '普通配置', enabled: true, attempts: 3, empty: null,
+      storage: [{ PASSWORD: mask, api_key: mask, sessionToken: mask }],
+      userSecret: mask, key: mask, credential: mask, dsn: mask, 'connection.String': mask, databaseUrl: mask,
+      runnerUrl: mask, callbackUrl: mask, certificate: mask, span: mask, date: mask, big: mask, nan: mask,
+      fn: mask, symbol: mask, proxy: mask, getter: mask, toJSON: mask, circular: mask,
+    })
+    assert.doesNotMatch(JSON.stringify(view), /-marker|validated-fixture/)
+    await clear('dictionaries')
+    assert.equal(accessorCalls, 0)
+    assert.equal(syncReads, 0)
+    assert.equal(credentialReads, 0)
+  } finally {
+    fs.readFileSync = syncRead
+    fs.promises.readFile = asyncRead
+    syncBuiltinESMExports()
+  }
 })
 
 test('默认配置插件可首次启用，页面、资源和启停接口的请求不同步读文件', async t => {

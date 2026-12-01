@@ -26,6 +26,7 @@
 | 普通包导出 | `dsh-tunnel-view/image-adjustments-contract` | 提供图像调整只读服务名与快照类型。 |
 | 普通包导出 | `dsh-tunnel-view/dialogue-workbench-contract` | 提供能力登记表 `tunnelDialogueCapabilities`、工作台服务名和运行任务与结果类型。 |
 | 普通包导出 | `dsh-tunnel-view/dictionaries-contract` | 提供字典服务名 `tunnelDictionaries`、接口与页面路径，以及类别、条目和摆放对象类型。 |
+| 普通包导出 | `dsh-tunnel-view/plugin-detail-contract` | 提供详情登记服务名 `tunnelPluginDetails`、提供方扩展点与四 Tab 数据类型。[契约源码](../../src/plugin-detail-contract.ts) |
 
 ## 职责与维护时机
 
@@ -61,10 +62,25 @@
 | 受保护的接口 | 用途 |
 | --- | --- |
 | `GET /twin/api/plugins` | 返回 `data.plugins` 目录与运行状态、`data.operation` 当前操作以及 `data.menu` 最新工作台侧栏。 |
+| `GET /twin/api/plugins/:id/detail` | 返回目录单项的基础状态及四 Tab 数据。在任意装配状态下均可读取。 |
 | `POST /twin/api/plugins/:id/enable` | 同源启用，`:id` 取目录中的短 ID。 |
 | `POST /twin/api/plugins/:id/disable` | 同源停用。有依赖影响时，确认后为每条 `impacts` 传入 `?impact=<id>:<kind>`，可重复该参数。`kind` 为 `unload`（随组合卸载）、`pending`（等待必需依赖）或 `optional`（失去可选能力）。 |
+| `POST /twin/api/plugins/:id/diagnostics/clear` | 同源清空运行中插件的专属诊断事件，`data` 为清空后的诊断视图。插件未运行时返回 409，运行中缺少清空能力时返回 501。 |
 
-接口信封为 `{ code, data, message }`，成功使用 `code: 0`。写入成功返回与列表相同的快照，供侧栏与卡片即时刷新。未知入口返回 HTTP 404，跨域写入返回 403，方法不匹配返回 405。保护条件、依赖影响未确认或状态已变化时返回 409。启动失败返回 500，失败的 Fiber 保留在列表供检查和停用。
+接口采用 `{ code, data, message }` 信封和 `Cache-Control: no-store`，成功使用 `code: 0`。启停成功返回与列表相同的快照，供侧栏与卡片即时刷新。未知 ID 或路径返回 404，跨域写入返回 403，方法不匹配返回 405。保护条件、依赖影响未确认或状态已变化时返回 409。启动失败返回 500，失败的 Fiber 保留在列表供检查和停用。
+
+### 插件详情契约
+
+详情 `data` 在列表单项的基础字段上扩展下列字段。目录短 ID 同时用于 HTTP 路径和提供方登记。
+
+| 字段 | 通用内容与扩展 |
+| --- | --- |
+| `topology` | HTML/SVG 片段，标注插件层级与状态、上下游依赖、服务、页面和 API。 |
+| `architecture` | HTML/SVG 片段，呈现包入口与服务、页面、API 前缀和依赖的关系。两张通用图均用 `data-node-id`、`data-status` 标注节点，以 `data-from`、`data-to` 连接节点。 |
+| `profileConfigSpecs` 和 `runtimeConfig` | 部署级配置说明和当前 Profile 值。后者的 `profileSource` 区分当前 Fiber、实例停用时保留的配置和无配置来源。`profileValues` 采用有限深度、字段数与值大小的 JSON 副本。敏感键、含认证信息的 URL、过长值及非 JSON 值以 `[已脱敏]` 代替。外置配置文件只展示其路径字段。提供方可补充同源 `panelModuleUrl` 与脱敏后的业务 `values`。 |
+| `diagnostics` | 通用 Fiber 状态、缺失必需依赖、停用影响、状态提示和 `canClear`。启动失败的原始异常保存在宿主日志。提供方可补充 `summary` 和 `events`。 |
+
+仓内提供方通过 L2 的 `ensurePluginDetailRegistry(ctx)` 获取根作用域服务，以 `ctx.effect(() => registry.register(provider))` 托管注销。独立包可从 L1 导入 `pluginDetailRegistryService`，在 `ctx.inject([pluginDetailRegistryService], scope => { ... })` 的子作用域获取服务并登记，业务插件可独立启动。每个 `pluginId` 只允许一条登记，提供方卸载后对应详情段恢复为通用内容。回调按请求执行，省略或返回 `undefined` 时采用对应兜底。提供方应生成受信任的 HTML、提供同源受保护的配置模块、避免在文本或事件里记录凭据，并使用内存数据或异步 I/O。
 
 ## 资产与空间装配
 
