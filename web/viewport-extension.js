@@ -101,6 +101,7 @@ function attachPicking(viewport, config, revision) {
       return
     }
     const { object } = selection
+    trace('debug', 'pick-hit', `命中摆放 #${hit.placementId}，选中 ${object.kind} #${object.id}。`)
     const double = config.focus.enabled && previousClick && time - previousClick.time <= config.focus.doubleClickMs &&
       previousClick.object.kind === object.kind && previousClick.object.id === object.id
     previousClick = double ? undefined : { time, object }

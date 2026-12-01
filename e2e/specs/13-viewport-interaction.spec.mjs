@@ -532,9 +532,10 @@ async function watchOpenBoard(page, path, slots) {
   await page.evaluate(() => {
     const channel = new BroadcastChannel('tunnel-viewport-interaction')
     const { dataset } = document.documentElement
-    dataset.e2eConfigBroadcasts = '0'
-    channel.addEventListener('message', () => {
-      dataset.e2eConfigBroadcasts = String(Number(dataset.e2eConfigBroadcasts) + 1)
+    const revisions = []
+    channel.addEventListener('message', ({ data }) => {
+      revisions.push(data?.revision)
+      dataset.e2eConfigBroadcasts = JSON.stringify(revisions)
     })
   })
   const canvases = await Promise.all(slots.map(async slot => {
@@ -544,11 +545,11 @@ async function watchOpenBoard(page, path, slots) {
   return { page, path, canvases, identity: await documentIdentity(page) }
 }
 
-async function expectHotConfig(boards, revision, broadcasts) {
+async function expectHotConfig(boards, revisions) {
   await Promise.all(boards.map(async ({ page, canvases, identity }) => {
-    await expect(page.locator('html')).toHaveAttribute('data-e2e-config-broadcasts', String(broadcasts))
+    await expect(page.locator('html')).toHaveAttribute('data-e2e-config-broadcasts', JSON.stringify(revisions))
     await Promise.all(canvases.map(async ({ canvas, camera }) => {
-      await expect(canvas).toHaveAttribute('data-interaction-revision', String(revision))
+      await expect(canvas).toHaveAttribute('data-interaction-revision', String(revisions.at(-1)))
       await expect(canvas).toHaveAttribute('data-e2e-kept', 'yes')
       expect(await cameraState(canvas)).toEqual(camera)
     }))
@@ -586,7 +587,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
   const blocking = await saveInteractionConfig(page)
   expect(blocking.revision).toBe(revision + 1)
   expect(blocking.config).toEqual({ ...configured, mode: 'block', focus: blockFocus })
-  await expectHotConfig(boards, blocking.revision, 1)
+  await expectHotConfig(boards, [blocking.revision])
 
   await overviewPage.bringToFront()
   const fallback = { requested: 'tunnel', reason: 'not-segment' }
@@ -611,7 +612,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
   const skipping = await saveInteractionConfig(stale)
   expect(skipping.revision).toBe(blocking.revision + 1)
   expect(skipping.config).toEqual({ ...configured, mode: 'skip', focus })
-  await expectHotConfig(boards, skipping.revision, 2)
+  await expectHotConfig(boards, [blocking.revision, skipping.revision])
 
   await workPage.bringToFront()
   await clickAt(workPage, workOverlap)
@@ -637,20 +638,24 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
     `#plugin-events > li[data-event="${event}"][data-container-id="${container}"][data-slot-id="screen-a"]`)
   const levels = diagnostics.locator('#plugin-event-level')
   const debugFilter = row('pick-filtered')
+  const hitEvent = row('pick-hit', 'scene-s1').filter({ hasText: `命中摆放 #${rear.id}，选中 segment #${rear.spaceId}。` }).first()
   const fallbackEvent = row('selection-fallback').filter({ hasText: `#${pending.id}` }).first()
   const focusEvent = row('double-click-focus').filter({ hasText: `placement #${pending.id}` })
   await expect(debugFilter.filter({ hasText: '阻断 1' })).toBeVisible()
   await expect(debugFilter.filter({ hasText: '穿透 1' })).toBeVisible()
   await expect(row('pick-filtered', 'scene-s1').first()).toBeVisible()
+  await expect(hitEvent).toBeVisible()
   await expect(fallbackEvent).toContainText('not-segment')
   await expect(focusEvent).toBeVisible()
   await recordShot(info, 'viewport-interaction-live-events', await page.screenshot())
 
   await levels.selectOption('debug')
+  await expect(hitEvent).toBeVisible()
   await expect(focusEvent).toBeVisible()
   await expect(fallbackEvent).toBeHidden()
   await levels.selectOption('warn')
   await expect(fallbackEvent).toBeVisible()
+  await expect(hitEvent).toBeHidden()
   await expect(focusEvent).toBeHidden()
   await levels.selectOption('')
   await diagnostics.locator('#plugin-diagnostic-clear').click()
@@ -671,9 +676,10 @@ const measureConfig = page => page.evaluate(() => {
   const footer = form.querySelector('.form-footer')
   const save = footer.querySelector('button[type="submit"]').getBoundingClientRect()
   const footerBox = footer.getBoundingClientRect()
+  const formBox = form.getBoundingClientRect()
   return {
     width: innerWidth, height: innerHeight, overflow: document.documentElement.scrollWidth - innerWidth,
-    formWidth: form.getBoundingClientRect().width,
+    formWidth: formBox.width, formTop: formBox.top,
     globalColumns: columns('.global-fields'), configColumns: columns('.configuration-columns'),
     focusColumns: columns('.focus-fields'), focusInputs: form.querySelectorAll('.focus-fields input[type="number"]').length,
     containerRow: getComputedStyle(row).display, containerOverflow: table.scrollWidth - table.clientWidth,
@@ -697,12 +703,15 @@ test('AC-B3.3 配置表单与 Open Design 同尺寸对照 @packed @smoke', async
     await Promise.all([openViewportConfig(page), draft.goto(draftPath + 'viewport-interaction-config.html')])
     await Promise.all([settle(page), settle(draft)])
     await Promise.all([page, draft].map(target => expect(target.locator('.global-fields')).toHaveCSS('display', 'grid')))
+    await Promise.all([page, draft].map(target => target.evaluate(() => scrollTo(0, 0))))
     const narrow = viewport.width === 390
     const [actual, prototype] = await Promise.all([measureConfig(page), measureConfig(draft)])
     measurements.push({ viewport, actual, prototype })
     for (const metrics of [actual, prototype]) {
       expect(metrics).toMatchObject({ ...viewport, overflow: 0, globalColumns: narrow ? 1 : 2, configColumns: narrow ? 1 : 2,
         focusColumns: narrow ? 2 : 4, focusInputs: 7, containerRow: narrow ? 'grid' : 'table-row', saveInFooter: true })
+      expect(metrics.formTop).toBeGreaterThanOrEqual(0)
+      expect(metrics.formTop).toBeLessThan(viewport.height)
       expect(metrics.containerOverflow).toBeLessThanOrEqual(1)
       expect(metrics.saveHeight).toBeGreaterThanOrEqual(narrow ? 44 : 32)
     }
@@ -711,6 +720,8 @@ test('AC-B3.3 配置表单与 Open Design 同尺寸对照 @packed @smoke', async
       await target.evaluate(() => scrollTo(0, 0))
       await target.mouse.move(0, 0)
       await recordShot(info, `viewport-config-${label}-${viewport.width}`, await target.screenshot())
+      await target.locator('.config-heading').evaluate(element => element.scrollIntoView({ block: 'start' }))
+      await recordShot(info, `viewport-config-${label}-form-${viewport.width}`, await target.screenshot())
       if (narrow) {
         await target.locator('.container-table').evaluate(element => element.scrollIntoView({ block: 'start' }))
         await recordShot(info, `viewport-config-${label}-containers-${viewport.width}`, await target.screenshot())

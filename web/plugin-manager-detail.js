@@ -89,6 +89,9 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   const largeLink = graph.querySelector('.plugin-graph-large')
   const nodeDetails = graph.querySelector('.plugin-node-inspector')
   const graphLabels = { ...labels, online: '在线', offline: '未就绪' }
+  const profileDisclosure = byId('plugin-profile-disclosure')
+  const configCard = byId('plugin-config-card')
+  const configHeading = byId('plugin-config-heading')
   const configNote = byId('plugin-config-note')
   const configFeedback = byId('plugin-config-feedback')
   const configHost = byId('plugin-config-panel')
@@ -235,6 +238,13 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     const running = plugin.status === 'running'
     enable.hidden = running
     const path = running && plugin.runtimeConfig.panelModuleUrl
+    const hasModule = Boolean(path)
+    if (session.hasConfigModule !== hasModule) {
+      session.hasConfigModule = hasModule
+      profileDisclosure.open = !hasModule
+    }
+    configHeading.hidden = hasModule
+    configCard.toggleAttribute('data-module', hasModule)
     if (path && configPanel?.path === path) return
     unmountConfig()
     if (path) {

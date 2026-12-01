@@ -67,18 +67,20 @@
       <section id="plugin-panel-architecture" class="panel plugin-detail-card" role="tabpanel" aria-labelledby="plugin-tab-architecture" tabindex="0" hidden></section>
       <section id="plugin-panel-config" class="plugin-detail-stack" role="tabpanel" aria-labelledby="plugin-tab-config" tabindex="0" hidden>
         <section class="panel plugin-detail-card" aria-labelledby="plugin-profile-heading">
-          <h2 id="plugin-profile-heading">部署级 Profile 配置</h2>
-          <p id="plugin-profile-description" class="plugin-detail-note"></p>
-          <p id="plugin-profile-source" class="plugin-detail-note"></p>
-          <div id="plugin-profile-scroll" class="plugin-table-scroll" role="region" aria-label="部署级 Profile 配置表" tabindex="0">
-            <table>
-              <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">默认值</th><th scope="col">当前脱敏生效值</th><th scope="col">说明</th></tr></thead>
-              <tbody id="plugin-profile-rows"></tbody>
-            </table>
-          </div>
-          <p id="plugin-profile-empty" class="plugin-detail-note" hidden>接口未提供字段级 Profile 配置。</p>
+          <details id="plugin-profile-disclosure" open>
+            <summary><h2 id="plugin-profile-heading">部署级 Profile 配置</h2></summary>
+            <p id="plugin-profile-description" class="plugin-detail-note"></p>
+            <p id="plugin-profile-source" class="plugin-detail-note"></p>
+            <div id="plugin-profile-scroll" class="plugin-table-scroll" role="region" aria-label="部署级 Profile 配置表" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">默认值</th><th scope="col">当前脱敏生效值</th><th scope="col">说明</th></tr></thead>
+                <tbody id="plugin-profile-rows"></tbody>
+              </table>
+            </div>
+            <p id="plugin-profile-empty" class="plugin-detail-note" hidden>接口未提供字段级 Profile 配置。</p>
+          </details>
         </section>
-        <section class="panel plugin-detail-card" aria-labelledby="plugin-config-heading">
+        <section id="plugin-config-card" class="panel plugin-detail-card" aria-labelledby="plugin-config-heading">
           <h2 id="plugin-config-heading">业务配置</h2>
           <p id="plugin-config-note" class="plugin-detail-note" role="status"></p>
           <p id="plugin-config-feedback" class="plugin-feedback" role="status"></p>

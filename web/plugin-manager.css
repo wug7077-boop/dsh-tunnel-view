@@ -107,6 +107,11 @@
 .plugin-detail-note:empty { display: none; }
 .dsh .plugin-detail-card :is(.plugin-feedback, .plugin-table-scroll, #plugin-config-enable, #plugin-config-panel) { margin-top: var(--space-3); }
 #plugin-config-panel:empty { display: none; }
+.dsh #plugin-profile-disclosure summary { cursor: pointer; }
+.dsh #plugin-profile-heading { display: inline; }
+.dsh .plugin-detail-card:has(#plugin-profile-disclosure:not([open])) { padding-block: var(--space-3); }
+.dsh #plugin-config-card[data-module] { padding: 0; border: 0; background: transparent; }
+.dsh #plugin-config-card[data-module] #plugin-config-panel { margin: 0; }
 
 .plugin-graph-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 27%); align-items: start; gap: var(--space-4); margin-top: var(--space-4); }
 .plugin-graph-canvas, .plugin-node-inspector, .plugin-diagnostic-checks div {
