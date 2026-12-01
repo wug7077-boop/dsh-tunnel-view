@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{admin-title}} · DSH 隧道孪生</title>
+  <link rel="stylesheet" href="/twin/plugins/assets/open-design.css">
+  <link rel="stylesheet" href="/twin/plugins/assets/line-query.css">
+  <link rel="stylesheet" href="/twin/plugins/assets/plugin-manager.css">
+</head>
+<body class="dsh tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace plugin-workspace" data-surface="layout">
+    <header class="page-head">
+      <div class="crumb">系统管理 / 插件管理</div>
+      <h1>{{admin-title}}</h1>
+    </header>
+    <p class="plugin-instance-note">启停对当前 DSH 实例即时生效。重启后仍需生效时，请同步修改对应 Profile 的 <code>cordis.patch.yml</code>。</p>
+    <dl class="plugin-stats" aria-label="插件统计">
+      <div><dt>全部</dt><dd data-stat="total">—</dd></div>
+      <div><dt>运行中</dt><dd data-stat="running">—</dd></div>
+      <div><dt>已停用</dt><dd data-stat="disabled">—</dd></div>
+      <div><dt>未装配</dt><dd data-stat="unassembled">—</dd></div>
+    </dl>
+    <section aria-labelledby="plugin-list-title">
+      <div class="plugin-catalog-bar">
+        <h2 id="plugin-list-title">插件列表</h2>
+        <div class="plugin-filters">
+          <input id="plugin-search" type="search" data-control-kind="input" aria-label="搜索插件" placeholder="搜索名称或入口">
+          <select id="plugin-status-filter" aria-label="筛选插件状态" data-control-kind="input">
+            <option value="">全部状态</option>
+            <option value="running">运行中</option>
+            <option value="disabled">已停用</option>
+            <option value="pending">等待依赖</option>
+            <option value="failed">启动失败</option>
+            <option value="unassembled">未装配</option>
+            <option value="exclusive">互斥不可用</option>
+          </select>
+          <button class="btn" type="button" id="plugin-refresh" data-control-kind="button" data-variant="secondary">刷新</button>
+        </div>
+      </div>
+      <p class="plugin-feedback" id="plugin-feedback" role="status" aria-live="polite">正在读取插件状态…</p>
+      <p class="panel plugin-empty" id="plugin-empty" hidden>没有符合条件的插件。</p>
+      <div class="plugin-grid" id="plugin-grid"></div>
+    </section>
+  </main>
+  <template id="plugin-card">
+    <article class="panel plugin-card">
+      <header class="plugin-card-head">
+        <div><h3></h3><code class="plugin-entry"></code></div>
+        <span class="plugin-badge"></span>
+      </header>
+      <p class="plugin-meta"><span class="plugin-layer"></span><span class="plugin-package"></span></p>
+      <p class="plugin-summary"></p>
+      <details>
+        <summary>服务、依赖与路由</summary>
+        <dl class="plugin-details"></dl>
+      </details>
+      <footer class="plugin-card-footer">
+        <p class="plugin-action-note"></p>
+        <button type="button" class="btn plugin-action" data-control-kind="button"></button>
+      </footer>
+    </article>
+  </template>
+  <script type="module" src="/twin/plugins/assets/plugin-manager.js"></script>
+</body>
+</html>

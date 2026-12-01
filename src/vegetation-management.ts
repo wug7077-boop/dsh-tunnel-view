@@ -9,7 +9,7 @@ import { openVegetationStore, referencedSurfaces, type CatalogModel } from './ve
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
 const adminPath = '/twin/api/vegetation/admin'
-type Store = ReturnType<typeof openVegetationStore>
+type Store = Awaited<ReturnType<typeof openVegetationStore>>
 type Mesh = VegetationMesh & { assetMeshId?: number }
 type Model = CatalogModel & { glbUrl: string | null; meshes: Mesh[] }
 const slotKey = (row: Pick<Mesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) =>

@@ -158,6 +158,7 @@ function entries(scenario, host, port) {
       ambienceComparison: true, cloudComparison: true, sunTintComparison: true } },
     { id: 'tunnel-vegetation', name: 'dsh-tunnel-view/vegetation', config: { stateFile: seed.vegetation } },
     { id: 'tunnel-image-adjustments', name: 'dsh-tunnel-view/image-adjustments', config: { stateFile: seed.imageAdjustments } },
+    ...(scenario === 'a' ? [{ id: 'tunnel-plugin-manager', name: 'dsh-tunnel-view/plugin-manager' }] : []),
     renderer]
 }
 
@@ -310,6 +311,7 @@ async function startOnce(run, scenario) {
   }
   if (!bound) throw new Error(`宿主 ${host.profile} 60 秒内未监听端口：\n${logText()}`)
   const probes = empty ? [] : ['/twin/meta-models', '/twin/scene-overview']
+  if (scenario === 'a') probes.push('/twin/api/plugins')
   if (workbench) probes.push('/twin/dialogue-workbench', '/twin/api/dialogue-workbench/catalog')
   const served = async () => (await Promise.all(probes.map(path =>
     call(host.origin, path).then(response => response.status, () => null)))).every(status => status === 200)

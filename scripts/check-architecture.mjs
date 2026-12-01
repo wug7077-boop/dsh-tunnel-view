@@ -11,6 +11,7 @@ const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
 const imageAdjustments = 'src/image-adjustments-plugin.ts'
 const vegetation = 'src/vegetation-plugin.ts'
+const pluginManager = 'src/plugin-manager-plugin.ts'
 const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
@@ -36,6 +37,8 @@ const srcLayers = new Map([
   [imageAdjustments, 'L3:imageAdjustments'],
   ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']
     .map(m => [m, 'L3:workbench']),
+  ...[pluginManager, 'src/plugin-manager-catalog.ts', 'src/plugin-manager-runtime.ts']
+    .map(m => [m, 'L3:pluginManager']),
   [main, 'L4'],
   [legacyBundle, 'L4'],
 ])
@@ -71,7 +74,7 @@ const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
-    'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract'].map(name => 'dsh-tunnel-view/' + name)]
+    'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
@@ -79,6 +82,8 @@ const seedthreeImplementation = target => /(^|\/)(dsh-seedthree-renderer|seedthr
 
 function boundaries(modules) {
   return [
+    { from: [main, legacyBundle], rule: '插件管理由 Profile 独立装配，组合入口不依赖管理实现。',
+      rejects: target => layerOf(target) === 'L3:pluginManager' },
     { from: [main, formal], rule: '大屏通过只读服务发现图像调整插件。',
       rejects: target => target === imageAdjustments },
     { from: [imageAdjustments], rule: '图像调整插件独立提供设置和管理页面。',
@@ -150,6 +155,7 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/vegetation-contract') return 'src/vegetation-contract.ts'
   if (specifier === 'dsh-tunnel-view/dialogue-workbench') return 'src/dialogue-workbench-plugin.ts'
   if (specifier === 'dsh-tunnel-view/dialogue-workbench-contract') return 'src/dialogue-workbench-contract.ts'
+  if (specifier === 'dsh-tunnel-view/plugin-manager') return pluginManager
   if (specifier === 'dsh-tunnel-view') return main
   const alias = from.startsWith('frontend/src/') &&
     Object.keys(aliases).find(prefix => specifier === prefix || specifier.startsWith(prefix + '/'))

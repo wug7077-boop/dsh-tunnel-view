@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>插件管理 · DSH 隧道孪生工作台</title>
+<style>
+/* OD-LAYOUT-PRIMITIVES v1 — structure only: display, flex/grid, overflow, wrapping, ratio, geometry.
+   Put this @layer first; product CSS outside the layer wins ordinary layout rules.
+   Native hidden and closed-dialog states take precedence over component display rules. */
+@layer od-layout {
+  [hidden]:not([hidden="until-found" i]) { display: none !important; }
+  dialog:not([open]) { display: none !important; }
+
+  :where(.od-stack,.od-row,.od-row-top,.od-cluster,.od-grid,.od-field,.od-stat,.od-cell,.od-tile) > :where(*) { min-width: 0; }
+
+  /* containers */
+  .od-stack   { display: flex; flex-direction: column; gap: var(--od-gap, 8px); }
+  .od-row     { display: flex; align-items: center; gap: var(--od-gap, 8px); }
+  .od-row-top { display: flex; align-items: flex-start; gap: var(--od-gap, 8px); }
+  .od-cluster { display: flex; flex-wrap: wrap; align-items: center; gap: var(--od-gap, 8px); }
+  .od-fill    { flex: 1 1 0; min-width: 0; }
+  .od-fixed   { flex: none; }
+  .od-grid    { display: grid; gap: var(--od-gap, 12px); grid-template-columns: repeat(var(--od-cols, 3), minmax(0, 1fr)); }
+
+  /* stacked information: each piece is its own line — never sibling inline spans */
+  .od-stat, .od-field, .od-cell { display: grid; gap: var(--od-gap, 2px); }
+  :where(.od-stat,.od-field,.od-cell) > :where(*) { display: block; }
+  .od-tile { display: grid; grid-template-rows: auto 1fr; }
+  :where(.od-tile) > :where(*) { display: block; }
+
+  /* media keeps its intrinsic ratio by default; never a distorted or cropped
+     cover by accident. height:auto lets the ratio win over an <img height="…">
+     attribute. Cropping to a uniform box is an explicit opt-in: set --od-ratio
+     AND add .od-media-cover together (per the core rule, only where a crop is
+     deliberate — tile thumbs, decorative fills — never on full-frame content). */
+  .od-media { display: block; width: 100%; height: auto; aspect-ratio: var(--od-ratio, auto); }
+  .od-media-cover { object-fit: cover; }
+
+  /* functional inline SVG icons opt into bounded geometry; content SVGs keep their own */
+  .od-icon { display: inline-block; inline-size: var(--od-icon-size, 1em); block-size: var(--od-icon-size, 1em); flex: none; }
+
+  /* data text only — authored copy is rewritten to its budget instead */
+  .od-truncate { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .od-clamp-2, .od-clamp-3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .od-clamp-2 { -webkit-line-clamp: 2; }
+  .od-clamp-3 { -webkit-line-clamp: 3; }
+  .od-lines-2 { min-height: calc(2 * 1.4em); }   /* block-level reservation for a shared baseline */
+  .od-nowrap  { white-space: nowrap; }           /* 数字+单位 · 价格+起 · 日期+星期 */
+  .od-keep    { word-break: keep-all; overflow-wrap: anywhere; } /* CJK labels break at spaces / <wbr> first */
+
+  /* screen skeleton (optional): bars take their own space, the middle scrolls — no padding guessed for chrome */
+  .od-screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .od-scroll { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+
+  /* horizontal rail: the next item peeks at the edge; trailing room survives overflow */
+  .od-rail { display: flex; gap: var(--od-gap, 8px); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+             padding-inline: var(--od-rail-pad, 16px); scroll-padding-inline: var(--od-rail-pad, 16px); }
+  .od-rail::-webkit-scrollbar { display: none; }
+  :where(.od-rail) > :where(*) { flex: none; scroll-snap-align: start; }
+  :where(.od-rail) > :where(:last-child) { margin-inline-end: var(--od-rail-pad, 16px); }
+
+  .od-spacer { flex: none; visibility: hidden; pointer-events: none; }
+  .od-touch  { min-width: 44px; min-height: 44px; }
+}
+:root [hidden]:where(:not([hidden="until-found" i])) { display: none; }
+/* /OD-LAYOUT-PRIMITIVES v1 */
+
+</style>
+<link rel="stylesheet" href="./plugin-manager.css">
+</head>
+<body>
+<header class="topbar">
+  <button class="icon-button menu-toggle" id="menu-toggle" type="button" aria-label="打开导航" aria-controls="drawer" aria-expanded="false"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+  <div class="brand"><span class="brand-mark"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6h16v12H4Zm5-12v12m6-12v12"/></svg></span><span>DSH 隧道孪生工作台</span></div>
+  <span class="header-context">系统管理</span>
+</header>
+<div class="shell">
+  <aside class="sidebar"><nav aria-label="工作台导航"><ul><li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6h16v12H4Zm5-12v12m6-12v12"/></svg>线路工程</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10"/></svg>场景运维</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4zM3 4h18v3H3zm6 7h6"/></svg>资源管理</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg>系统管理</li><li class="current"><a href="#main" aria-current="page"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 0 12 0zm6 9v4"/></svg>插件管理</a></li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v12H3zM8 21h8m-4-4v4"/></svg>可视化大屏</li></ul></nav></aside>
+  <main id="main">
+    <nav class="breadcrumbs" aria-label="面包屑"><span>工作台</span><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg><span>系统管理</span><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg><span aria-current="page">插件管理</span></nav>
+    <h1>插件管理</h1>
+    <div class="notice"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11v5m0-8h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z"/></svg><p>运行时启停即时生效，配置变更持久化至 <code>cordis.patch.yml</code>。</p></div>
+    <section class="stats" aria-label="插件统计">
+      <div class="od-stat stat s0"><strong>07</strong><span>全部</span></div>
+<div class="od-stat stat s1"><strong>04</strong><span>运行中</span></div>
+<div class="od-stat stat s2"><strong>02</strong><span>已停用</span></div>
+<div class="od-stat stat s3"><strong>01</strong><span>未装配</span></div>
+    </section>
+    <section aria-labelledby="catalog-title">
+      <div class="catalog-bar">
+        <div class="catalog-heading"><h2 id="catalog-title">插件列表</h2><span>静态示例</span></div>
+        <div class="toolbar" aria-label="示例操作">
+          <label class="search"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M19 19l-4-4m2-4a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z"/></svg><span class="visually-hidden">搜索插件</span><input type="search" placeholder="搜索名称或包入口" disabled></label>
+          <label class="filter"><span class="visually-hidden">状态</span><select disabled><option>全部状态</option></select></label>
+          <button class="button refresh" type="button" disabled><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5m-4-2a7 7 0 0 1 12-4l3 6M4 12l3 6a7 7 0 0 0 12-4"/></svg>刷新</button>
+        </div>
+      </div>
+      <div class="cards">
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6h16v12H4Zm5-12v12m6-12v12"/></svg></div><div><h3>线路与业务组合</h3><code>@dsh/line-workspace</code></div><span class="status s1">运行中</span></div>
+  <span class="category">线路工程</span>
+  <p class="responsibility">组织线路、标段与业务图层，提供线路工作区入口。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>线路目录、业务组合</dd><dt>依赖</dt><dd>资产与空间管理</dd><dt>路由</dt><dd><code>/lines</code></dd></dl></details>
+  <footer class="card-footer"><span>停用后隐藏线路工作区入口。</span><button class="button " type="button" aria-disabled="true">停用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4zM3 4h18v3H3zm6 7h6"/></svg></div><div><h3>资产与空间管理</h3><code>@dsh/spatial-assets</code></div><span class="status s1">运行中</span></div>
+  <span class="category">资源管理</span>
+  <p class="responsibility">管理隧道构件与资产台账，支持按线路和里程定位。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>资产目录、空间索引</dd><dt>依赖</dt><dd>无</dd><dt>路由</dt><dd><code>/resources/assets</code></dd></dl></details>
+  <footer class="card-footer"><span>线路与正式场景依赖此插件。</span><button class="button " type="button" aria-disabled="true" disabled>停用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10"/></svg></div><div><h3>正式场景</h3><code>@dsh/production-scene</code></div><span class="status s1">运行中</span></div>
+  <span class="category">场景运维</span>
+  <p class="responsibility">装载已发布的隧道孪生场景，支持场景切换与构件定位。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>场景加载、构件定位</dd><dt>依赖</dt><dd>资产与空间管理</dd><dt>路由</dt><dd><code>/scenes/production</code></dd></dl></details>
+  <footer class="card-footer"><span>停用后隐藏正式场景入口。</span><button class="button " type="button" aria-disabled="true">停用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v12H3zM8 21h8m-4-4v4"/></svg></div><div><h3>图像调整</h3><code>@dsh/image-adjustment</code></div><span class="status s2">已停用</span></div>
+  <span class="category">场景工具</span>
+  <p class="responsibility">调节场景曝光、对比度和色温，保存当前视图参数。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>图像调节、参数预设</dd><dt>依赖</dt><dd>正式场景</dd><dt>路由</dt><dd><code>/scenes/image</code></dd></dl></details>
+  <footer class="card-footer"><span>启用前需保持正式场景运行。</span><button class="button primary" type="button" aria-disabled="true">启用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10"/></svg></div><div><h3>植被配置</h3><code>@dsh/vegetation-config</code></div><span class="status s2">已停用</span></div>
+  <span class="category">场景工具</span>
+  <p class="responsibility">配置洞口和边坡的植被图层、分布密度与季相。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>植被图层、季相设置</dd><dt>依赖</dt><dd>正式场景</dd><dt>路由</dt><dd><code>/scenes/vegetation</code></dd></dl></details>
+  <footer class="card-footer"><span>启用后在场景工具中显示。</span><button class="button primary" type="button" aria-disabled="true">启用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg></div><div><h3>环境预设</h3><code>@dsh/environment-presets</code></div><span class="status s3">未装配</span></div>
+  <span class="category">场景工具</span>
+  <p class="responsibility">管理洞内照明、洞口雾效与天空光照的场景预设。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>环境预设、光照切换</dd><dt>依赖</dt><dd>正式场景</dd><dt>路由</dt><dd><code>/scenes/environment</code></dd></dl></details>
+  <footer class="card-footer"><span>完成装配后才可启用。</span><button class="button " type="button" aria-disabled="true" disabled>启用</button></footer>
+</article>
+<article class="card">
+  <div class="card-top"><div class="tile-icon"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 0 12 0zm6 9v4"/></svg></div><div><h3>插件管理</h3><code>@dsh/plugin-manager</code></div><span class="status s1">运行中</span></div>
+  <span class="category">系统管理</span>
+  <p class="responsibility">查看插件装配状态、依赖及路由，管理运行时启停。</p>
+  <details><summary><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>服务、依赖与路由</summary><dl><dt>服务</dt><dd>插件目录、运行时管理</dd><dt>依赖</dt><dd>无</dd><dt>路由</dt><dd><code>/system/plugins</code></dd></dl></details>
+  <footer class="card-footer"><span>核心插件，受保护。</span><button class="button " type="button" aria-disabled="true" disabled>停用</button></footer>
+</article>
+      </div>
+    </section>
+  </main>
+</div>
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+  <div class="drawer-head"><strong id="drawer-title">工作台导航</strong><button type="button" class="icon-button" id="menu-close" aria-label="关闭导航"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+  <nav aria-label="工作台导航"><ul><li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6h16v12H4Zm5-12v12m6-12v12"/></svg>线路工程</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4v10l-8 4-8-4V7Zm0 0 8 4 8-4m-8 4v10"/></svg>场景运维</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4zM3 4h18v3H3zm6 7h6"/></svg>资源管理</li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16M9 4v6m6 4v6"/></svg>系统管理</li><li class="current"><a href="#main" aria-current="page"><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 0 12 0zm6 9v4"/></svg>插件管理</a></li>
+<li><svg class="od-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v12H3zM8 21h8m-4-4v4"/></svg>可视化大屏</li></ul></nav>
+</dialog>
+<script>
+const drawer = document.getElementById('drawer');
+const menuToggle = document.getElementById('menu-toggle');
+menuToggle.addEventListener('click', () => {
+  drawer.showModal();
+  menuToggle.setAttribute('aria-expanded', 'true');
+  document.body.classList.add('drawer-open');
+});
+document.getElementById('menu-close').addEventListener('click', () => drawer.close());
+drawer.querySelector('a').addEventListener('click', () => drawer.close());
+drawer.addEventListener('click', event => {
+  if (event.target === drawer && event.clientX > drawer.getBoundingClientRect().right) drawer.close();
+});
+drawer.addEventListener('close', () => {
+  menuToggle.setAttribute('aria-expanded', 'false');
+  document.body.classList.remove('drawer-open');
+  if (menuToggle.getClientRects().length) menuToggle.focus();
+});
+matchMedia('(min-width: 768px)').addEventListener('change', event => {
+  if (event.matches && drawer.open) drawer.close();
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,208 @@
+const api = '/twin/api/plugins'
+const grid = document.getElementById('plugin-grid')
+const cardTemplate = document.getElementById('plugin-card')
+const search = document.getElementById('plugin-search')
+const filter = document.getElementById('plugin-status-filter')
+const refreshButton = document.getElementById('plugin-refresh')
+const feedback = document.getElementById('plugin-feedback')
+const empty = document.getElementById('plugin-empty')
+const nav = document.getElementById('admin-menu')
+
+const labels = {
+  running: '运行中', disabled: '已停用', pending: '等待依赖', failed: '启动失败',
+  unassembled: '未装配', exclusive: '互斥不可用', starting: '正在启用', stopping: '正在停用',
+}
+const impactLabels = { unload: '随组合卸载', pending: '进入等待依赖', optional: '失去可选能力' }
+const impactText = impacts => impacts.map(impact => `${impact.name}（${impactLabels[impact.kind]}）`).join('、')
+let snapshot
+let revision = 0
+let reading = false
+let pending = null
+let cardError = null
+let menuSource
+
+function element(tag, text) {
+  const node = document.createElement(tag)
+  node.textContent = text
+  return node
+}
+
+function addDetail(list, label, values, renderValue = value => element('code', value)) {
+  const definition = element('dd', values.length ? '' : '无')
+  if (values.length) {
+    const items = document.createElement('ul')
+    for (const value of values) {
+      const row = document.createElement('li')
+      row.append(renderValue(value))
+      items.append(row)
+    }
+    definition.append(items)
+  }
+  list.append(element('dt', label), definition)
+}
+
+function cardFor(plugin) {
+  const card = cardTemplate.content.firstElementChild.cloneNode(true)
+  const find = selector => card.querySelector(selector)
+  const title = find('h3')
+  title.id = `plugin-${plugin.id}`
+  title.textContent = plugin.name
+  card.dataset.plugin = plugin.id
+  card.setAttribute('aria-labelledby', title.id)
+  find('.plugin-entry').textContent = plugin.entry
+  find('.plugin-layer').textContent = plugin.layer
+  find('.plugin-package').textContent = `包 ${plugin.package}`
+  find('.plugin-summary').textContent = plugin.summary
+  const badge = find('.plugin-badge')
+  badge.dataset.state = plugin.status
+  badge.textContent = labels[plugin.status]
+
+  const details = find('.plugin-details')
+  addDetail(details, '提供服务', plugin.services)
+  addDetail(details, '必需依赖', plugin.required)
+  addDetail(details, '可选依赖', plugin.optional)
+  addDetail(details, '页面路由', plugin.pages, page => {
+    const item = document.createElement('span')
+    const title = element(page.online ? 'a' : 'span', page.title)
+    if (page.online) title.href = page.path
+    item.append(title, ' ', element('code', page.path))
+    return item
+  })
+  addDetail(details, 'API 前缀', plugin.api)
+  details.append(element('dt', '关键配置'), element('dd', plugin.configuration))
+  const note = find('.plugin-action-note')
+  note.id = `${title.id}-note`
+  const error = cardError?.id === plugin.id ? cardError.message : null
+  const missing = plugin.missing.length ? `缺少 ${plugin.missing.join('、')}` : ''
+  const impact = plugin.impacts.length ? `停用影响 ${impactText(plugin.impacts)}` : ''
+  note.textContent = error || plugin.blockedBy || plugin.statusMessage || missing || impact
+  if (error || plugin.status === 'failed') note.dataset.tone = 'danger'
+  else if (missing || impact) note.dataset.tone = 'warning'
+  const button = find('.plugin-action')
+  if (note.textContent) button.setAttribute('aria-describedby', note.id)
+  button.addEventListener('click', () => void change(plugin, button))
+  return card
+}
+
+function updateButtons() {
+  refreshButton.disabled = reading || Boolean(pending)
+  const operation = pending ?? snapshot?.operation
+  const plugins = new Map(snapshot?.plugins.map(plugin => [plugin.id, plugin]))
+  for (const card of grid.children) {
+    const plugin = plugins.get(card.dataset.plugin)
+    const button = card.querySelector('.plugin-action')
+    const enabling = (operation?.id === plugin.id ? operation.action : plugin.action) === 'enable'
+    const action = enabling ? '启用' : '停用'
+    button.textContent = operation?.id === plugin.id ? `${action}中…` : action
+    button.dataset.variant = enabling ? 'primary' : 'secondary'
+    button.setAttribute('aria-label', `${button.textContent} ${plugin.name}`)
+    button.disabled = Boolean(operation || plugin.blockedBy)
+  }
+}
+
+function render() {
+  if (!snapshot) return
+  const query = search.value.trim().toLowerCase()
+  const visible = snapshot.plugins.filter(plugin => (!filter.value || filter.value === plugin.status) &&
+    [plugin.name, plugin.entry, plugin.layer].some(value => value.toLowerCase().includes(query)))
+  const open = new Set([...grid.querySelectorAll('details[open]')].map(details => details.closest('.plugin-card').dataset.plugin))
+  const focused = document.activeElement.closest('.plugin-card')
+  const focusTarget = focused && document.activeElement.matches('summary') ? 'summary' : '.plugin-action'
+  grid.replaceChildren(...visible.map(plugin => {
+    const card = cardFor(plugin)
+    card.querySelector('details').open = open.has(plugin.id)
+    return card
+  }))
+  empty.hidden = visible.length !== 0
+  for (const stat of document.querySelectorAll('[data-stat]')) {
+    stat.textContent = stat.dataset.stat === 'total' ? snapshot.plugins.length :
+      snapshot.plugins.filter(plugin => plugin.status === stat.dataset.stat).length
+  }
+  updateButtons()
+  if (focused) grid.querySelector(`[data-plugin="${focused.dataset.plugin}"] ${focusTarget}`)?.focus({ preventScroll: true })
+}
+
+function accept(data) {
+  const changed = JSON.stringify(snapshot?.plugins) !== JSON.stringify(data.plugins)
+  if (data.menu !== menuSource) {
+    const next = new DOMParser().parseFromString(data.menu, 'text/html').getElementById('admin-menu')
+    if (next && next.innerHTML !== nav.innerHTML) {
+      const active = nav.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null
+      nav.replaceChildren(...next.children)
+      if (active) [...nav.querySelectorAll('a')].find(link => link.getAttribute('href') === active)?.focus()
+    }
+    menuSource = data.menu
+  }
+  snapshot = data
+  if (changed) render()
+  else updateButtons()
+}
+
+function announce(message, tone = '') {
+  feedback.textContent = message
+  feedback.dataset.tone = tone
+}
+
+async function request(path, options) {
+  const response = await fetch(path, { ...options, cache: 'no-store' })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload?.code !== 0) throw new Error(payload?.message ?? `插件接口请求失败（HTTP ${response.status}）。`)
+  return payload.data
+}
+
+async function refresh(manual = false) {
+  if (reading || pending) return
+  const previousRevision = revision
+  reading = true
+  updateButtons()
+  if (manual) announce('正在刷新插件状态…')
+  try {
+    const data = await request(api)
+    if (previousRevision !== revision) return
+    accept(data)
+    if (manual || !cardError) announce(manual ? '插件状态已刷新。' : '')
+  } catch (error) {
+    if (previousRevision === revision) announce(error.message, 'danger')
+  } finally {
+    reading = false
+    updateButtons()
+  }
+}
+
+async function change(plugin, button) {
+  if (pending || snapshot?.operation || plugin.blockedBy) return
+  if (plugin.impacts.length && !confirm(`停用「${plugin.name}」将使${impactText(plugin.impacts)}。继续停用？`)) return
+  const focusOnReturn = document.activeElement === button
+  const params = new URLSearchParams()
+  for (const impact of plugin.impacts) params.append('impact', `${impact.id}:${impact.kind}`)
+  revision++
+  pending = { id: plugin.id, action: plugin.action }
+  cardError = null
+  updateButtons()
+  const action = plugin.action === 'enable' ? '启用' : '停用'
+  announce(`正在${action}「${plugin.name}」…`)
+  try {
+    const data = await request(`${api}/${plugin.id}/${plugin.action}?${params}`, { method: 'POST' })
+    accept(data)
+    const next = data.plugins.find(row => row.id === plugin.id)
+    announce(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。`)
+  } catch (error) {
+    cardError = { id: plugin.id, message: error.message }
+    try { accept(await request(api)) } catch { /* 保留操作错误，仍可手动刷新。 */ }
+    render()
+    announce(`「${plugin.name}」${action}失败。${error.message}`, 'danger')
+  } finally {
+    pending = null
+    updateButtons()
+    if (focusOnReturn && document.activeElement === document.body) {
+      grid.querySelector(`[data-plugin="${plugin.id}"] .plugin-action`)?.focus({ preventScroll: true })
+    }
+  }
+}
+
+search.addEventListener('input', render)
+filter.addEventListener('change', render)
+refreshButton.addEventListener('click', () => void refresh(true))
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh() })
+setInterval(() => { if (!document.hidden) void refresh() }, 5000)
+void refresh()

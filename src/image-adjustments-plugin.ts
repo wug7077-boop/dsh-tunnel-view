@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { mkdirSync } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -28,7 +28,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const file = config?.stateFile ?? join(home, 'data', 'image-adjustments.sqlite')
   if (file !== ':memory:') {
     if (!isAbsolute(file)) throw new Error('image-adjustments.stateFile 需要绝对路径。')
-    mkdirSync(dirname(file), { recursive: true })
+    await mkdir(dirname(file), { recursive: true })
   }
   const db = new DatabaseSync(file)
   ctx.effect(() => () => db.close())
@@ -77,7 +77,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
 
   const service: ImageAdjustmentsService = { read: async () => read() }
   ctx.provide(imageAdjustmentsService, service)
-  registerAdminPages(ctx, 'imageAdjustments')
+  await registerAdminPages(ctx, 'imageAdjustments')
   ctx.effect(() => registerProtectedHandler(ctx, imageAdjustmentsPath, async (req, res) => {
     res.setHeader('cache-control', 'no-store')
     res.setHeader('content-type', 'application/json; charset=utf-8')

@@ -15,5 +15,5 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.provide(sceneAssetsService, sceneAssets(catalog, () => ctx.get('tunnelLineSnapshots')))
   ctx.provide(engineeringObjectsService, objects)
   ctx.provide(engineeringBusinessService, business)
-  registerAdminPages(ctx, 'assets')
+  await registerAdminPages(ctx, 'assets')
 }

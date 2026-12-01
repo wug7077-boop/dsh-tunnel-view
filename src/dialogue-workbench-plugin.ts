@@ -19,5 +19,5 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const stateFile = config?.stateFile ?? join(home, 'data', 'dialogue-workbench.json')
   registerDialogueWorkbench(ctx, { ...config, stateFile })
-  registerAdminPages(ctx, 'dialogueWorkbench')
+  await registerAdminPages(ctx, 'dialogueWorkbench')
 }

@@ -35,6 +35,10 @@
       "types": "./dist/dialogue-workbench-contract.d.ts",
       "default": "./dist/dialogue-workbench-contract.js"
     },
+    "./plugin-manager": {
+      "types": "./dist/plugin-manager-plugin.d.ts",
+      "default": "./dist/plugin-manager-plugin.js"
+    },
     "./assets": {
       "types": "./dist/management-plugin.d.ts",
       "default": "./dist/management-plugin.js"

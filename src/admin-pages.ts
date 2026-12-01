@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { dialogueWorkbenchPage } from './dialogue-workbench-contract.js'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
@@ -25,7 +25,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench'
+type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -66,6 +66,10 @@ const scopes: Record<Scope, ScopePages> = {
   dialogueWorkbench: {
     home: dialogueWorkbenchPage, shared: dialogueWorkbenchPage + '/assets/',
     pages: [{ path: dialogueWorkbenchPage, file: 'dialogue-workbench.html', title: '会话能力', group: 'scene-ops', order: 50 }],
+  },
+  pluginManager: {
+    home: '/twin/plugins', shared: '/twin/plugins/assets/',
+    pages: [{ path: '/twin/plugins', file: 'plugin-manager.html', title: '插件管理', group: 'system-mgmt', order: 10 }],
   },
   assets: {
     home: '/twin/meta-models', shared: '/twin/assets/static/',
@@ -123,6 +127,10 @@ const assets = {
     [dialogueWorkbenchPage + '/assets/dialogue-workbench.js', 'dialogue-workbench.js'],
     [dialogueWorkbenchPage + '/assets/dialogue-workbench.css', 'dialogue-workbench.css'],
   ],
+  pluginManager: [
+    ['/twin/plugins/assets/plugin-manager.js', 'plugin-manager.js'],
+    ['/twin/plugins/assets/plugin-manager.css', 'plugin-manager.css'],
+  ],
   assets: [
     ['/twin/admin-assets/management.js', 'management.js'],
     ['/twin/admin-assets/management.css', 'management.css'],
@@ -144,7 +152,7 @@ function sharedRoute(scope: Scope, file: string): string {
 // 这些是构建产物，其余静态资源取自 web/ 目录。
 const built = new Set(['environment-editor.js', 'management.js', 'management.css', 'scene-viewport.js',
   'verification-viewport.js', 'three.module.min.js', 'three.core.min.js'])
-const read = (file: string) => readFileSync(built.has(file) ? new URL('./web/' + file, import.meta.url)
+const read = (file: string) => readFile(built.has(file) ? new URL('./web/' + file, import.meta.url)
   : new URL(`../web/${file}`, import.meta.url), 'utf8')
 const typeOf = (file: string) => file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8'
 
@@ -171,11 +179,13 @@ function sharedAsset(ctx: Context, path: string, contentType: string, body: stri
   })
 }
 
-export function registerAdminPages(ctx: Context, scope: Scope): void {
+export async function registerAdminPages(ctx: Context, scope: Scope): Promise<void> {
   const { home, primary, shared: prefix, pages, shortcuts = [] } = scopes[scope]
   const shell = ensureWorkspaceShell(ctx)
   ctx.effect(() => shell.register({ scope, home, primary, entries: [...pages, ...shortcuts] }))
   // 模板与静态资源在装配时读入内存，请求处理器不再读盘。
+  const filenames = new Set([...pages.map(page => page.file), ...[...sharedFiles, ...assets[scope]].map(([, file]) => file)])
+  const files = new Map(await Promise.all([...filenames].map(async file => [file, await read(file)] as const)))
   const text = (path: string, type: string, body: string) => ctx.effect(() => textRoute(ctx, path, type, () => body))
   if (scope === 'line') {
     for (const path of ['/twin/admin', '/twin/admin/']) {
@@ -187,13 +197,13 @@ export function registerAdminPages(ctx: Context, scope: Scope): void {
   }
   if (scope === 'formal') registerLegacyVegetationRoutes(ctx, prefix)
   for (const page of pages) {
-    const template = read(page.file).replaceAll('{{admin-title}}', page.title)
+    const template = files.get(page.file)!.replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.route ?? page.path)
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
       .replace('{{admin-menu}}', shell.renderChrome(page.path, sharedRoute(scope, 'workspace-menu.js')))
       .replaceAll('{{admin-home}}', shell.homePath(page.path))
       .replaceAll('{{verification-enabled}}', String(shell.has('verification')))))
   }
-  for (const [path, file] of sharedFiles) sharedAsset(ctx, sharedRoute(scope, file), typeOf(file), read(file))
-  for (const [path, file] of assets[scope]) text(path, typeOf(file), read(file))
+  for (const [, file] of sharedFiles) sharedAsset(ctx, sharedRoute(scope, file), typeOf(file), files.get(file)!)
+  for (const [path, file] of assets[scope]) text(path, typeOf(file), files.get(file)!)
 }

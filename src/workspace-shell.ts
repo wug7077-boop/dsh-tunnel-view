@@ -7,6 +7,7 @@ const groups: readonly (readonly [MenuGroupId, string, boolean])[] = [
   ['line-engineering', '线路工程', false],
   ['scene-ops', '场景运维', false],
   ['asset-mgmt', '资源管理', false],
+  ['system-mgmt', '系统管理', false],
   ['stage-screen', '可视化大屏', true],
 ]
 
@@ -50,6 +51,7 @@ function createShell(): WorkspaceShellService {
     },
     homePath,
     has: scope => contributions.some(row => row.scope === scope),
+    hasPage: path => contributions.some(row => row.entries.some(entry => entry.path === path)),
   }
 }
 

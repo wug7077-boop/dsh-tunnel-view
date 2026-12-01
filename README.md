@@ -281,11 +281,15 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify-formal
 
 ## 工作台导航与窄屏布局
 
-管理导航按线路工程、场景运维、资源管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
+管理导航按线路工程、场景运维、资源管理、系统管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
-隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在七个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合，运行方式见 [隔离实包回归](e2e/README.md)。
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在八个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
+
+## 插件管理
+
+从「系统管理 → 插件管理」打开 `/twin/plugins`。可按名称、入口或状态定位插件，展开卡片查看 Cordis 服务、必需与可选依赖、路由和配置项。停用时页面会列出受影响的插件，确认后卡片状态和侧栏随实例刷新。启停即时作用于当前 DSH 实例。要让重启后的装配与操作一致，请同步修改对应 Profile 的 `cordis.patch.yml`。 [装配与 API](docs/reference/plugins.md#插件管理装配) · [Open Design 原型](docs/explanation/design/plugin-manager-prototype/README.md)
 
 ## 会话能力与用例复跑
 

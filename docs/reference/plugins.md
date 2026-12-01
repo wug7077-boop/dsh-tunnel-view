@@ -15,6 +15,7 @@
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境和 DSH 工具服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
+| 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
@@ -37,6 +38,30 @@
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的摆放和模型资源。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |
+
+## 插件管理装配
+
+主包的 `cordis.patch.yml` 随 bundle 装配 `dsh-tunnel-view/plugin-manager`。自定义装配的 Profile 可加入下面的条目。管理入口只需要宿主提供的 `webServer`，可和主插件或旧组合独立启用。已有 bundle 条目的 Profile 可按其 ID `tunnel-plugin-manager` 调整装配。
+
+```yaml
+- insert:
+    - id: tunnel-plugin-manager
+      name: dsh-tunnel-view/plugin-manager
+```
+
+「系统管理 → 插件管理」位于 `/twin/plugins`。目录覆盖主包入口和独立的 `dsh-seedthree-renderer`。状态取自当前 Cordis 根注册表。组合装配的资产与正式场景仍各有自己的 Fiber，可以单独管理。停用组合会一起卸载它拥有的子插件，重新启用组合会按原配置装配子插件。
+
+运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用图像调整、植被配置和会话能力工作台可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境预设管理页由主插件或旧组合登记，独立环境插件提供该页使用的预设服务。
+
+管理入口和承载它的上层插件受自停保护。主插件与旧组合互斥。存在多个同名 Fiber 时请先在 Profile 处理重复装配。启停操作串行执行。需要在重启后保持装配状态时，请修改对应 Profile 的 `cordis.patch.yml`。
+
+| 受保护的接口 | 用途 |
+| --- | --- |
+| `GET /twin/api/plugins` | 返回 `data.plugins` 目录与运行状态、`data.operation` 当前操作以及 `data.menu` 最新工作台侧栏。 |
+| `POST /twin/api/plugins/:id/enable` | 同源启用，`:id` 取目录中的短 ID。 |
+| `POST /twin/api/plugins/:id/disable` | 同源停用。有依赖影响时，确认后为每条 `impacts` 传入 `?impact=<id>:<kind>`，可重复该参数。`kind` 为 `unload`（随组合卸载）、`pending`（等待必需依赖）或 `optional`（失去可选能力）。 |
+
+接口信封为 `{ code, data, message }`，成功使用 `code: 0`。写入成功返回与列表相同的快照，供侧栏与卡片即时刷新。未知入口返回 HTTP 404，跨域写入返回 403，方法不匹配返回 405。保护条件、依赖影响未确认或状态已变化时返回 409。启动失败返回 500，失败的 Fiber 保留在列表供检查和停用。
 
 ## 资产与空间装配
 

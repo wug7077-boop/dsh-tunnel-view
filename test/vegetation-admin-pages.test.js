@@ -15,7 +15,7 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } })
-  const mountPages = scope => ctx.plugin({ name: 'test-' + scope + '-admin-pages', apply: pages => registerAdminPages(pages, scope) })
+  const mountPages = scope => ctx.plugin({ name: 'test-' + scope + '-admin-pages', apply: async pages => registerAdminPages(pages, scope) })
   const presets = mountPages('environment')
   await presets.await()
   const fiber = ctx.plugin({ name: 'test-vegetation-admin-pages', apply: registerVegetationAdminPages })

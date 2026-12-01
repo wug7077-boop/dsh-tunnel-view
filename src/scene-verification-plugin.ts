@@ -16,6 +16,6 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(stageCatalogService, false)) throw new Error('场景验证插件已在当前作用域装配，请勿重复挂载。')
   const references = registerSceneStage(ctx, config?.sceneStage, config?.sceneVerification?.baselineFile)
   registerSceneVerification(ctx, config?.sceneVerification)
-  registerAdminPages(ctx, 'verification')
+  await registerAdminPages(ctx, 'verification')
   await references
 }

@@ -1,6 +1,6 @@
 export const workspaceShellService = 'tunnelWorkspaceShell'
 
-export type MenuGroupId = 'line-engineering' | 'scene-ops' | 'asset-mgmt' | 'stage-screen'
+export type MenuGroupId = 'line-engineering' | 'scene-ops' | 'asset-mgmt' | 'system-mgmt' | 'stage-screen'
 
 /** 侧边栏里的一个菜单项。 */
 export interface WorkspaceMenuEntry {
@@ -33,6 +33,8 @@ export interface WorkspaceShellService {
   homePath(currentPath?: string): string
   /** 指定的插件是否在线。 */
   has(scope: string): boolean
+  /** 指定的页面是否已登记在当前工作台。 */
+  hasPage(path: string): boolean
 }
 
 // 由先装配的插件在根作用域建立，全部插件共用同一份登记表；见 workspace-shell.ts 的 ensureWorkspaceShell。

@@ -30,7 +30,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.provide(formalContainerDirectoryService, {
     containers: environmentContainers(catalog).map(({ id, name }) => ({ id, name })),
   })
-  registerAdminPages(ctx, 'formal')
+  await registerAdminPages(ctx, 'formal')
   // 会话能力登记不依赖 DSH 工具服务是否在线：缺依赖时工作台显示未装配原因。
   registerFormalDialogueCapabilities(ctx)
   const viewportClients = registerViewportClients(ctx, catalog)

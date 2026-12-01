@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { VegetationCatalog, VegetationSnapshot, VegetationView } from './vegetation-contract.js'
@@ -88,8 +88,8 @@ export function referencedSurfaces(presets: VegetationCatalog['presets']) {
   return { surfacePresets: [...ids].map((id) => vegetationSurfacePreset(id)).filter((value) => value !== null) }
 }
 
-export function openVegetationStore(file: string, sourceFile: string | URL, enabledPresetIds: string[]) {
-  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true })
+export async function openVegetationStore(file: string, sourceFile: string | URL, enabledPresetIds: string[]) {
+  if (file !== ':memory:') await mkdir(dirname(file), { recursive: true })
   const db = new DatabaseSync(file)
   try {
     db.exec(
@@ -97,7 +97,7 @@ export function openVegetationStore(file: string, sourceFile: string | URL, enab
     )
     let seed = db.prepare('SELECT source FROM vegetation WHERE id=1').get()
     if (!seed) {
-      const source = readFileSync(sourceFile, 'utf8')
+      const source = await readFile(sourceFile, 'utf8')
       const catalog = catalogFrom(JSON.parse(source))
       validate(catalog)
       db.prepare('INSERT OR IGNORE INTO vegetation VALUES(1,1,?,?)').run(source, JSON.stringify(catalog))

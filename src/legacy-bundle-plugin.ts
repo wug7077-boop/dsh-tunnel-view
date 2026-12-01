@@ -40,7 +40,7 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
     const fiber = ctx.plugin(legacyFormal, formal)
     if (ctx.get(sceneAssetsService)) await fiber.await()
   }
-  registerAdminPages(ctx, 'environment')
+  await registerAdminPages(ctx, 'environment')
   registerEnvironmentPresetAdmin(ctx)
   if (config?.sceneVerification || config?.sceneStage) {
     await ctx.plugin(legacyVerification, {
