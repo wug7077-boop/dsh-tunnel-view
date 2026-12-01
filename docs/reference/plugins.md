@@ -241,3 +241,4 @@ RETURNING revision, body
 5. **视口通用能力进内核，场景行为写扩展。** 正式地形、模型合批、植被、图像后处理和拾取只在正式入口里装配；内核与验证入口不依赖正式实现，也不按运行参数分流。详见[视口内核与扩展](#视口内核与扩展)。
 6. **高频新域独立建表。** `tunnel_view.catalog` 与它的全局咨询锁只服务现有资产与空间目录；新增高频实体在 `tunnel_view.<domain>_*` 建独立表，用行级 `revision` 乐观锁写入，冲突返回 409。详见[新域存储](#新域存储)。
 7. **通过双包公开入口运行实包 E2E。** 在隔离 DSH 实例中安装主包 `dsh-tunnel-view` 和渲染包 `dsh-seedthree-renderer` 的 tarball，使用各自的公开插件入口装配，再经公开 HTTP 接口和浏览器页面验证行为。用例及测试辅助代码禁止导入任一包的私有源码。运行方法见 [实包 E2E 运行指南](../../e2e/README.md)。
+8. **插件目录与入口同源。** [`src/plugin-manager-catalog.ts`](../../src/plugin-manager-catalog.ts) 的 `pluginDirectory` 是插件管理页的单一事实源，由 `check:architecture` 联动校验。目录与主包、渲染包 `exports` 中的插件入口一一对应，契约和静态文件导出不算入口。条目的 `runtimeName`、`required` 与入口源码导出的 `name`、`inject` 逐项同序一致；入口不声明 `inject` 即无必需依赖，`inject` 引用的服务名须是字符串常量。主包入口须登记五层架构表、`publicExports` 与 `moduleId`，渲染包入口须进 `rendererEntries`。`id`、`entry`、`runtimeName` 唯一，`exclusiveWith` 指向目录中的另一个插件且双向对称。校验只读取字面量，不执行源码，遇到其它表达式按违规报告。[联动测试](../../test/architecture.test.js)

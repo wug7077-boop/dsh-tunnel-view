@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { checkArchitecture } from '../scripts/check-architecture.mjs'
+import { catalogRule, checkArchitecture } from '../scripts/check-architecture.mjs'
 
 test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => {
   const root = mkdtempSync(join(tmpdir(), 'tunnel-architecture-'))
@@ -219,4 +219,145 @@ test('e2e 只导入内置模块、playwright、e2e 内模块与包公开导出�
     [4, spec + 'leak.spec.mjs @deepseek-ai/cordis'],
     [5, spec + 'leak.spec.mjs ' + urlSource],
   ])
+})
+
+/** 插件目录联动用的一份自洽仓库：主包两个插件入口、渲染包入口，另有契约与静态导出。change 就地制造漂移。 */
+function catalogFiles(change = () => {}) {
+  const source = {
+    manifest: { name: 'dsh-tunnel-view', exports: {
+      '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+      './legacy-bundle': './dist/legacy-bundle-plugin.js',
+      './formal-scene': './dist/formal-scene-plugin.js',
+      './formal-scene-contract': './dist/formal-scene-contract.js',
+      './cordis.patch.yml': './cordis.patch.yml',
+    } },
+    renderer: { name: 'dsh-seedthree-renderer', exports: { '.': './dist/index.js', './contract': './dist/contract.js' } },
+    entries: {
+      'src/index.ts': "export const name = 'dsh-tunnel-view'\nexport const inject = ['webServer']",
+      // 入口不声明 inject 即不依赖任何服务。
+      'src/legacy-bundle-plugin.ts': "export const name = 'dsh-tunnel-view-legacy-bundle'",
+      'src/formal-scene-plugin.ts': ["import { sceneAssetsService } from './scene-assets-contract.js'",
+        "export const name = 'dsh-tunnel-formal-scene'", "export const inject = ['webServer', sceneAssetsService]"].join('\n'),
+      'src/scene-assets-contract.ts': "export const sceneAssetsService = 'tunnelSceneAssets'",
+      [renderer + 'src/index.ts']: "export { name, inject, apply } from './plugin.js'",
+      [renderer + 'src/plugin.ts']: "export const name = 'dsh-seedthree-renderer'\nexport const inject = ['webServer']",
+    },
+    catalog: [
+      { id: 'core', entry: 'dsh-tunnel-view', runtimeName: 'dsh-tunnel-view', required: ['webServer'], exclusiveWith: 'legacy-bundle' },
+      { id: 'legacy-bundle', entry: 'dsh-tunnel-view/legacy-bundle', runtimeName: 'dsh-tunnel-view-legacy-bundle',
+        required: [], exclusiveWith: 'core' },
+      { id: 'formal-scene', entry: 'dsh-tunnel-view/formal-scene', runtimeName: 'dsh-tunnel-formal-scene',
+        required: ['webServer', 'tunnelSceneAssets'] },
+      { id: 'seedthree-renderer', entry: 'dsh-seedthree-renderer', runtimeName: 'dsh-seedthree-renderer', required: ['webServer'] },
+    ],
+  }
+  change(source)
+  return {
+    'package.json': JSON.stringify(source.manifest),
+    [renderer + 'package.json']: JSON.stringify(source.renderer),
+    ...source.entries,
+    'src/plugin-manager-catalog.ts': `export const pluginDirectory = ${JSON.stringify(source.catalog, null, 2)}\n`,
+  }
+}
+
+/** 架构检查里属于插件目录联动的违规说明。 */
+function catalogDetails(t, change) {
+  return checkArchitecture(fixture(t, catalogFiles(change))).violations.map(({ rule }) => rule)
+    .filter(rule => rule.startsWith(catalogRule + '（')).map(rule => rule.slice(catalogRule.length + 1, -1))
+}
+
+test('插件目录与入口自洽时不报：常量标识符、未声明 inject 与重导出都对得上', t => {
+  assert.deepEqual(catalogDetails(t), [])
+})
+
+test('两个包导出的插件入口都要登记，目录不得登记未导出、契约或静态导出', t => {
+  const details = catalogDetails(t, source => {
+    source.manifest.exports['./environment'] = './dist/scene-environment-plugin.js'
+    source.renderer.exports['./extra'] = './dist/extra.js'
+    source.catalog.push({ id: 'environment', entry: 'dsh-tunnel-view/environment', runtimeName: 'dsh-tunnel-view-environment', required: [] },
+      { id: 'ghost', entry: 'dsh-tunnel-view/ghost', runtimeName: 'ghost', required: [] })
+    source.catalog[2].entry = 'dsh-tunnel-view/formal-scene-contract'
+    source.catalog[3].entry = 'dsh-tunnel-view/cordis.patch.yml'
+  })
+  assert.deepEqual(details.sort(), [
+    '未登记入口 dsh-tunnel-view/formal-scene',
+    '未登记入口 dsh-seedthree-renderer',
+    '未登记入口 dsh-seedthree-renderer/extra',
+    // 目录登记了包导出，但入口源码不存在。
+    '入口 dsh-tunnel-view/environment 对应的源码 src/scene-environment-plugin.ts 不存在',
+    '登记了未导出的插件入口 dsh-tunnel-view/ghost',
+    '登记了未导出的插件入口 dsh-tunnel-view/formal-scene-contract',
+    '登记了未导出的插件入口 dsh-tunnel-view/cordis.patch.yml',
+  ].sort())
+})
+
+test('runtimeName 与入口的 name 一致，required 与入口的 inject 逐项同序一致', t => {
+  const formal = 'src/formal-scene-plugin.ts'
+  const details = change => catalogDetails(t, change)
+  const edit = (from, to) => source => { source.entries[formal] = source.entries[formal].replace(from, to) }
+  // 两个方向都报：入口改了名称而目录没跟上，或目录写错。
+  assert.deepEqual(details(edit("'dsh-tunnel-formal-scene'", "'renamed'")),
+    ['dsh-tunnel-view/formal-scene 的 runtimeName「dsh-tunnel-formal-scene」与入口 src/formal-scene-plugin.ts 的 name「renamed」不一致'])
+  assert.deepEqual(details(source => { source.catalog[2].runtimeName = 'drifted' }),
+    ['dsh-tunnel-view/formal-scene 的 runtimeName「drifted」与入口 src/formal-scene-plugin.ts 的 name「dsh-tunnel-formal-scene」不一致'])
+  const inject = '与入口 src/formal-scene-plugin.ts 的 inject ["webServer","tunnelSceneAssets"] 不一致'
+  assert.deepEqual(details(source => { source.catalog[2].required = ['webServer'] }),
+    ['dsh-tunnel-view/formal-scene 的 required ["webServer"] ' + inject])
+  assert.deepEqual(details(source => { source.catalog[2].required = ['tunnelSceneAssets', 'webServer'] }),
+    ['dsh-tunnel-view/formal-scene 的 required ["tunnelSceneAssets","webServer"] ' + inject])
+  assert.deepEqual(details(edit('sceneAssetsService]', "sceneAssetsService, 'tools']")),
+    ['dsh-tunnel-view/formal-scene 的 required ["webServer","tunnelSceneAssets"] 与入口 src/formal-scene-plugin.ts 的 inject ["webServer","tunnelSceneAssets","tools"] 不一致'])
+  assert.deepEqual(details(edit('sceneAssetsService]', '...extra]')),
+    ['入口 src/formal-scene-plugin.ts 的 inject 不是可静态读取的字符串数组'])
+  // 渲染包入口经 index.ts 重导出 name 与 inject，漂移同样追得到。
+  assert.deepEqual(details(source => { source.catalog[3].runtimeName = 'drifted' }),
+    ['dsh-seedthree-renderer 的 runtimeName「drifted」与入口 ' + renderer + 'src/index.ts 的 name「dsh-seedthree-renderer」不一致'])
+})
+
+test('新增插件入口须同时登记五层架构表、publicExports、moduleId 与渲染包入口清单', t => {
+  assert.deepEqual(catalogDetails(t, source => {
+    source.manifest.exports['./telemetry'] = './dist/telemetry-plugin.js'
+    source.entries['src/telemetry-plugin.ts'] = "export const name = 'dsh-tunnel-telemetry'"
+    source.catalog.push({ id: 'telemetry', entry: 'dsh-tunnel-view/telemetry', runtimeName: 'dsh-tunnel-telemetry', required: [] })
+  }).sort(), [
+    'moduleId 把 dsh-tunnel-view/telemetry 解析到 dsh-tunnel-view/telemetry，与包导出对应的入口源码 src/telemetry-plugin.ts 不一致',
+    '插件入口 dsh-tunnel-view/telemetry 未在 publicExports 登记',
+    '入口源码 src/telemetry-plugin.ts 未在五层架构表（L0～L4）登记所属层级',
+  ].sort())
+  assert.deepEqual(catalogDetails(t, source => {
+    source.renderer.exports['./extra'] = './dist/extra.js'
+    source.entries[renderer + 'src/extra.ts'] = "export const name = 'dsh-seedthree-extra'"
+    source.catalog.push({ id: 'extra', entry: 'dsh-seedthree-renderer/extra', runtimeName: 'dsh-seedthree-extra', required: [] })
+  }), ['渲染包入口源码 ' + renderer + 'src/extra.ts 未在 rendererEntries 登记'])
+})
+
+test('目录元数据自洽：id、entry、runtimeName 唯一，exclusiveWith 指向另一个插件且双向对称', t => {
+  const details = change => catalogDetails(t, change)
+  assert.deepEqual(details(source => { source.catalog[2].id = 'core' }), ['id「core」重复'])
+  // 条目重复登记入口时，名称、依赖和被顶掉的入口会连带报出，这里只认重复本身。
+  assert.ok(details(source => { source.catalog[3].entry = 'dsh-tunnel-view/formal-scene' }).includes('entry「dsh-tunnel-view/formal-scene」重复'))
+  assert.deepEqual(details(source => { source.catalog[2].runtimeName = 'dsh-tunnel-view' }), [
+    'dsh-tunnel-view/formal-scene 的 runtimeName「dsh-tunnel-view」与入口 src/formal-scene-plugin.ts 的 name「dsh-tunnel-formal-scene」不一致',
+    'runtimeName「dsh-tunnel-view」重复',
+  ])
+  assert.deepEqual(details(source => { source.catalog[0].exclusiveWith = 'ghost' }), [
+    'exclusiveWith「ghost」不是目录中的其它插件',
+    'exclusiveWith 未双向对称：legacy-bundle 指向 core，对方为「ghost」',
+  ])
+  // 指向自己不算互斥对象。
+  assert.deepEqual(details(source => { source.catalog[0].exclusiveWith = 'core' }), [
+    'exclusiveWith「core」不是目录中的其它插件',
+    'exclusiveWith 未双向对称：legacy-bundle 指向 core，对方为「core」',
+  ])
+  assert.deepEqual(details(source => { delete source.catalog[1].exclusiveWith }),
+    ['exclusiveWith 未双向对称：core 指向 legacy-bundle，对方为「undefined」'])
+})
+
+test('目录与入口只读取字面量：目录不是数组字面量或条目含表达式时按违规报告', t => {
+  const files = { 'src/plugin-manager-catalog.ts': "export const pluginDirectory = shared" }
+  assert.deepEqual(checkArchitecture(fixture(t, files)).violations.map(({ rule }) => rule),
+    [catalogRule + '（找不到 pluginDirectory 数组字面量）'])
+  files['src/plugin-manager-catalog.ts'] = "export const pluginDirectory = [{ id: 'core', entry: 'dsh-tunnel-view', required: requiredOf() }]"
+  const rules = checkArchitecture(fixture(t, files)).violations.map(({ rule }) => rule)
+  assert.ok(rules.includes(catalogRule + '（条目不是可静态读取的对象字面量）'), rules.join('\n'))
 })

@@ -167,6 +167,170 @@ function moduleId(root, from, specifier) {
   return missing.startsWith('src/') ? missing.replace(/\.js$/, '.ts') : missing
 }
 
+// 插件目录是插件管理页的单一事实源：包导出、入口源码和架构登记任何一处改了而目录没跟上，都在这里报出。
+const catalogFile = 'src/plugin-manager-catalog.ts'
+export const catalogRule = '插件目录单一事实源（默认拒绝）：目录条目与两个包导出的插件入口、入口的 name 与 inject、架构登记逐项一致。'
+const unknown = Symbol('无法静态读取')
+
+/** 只读语法树取值，不执行被检查的源码：字符串、布尔、数组与对象字面量，以及它们引用的字符串常量。 */
+function sourceReader(root) {
+  const parsed = new Map()
+  const unwrap = node => node && (ts.isAsExpression(node) || ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node))
+    ? unwrap(node.expression) : node
+  /** 一个模块顶层的变量、导入与重导出关系。 */
+  const bindings = file => {
+    if (!parsed.has(file)) {
+      const info = { locals: new Map(), exported: new Set(), imports: new Map(), reexports: new Map(), stars: [] }
+      for (const node of ts.createSourceFile(file, readFileSync(join(root, file), 'utf8'), ts.ScriptTarget.Latest, true).statements) {
+        if (ts.isImportDeclaration(node) && node.importClause) {
+          const { name, namedBindings } = node.importClause
+          const from = { file: moduleId(root, file, node.moduleSpecifier.text) }
+          if (name) info.imports.set(name.text, { ...from, exported: 'default' })
+          for (const item of namedBindings && ts.isNamedImports(namedBindings) ? namedBindings.elements : []) {
+            info.imports.set(item.name.text, { ...from, exported: (item.propertyName ?? item.name).text })
+          }
+        } else if (ts.isVariableStatement(node)) {
+          const exported = node.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
+          for (const { name, initializer } of node.declarationList.declarations) if (ts.isIdentifier(name)) {
+            info.locals.set(name.text, initializer)
+            if (exported) info.exported.add(name.text)
+          }
+        } else if (ts.isExportDeclaration(node) && node.exportClause && ts.isNamedExports(node.exportClause)) {
+          const from = node.moduleSpecifier ? moduleId(root, file, node.moduleSpecifier.text) : file
+          for (const item of node.exportClause.elements) {
+            info.reexports.set(item.name.text, { file: from, exported: (item.propertyName ?? item.name).text })
+          }
+        } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+          info.stars.push(moduleId(root, file, node.moduleSpecifier.text))
+        }
+      }
+      parsed.set(file, info)
+    }
+    return parsed.get(file)
+  }
+  /** 名字对应的初始化表达式所在的模块，沿导入与重导出查找；exportedOnly 只认模块对外导出的常量。 */
+  const binding = (file, name, { seen = new Set(), exportedOnly = false } = {}) => {
+    const key = file + '#' + name
+    if (seen.has(key) || !existsSync(join(root, file))) return {}
+    seen.add(key)
+    try {
+      const info = bindings(file)
+      if (info.locals.has(name) && (!exportedOnly || info.exported.has(name))) return { file, node: info.locals.get(name) }
+      const origin = info.imports.get(name) ?? info.reexports.get(name)
+      const found = origin ? binding(origin.file, origin.exported, { seen }) : {}
+      return found.node ? found : info.stars.map(star => binding(star, name, { seen })).find(candidate => candidate.node) ?? {}
+    } finally {
+      seen.delete(key)
+    }
+  }
+  /** 常量标识符解析到它引用的字符串，如 sceneAssetsService → 'tunnelSceneAssets'；其它表达式返回 unknown。 */
+  const literal = (file, expression, seen = new Set()) => {
+    const node = unwrap(expression)
+    if (!node) return unknown
+    if (ts.isStringLiteral(node)) return node.text
+    if (ts.isArrayLiteralExpression(node)) {
+      const values = node.elements.map(element => literal(file, element, seen))
+      return values.includes(unknown) ? unknown : values
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      const entries = node.properties.map(property => [property.name?.text,
+        ts.isPropertyAssignment(property) ? literal(file, property.initializer, seen) : unknown])
+      return entries.some(([key, value]) => key === undefined || value === unknown) ? unknown : Object.fromEntries(entries)
+    }
+    if (node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword) return node.kind === ts.SyntaxKind.TrueKeyword
+    if (ts.isIdentifier(node)) {
+      const { file: origin, node: initializer } = binding(file, node.text, { seen })
+      return initializer ? literal(origin, initializer, seen) : unknown
+    }
+    return unknown
+  }
+  return { binding, literal }
+}
+
+function catalogViolations(root) {
+  if (!existsSync(join(root, catalogFile))) return []
+  const report = (line, detail, ...path) => ({ chain: [catalogFile, ...path], line, rule: `${catalogRule}（${detail}）` })
+  const readJson = file => existsSync(join(root, file)) ? JSON.parse(readFileSync(join(root, file), 'utf8')) : undefined
+  const packages = ['', renderer].map(dir => [dir, readJson(dir + '/package.json')]).filter(([, manifest]) => manifest)
+  // 契约（主包 ./x-contract、渲染包 ./contract）与静态文件不是插件入口；入口产物按 dist ↔ src 对应源码。
+  const exported = packages.flatMap(([dir, manifest]) => Object.entries(manifest.exports ?? {}).flatMap(([key, value]) => {
+    const target = typeof value === 'string' ? value : value?.default
+    if (typeof target !== 'string' || /^\.\/(?:[a-z0-9-]+-)?contract$/.test(key) || !/^\.\/dist\/.+\.js$/.test(target)) return []
+    return [{ entry: manifest.name + key.slice(1), source: join(dir, target.replace(/^\.\/dist\//, 'src/').replace(/\.js$/, '.ts')), own: manifest }]
+  }))
+  const ast = ts.createSourceFile(catalogFile, readFileSync(join(root, catalogFile), 'utf8'), ts.ScriptTarget.Latest, true)
+  const lineOf = node => ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1
+  const declaration = ast.statements.filter(ts.isVariableStatement).flatMap(statement => statement.declarationList.declarations)
+    .find(({ name }) => ts.isIdentifier(name) && name.text === 'pluginDirectory')
+  const elements = declaration && ts.isArrayLiteralExpression(declaration.initializer) ? declaration.initializer.elements : []
+  if (!elements.length) return [report(declaration ? lineOf(declaration) : 1, '找不到 pluginDirectory 数组字面量', 'pluginDirectory')]
+  const { binding, literal } = sourceReader(root)
+  const catalog = elements.map(element => {
+    const value = literal(catalogFile, element)
+    return value === unknown ? { line: lineOf(element), invalid: true } : { line: lineOf(element), ...value }
+  })
+  const violations = catalog.filter(plugin => plugin.invalid).map(plugin => report(plugin.line, '条目不是可静态读取的对象字面量'))
+  const plugins = catalog.filter(plugin => !plugin.invalid)
+  // 入口完整性：两个包导出的插件入口都要登记，登记的也必须真实导出。
+  for (const { entry } of exported) if (!plugins.some(plugin => plugin.entry === entry)) {
+    violations.push(report(lineOf(declaration), `未登记入口 ${entry}`, entry))
+  }
+  const rootPackage = packages[0]?.[1]
+  for (const plugin of plugins) {
+    const { line, entry } = plugin
+    const origin = exported.find(item => item.entry === entry)
+    if (!origin) {
+      violations.push(report(line, `登记了未导出的插件入口 ${entry}`, entry))
+      continue
+    }
+    const { source } = origin
+    if (!existsSync(join(root, source))) {
+      violations.push(report(line, `入口 ${entry} 对应的源码 ${source} 不存在`, entry))
+      continue
+    }
+    const read = name => {
+      const { file, node } = binding(source, name, { exportedOnly: true })
+      return node ? literal(file, node) : undefined
+    }
+    const name = read('name'), inject = read('inject') ?? []
+    if (typeof name !== 'string') violations.push(report(line, `入口 ${source} 未导出字符串常量 name`, entry))
+    else if (name !== plugin.runtimeName) {
+      violations.push(report(line, `${entry} 的 runtimeName「${plugin.runtimeName}」与入口 ${source} 的 name「${name}」不一致`, entry))
+    }
+    if (!Array.isArray(inject)) violations.push(report(line, `入口 ${source} 的 inject 不是可静态读取的字符串数组`, entry))
+    else if (JSON.stringify(inject) !== JSON.stringify(plugin.required)) {
+      violations.push(report(line, `${entry} 的 required ${JSON.stringify(plugin.required)} 与入口 ${source} 的 inject ${JSON.stringify(inject)} 不一致`, entry))
+    }
+    // 架构登记：主包入口须进五层架构表、公开导出与 moduleId 映射，渲染包入口须进入口清单。
+    if (origin.own !== rootPackage) {
+      if (!rendererEntries.includes(source)) violations.push(report(line, `渲染包入口源码 ${source} 未在 rendererEntries 登记`, entry))
+      continue
+    }
+    const mapped = moduleId(root, 'package.json', entry)
+    if (!layerOf(source)) violations.push(report(line, `入口源码 ${source} 未在五层架构表（L0～L4）登记所属层级`, entry))
+    if (!publicExports.includes(entry)) violations.push(report(line, `插件入口 ${entry} 未在 publicExports 登记`, entry))
+    if (mapped !== source) {
+      violations.push(report(line, `moduleId 把 ${entry} 解析到 ${mapped}，与包导出对应的入口源码 ${source} 不一致`, entry))
+    }
+  }
+  // 元数据自洽：标识唯一，互斥关系指向目录中的另一个插件且双向对称。
+  for (const [field, label] of [['id', 'id'], ['entry', 'entry'], ['runtimeName', 'runtimeName']]) {
+    const seen = new Set()
+    for (const plugin of plugins) {
+      if (seen.has(plugin[field])) violations.push(report(plugin.line, `${label}「${plugin[field]}」重复`, plugin[field]))
+      seen.add(plugin[field])
+    }
+  }
+  for (const plugin of plugins.filter(item => item.exclusiveWith)) {
+    const counterpart = plugins.find(other => other !== plugin && other.id === plugin.exclusiveWith)
+    if (!counterpart) violations.push(report(plugin.line, `exclusiveWith「${plugin.exclusiveWith}」不是目录中的其它插件`, plugin.id))
+    else if (counterpart.exclusiveWith !== plugin.id) {
+      violations.push(report(plugin.line, `exclusiveWith 未双向对称：${plugin.id} 指向 ${counterpart.id}，对方为「${counterpart.exclusiveWith}」`, plugin.id))
+    }
+  }
+  return violations
+}
+
 export function checkArchitecture(root, { strictLayers = false } = {}) {
   const files = sourceDirs.map(dir => join(root, dir)).filter(existsSync)
     .flatMap(dir => readdirSync(dir, { recursive: true, withFileTypes: true }))
@@ -235,6 +399,7 @@ export function checkArchitecture(root, { strictLayers = false } = {}) {
       violations.push({ chain: [module, text], line, rule })
     }
   }
+  violations.push(...catalogViolations(root))
   return { modules: modules.length, violations }
 }
 
