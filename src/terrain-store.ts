@@ -1,0 +1,336 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { HttpDomainError } from './domain-error.js'
+import { inspectGlbStream, type GlbMesh, type Bounds } from './glb-inspect.js'
+import { terrainApiPath, terrainExtensionModuleUrl, type PublishedTerrainModel, type ResolvedContainerTerrain } from './terrain-contract.js'
+import { normalizeTerrainBinding, type NormalizedTerrainBinding } from './terrain-rules.js'
+import { connectTerrainStorage, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
+
+export const defaultMaxUploadBytes = 1024 ** 3
+const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] }
+const assetUrl = (id: number) => terrainApiPath + '/assets/' + id
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
+const conflict = () => new HttpDomainError(409, '地形记录已变更，请刷新后重试。')
+
+function label(value: unknown, field: string) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 255) throw new HttpDomainError(400, field + '无效。')
+  return value.trim()
+}
+
+function revision(value: unknown) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new HttpDomainError(400, 'expectRevision 须为非负整数。')
+  return value
+}
+
+function json<T>(field: unknown): T {
+  return typeof field === 'string' ? JSON.parse(field) : field as T
+}
+
+function model(row: Row) {
+  return {
+    id: Number(row.id), name: String(row.name), currentVersionId: row.current_version_id === null ? null : Number(row.current_version_id),
+    revision: Number(row.revision),
+  }
+}
+
+function version(row: Row) {
+  return {
+    id: Number(row.id), modelId: Number(row.model_id), version: String(row.version), fileSize: Number(row.file_size),
+    sha256: String(row.sha256), revision: Number(row.revision), meshes: json<GlbMesh[]>(row.meshes), bounds: json<Bounds | null>(row.bounds),
+    transform: json<ResolvedContainerTerrain['asset']['transform']>(row.transform),
+  }
+}
+
+function binding(row: Row) {
+  return {
+    containerId: String(row.container_id), revision: Number(row.revision), modelId: row.model_id === null ? null : Number(row.model_id),
+    enabled: Boolean(row.enabled), meshPattern: row.mesh_pattern === null ? undefined : String(row.mesh_pattern),
+    position: json<NormalizedTerrainBinding['position']>(row.position), rotation: json<NormalizedTerrainBinding['rotation']>(row.rotation),
+    bend: json<NormalizedTerrainBinding['bend']>(row.bend),
+  }
+}
+
+export async function openTerrainStore(config: TerrainStorageConfig = {}) {
+  const max = config.maxUploadBytes ?? defaultMaxUploadBytes
+  if (!Number.isSafeInteger(max) || max <= 0) throw new Error('terrain.maxUploadBytes 须为正整数。')
+  const storage = await connectTerrainStorage(config)
+  const store = new TerrainStore(storage, max)
+  try { await store.init(); return store }
+  catch (error) { await storage.close(); throw error }
+}
+
+export class TerrainStore {
+  private readonly models: string
+  private readonly versions: string
+  private readonly bindings: string
+
+  constructor(private readonly storage: TerrainStorage, readonly maxUploadBytes: number) {
+    const prefix = storage.remote ? 'tunnel_view.' : ''
+    this.models = prefix + 'terrain_models'
+    this.versions = prefix + 'terrain_versions'
+    this.bindings = prefix + 'terrain_container_bindings'
+  }
+
+  get mode() { return this.storage.remote ? 'PostgreSQL + MinIO' : 'SQLite' }
+
+  private createTables() {
+    const { remote } = this.storage
+    const pk = remote ? 'BIGSERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT'
+    const doc = remote ? 'JSONB' : 'TEXT'
+    const timestamp = remote ? 'TIMESTAMPTZ' : 'TEXT'
+    return this.storage.transaction(async q => {
+      if (remote) {
+        const [existing] = await q(`SELECT to_regnamespace('tunnel_view') IS NOT NULL AS schema_exists,
+          to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AS ready`,
+        [this.models, this.versions, this.bindings])
+        if (existing.ready) return
+        if (!existing.schema_exists) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+      }
+      await q(`CREATE TABLE IF NOT EXISTS ${this.models} (id ${pk}, name TEXT NOT NULL UNIQUE, current_version_id BIGINT,
+        revision INTEGER NOT NULL DEFAULT 1, deleting BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+      await q(`CREATE TABLE IF NOT EXISTS ${this.versions} (id ${pk}, model_id BIGINT NOT NULL REFERENCES ${this.models}(id) ON DELETE CASCADE,
+        version TEXT NOT NULL, file_size BIGINT NOT NULL, sha256 TEXT, object_key TEXT NOT NULL UNIQUE, upload_token TEXT,
+        meshes ${doc} NOT NULL DEFAULT '[]', bounds ${doc}, transform ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+        reserved_revision INTEGER NOT NULL, cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE, notes TEXT, created_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(model_id, version))`)
+      await q(`CREATE TABLE IF NOT EXISTS ${this.bindings} (container_id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL,
+        model_id BIGINT REFERENCES ${this.models}(id) ON DELETE RESTRICT, mesh_pattern TEXT, position ${doc} NOT NULL,
+        rotation ${doc} NOT NULL, bend ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+    })
+  }
+
+  async init() {
+    try {
+      await this.createTables()
+    } catch (error) {
+      // Concurrent first installs can collide on PostgreSQL's schema/type/relation indexes even with
+      // IF NOT EXISTS. The winner commits all three tables together; recheck them in a fresh transaction.
+      const code = (error as NodeJS.ErrnoException).code
+      if (!this.storage.remote || !['23505', '42P06', '42P07', '42710'].includes(code ?? '')) throw error
+      await this.createTables()
+    }
+    // Retry durable compensations. A token being consumed alone does not mean the upload has failed:
+    // another server may still be streaming it.
+    const discarded = await this.storage.transaction(q => q(`SELECT id, object_key FROM ${this.versions} WHERE cleanup_pending`), true)
+    for (const row of discarded) await this.discardUpload(Number(row.id), String(row.object_key))
+    // Finish physical deletion if the previous process stopped after saving the tombstone.
+    const pending = await this.storage.transaction(q => q(`SELECT id FROM ${this.models} WHERE deleting`), true)
+    for (const row of pending) await this.purgeModel(Number(row.id))
+  }
+
+  close() { return this.storage.close() }
+
+  private async liveModel(q: Query, id: number, lock = '') {
+    const [row] = await q(`SELECT * FROM ${this.models} WHERE id = ? AND NOT deleting` + (this.storage.remote ? lock : ''), [id])
+    if (!row) throw new HttpDomainError(404, '地形模型不存在。')
+    return model(row)
+  }
+
+  snapshot() {
+    return this.storage.transaction(async q => {
+      const models = (await q(`SELECT * FROM ${this.models} WHERE NOT deleting ORDER BY id`)).map(model)
+      const versions = (await q(`SELECT v.* FROM ${this.versions} v JOIN ${this.models} m ON m.id = v.model_id
+        WHERE v.sha256 IS NOT NULL AND NOT m.deleting ORDER BY v.id`)).map(version)
+      const bindings = (await q(`SELECT * FROM ${this.bindings} ORDER BY container_id`)).map(binding)
+      // The directory revision also changes on deletion without introducing a shared counter or lock.
+      const keys = [models.map(m => [m.id, m.revision]), bindings.map(b => [b.containerId, b.revision])]
+      return { models, versions, bindings, revision: createHash('sha256').update(JSON.stringify(keys)).digest('hex') }
+    }, true)
+  }
+
+  createModel(input: unknown) {
+    const name = label(input, '地形名称')
+    return this.storage.transaction(async q => {
+      const [row] = await q(`INSERT INTO ${this.models} (name) VALUES (?) ON CONFLICT(name) DO NOTHING RETURNING *`, [name])
+      if (!row) throw new HttpDomainError(409, '该地形名称已被使用。')
+      return model(row)
+    })
+  }
+
+  reserve(id: number, input: Record<string, unknown>) {
+    const expected = revision(input.expectRevision)
+    if (!/\.glb$/i.test(label(input.fileName, '文件名'))) throw new HttpDomainError(400, '请选择 GLB 文件。')
+    const size = input.fileSize
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 20) throw new HttpDomainError(400, 'GLB 文件大小无效。')
+    if (size > this.maxUploadBytes) throw new HttpDomainError(413, 'GLB 文件超过上传上限。')
+    return this.storage.transaction(async q => {
+      const row = await this.liveModel(q, id, ' FOR UPDATE')
+      if (row.revision !== expected) throw conflict()
+      const name = input.version === undefined ? 'v' + expected : label(input.version, '版本名')
+      // A closed tab or interrupted process may have left a reservation. Its replacement gets a fresh ID, token and key.
+      const [pending] = await q(`SELECT id, upload_token, object_key FROM ${this.versions} WHERE model_id = ? AND version = ? AND sha256 IS NULL`,
+        [id, name])
+      if (pending) {
+        if (pending.upload_token === null) await this.storage.objects.remove(String(pending.object_key))
+        await q(`DELETE FROM ${this.versions} WHERE id = ? AND sha256 IS NULL`, [Number(pending.id)])
+      }
+      const uploadToken = randomUUID()
+      const [saved] = await q(`INSERT INTO ${this.versions} (model_id, version, file_size, object_key, upload_token, transform, reserved_revision, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(model_id, version) DO NOTHING RETURNING id`,
+      [id, name, size, 'terrain/' + randomUUID() + '.glb', tokenHash(uploadToken), JSON.stringify(defaultTransform), expected + 1, typeof input.notes === 'string' ? input.notes : null])
+      if (!saved) throw new HttpDomainError(409, '该地形已存在同名版本。')
+      await q(`UPDATE ${this.models} SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND revision = ?`, [id, expected])
+      const versionId = Number(saved.id)
+      return { versionId, uploadToken, uploadUrl: assetUrl(versionId) + '?upload=' + uploadToken, revision: expected + 1 }
+    })
+  }
+
+  async upload(id: number, token: string | null, source: AsyncIterable<Uint8Array>, signal?: AbortSignal) {
+    const invalid = () => new HttpDomainError(404, '地形上传地址已失效。')
+    if (!token) throw invalid()
+    // Consume the capability before reading the body. A concurrent PUT can never publish this object.
+    const [slot] = await this.storage.transaction(q => q(`UPDATE ${this.versions} SET upload_token = NULL, revision = revision + 1
+      WHERE id = ? AND upload_token = ? AND sha256 IS NULL RETURNING model_id, file_size, object_key, reserved_revision, revision`, [id, tokenHash(token)]))
+    if (!slot) throw invalid()
+    const key = String(slot.object_key)
+    const exact = Number(slot.file_size)
+    const temporary = join(this.storage.tempDir, '.terrain-' + randomUUID() + '.partial')
+    const hash = createHash('sha256')
+    let written = 0
+    let putting = false
+    async function* chunks() {
+      for await (const chunk of source) {
+        written += chunk.byteLength
+        if (written > exact) throw new HttpDomainError(413, '文件大小超出预留值。')
+        hash.update(chunk)
+        yield chunk
+      }
+    }
+    try {
+      if (exact > this.maxUploadBytes) throw new HttpDomainError(413, 'GLB 文件超过当前上传上限。')
+      await pipeline(chunks(), createWriteStream(temporary, { flags: 'wx', mode: 0o600 }), { signal })
+      if (written !== exact) throw new HttpDomainError(400, '文件大小与预留值不一致。')
+      const { meshes, metadata } = await inspectGlbStream(createReadStream(temporary), written)
+      const digest = hash.digest('hex')
+      putting = true
+      await this.storage.objects.put(temporary, key)
+      signal?.throwIfAborted()
+      return await this.storage.transaction(async q => {
+        const [current] = await q(`UPDATE ${this.models} SET current_version_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ? AND revision = ? AND NOT deleting RETURNING *`, [id, Number(slot.model_id), Number(slot.reserved_revision)])
+        if (!current) throw conflict()
+        const [saved] = await q(`UPDATE ${this.versions} SET sha256 = ?, meshes = ?, bounds = ?, revision = revision + 1
+          WHERE id = ? AND revision = ? RETURNING id`,
+        [digest, JSON.stringify(meshes), JSON.stringify(metadata?.boundingBox ?? null), id, Number(slot.revision)])
+        if (!saved) throw conflict()
+        return { versionId: id, sha256: digest, fileSize: written, model: model(current) }
+      })
+    } catch (error) {
+      if (putting) {
+        // Record cleanup before touching MinIO. If COMMIT succeeded but its acknowledgement was lost,
+        // the row already contains a hash and must retain its published object.
+        const [failed] = await this.storage.transaction(q => q(`UPDATE ${this.versions} SET cleanup_pending = TRUE
+          WHERE id = ? AND sha256 IS NULL AND revision = ? RETURNING id`, [id, Number(slot.revision)]))
+        if (failed) await this.discardUpload(id, key)
+        else {
+          // A competing delete or reservation may have reclaimed this row before the late PUT completed.
+          const [row] = await this.storage.transaction(q => q(`SELECT sha256 FROM ${this.versions} WHERE id = ?`, [id]), true)
+          if (!row) await this.storage.objects.remove(key)
+        }
+      } else {
+        await this.storage.transaction(q => q(`DELETE FROM ${this.versions} WHERE id = ? AND sha256 IS NULL AND revision = ?`, [id, Number(slot.revision)]))
+      }
+      throw error
+    } finally {
+      await rm(temporary, { force: true })
+    }
+  }
+
+  private async discardUpload(id: number, key: string) {
+    await this.storage.objects.remove(key)
+    await this.storage.transaction(q => q(`DELETE FROM ${this.versions} WHERE id = ? AND cleanup_pending`, [id]))
+  }
+
+  async download(id: number) {
+    const [row] = await this.storage.transaction(q => q(`SELECT v.object_key, v.sha256, v.file_size FROM ${this.versions} v
+      JOIN ${this.models} m ON m.id = v.model_id WHERE v.id = ? AND v.sha256 IS NOT NULL AND NOT m.deleting`, [id]), true)
+    if (!row) throw new HttpDomainError(404, '找不到已上传的地形版本。')
+    try {
+      return { stream: await this.storage.objects.get(String(row.object_key)), size: Number(row.file_size), sha256: String(row.sha256) }
+    } catch (error) {
+      if (['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')) throw new HttpDomainError(404, '地形文件缺失。')
+      throw error
+    }
+  }
+
+  switchVersion(id: number, versionId: number, expected: unknown) {
+    const rev = revision(expected)
+    return this.storage.transaction(async q => {
+      const row = await this.liveModel(q, id, ' FOR UPDATE')
+      if (row.revision !== rev) throw conflict()
+      const [ready] = await q(`SELECT id FROM ${this.versions} WHERE id = ? AND model_id = ? AND sha256 IS NOT NULL`, [versionId, id])
+      if (!ready) throw new HttpDomainError(404, '该地形没有这个已上传版本。')
+      const [saved] = await q(`UPDATE ${this.models} SET current_version_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND revision = ? RETURNING *`, [versionId, id, rev])
+      if (!saved) throw conflict()
+      return model(saved)
+    })
+  }
+
+  bind(containerId: string, input: Record<string, unknown>) {
+    const expected = revision(input.expectRevision)
+    const b = normalizeTerrainBinding(input)
+    const params = [b.enabled, b.modelId, b.meshPattern ?? null, JSON.stringify(b.position), JSON.stringify(b.rotation), JSON.stringify(b.bend)]
+    return this.storage.transaction(async q => {
+      if (b.modelId !== null) await this.liveModel(q, b.modelId, ' FOR SHARE')
+      const [saved] = expected === 0
+        ? await q(`INSERT INTO ${this.bindings} (enabled, model_id, mesh_pattern, position, rotation, bend, container_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(container_id) DO NOTHING RETURNING *`, [...params, containerId])
+        : await q(`UPDATE ${this.bindings} SET enabled = ?, model_id = ?, mesh_pattern = ?, position = ?, rotation = ?, bend = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+          WHERE container_id = ? AND revision = ? RETURNING *`, [...params, containerId, expected])
+      if (!saved) throw conflict()
+      return binding(saved)
+    })
+  }
+
+  private async purgeModel(id: number) {
+    const keys = await this.storage.transaction(q => q(`SELECT object_key FROM ${this.versions} WHERE model_id = ?`, [id]), true)
+    for (const { object_key } of keys) await this.storage.objects.remove(String(object_key))
+    await this.storage.transaction(q => q(`DELETE FROM ${this.models} WHERE id = ? AND deleting`, [id]))
+  }
+
+  async deleteModel(id: number, expected: unknown) {
+    const rev = revision(expected)
+    await this.storage.transaction(async q => {
+      const [row] = await q(`SELECT revision, deleting FROM ${this.models} WHERE id = ?` + (this.storage.remote ? ' FOR UPDATE' : ''), [id])
+      if (!row) throw new HttpDomainError(404, '地形模型不存在。')
+      if (Number(row.revision) !== rev) throw conflict()
+      if (row.deleting) return
+      const [used] = await q(`SELECT container_id FROM ${this.bindings} WHERE model_id = ? LIMIT 1`, [id])
+      if (used) throw new HttpDomainError(409, '地形仍绑定在容器 ' + used.container_id + '。')
+      await q(`UPDATE ${this.models} SET deleting = TRUE WHERE id = ? AND revision = ?`, [id, rev])
+    })
+    await this.purgeModel(id)
+  }
+
+  resolveForContainer(containerId: string): Promise<ResolvedContainerTerrain | null> {
+    return this.storage.transaction(async q => {
+      const [row] = await q(`SELECT b.*, m.name, v.id AS version_id, v.sha256, v.file_size, v.transform
+        FROM ${this.bindings} b JOIN ${this.models} m ON m.id = b.model_id JOIN ${this.versions} v ON v.id = m.current_version_id
+        WHERE b.container_id = ? AND b.enabled AND NOT m.deleting`, [containerId])
+      if (!row) return null
+      const { revision, position, rotation, bend, meshPattern } = binding(row)
+      return { containerId, revision, bend, extensionModuleUrl: terrainExtensionModuleUrl, asset: {
+        terrainModelId: Number(row.model_id), terrainVersionId: Number(row.version_id), name: String(row.name),
+        assetKey: String(row.sha256), url: assetUrl(Number(row.version_id)), bytes: Number(row.file_size),
+        position, rotation, transform: json(row.transform), meshPattern,
+      } }
+    }, true)
+  }
+
+  listPublishedModels(): Promise<PublishedTerrainModel[]> {
+    return this.storage.transaction(async q => {
+      const rows = await q(`SELECT v.*, m.name FROM ${this.models} m JOIN ${this.versions} v ON v.id = m.current_version_id WHERE NOT m.deleting ORDER BY m.id`)
+      return rows.map(row => {
+        const v = version(row)
+        return {
+          modelId: v.modelId, modelName: String(row.name), versionId: v.id, version: v.version,
+          sha256: v.sha256, filePath: String(row.object_key), fileSize: v.fileSize, glbUrl: assetUrl(v.id),
+          meshes: v.meshes.flatMap(m => m.primitives.map(p => ({ ...p, name: m.name, glbNodePath: m.glbNodePath }))),
+        }
+      })
+    }, true)
+  }
+}

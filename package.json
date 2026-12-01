@@ -91,6 +91,14 @@
       "types": "./dist/viewport-interaction-contract.d.ts",
       "default": "./dist/viewport-interaction-contract.js"
     },
+    "./terrain": {
+      "types": "./dist/terrain-plugin.d.ts",
+      "default": "./dist/terrain-plugin.js"
+    },
+    "./terrain-contract": {
+      "types": "./dist/terrain-contract.d.ts",
+      "default": "./dist/terrain-contract.js"
+    },
     "./vegetation": {
       "types": "./dist/vegetation-plugin.d.ts",
       "default": "./dist/vegetation-plugin.js"
@@ -109,6 +117,7 @@
     "!web/viewport-core.js",
     "!web/viewport-extension.js",
     "!web/viewport-interaction",
+    "!web/terrain",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",

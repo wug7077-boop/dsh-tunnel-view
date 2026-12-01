@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "地形配置面板",
+  "entry": "index.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "style.css"
+  ],
+  "createdAt": "2026-12-01T17:19:54.912Z",
+  "updatedAt": "2026-12-01T17:19:54.912Z",
+  "sourceSkillId": "od:prototype:web-prototype",
+  "metadata": {
+    "brief": {
+      "text": "地形插件管理配置面板，模型版本上传与容器绑定"
+    }
+  }
+}

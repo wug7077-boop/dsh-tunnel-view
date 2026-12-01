@@ -104,6 +104,13 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
   },
   {
+    id: 'terrain', name: '地形', entry: 'dsh-tunnel-view/terrain', runtimeName: 'dsh-tunnel-terrain', layer: '可选',
+    summary: '管理地形 GLB 版本、容器位姿与远距弯曲，通过只读服务提供地形与逐面信息。',
+    services: ['tunnelTerrain'], required: ['webServer'], optional: ['tunnelFormalContainerDirectory'],
+    pages: [], api: ['/twin/api/terrain', '/twin/terrain/assets/viewport-extension.js', '/twin/terrain/assets/config-panel.js'],
+    configuration: 'storageConfigFile 指定远端仓储，stateFile 指定本地 SQLite 文件，maxUploadBytes 调整单文件上限。', bootstrap: true,
+  },
+  {
     id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',
     runtimeName: 'dsh-tunnel-viewport-interaction', layer: '可选',
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',

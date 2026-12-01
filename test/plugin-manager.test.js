@@ -481,7 +481,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
 
 test('专属功能架构图的结构与代码锚点可核对，停用后恢复通用图', async t => {
   const ids = ['core', 'legacy-bundle', 'assets', 'formal-scene', 'scene-verification', 'environment',
-    'image-adjustments', 'vegetation', 'dialogue-workbench', 'dictionaries', 'plugin-manager']
+    'image-adjustments', 'terrain', 'vegetation', 'dialogue-workbench', 'dictionaries', 'plugin-manager']
   for (const id of ids) {
     const markup = architectureOf(id)
     assert.ok(markup, `${id} 缺少专属功能架构图`)
@@ -527,4 +527,57 @@ test('专属功能架构图的结构与代码锚点可核对，停用后恢复�
   const { data: stopped } = await detail('dictionaries')
   assert.match(stopped.architecture, /data-node-id="dependency:webServer"/)
   assert.match(stopped.architecture, /data-node-id="api:\/twin\/api\/dictionaries"/)
+})
+
+test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后释放全部资源', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'terrain-plugin-manager-home-'))
+  const previousHome = process.env.DSH_HOME
+  const previousConfig = process.env.DSH_TUNNEL_STORAGE_CONFIG
+  delete process.env.DSH_TUNNEL_STORAGE_CONFIG
+  if (process.env.TERRAIN_TEST_STORAGE_CONFIG) {
+    await writeFile(join(home, 'storage-config.json'), await readFile(process.env.TERRAIN_TEST_STORAGE_CONFIG), { mode: 0o600 })
+  }
+  process.env.DSH_HOME = home
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    if (previousConfig !== undefined) process.env.DSH_TUNNEL_STORAGE_CONFIG = previousConfig
+    await rm(home, { recursive: true, force: true })
+  })
+  const { ctx, list, detail, change, clear, request } = await open(t)
+  const initial = await list()
+  assert.equal(row(initial, 'terrain').status, 'unassembled')
+  assert.equal((await request('/twin/api/terrain')).status, 404)
+  assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 404)
+
+  const { data: enabled } = await change('terrain', 'enable')
+  assert.equal(row(enabled, 'terrain').status, 'running')
+  assert.equal((await request('/twin/api/terrain')).status, 200)
+  assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 200)
+  assert.equal((await request('/twin/terrain/assets/viewport-extension.js')).status, 200)
+  const view = (await detail('terrain')).data
+  assert.equal(view.status, 'running')
+  assert.equal(view.runtimeConfig.panelModuleUrl, '/twin/terrain/assets/config-panel.js')
+  assert.match(view.topology, /地形/)
+  assert.match(view.architecture, /地形/)
+  assert.equal(view.diagnostics.canClear, true)
+  assert.ok(view.diagnostics.summary.includes(process.env.TERRAIN_TEST_STORAGE_CONFIG ? 'PostgreSQL + MinIO' : 'SQLite'))
+  assert.deepEqual(view.diagnostics.events, [])
+
+  const origin = new URL((await request('/twin/plugins')).url).origin
+  await request('/twin/api/terrain/telemetry', { method: 'POST', headers: { origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ level: 'info', message: 'manager lifecycle probe' }) })
+  assert.equal((await detail('terrain')).data.diagnostics.events.length, 1)
+  await clear('terrain', { headers: { origin } })
+  assert.deepEqual((await detail('terrain')).data.diagnostics.events, [])
+
+  await change('terrain', 'disable')
+  assert.equal(row(await list(), 'terrain').status, 'disabled')
+  assert.equal((await request('/twin/api/terrain')).status, 404)
+  assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 404)
+  assert.equal((await detail('terrain')).data.runtimeConfig.panelModuleUrl, undefined)
+  assert.equal((await detail('terrain')).data.diagnostics.canClear, false)
+  await change('terrain', 'enable')
+  assert.equal(row(await list(), 'terrain').status, 'running')
+  assert.equal((await request('/twin/api/terrain')).status, 200)
 })

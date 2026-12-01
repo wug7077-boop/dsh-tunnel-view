@@ -7,6 +7,7 @@
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
 | 主插件 | `dsh-tunnel-view` | 管理线路查询与线路页，通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
 | 旧组合兼容插件 | `dsh-tunnel-view/legacy-bundle` | 承接旧组合 profile 的资产、正式场景、预设管理与验证装配（不含线路域），与主插件互斥。[兼容入口](../../src/legacy-bundle-plugin.ts) |
+| 地形插件 | `dsh-tunnel-view/terrain` | 在插件详情管理独立的 GLB 版本与容器绑定，提供 `tunnelTerrain` 及远距弯曲扩展。依赖 `webServer`，支持从插件管理启用。[入口](../../src/terrain-plugin.ts) |
 | 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
 | 可选业务插件（默认 bundle 装配） | `dsh-tunnel-view/viewport-interaction` | 保存拾取、颗粒度与双击聚焦配置，提供正式大屏按需加载的浏览器模块和受保护的配置、候选、调试接口。[视口交互装配与 API](#视口交互配置) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
@@ -24,6 +25,7 @@
 | 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名、接口类型与 `PresetReferenceProvider` 反向引用协议。 |
+| 普通包导出 | `dsh-tunnel-view/terrain-contract` | 地形服务名、容器解析、发布清单、删除守卫与受保护资源路径。[契约](../../src/terrain-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/image-adjustments-contract` | 提供图像调整只读服务名与快照类型。 |
 | 普通包导出 | `dsh-tunnel-view/viewport-interaction-contract` | 提供 `tunnelViewportInteraction`、HTTP 路径、配置快照、候选与调试事件类型。[契约源码](../../src/viewport-interaction-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/dialogue-workbench-contract` | 提供能力登记表 `tunnelDialogueCapabilities`、工作台服务名和运行任务与结果类型。 |
@@ -265,6 +267,26 @@
 2. **内核不按运行参数分流。** 两个场景的差异只出现在各自的入口文件里，内核里不留双模分支，也不认识正式场景的概念。
 3. **扩展只经内核句柄协作。** 扩展不另建渲染器、相机或控制器监听；逐帧用的资源在 `onInit` 里创建，在 `dispose` 里释放。
 4. **验证产物保持精简。** [`test/viewport-core.test.js`](../../test/viewport-core.test.js) 用压缩后仍保留的属性名、着色器 uniform 和 `data-*` 键对照两个构建产物，验证入口不得含正式实现。
+
+## 独立地形插件
+
+在「系统管理 → 插件管理 → 地形」启用后，进入「插件配置项」维护模型、版本和容器绑定。宿主提供鉴权，所有地形路由均禁用响应缓存。浏览器在配置保存和启停成功后通过 `tunnel-terrain` 广播变更。架构拓扑显示实际存储模式及正式容器目录的在线状态，运行诊断保留最近 200 条事件。
+
+| 操作 | 受保护接口 |
+| --- | --- |
+| 读取模型、已上传版本、容器、绑定及目录修订 | `GET /twin/api/terrain` |
+| 创建或删除模型 | `POST /models`、`DELETE /models/:id` |
+| 预留上传位 | `POST /models/:id/versions`，提交 `fileName`、`fileSize`、`version` 和模型的 `expectRevision` |
+| 上传或下载 GLB | 对返回的 `uploadUrl` 使用一次 `PUT`，发布成功后从 `GET /assets/:versionId` 流式下载 |
+| 切换已上传的历史版本 | `PUT /models/:id/current-version` |
+| 保存地形绑定 | `PUT /containers/:containerId`，含模型、位姿、可选网格名前缀与弯曲配置 |
+| 读取、追加、清空诊断 | `GET /telemetry`、`POST /telemetry`、`DELETE /telemetry` |
+
+表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建绑定使用 0。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。绑定（含停用的绑定）或在线引用守卫命中时，删除返回 409。绑定目录优先取自 `tunnelFormalContainerDirectory`，离线时读取 `catalogFile` 或随包目录。
+
+地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形三表的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
+
+视口扩展模块导出 `createTerrainViewportExtension({ bend, meshPattern })`。用 `attach(root)` 挂到地形模型，`bendObject(group)` 或 `bendInstanced(mesh)` 对普通摆放执行刚性位移，卸载时调用 `dispose()`。弯曲始终使用世界 XZ 平面到原点的距离，位移沿世界 Y 轴。服务调用方经 `tunnelTerrain.resolveForContainer` 取得当前版本、位姿和扩展 URL，经 `listPublishedModels` 取得模型及其 primitive 索引。
 
 ## 视口交互配置
 
