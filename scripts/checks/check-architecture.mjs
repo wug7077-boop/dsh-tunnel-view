@@ -15,7 +15,7 @@ const vegetation = 'src/vegetation-plugin.ts'
 const pluginManager = 'src/plugin-manager-plugin.ts'
 const dictionaries = 'src/dictionaries-plugin.ts'
 const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
-const viewportInteractionPrivate = [viewportInteraction, 'src/viewport-interaction-store.ts']
+const viewportInteractionPrivate = [viewportInteraction, 'src/viewport-interaction-store.ts', 'src/viewport-interaction-detail-diagrams.ts']
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
 // 五层单向依赖白名单（L0 纯领域 -> L1 契约 -> L2 壳层/基础设施 -> L3 各独立插件 -> L4 组合入口）。

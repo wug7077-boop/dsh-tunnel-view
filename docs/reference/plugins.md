@@ -81,7 +81,7 @@
 | `topology` | HTML/SVG 片段，标注插件层级与状态、上下游依赖、服务、页面和 API。 |
 | `architecture` | HTML/SVG 片段，呈现包入口与服务、页面、API 前缀和依赖的关系。两张通用图均用 `data-node-id`、`data-status` 标注节点，以 `data-from`、`data-to` 连接节点。 |
 | `profileConfigSpecs` 和 `runtimeConfig` | 部署级配置说明和当前 Profile 值。后者的 `profileSource` 区分当前 Fiber、实例停用时保留的配置和无配置来源。`profileValues` 采用有限深度、字段数与值大小的 JSON 副本。敏感键、含认证信息的 URL、过长值及非 JSON 值以 `[已脱敏]` 代替。外置配置文件只展示其路径字段。提供方可补充同源 `panelModuleUrl` 与脱敏后的业务 `values`。 |
-| `diagnostics` | 通用 Fiber 状态、缺失必需依赖、停用影响、状态提示和 `canClear`。启动失败的原始异常保存在宿主日志。提供方可补充 `summary` 和 `events`。 |
+| `diagnostics` | 通用 Fiber 状态、缺失必需依赖、停用影响、状态提示和 `canClear`。启动失败的原始异常保存在宿主日志。提供方可补充 `summary` 和 `events`。事件可携带 `containerId`、`slotId` 与 `event` 类型。 |
 
 仓内提供方通过 L2 的 `ensurePluginDetailRegistry(ctx)` 获取根作用域服务，以 `ctx.effect(() => registry.register(provider))` 托管注销。独立包可从 L1 导入 `pluginDetailRegistryService`，在 `ctx.inject([pluginDetailRegistryService], scope => { ... })` 的子作用域获取服务并登记，业务插件可独立启动。每个 `pluginId` 只允许一条登记，提供方卸载后对应详情段恢复为通用内容。回调按请求执行，省略或返回 `undefined` 时采用对应兜底。提供方应生成受信任的 HTML、提供同源受保护的配置模块、避免在文本或事件里记录凭据，并使用内存数据或异步 I/O。
 
@@ -270,7 +270,9 @@
 
 `tunnelViewportInteraction.read()` 返回全局配置快照。`read(containerId)` 将该容器的 `selectionGranularity`、`focusEnabled`、`maxDistance` 合并到快照。拾取规则使用 `{ kind, id }`，`kind` 为 `meta-model`、`model` 或 `placement`，ID 为正整数。装饰摆放始终穿透，策略排除项按 `skip` 穿透或 `block` 阻断。工程对象接口解析段和单体成员，待归属摆放回退到单次摆放。
 
-正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
+插件通过 `tunnelPluginDetails` 注册架构拓扑、功能图、业务配置面板和调试读取与清空回调。配置唯一编辑入口为「插件管理 → 视口交互 → 插件配置项」。受保护的 `/twin/viewport-interaction/assets/config-panel.js` 提供具名 ESM 挂载函数，保存用一次全量修订写入同时提交全局设置、拾取规则和容器覆盖。停用插件会注销面板资源和专属详情，详情页恢复目录内容并提供启用入口。
+
+正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
 
 点击后的业务对象写入 `canvas.dataset.selectedObject`，已描边的摆放写入 `selectedPlacementIds`，回退时附 `selectionFallback`。默认 500ms 内两次有效点击命中同一业务对象时触发聚焦。相机距离按半径、`sizeFactor`、`minDistance` 和 `maxDistance` 计算，异常半径使用 `fallbackDistance`，落位再应用近侧抬升与地形修正。默认过渡 200ms，后台页即时落位。按下、滚轮、视角切换或程序指令可中断过渡。`operateFormalViewport('focus')` 仍按即时取景提交，核对实际入镜和描边后才返回回执。
 
@@ -281,10 +283,10 @@
 | `GET /` | 返回 `{ revision, config, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。 |
 | `PUT /` | 提交 `{ expectRevision, config }` 替换全量配置，返回更新后的摘要。 |
 | `PUT /containers` | 提交 `{ expectRevision, containerId, override }` 替换指定容器的覆盖。`override: null` 清除覆盖，目录切换后已保存的容器 ID 仍可编辑。 |
-| `GET /candidates` | 返回 `metaModels`、`models`、`placements` 三组策略候选，过滤装饰元模型及其摆放。 |
+| `GET /candidates` | 返回 `metaModels`、`models`、`placements` 三组策略候选，过滤装饰元模型及其摆放。`assetsAvailable` 区分候选来源离线与在线空目录。 |
 | `POST /rules`、`DELETE /rules` | 提交 `{ expectRevision, rule }` 新增或删除拾取规则，返回更新后的摘要。 |
 | `POST /reset` | 提交 `{ expectRevision }` 恢复配置默认值并递增修订。 |
-| `POST /telemetry` | 提交 `{ level, message, event?, containerId? }`。级别为 `debug`、`info`、`warn` 或 `error`，消息保留前 1024 个 Unicode 码点，时间戳由服务端生成。 |
+| `POST /telemetry` | 提交 `{ level, message, event?, containerId?, slotId? }`。级别为 `debug`、`info`、`warn` 或 `error`，消息保留前 1024 个 Unicode 码点，时间戳由服务端生成。 |
 | `GET /telemetry`、`DELETE /telemetry` | 读取或清空最近 200 条调试记录。读取可用 `?level=warn` 等级别过滤。记录只存于内存，随插件重启清空。 |
 
 ## 新域存储

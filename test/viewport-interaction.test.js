@@ -8,10 +8,11 @@ import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
+import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
-import { viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
+import { viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
-const emptyCandidates = { metaModels: [], models: [], placements: [] }
+const emptyCandidates = { assetsAvailable: false, metaModels: [], models: [], placements: [] }
 
 async function tempDir(t) {
   const dir = await mkdtemp(join(tmpdir(), 'tunnel-viewport-interaction-'))
@@ -74,7 +75,7 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   const mounted = await Promise.allSettled(fibers.map(fiber => fiber.await()))
   assert.equal(mounted.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(mounted.find(result => result.status === 'rejected').reason.message, /请勿重复挂载/)
-  assert.equal(routes.size, 2)
+  assert.equal(routes.size, 4)
 
   const { containers, ...snapshot } = await request()
   assert.deepEqual(containers, [{ id: 'offline', name: '离线容器' }])
@@ -84,6 +85,17 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   assert.equal(module.headers.get('content-type'), 'application/javascript; charset=utf-8')
   assert.equal(module.headers.get('cache-control'), 'no-store')
   assert.match(await module.text(), /watchViewportInteraction/)
+  const panel = routes.get(viewportInteractionConfigModuleUrl)
+  assert.equal(panel.auth, 'required')
+  assert.equal(panel.kind, 'exact')
+  const panelModule = await panel.resource(new Request('http://localhost' + viewportInteractionConfigModuleUrl))
+  assert.equal(panelModule.headers.get('content-type'), 'application/javascript; charset=utf-8')
+  assert.equal(panelModule.headers.get('cache-control'), 'no-store')
+  assert.match(await panelModule.text(), /mountPluginConfigPanel/)
+  const registry = ctx.get(pluginDetailRegistryService)
+  const provider = registry.get('viewport-interaction')
+  assert.equal(provider.runtimeConfig().panelModuleUrl, viewportInteractionConfigModuleUrl)
+  assert.match(provider.topology(), /data-node-id="tunnelFormalContainerDirectory"[^>]+data-status="offline"/)
   const service = ctx.get(viewportInteractionService)
   assert.deepEqual(await service.read(), snapshot)
   assert.deepEqual(await request('/candidates'), emptyCandidates)
@@ -92,12 +104,14 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   } })
   await formal.await()
   assert.deepEqual((await request()).containers, [{ id: 'online', name: '在线容器' }])
+  assert.match(provider.topology(), /data-node-id="tunnelFormalContainerDirectory"[^>]+data-status="online"/)
   await formal.dispose()
   assert.deepEqual((await request()).containers, containers)
 
   await fibers[mounted.findIndex(result => result.status === 'fulfilled')].dispose()
   assert.equal(routes.size, 0)
   assert.equal(ctx.get(viewportInteractionService), undefined)
+  assert.equal(registry.get('viewport-interaction'), undefined)
   assert.equal((await exchange()).status, 404)
 })
 
@@ -117,6 +131,7 @@ test('读取真实资产插件的轻量候选，过滤装饰元模型与实例�
   const assetFiber = ctx.plugin(assets, { dataDir: dir })
   await assetFiber.await()
   assert.deepEqual(await request('/candidates'), {
+    assetsAvailable: true,
     metaModels: [{ id: 11, name: '标牌' }, { id: 13, name: '未摆放元模型' }],
     models: [{ id: 1, name: '通用' }, { id: 2, name: '未发布且未摆放' }],
     placements: [{ id: 21, name: '普通实例', modelId: 1 }, { id: 23, name: '待归属标牌', modelId: 1, metaModelId: 11 }],
@@ -194,12 +209,14 @@ test('配置、容器覆盖和规则按 SQLite 修订原子写入，重装后回
 test('调试上报校验同源、类型及长度，环形保留最后 200 条并支持筛选与清空', async t => {
   const { ctx, request, exchange } = await open(t)
   await ctx.plugin(plugin, { stateFile: ':memory:' }).await()
-  const sample = { level: 'warn', message: '甲🧭'.repeat(700), event: 'pick.filtered', containerId: 'scene-s0' }
+  const provider = ctx.get(pluginDetailRegistryService).get('viewport-interaction')
+  const sample = { level: 'warn', message: '甲🧭'.repeat(700), event: 'pick.filtered', containerId: 'scene-s0', slotId: 'screen-a' }
   await request('/telemetry', 'POST', sample, 403, { origin: 'https://elsewhere.example' })
   await request('/telemetry', 'POST', { ...sample, level: 'fatal' }, 400)
   await request('/telemetry', 'POST', { ...sample, message: ' ' }, 400)
   await request('/telemetry', 'POST', { ...sample, event: 1 }, 400)
   await request('/telemetry', 'POST', { ...sample, containerId: null }, 400)
+  await request('/telemetry', 'POST', { ...sample, slotId: 1 }, 400)
   await request('/telemetry?level=fatal', 'GET', undefined, 400)
   await request('/missing', 'GET', undefined, 404)
   const invalid = await exchange('/telemetry', 'PUT')
@@ -210,6 +227,7 @@ test('调试上报校验同源、类型及长度，环形保留最后 200 条并
   const single = await request('/telemetry', 'POST', sample)
   assert.deepEqual(single, { ...sample, message: '甲🧭'.repeat(512), timestamp: single.timestamp })
   assert.ok(Number.isFinite(Date.parse(single.timestamp)))
+  assert.deepEqual(provider.diagnostics().events, [single])
   for (let index = 0; index < 205; index++) {
     await request('/telemetry', 'POST', { level: index % 2 ? 'info' : 'debug', message: String(index) })
   }
@@ -220,8 +238,10 @@ test('调试上报校验同源、类型及长度，环形保留最后 200 条并
   await request('/telemetry', 'DELETE', undefined, 403, { origin: 'https://elsewhere.example' })
   assert.deepEqual(await request('/telemetry'), retained)
   assert.deepEqual(await request('/telemetry', 'DELETE'), [])
-  assert.deepEqual(await request('/telemetry'), [])
+  assert.deepEqual(provider.diagnostics().events, [])
   const afterClear = await request('/telemetry', 'POST', { level: 'error', message: '清空后的第一条' })
   assert.deepEqual(await request('/telemetry'), [afterClear])
+  provider.clearDiagnostics()
+  assert.deepEqual(await request('/telemetry'), [])
   assert.equal((await request()).revision, 1)
 })

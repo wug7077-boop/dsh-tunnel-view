@@ -7,12 +7,15 @@ import { HttpDomainError } from './domain-error.js'
 import { engineeringObjectsService } from './engineering-objects-contract.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
 import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
+import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
 import {
-  viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService, viewportTelemetryLevels,
+  viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService,
+  viewportTelemetryLevels,
   type ViewportInteractionCandidates, type ViewportInteractionConfig, type ViewportInteractionService,
   type ViewportInteractionSnapshot, type ViewportTelemetryEntry, type ViewportTelemetryLevel,
 } from './viewport-interaction-contract.js'
+import { viewportInteractionArchitecture, viewportInteractionTopology } from './viewport-interaction-detail-diagrams.js'
 import {
   defaultViewportInteractionConfig, parseViewportContainerId, parseViewportInteractionRevision, parseViewportPickRule,
   resolveViewportInteractionConfig, viewportPickRuleKey,
@@ -22,6 +25,9 @@ import { allowOrigin, readInput, registerProtectedHandler, registerProtectedReso
 
 export const name = 'dsh-tunnel-viewport-interaction'
 export const inject = ['webServer']
+
+const telemetryCapacity = 200
+const configStylesheetUrl = '/twin/viewport-interaction/assets/config-panel.css'
 
 export interface Config {
   /** Defaults to the data directory under DSH_HOME. Tests may use :memory:. */
@@ -54,26 +60,33 @@ async function readCandidates(ctx: Context): Promise<ViewportInteractionCandidat
     if (!models.has(modelId)) models.set(modelId, { id: modelId, name: String(modelId) })
     placements.push({ id, name, modelId, metaModelId })
   }
-  return { metaModels: [...metaModels.values()], models: [...models.values()], placements }
+  return {
+    assetsAvailable: Boolean(directory || objects),
+    metaModels: [...metaModels.values()], models: [...models.values()], placements,
+  }
 }
 
 function isTelemetryLevel(value: unknown): value is ViewportTelemetryLevel {
   return viewportTelemetryLevels.some(level => level === value)
 }
 
-function telemetryEntry({ level, message, event, containerId }: Record<string, unknown>): ViewportTelemetryEntry {
+function telemetryEntry({ level, message, event, containerId, slotId }: Record<string, unknown>): ViewportTelemetryEntry {
   if (!isTelemetryLevel(level) || typeof message !== 'string' || !message.trim()) {
     throw new HttpDomainError(400, '调试事件须包含有效的 level 和 message。')
   }
   if (event !== undefined && (typeof event !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(event))) {
     throw new HttpDomainError(400, '调试事件的 event 无效。')
   }
-  if (containerId !== undefined && parseViewportContainerId(containerId).length > 180) {
-    throw new HttpDomainError(400, '调试事件的 containerId 过长。')
+  for (const [field, value] of Object.entries({ containerId, slotId })) {
+    if (value !== undefined && (typeof value !== 'string' || !value || value.trim() !== value || value.length > 180)) {
+      throw new HttpDomainError(400, `调试事件的 ${field} 无效。`)
+    }
   }
   return {
     level, message: Array.from(message.trim()).slice(0, 1024).join(''), event,
-    containerId: typeof containerId === 'string' ? containerId : undefined, timestamp: new Date().toISOString(),
+    containerId: typeof containerId === 'string' ? containerId : undefined,
+    slotId: typeof slotId === 'string' ? slotId : undefined,
+    timestamp: new Date().toISOString(),
   }
 }
 
@@ -83,7 +96,7 @@ function createTelemetryBuffer() {
   return {
     append(entry: ViewportTelemetryEntry) {
       entries[next] = entry
-      next = (next + 1) % 200
+      next = (next + 1) % telemetryCapacity
       return entry
     },
     read(level: string | null) {
@@ -94,7 +107,6 @@ function createTelemetryBuffer() {
     clear() {
       entries.length = 0
       next = 0
-      return []
     },
   }
 }
@@ -106,8 +118,16 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     if (ctx.get(viewportInteractionService, false)) throw new Error('视口交互插件已在当前作用域装配，请勿重复挂载。')
   }
   checkDuplicate()
-  const fallback = environmentContainers(await loadFormalCatalog(config?.catalogFile))
-  const browserModule = await readFile(new URL('./web/viewport-extension.js', import.meta.url), 'utf8')
+  const [catalog, ...resources] = await Promise.all([
+    loadFormalCatalog(config?.catalogFile),
+    ...[viewportInteractionModuleUrl, viewportInteractionConfigModuleUrl, configStylesheetUrl].map(async path => {
+      const filename = path.split('/').at(-1)!
+      const body = await readFile(new URL('./web/' + filename, import.meta.url), 'utf8')
+      const type = filename.endsWith('.css') ? 'text/css' : 'application/javascript'
+      return { path, body, type }
+    }),
+  ] as const)
+  const fallback = environmentContainers(catalog)
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const stateFile = config?.stateFile ?? join(home, 'data', 'viewport-interaction.sqlite')
   if (stateFile !== ':memory:') {
@@ -119,9 +139,11 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
 
   const store = openViewportInteractionStore(stateFile)
   ctx.effect(() => () => store.close())
-  ctx.effect(() => registerProtectedResource(ctx, viewportInteractionModuleUrl, async () => new Response(browserModule, {
-    headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' },
-  })))
+  for (const { path, body, type } of resources) {
+    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
+      headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' },
+    })))
+  }
   const telemetry = createTelemetryBuffer()
   const snapshot = (stored: ReturnType<typeof store.read>, containerId?: string): ViewportInteractionSnapshot => ({
     revision: stored.revision, config: resolveViewportInteractionConfig(stored.config, containerId),
@@ -160,7 +182,10 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     ['/telemetry', {
       GET: (_req, url) => telemetry.read(url.searchParams.get('level')),
       POST: async req => telemetry.append(telemetryEntry(await readInput(req))),
-      DELETE: () => telemetry.clear(),
+      DELETE: () => {
+        telemetry.clear()
+        return []
+      },
     }],
   ])
 
@@ -188,4 +213,28 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       json(500, null, '无法完成视口交互操作。')
     }
   }, 'prefix'))
+
+  const details = ensurePluginDetailRegistry(ctx)
+  ctx.effect(() => details.register({
+    pluginId: 'viewport-interaction',
+    topology: () => viewportInteractionTopology({
+      containers: Boolean(ctx.get(formalContainerDirectoryService)),
+      objects: Boolean(ctx.get(engineeringObjectsService)),
+      assets: Boolean(ctx.get(sceneAssetsService)),
+    }),
+    architecture: viewportInteractionArchitecture,
+    profileConfigSpecs: () => ({
+      description: '部署时指定配置存储与正式容器备用目录。',
+      fields: [
+        { key: 'stateFile', description: '视口交互专用 SQLite 文件。' },
+        { key: 'catalogFile', description: '正式容器目录服务不可用时使用的目录文件。' },
+      ],
+    }),
+    runtimeConfig: () => ({ panelModuleUrl: viewportInteractionConfigModuleUrl }),
+    diagnostics: () => ({
+      summary: `调试事件仅保存在内存，最多保留最近 ${telemetryCapacity} 条。`,
+      events: telemetry.read(null),
+    }),
+    clearDiagnostics: telemetry.clear,
+  }))
 }

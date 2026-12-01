@@ -1,0 +1,181 @@
+/* Layout adapted from the Open Design viewport-interaction-config prototype. */
+.viewport-config {
+  --config-control-height: 32px;
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  font-size: 14px;
+}
+
+.viewport-config .config-heading,
+.viewport-config .form-footer,
+.viewport-config .section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.viewport-config .config-heading,
+.viewport-config .form-section,
+.viewport-config .form-footer {
+  padding: var(--space-3) var(--space-4);
+  min-width: 0;
+}
+
+.viewport-config .config-heading { border-bottom: 1px solid var(--color-border); }
+.viewport-config .config-heading p,
+.viewport-config .config-note {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.viewport-config .viewport-config-revision {
+  flex: none;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-panel);
+  color: var(--color-text-muted);
+  font: 12px/1.5 ui-monospace, monospace;
+}
+
+.viewport-config fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.viewport-config legend { margin-bottom: var(--space-1); padding: 0; font-size: 12px; font-weight: 600; }
+.viewport-config .form-section > h3,
+.viewport-config .section-heading { margin-bottom: var(--space-2); }
+
+.viewport-config .global-fields,
+.viewport-config .configuration-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.viewport-config .global-fields { gap: var(--space-4); }
+.viewport-config .configuration-columns { border-block: 1px solid var(--color-border); }
+.viewport-config .configuration-columns > section + section { border-inline-start: 1px solid var(--color-border); }
+.viewport-config .choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+.viewport-config .choices label,
+.viewport-config .focus-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--config-control-height);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewport-config :is(.choices label, .focus-toggle):has(:checked) {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.viewport-config .focus-toggle { font-size: 12px; }
+.viewport-config :is([type="radio"], [type="checkbox"]) { margin: 0; accent-color: var(--color-primary); }
+
+.viewport-config .candidate-fields,
+.viewport-config .focus-fields {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.viewport-config .candidate-fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: end;
+  margin-top: var(--space-3);
+}
+
+.viewport-config .focus-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.viewport-config .field { display: grid; gap: var(--space-1); min-width: 0; font-size: 12px; }
+.viewport-config :is(select, .number-field) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--config-control-height);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.viewport-config select { padding: var(--space-1) var(--space-2); font: inherit; font-size: 13px; }
+.viewport-config .number-field { display: flex; align-items: center; }
+.viewport-config .number-field input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: 13px/1.5 ui-monospace, monospace;
+}
+
+.viewport-config :is(.number-field:focus-within, :focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.viewport-config .number-field input:focus-visible { outline: none; }
+.viewport-config .unit { padding-inline-end: var(--space-2); color: var(--color-text-muted); font: 11px/1.5 ui-monospace, monospace; }
+
+.viewport-config .data-table {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 13px;
+}
+
+.viewport-config .data-table :is(th, td) { padding: var(--space-1) var(--space-2); text-align: start; overflow-wrap: anywhere; }
+.viewport-config .data-table thead th { color: var(--color-text-muted); background: var(--color-surface-panel); font-weight: 600; }
+.viewport-config .data-table tbody > tr > * { border-top: 1px solid var(--color-border); }
+.viewport-config .rules-table th:first-child { width: 6em; }
+.viewport-config .rules-table th:last-child { width: 5em; }
+.viewport-config :is(.row-name, .row-code) { display: block; }
+.viewport-config .row-code { font-size: 11px; color: var(--color-text-muted); }
+.viewport-config .mobile-label { display: none; }
+
+.viewport-config [data-candidate-status]:not(:empty) { margin-top: var(--space-2); }
+.viewport-config .form-footer { border-top: 1px solid var(--color-border); flex-wrap: wrap; }
+.viewport-config .form-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: var(--space-2); margin-inline-start: auto; }
+.viewport-config .btn { min-height: var(--config-control-height); padding: var(--space-1) var(--space-2); font-size: 13px; }
+.viewport-config [data-tone="error"] { color: var(--color-danger); }
+.viewport-config [data-tone="success"] { color: var(--color-success); }
+
+@media (max-width: 767px) {
+  .viewport-config { --config-control-height: 44px; }
+  .viewport-config :is(.config-heading, .form-section, .form-footer) { padding-inline: var(--space-3); }
+  .viewport-config :is(.global-fields, .configuration-columns) { grid-template-columns: minmax(0, 1fr); }
+  .viewport-config .configuration-columns > section + section { border-inline-start: 0; border-top: 1px solid var(--color-border); }
+  .viewport-config :is(.focus-fields, .candidate-fields) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viewport-config [data-add-rule] { grid-column: 2; }
+
+  .viewport-config :is(.data-table, .data-table tbody) { display: block; }
+  .viewport-config .data-table { border: 0; }
+  .viewport-config .data-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .viewport-config .data-table tbody { display: grid; gap: var(--space-2); }
+  .viewport-config .data-table tbody tr {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+  }
+  .viewport-config .data-table tbody > tr > * { width: auto; padding: 0; border: 0; }
+  .viewport-config .data-table tbody td:has(.mobile-label) {
+    display: grid;
+    grid-template-columns: 5em minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .viewport-config .data-table tbody th { display: flex; justify-content: space-between; gap: var(--space-2); }
+  .viewport-config .mobile-label { display: block; color: var(--color-text-muted); }
+  .viewport-config .rules-table td:last-child .btn { justify-self: start; }
+}

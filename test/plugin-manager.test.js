@@ -14,7 +14,7 @@ import * as formal from 'dsh-tunnel-view/formal-scene'
 import * as legacy from 'dsh-tunnel-view/legacy-bundle'
 import * as manager from 'dsh-tunnel-view/plugin-manager'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
-import { viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
+import { viewportInteractionConfigModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 import { ensurePluginDetailRegistry } from '../dist/plugin-detail-registry.js'
 import * as renderer from '../packages/dsh-seedthree-renderer/dist/index.js'
 
@@ -394,9 +394,10 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     else process.env.DSH_HOME = originalHome
     await rm(home, { recursive: true, force: true })
   })
-  const { ctx, list, change, request } = await open(t)
+  const { ctx, list, change, request, detail, clear } = await open(t)
   const originalRead = fs.readFileSync
-  fs.readFileSync = () => { throw new Error('请求期同步读文件') }
+  let syncReads = 0
+  fs.readFileSync = () => { syncReads++; throw new Error('请求期同步读文件') }
   syncBuiltinESMExports()
   try {
     for (const path of ['/twin/plugins', '/twin/plugins/assets/plugin-manager.js', '/twin/plugins/assets/plugin-manager.css']) {
@@ -418,8 +419,31 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     const metadata = row(await list(), id)
     assert.equal(metadata.status, 'unassembled')
     assert.deepEqual(metadata.pages, [])
+    const { data: fallback } = await detail(id)
+    assert.doesNotMatch(fallback.topology, /viewport-interaction-contract/)
+    assert.equal(fallback.runtimeConfig.panelModuleUrl, undefined)
+    assert.equal((await request(viewportInteractionConfigModuleUrl)).status, 404)
     assert.equal(row((await change(id, 'enable')).data, id).status, 'running')
     assert.ok((await stat(join(home, 'data', 'viewport-interaction.sqlite'))).isFile())
+    const { data: view } = await detail(id)
+    assert.match(view.topology, /data-node-id="viewport-interaction-contract"/)
+    assert.match(view.architecture, /data-node-id="size-rule"/)
+    assert.equal(view.runtimeConfig.panelModuleUrl, viewportInteractionConfigModuleUrl)
+    assert.equal(view.diagnostics.canClear, true)
+    const panel = await request(viewportInteractionConfigModuleUrl)
+    assert.equal(panel.status, 200)
+    assert.equal(panel.headers.get('content-type'), 'application/javascript; charset=utf-8')
+    assert.equal(panel.headers.get('cache-control'), 'no-store')
+    assert.match(await panel.text(), /mountPluginConfigPanel/)
+    const telemetry = { level: 'warn', event: 'selection-fallback', containerId: 'scene-s0', slotId: 'screen-a', message: '回退到摆放实例。' }
+    const report = await request(viewportInteractionPath + '/telemetry', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(telemetry),
+    })
+    assert.equal(report.status, 200)
+    const { data: accepted } = await report.json()
+    assert.deepEqual((await detail(id)).data.diagnostics.events, [accepted])
+    assert.deepEqual((await clear(id)).data.events, [])
+    assert.deepEqual((await (await request(viewportInteractionPath + '/telemetry')).json()).data, [])
     const initial = await ctx.get(viewportInteractionService).read()
     const saved = await request(viewportInteractionPath, { method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ expectRevision: initial.revision, config: { ...initial.config, mode: 'block' } }) })
@@ -428,10 +452,18 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     assert.equal(row((await change(id, 'disable')).data, id).status, 'disabled')
     assert.equal(ctx.get(viewportInteractionService), undefined)
     assert.equal((await request(viewportInteractionPath)).status, 404)
+    assert.equal((await request(viewportInteractionConfigModuleUrl)).status, 404)
+    const { data: disabled } = await detail(id)
+    assert.doesNotMatch(disabled.topology, /viewport-interaction-contract/)
+    assert.doesNotMatch(disabled.architecture, /data-node-id="size-rule"/)
+    assert.equal(disabled.runtimeConfig.panelModuleUrl, undefined)
+    assert.equal(disabled.diagnostics.canClear, false)
+    assert.deepEqual(disabled.diagnostics.events, [])
     assert.equal(row((await change(id, 'enable')).data, id).status, 'running')
     const restored = await request(viewportInteractionPath)
     assert.equal(restored.status, 200)
     assert.equal((await restored.json()).data.config.mode, 'block')
+    assert.equal(syncReads, 0)
   } finally {
     fs.readFileSync = originalRead
     syncBuiltinESMExports()
