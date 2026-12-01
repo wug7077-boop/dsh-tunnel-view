@@ -196,7 +196,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
       assert.equal(response.status, 200)
       assert.ok((await response.text()).length > 0)
     }
-    for (const id of ['image-adjustments', 'vegetation', 'dialogue-workbench']) {
+    for (const id of ['image-adjustments', 'vegetation', 'dialogue-workbench', 'dictionaries']) {
       assert.equal(row(await list(), id).status, 'unassembled')
       const { data } = await change(id, 'enable')
       assert.equal(row(data, id).status, 'running')

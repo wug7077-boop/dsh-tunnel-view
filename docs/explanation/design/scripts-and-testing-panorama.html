@@ -295,8 +295,8 @@
           <rect x="12" y="150" width="420" height="122" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.4" />
           <text x="26" y="172" font-size="12.5" font-weight="700" fill="#065f46">L2 隔离实包黑盒 E2E（e2e/）</text>
           <text x="26" y="192" font-size="11" fill="#064e3b">npm run test:e2e:smoke / test:e2e:packed · dialogue:runner</text>
-          <text x="26" y="211" font-size="10.8" fill="#047857">双包 npm pack → 临时 DSH_HOME + dsh plugin add → 4 套装配宿主</text>
-          <text x="26" y="229" font-size="10.8" fill="#047857">11 份 specs（01~11）+ Playwright WebGL2 + 严禁穿透源码导入</text>
+          <text x="26" y="211" font-size="10.8" fill="#047857">双包 npm pack → 临时 DSH_HOME + dsh plugin add → 5 套装配宿主</text>
+          <text x="26" y="229" font-size="10.8" fill="#047857">12 份 specs（01~12）+ Playwright WebGL2 + 严禁穿透源码导入</text>
           <text x="26" y="250" font-size="10.2" fill="#065f46">产物与截图归档于 e2e/artifacts/&lt;runId&gt;/（已 .gitignore）</text>
 
           <rect x="448" y="150" width="320" height="122" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4" />
@@ -521,6 +521,7 @@
       "architecture.test.js",
       "dead-modules.test.js",
       "dialogue-workbench.test.js",
+      "dictionaries.test.js",
       "engineering-objects.test.js",
       "environment-editor.test.js",
       "formal-frame-pacing.test.js",
@@ -568,7 +569,8 @@
       { "file": "08-assembly-management.spec.mjs", "scope": "装配管理工程对象树、双线归属调整、定位锚点与原型同尺寸对照" },
       { "file": "09-assembly-dialogue.spec.mjs", "scope": "DSH 对话调用 tw_assembly_view 操作正式大屏视口与歧义续办" },
       { "file": "10-assembly-business-binding.spec.mjs", "scope": "普通摆放定型、业务实例主绑定、状态/资料保存与事件流刷新" },
-      { "file": "11-dialogue-workbench.spec.mjs", "scope": "会话能力目录浏览、版本化用例试跑、回归集发布与失败项复跑" }
+      { "file": "11-dialogue-workbench.spec.mjs", "scope": "会话能力目录浏览、版本化用例试跑、回归集发布与失败项复跑" },
+      { "file": "12-dictionaries.spec.mjs", "scope": "数据字典独立装配维护与内置保护、与资产联动的类型候选、停用降级与恢复、三尺寸原型对照" }
     ],
     "rendererScripts": [
       "build.mjs",

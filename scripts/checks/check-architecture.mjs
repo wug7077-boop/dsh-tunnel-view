@@ -12,6 +12,7 @@ const environment = 'src/scene-environment-plugin.ts'
 const imageAdjustments = 'src/image-adjustments-plugin.ts'
 const vegetation = 'src/vegetation-plugin.ts'
 const pluginManager = 'src/plugin-manager-plugin.ts'
+const dictionaries = 'src/dictionaries-plugin.ts'
 const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
@@ -21,7 +22,7 @@ const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
-    'dialogue-workbench-contract', 'dialogue-workbench-rules']
+    'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer', 'dialogue-capability-registry']
@@ -39,6 +40,7 @@ const srcLayers = new Map([
     .map(m => [m, 'L3:workbench']),
   ...[pluginManager, 'src/plugin-manager-catalog.ts', 'src/plugin-manager-runtime.ts']
     .map(m => [m, 'L3:pluginManager']),
+  ...[dictionaries, 'src/dictionaries-store.ts'].map(m => [m, 'L3:dictionaries']),
   [main, 'L4'],
   [legacyBundle, 'L4'],
 ])
@@ -74,7 +76,8 @@ const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
-    'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager'].map(name => 'dsh-tunnel-view/' + name)]
+    'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager',
+    'dictionaries', 'dictionaries-contract'].map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
 
@@ -106,6 +109,9 @@ function boundaries(modules) {
         'src/environment-preset-admin.ts'].includes(target) || target.startsWith('src/management/') },
     { from: [assets], rule: '资产与空间可独立装配，不依赖正式场景或验证实现。',
       rejects: target => [main, formal, verification, 'src/formal-scene.ts', 'src/scene-verification.ts', 'src/scene-stage.ts'].includes(target) },
+    { from: [dictionaries, 'src/dictionaries-store.ts'], rule: '数据字典插件独立装配，不依赖资产、正式场景与其它插件实现。',
+      rejects: target => [main, assets, formal, verification, environment, imageAdjustments, vegetation].includes(target) ||
+        target.startsWith('src/management/') },
     { from: lineRules, rule: '线路领域规则接收显式输入，文件、存储与宿主调用由外层处理。',
       rejects: target => !lineRules.includes(target) },
     { from: [vegetation], rule: '植被插件独立装配，不反向依赖主插件、正式场景、资产与空间、验证、环境、预设管理与图像调整。',
@@ -156,6 +162,8 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/dialogue-workbench') return 'src/dialogue-workbench-plugin.ts'
   if (specifier === 'dsh-tunnel-view/dialogue-workbench-contract') return 'src/dialogue-workbench-contract.ts'
   if (specifier === 'dsh-tunnel-view/plugin-manager') return pluginManager
+  if (specifier === 'dsh-tunnel-view/dictionaries') return dictionaries
+  if (specifier === 'dsh-tunnel-view/dictionaries-contract') return 'src/dictionaries-contract.ts'
   if (specifier === 'dsh-tunnel-view') return main
   const alias = from.startsWith('frontend/src/') &&
     Object.keys(aliases).find(prefix => specifier === prefix || specifier.startsWith(prefix + '/'))

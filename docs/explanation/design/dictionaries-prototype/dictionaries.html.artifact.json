@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 数据字典管理",
+  "entry": "docs/explanation/design/dictionaries-prototype/dictionaries.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "dictionaries.css"
+  ],
+  "createdAt": "2026-12-01T04:02:53.954Z",
+  "updatedAt": "2026-12-01T04:02:53.954Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "metadata": {
+    "brief": {
+      "text": "DSH 工作台数据字典管理页原型：类别列表与条目表格双栏，内置保护提示，桌面 1440×1000 与窄屏 390×844、320×844。",
+      "assumptions": [
+        "原型使用合成字典数据与静态交互示意",
+        "实际页面接入正式 REST 接口并复用工作台壳层",
+        "视觉沿用工作台现有白瓷与深蓝配色"
+      ]
+    }
+  }
+}

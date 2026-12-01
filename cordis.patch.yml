@@ -5,3 +5,5 @@
       name: dsh-tunnel-view/image-adjustments
     - id: tunnel-plugin-manager
       name: dsh-tunnel-view/plugin-manager
+    - id: tunnel-dictionaries
+      name: dsh-tunnel-view/dictionaries

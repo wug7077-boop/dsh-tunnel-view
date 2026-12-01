@@ -28,6 +28,8 @@ interface BusinessStore {
   list(type?: BusinessTypeRef): Promise<BusinessRecord[]>
   bindings(refs: EngineeringObjectRef[]): Promise<BusinessRecord[]>
   listTypes(): Promise<BusinessCatalogType[]>
+  /** 按名称取业务对象类型，不存在时创建；用于把启用的字典条目同步为稳定 id 的类型行。 */
+  ensureType(name: string): Promise<BusinessCatalogType>
   createType(name: string): Promise<BusinessCatalogType>
   placementTypes(ids: number[]): Promise<PlacementTypeRecord[]>
   setPlacementType(id: number, input: PlacementBusinessTypeInput): Promise<{ id: number; revision: number }>
@@ -133,6 +135,18 @@ function localStore(catalog: Catalog, directory: string | undefined): BusinessSt
       return (await read()).instances.filter(row => row.target && keys.has(objectKey(row.target.ref)))
     },
     async listTypes() { return (await read()).types },
+    ensureType(name) {
+      return catalog.withLocalSnapshot(async () => {
+        const data = await read()
+        const existing = data.types.find(row => row.name === name)
+        if (existing) return existing
+        const id = data.types.reduce((highest, row) => Math.max(highest, row.id), 0) + 1
+        const type: BusinessCatalogType = { kind: 'catalog', id, name }
+        data.types.push(type)
+        await save(data)
+        return type
+      })
+    },
     createType(name) {
       return catalog.withLocalSnapshot(async () => {
         const data = await read()
@@ -302,6 +316,13 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
     async listTypes() {
       const { rows } = await pool.query('SELECT id, name FROM tunnel_view.business_types ORDER BY id')
       return rows.map(typeWire)
+    },
+    async ensureType(name) {
+      const inserted = await pool.query(`INSERT INTO tunnel_view.business_types (name) VALUES ($1)
+        ON CONFLICT (name) DO NOTHING RETURNING id, name`, [name])
+      if (inserted.rows.length) return typeWire(inserted.rows[0])
+      const { rows } = await pool.query('SELECT id, name FROM tunnel_view.business_types WHERE name = $1', [name])
+      return typeWire(rows[0])
     },
     async createType(name) {
       const { rows } = await pool.query(`INSERT INTO tunnel_view.business_types (name) VALUES ($1)

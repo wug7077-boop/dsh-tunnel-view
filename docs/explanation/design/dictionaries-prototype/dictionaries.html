@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据字典 · DSH 隧道孪生工作台</title>
+<link rel="stylesheet" href="./dictionaries.css">
+</head>
+<body>
+<header class="topbar">
+  <button class="icon-button menu-toggle" id="menu-toggle" type="button" aria-label="打开导航" aria-controls="drawer" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18V6h16v12H4Zm5-12v12m6-12v12"/></svg></span><span>DSH 隧道孪生工作台</span></div>
+  <span class="header-context">系统管理</span>
+</header>
+
+<div class="shell">
+  <aside class="sidebar">
+    <nav aria-label="工作台导航">
+      <h2>线路工程</h2>
+      <ul><li><a href="#">线路与桩号查询</a></li><li><a href="#">段布局查看</a></li><li><a href="#">里程标定查看</a></li><li><a href="#">线路诊断</a></li></ul>
+      <h2>场景运维</h2>
+      <ul><li><a href="#">场景验证</a></li><li><a href="#">环境预设</a></li><li><a href="#">图像调整</a></li><li><a href="#">场景容器</a></li><li><a href="#">植被配置</a></li></ul>
+      <h2>资源管理</h2>
+      <ul><li><a href="#">元模型管理</a></li><li><a href="#">模型管理</a></li><li><a href="#">空间与对象</a></li><li><a href="#">装配管理</a></li></ul>
+      <h2>系统管理</h2>
+      <ul><li><a href="#">插件管理</a></li><li class="current"><a href="#" aria-current="page">数据字典</a></li></ul>
+      <h2>可视化大屏</h2>
+      <ul><li><a href="#">场景大屏</a></li><li><a href="#">全线大屏</a></li><li><a href="#">作业三屏</a></li></ul>
+    </nav>
+  </aside>
+
+  <main>
+    <nav class="breadcrumbs" aria-label="面包屑">系统管理<span aria-hidden="true">/</span><span aria-current="page">数据字典</span></nav>
+    <header class="page-head">
+      <div>
+        <h1>数据字典</h1>
+        <p class="lede">维护装配与业务对象使用的字典类别和条目。启用的条目会出现在业务对象类型候选中。</p>
+      </div>
+      <button class="button primary" type="button" data-open="category-dialog">＋ 新增字典类别</button>
+    </header>
+
+    <p class="notice">内置类别与内置条目由插件种子维护，不可删除；内置条目仍可停用或调整名称与排序。停用的条目不再出现在新的类型候选里，已定型的历史摆放和业务实例不受影响。</p>
+
+    <div class="dictionary-layout">
+      <section class="panel category-panel" data-od-id="dictionary-categories" aria-labelledby="category-title">
+        <header class="panel-head">
+          <div><h2 id="category-title">字典类别</h2><p class="muted">4 个类别 · 17 个条目</p></div>
+        </header>
+        <ul class="category-list" role="listbox" aria-label="字典类别">
+          <li>
+            <button class="category-row" type="button" role="option" aria-selected="false" data-category="assembly_type">
+              <span class="category-main"><span class="category-name">顶层类型</span><span class="category-code">assembly_type</span></span>
+              <span class="category-meta"><span class="builtin-mark">内置</span><span class="count">2 个条目</span></span>
+            </button>
+          </li>
+          <li>
+            <button class="category-row current" type="button" role="option" aria-selected="true" data-category="device_type">
+              <span class="category-main"><span class="category-name">设备类型</span><span class="category-code">device_type</span></span>
+              <span class="category-meta"><span class="builtin-mark">内置</span><span class="count">6 个条目</span></span>
+            </button>
+          </li>
+          <li>
+            <button class="category-row" type="button" role="option" aria-selected="false" data-category="structure_type">
+              <span class="category-main"><span class="category-name">设施与构件类型</span><span class="category-code">structure_type</span></span>
+              <span class="category-meta"><span class="builtin-mark">内置</span><span class="count">7 个条目</span></span>
+            </button>
+          </li>
+          <li>
+            <button class="category-row" type="button" role="option" aria-selected="false" data-category="inspection_result">
+              <span class="category-main"><span class="category-name">巡检结果</span><span class="category-code">inspection_result</span></span>
+              <span class="category-meta"><span class="count">2 个条目</span></span>
+            </button>
+          </li>
+        </ul>
+        <p class="category-foot">类别编码创建后不可修改；自定义类别可删除，删除时一并移除其条目。</p>
+      </section>
+
+      <section class="panel item-panel" data-od-id="dictionary-items" aria-labelledby="item-title">
+        <header class="panel-head item-head">
+          <div>
+            <h2 id="item-title">设备类型 <span class="builtin-mark">内置</span></h2>
+            <p class="muted"><code>device_type</code> · 共 6 个条目，启用 5 个 · 修订 3</p>
+            <p class="muted">隧道机电设备的主类型，供装配定型与业务实例引用。</p>
+          </div>
+          <div class="head-actions">
+            <button class="button" type="button" data-open="category-edit-dialog">编辑类别</button>
+            <button class="button danger" type="button" data-intent="destructive" disabled title="内置类别不可删除">删除类别</button>
+            <button class="button primary" type="button" data-open="item-dialog">＋ 新增条目</button>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="item-table">
+            <thead><tr><th scope="col">键</th><th scope="col">名称</th><th scope="col">排序</th><th scope="col">状态</th><th scope="col"><span class="visually-hidden">操作</span></th></tr></thead>
+            <tbody>
+              <tr>
+                <td data-label="键"><code>jet_fan</code></td>
+                <td data-label="名称">射流风机</td>
+                <td data-label="排序"><span class="sort">10</span></td>
+                <td data-label="状态"><span class="state on">启用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">停用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+              <tr>
+                <td data-label="键"><code>lighting</code></td>
+                <td data-label="名称">灯具</td>
+                <td data-label="排序"><span class="sort">20</span></td>
+                <td data-label="状态"><span class="state on">启用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">停用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+              <tr>
+                <td data-label="键"><code>controller</code></td>
+                <td data-label="名称">控制器</td>
+                <td data-label="排序"><span class="sort">30</span></td>
+                <td data-label="状态"><span class="state on">启用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">停用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+              <tr>
+                <td data-label="键"><code>co_sensor</code></td>
+                <td data-label="名称">CO传感器</td>
+                <td data-label="排序"><span class="sort">40</span></td>
+                <td data-label="状态"><span class="state on">启用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">停用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+              <tr>
+                <td data-label="键"><code>lane_indicator</code></td>
+                <td data-label="名称">车道指示器</td>
+                <td data-label="排序"><span class="sort">50</span></td>
+                <td data-label="状态"><span class="state on">启用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">停用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+              <tr class="muted-row">
+                <td data-label="键"><code>traffic_light</code></td>
+                <td data-label="名称">交通信号灯</td>
+                <td data-label="排序"><span class="sort">60</span></td>
+                <td data-label="状态"><span class="state off">已停用</span></td>
+                <td class="row-actions" data-label="操作"><button class="link" type="button" data-open="item-dialog">编辑</button><button class="link" type="button">启用</button><button class="link danger" type="button" data-intent="destructive" disabled title="内置条目不可删除">删除</button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="item-foot">停用「交通信号灯」后，新建摆放不再能选到该类型；已命名为该类型的摆放与业务实例保持原样。</p>
+      </section>
+    </div>
+  </main>
+</div>
+
+<dialog id="category-dialog" aria-labelledby="category-dialog-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="category-dialog-title">新增字典类别</h2>
+    <label>类别编码<input name="code" required pattern="[a-z][a-z0-9_]{0,63}" placeholder="例如 inspection_result"><span class="field-hint">小写字母开头，可用小写字母、数字和下划线，创建后不可修改。</span></label>
+    <label>类别名称<input name="name" required maxlength="80" placeholder="例如 巡检结果"></label>
+    <label>备注<textarea name="remark" rows="2" maxlength="500" placeholder="说明该类别的用途（可选）"></textarea></label>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close>取消</button>
+      <button class="button primary" value="save">新增类别</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="category-edit-dialog" aria-labelledby="category-edit-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="category-edit-title">编辑字典类别</h2>
+    <label>类别编码<input value="device_type" disabled></label>
+    <label>类别名称<input name="name" required maxlength="80" value="设备类型"></label>
+    <label>备注<textarea name="remark" rows="2" maxlength="500">隧道机电设备的主类型，供装配定型与业务实例引用。</textarea></label>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close>取消</button>
+      <button class="button primary" value="save">保存修改</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="item-dialog" aria-labelledby="item-dialog-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="item-dialog-title">新增字典条目</h2>
+    <p class="dialog-note">类别：设备类型 <code>device_type</code></p>
+    <label>条目键<input name="key" required pattern="[a-z0-9][a-z0-9_-]{0,63}" placeholder="例如 fire_damper"><span class="field-hint">同类目内唯一，创建后不可修改。</span></label>
+    <label>显示名称<input name="label" required maxlength="80" placeholder="例如 防火阀"></label>
+    <div class="dialog-grid">
+      <label>排序<input name="sortOrder" type="number" value="0" step="1"></label>
+      <label class="switch-field"><span>启用</span><input name="enabled" type="checkbox" checked></label>
+    </div>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close>取消</button>
+      <button class="button primary" value="save">新增条目</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="drawer" class="drawer" aria-label="工作台导航">
+  <div class="drawer-head"><strong>DSH 隧道孪生工作台</strong><button class="icon-button" type="button" data-close aria-label="关闭导航">✕</button></div>
+  <nav aria-label="工作台导航（窄屏）"><ul><li><a href="#">插件管理</a></li><li class="current"><a href="#" aria-current="page">数据字典</a></li></ul></nav>
+</dialog>
+
+<script>
+const drawer = document.getElementById('drawer')
+const toggle = document.getElementById('menu-toggle')
+toggle.addEventListener('click', () => {
+  document.body.classList.add('drawer-open')
+  toggle.setAttribute('aria-expanded', 'true')
+  drawer.showModal()
+})
+drawer.addEventListener('close', () => {
+  document.body.classList.remove('drawer-open')
+  toggle.setAttribute('aria-expanded', 'false')
+})
+for (const button of document.querySelectorAll('[data-open]')) {
+  button.addEventListener('click', () => document.getElementById(button.dataset.open).showModal())
+}
+for (const button of document.querySelectorAll('dialog [data-close]')) {
+  button.addEventListener('click', () => button.closest('dialog').close())
+}
+for (const row of document.querySelectorAll('.category-row')) {
+  row.addEventListener('click', () => {
+    for (const other of document.querySelectorAll('.category-row')) {
+      other.classList.toggle('current', other === row)
+      other.setAttribute('aria-selected', String(other === row))
+    }
+  })
+}
+</script>
+</body>
+</html>

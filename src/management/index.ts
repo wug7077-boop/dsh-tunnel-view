@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ServerResponse } from 'node:http'
 import { isAbsolute } from 'node:path'
 import { HttpDomainError } from '../domain-error.js'
+import { dictionariesService } from '../dictionaries-contract.js'
 import { engineeringBusinessPath, type EngineeringAssemblyChange } from '../engineering-objects-contract.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
 import { openRemoteStorage, readStorageSettings } from './storage.js'
@@ -75,7 +76,7 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
   ctx.effect(() => () => { void businessStore.close() })
   await businessStore.init()
   const business = engineeringBusiness(catalog, businessStore, changes.subscribe, placementId =>
-    changes.publish({ kind: 'business', placementId }))
+    changes.publish({ kind: 'business', placementId }), () => ctx.get(dictionariesService))
   const objects = engineeringObjects(catalog, () => ctx.get('tunnelLineSnapshots'))
   for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects', 'business-objects']) {
     const prefix = group === 'business-objects' ? engineeringBusinessPath : '/twin/api/' + group
@@ -145,5 +146,5 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
       }
     }, 'prefix'))
   }
-  return { catalog, objects, business: business.service }
+  return { catalog, objects, business: business.service, publish: changes.publish }
 }

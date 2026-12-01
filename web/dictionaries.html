@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{admin-title}} · DSH 隧道孪生</title>
+  <link rel="stylesheet" href="/twin/dictionaries/assets/open-design.css">
+  <link rel="stylesheet" href="/twin/dictionaries/assets/line-query.css">
+  <link rel="stylesheet" href="/twin/dictionaries/assets/dictionaries.css">
+</head>
+<body class="dsh tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace dictionaries-workspace" data-surface="layout">
+    <header class="page-head">
+      <div class="crumb">系统管理 / 数据字典</div>
+      <div class="dictionary-page-head">
+        <div class="dictionary-page-title">
+          <h1>{{admin-title}}</h1>
+          <p>维护装配与业务对象使用的字典类别和条目。启用的条目会出现在业务对象类型候选中。</p>
+        </div>
+        <button class="btn" type="button" data-variant="primary" data-control-kind="button" id="add-category">＋ 新增字典类别</button>
+      </div>
+    </header>
+
+    <p class="notice dictionary-notice" id="dictionary-notice" role="status" aria-live="polite"></p>
+
+    <div class="dictionary-layout">
+      <section class="panel category-panel" aria-labelledby="category-title">
+        <header class="panel-head">
+          <div>
+            <h2 id="category-title">字典类别</h2>
+            <p class="muted" id="category-summary">正在读取…</p>
+          </div>
+        </header>
+        <ul class="category-list" id="category-list" role="listbox" aria-label="字典类别"></ul>
+        <p class="category-empty" id="category-empty" hidden>还没有字典类别，请先新增一个类别。</p>
+        <p class="category-foot">类别编码创建后不可修改；自定义类别可删除，删除时一并移除其条目。</p>
+      </section>
+
+      <section class="panel item-panel" aria-labelledby="item-title">
+        <header class="panel-head item-head">
+          <div class="item-head-text">
+            <h2 id="item-title">条目</h2>
+            <p class="muted" id="item-meta">请选择一个字典类别。</p>
+            <p class="muted" id="item-remark"></p>
+          </div>
+          <div class="head-actions">
+            <button class="btn" type="button" data-control-kind="button" id="edit-category" hidden>编辑类别</button>
+            <button class="btn" type="button" data-variant="danger" data-control-kind="button" id="delete-category" hidden>删除类别</button>
+            <button class="btn" type="button" data-variant="primary" data-control-kind="button" id="add-item" hidden>＋ 新增条目</button>
+          </div>
+        </header>
+        <div class="table-wrap">
+          <table class="table item-table">
+            <thead>
+              <tr><th scope="col">键</th><th scope="col">名称</th><th scope="col">排序</th><th scope="col">状态</th><th scope="col"><span class="visually-hidden">操作</span></th></tr>
+            </thead>
+            <tbody id="item-rows"></tbody>
+          </table>
+        </div>
+        <p class="item-empty" id="item-empty" hidden>该类别还没有条目。</p>
+        <p class="item-foot" id="item-foot" hidden>内置类别不可删除；内置条目可以停用或调整名称与排序，但不能删除。停用的条目不再出现在新的类型候选里，已定型的历史摆放和业务实例不受影响。</p>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="category-dialog" class="dictionary-dialog" aria-labelledby="category-dialog-title">
+    <form method="dialog" id="category-form">
+      <h2 id="category-dialog-title">新增字典类别</h2>
+      <label>类别编码<input name="code" data-control-kind="input" required maxlength="64" autocomplete="off" placeholder="例如 inspection_result"></label>
+      <p class="field-hint">小写字母开头，可用小写字母、数字和下划线；创建后不可修改。</p>
+      <label>类别名称<input name="name" data-control-kind="input" required maxlength="80" placeholder="例如 巡检结果"></label>
+      <label>备注<textarea name="remark" data-control-kind="input" rows="2" maxlength="500" placeholder="说明该类别的用途（可选）"></textarea></label>
+      <p class="dialog-error" id="category-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button class="btn" type="button" data-close>取消</button>
+        <button class="btn" type="submit" data-variant="primary" id="category-submit">新增类别</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="item-dialog" class="dictionary-dialog" aria-labelledby="item-dialog-title">
+    <form method="dialog" id="item-form">
+      <h2 id="item-dialog-title">新增字典条目</h2>
+      <p class="dialog-note" id="item-dialog-category"></p>
+      <label>条目键<input name="key" data-control-kind="input" required maxlength="64" autocomplete="off" placeholder="例如 fire_damper"></label>
+      <p class="field-hint">同类目内唯一，创建后不可修改。</p>
+      <label>显示名称<input name="label" data-control-kind="input" required maxlength="80" placeholder="例如 防火阀"></label>
+      <div class="dialog-grid">
+        <label>排序<input name="sortOrder" data-control-kind="input" type="number" step="1" value="0"></label>
+        <label class="switch-field"><span>启用</span><input name="enabled" type="checkbox" checked></label>
+      </div>
+      <p class="dialog-error" id="item-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button class="btn" type="button" data-close>取消</button>
+        <button class="btn" type="submit" data-variant="primary" id="item-submit">新增条目</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="dictionary-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" id="confirm-form">
+      <h2 id="confirm-title">删除</h2>
+      <p id="confirm-message"></p>
+      <p class="dialog-error" id="confirm-error" role="alert"></p>
+      <footer class="dialog-actions">
+        <button class="btn" type="button" data-close>取消</button>
+        <button class="btn" type="submit" data-variant="danger" id="confirm-submit">删除</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <template id="category-row">
+    <li>
+      <button class="category-row" type="button" role="option" aria-selected="false">
+        <span class="category-main"><span class="category-name"></span><span class="category-code"></span></span>
+        <span class="category-meta"><span class="builtin-mark" hidden>内置</span><span class="count"></span></span>
+      </button>
+    </li>
+  </template>
+
+  <template id="item-row">
+    <tr>
+      <td data-label="键"><code></code></td>
+      <td data-label="名称" class="item-label"></td>
+      <td data-label="排序" class="item-sort"></td>
+      <td data-label="状态"><span class="state"></span></td>
+      <td data-label="操作"><div class="row-actions">
+        <button class="dictionary-link" type="button" data-action="edit">编辑</button>
+        <button class="dictionary-link" type="button" data-action="toggle"></button>
+        <button class="dictionary-link danger" type="button" data-action="delete">删除</button>
+      </div></td>
+    </tr>
+  </template>
+
+  <script type="module" src="/twin/dictionaries/assets/dictionaries.js"></script>
+</body>
+</html>

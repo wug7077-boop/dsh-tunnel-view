@@ -29,7 +29,7 @@ export default function BusinessForm({ title, action, children, submit, close, d
       }
     },
   })
-  return <Modal open title={title} onCancel={close} closable={!save.isPending} keyboard={!save.isPending}
+  return <Modal open title={title} className="assembly-management-dialog" onCancel={close} closable={!save.isPending} keyboard={!save.isPending}
     mask={{ closable: false }} okText={action} cancelText="取消" confirmLoading={save.isPending}
     okButtonProps={{ disabled, danger, htmlType: 'submit', form: formId }} cancelButtonProps={{ disabled: save.isPending }}>
     <form id={formId} onSubmit={event => {

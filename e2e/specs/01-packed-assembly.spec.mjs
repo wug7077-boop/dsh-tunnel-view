@@ -18,14 +18,14 @@ const pages = [
   '/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
   '/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/scene-containers',
   '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/assembly-management', '/twin/scene-verification', '/twin/scene-stage',
-  '/twin/scene-overview', '/twin/scene-triple',
+  '/twin/scene-overview', '/twin/scene-triple', '/twin/dictionaries',
 ]
 // 每个装配条目各取一条接口，证明各条目都已生效（渲染入口在资源比对里取）。
 const apis = [
   '/twin/api/lines', `/twin/api/linear-spans?lineTagId=${line.tagId}`, '/twin/api/meta-models', '/twin/api/models',
   '/twin/api/spaces', '/twin/api/engineering-objects', '/twin/api/formal-scene?layout=layout-overview', '/twin/api/formal-scene/containers',
   '/twin/api/scene-verification/runs', '/twin/api/scene-stage', '/twin/api/environment-presets',
-  '/twin/api/vegetation/admin', '/twin/api/image-adjustments',
+  '/twin/api/vegetation/admin', '/twin/api/image-adjustments', '/twin/api/dictionaries',
 ]
 // 先确认正式视口带着这些标记，再断言验证视口一个也没有：标记写错时两边都是零，不会误判通过。
 const markers = {

@@ -31,7 +31,12 @@ const dialogueAssemblies = {
   'dialogue-workbench': { profile: 'e2e-dialogue-workbench', chat: true, minimal: true, workbench: true, mode: 'ready-http' },
   'dialogue-empty': { profile: 'e2e-dialogue-empty', workbench: true, empty: true, mode: 'ready-http' },
 }
-const assemblyOf = scenario => assemblies[scenario] ?? dialogueAssemblies[scenario]
+// 仅装配数据字典的宿主：没有资产与线路域，核对独立装配与原型对照；与资产联动的用例在 A 上执行。
+export const dictionariesScenario = 'dictionaries-standalone'
+const dictionariesAssemblies = {
+  [dictionariesScenario]: { profile: 'e2e-dictionaries-standalone', dictionariesOnly: true, mode: 'ready-http' },
+}
+const assemblyOf = scenario => assemblies[scenario] ?? dialogueAssemblies[scenario] ?? dictionariesAssemblies[scenario]
 // 宿主子进程句柄与退出状态不能写进报告，按场景另行持有。
 const processes = new Map()
 
@@ -128,14 +133,16 @@ export async function pack(run) {
 
 function entries(scenario, host, port) {
   if (host.sceneSnapshot) return host.sceneSnapshot.entries
-  const { legacy, assetsFirst, mode, chat, minimal, workbench, empty } = assemblyOf(scenario)
-  const { seed, workbenchConfig, testLifecycle } = host
+  const { legacy, assetsFirst, mode, chat, minimal, workbench, empty, dictionariesOnly } = assemblyOf(scenario)
+  const { seed, workbenchConfig, testLifecycle, dictionariesConfig } = host
   const spaceSeed = { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] }
   const web = chat ? [] : [
     { id: 'local-web', name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port } },
   ]
   const workbenchEntry = { id: 'tunnel-dialogue-workbench', name: 'dsh-tunnel-view/dialogue-workbench', config: workbenchConfig }
+  const dictionaries = { id: 'tunnel-dictionaries', name: 'dsh-tunnel-view/dictionaries', config: dictionariesConfig }
   if (empty) return [...web, workbenchEntry]
+  if (dictionariesOnly) return [...web, dictionaries]
   const stage = { sceneVerification: { baselineFile: seed.baseline, runsDir: seed.runs },
     sceneStage: { catalogFile: seed.stage, editableCatalogFile: seed.stageEditable } }
   if (legacy) return [...web, { id: 'tunnel-legacy-bundle', name: 'dsh-tunnel-view/legacy-bundle',
@@ -158,7 +165,8 @@ function entries(scenario, host, port) {
       ambienceComparison: true, cloudComparison: true, sunTintComparison: true } },
     { id: 'tunnel-vegetation', name: 'dsh-tunnel-view/vegetation', config: { stateFile: seed.vegetation } },
     { id: 'tunnel-image-adjustments', name: 'dsh-tunnel-view/image-adjustments', config: { stateFile: seed.imageAdjustments } },
-    ...(scenario === 'a' ? [{ id: 'tunnel-plugin-manager', name: 'dsh-tunnel-view/plugin-manager' }] : []),
+    // 数据字典排在资产之后装配，核对可选依赖晚于使用方上线时的联动。
+    ...(scenario === 'a' ? [{ id: 'tunnel-plugin-manager', name: 'dsh-tunnel-view/plugin-manager' }, dictionaries] : []),
     renderer]
 }
 
@@ -166,7 +174,7 @@ function entries(scenario, host, port) {
 export async function install(run, scenario, tarballs, {
   runnerUrl, profile: targetProfile, seed: seedVersion, testLifecycle = false, sceneSnapshot,
 } = {}) {
-  const { profile, mode, chat, workbench, empty } = assemblyOf(scenario), env = childEnv(run, scenario)
+  const { profile, mode, chat, workbench, empty, dictionariesOnly } = assemblyOf(scenario), env = childEnv(run, scenario)
   if (sceneSnapshot && scenario !== dialogueRunnerScenario) throw new Error('场景快照仅用于对话运行器。')
   const step = await exec(run, `安装 ${profile}`, 'dsh', ['plugin', '--profile', profile, 'add',
     '--store-dir', join(run.root, 'pnpm-store'), tarballs.main.path, tarballs.renderer.path], { env })
@@ -183,9 +191,12 @@ export async function install(run, scenario, tarballs, {
     await copyFile(new URL('./dialogue-lifecycle-fixture.mjs', import.meta.url), join(profileDir, 'dialogue-lifecycle-fixture.mjs'))
   }
   const dataDir = join(run.root, 'data', scenario)
-  const seed = empty || sceneSnapshot ? null : await writeSeed(dataDir, repoRoot)
+  const seed = empty || dictionariesOnly || sceneSnapshot ? null : await writeSeed(dataDir, repoRoot)
+  // 数据字典的状态文件落在各场景数据目录的根下，不进资产的数据目录。
+  if (dictionariesOnly) await mkdir(dataDir, { recursive: true })
   const workbenchConfig = workbench ? { stateFile: join(dataDir, 'cases.json'), runnerUrl, profile: targetProfile, seed: seedVersion } : undefined
-  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot }
+  run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot,
+    dictionariesConfig: { stateFile: join(dataDir, 'dictionaries.json') } }
   return run.hosts[scenario]
 }
 
@@ -258,7 +269,7 @@ const freePort = () => new Promise((resolve, reject) => {
 
 async function startOnce(run, scenario) {
   const host = run.hosts[scenario]
-  const { chat, workbench, empty } = assemblyOf(scenario)
+  const { chat, workbench, empty, dictionariesOnly } = assemblyOf(scenario)
   const what = `宿主 ${host.profile}`
   const port = await freePort()
   const cwd = join(run.root, 'run', scenario)
@@ -310,9 +321,11 @@ async function startOnce(run, scenario) {
     if (!bound) await sleep(250)
   }
   if (!bound) throw new Error(`宿主 ${host.profile} 60 秒内未监听端口：\n${logText()}`)
-  const probes = empty ? [] : ['/twin/meta-models', '/twin/scene-overview']
-  if (scenario === 'a') probes.push('/twin/api/plugins')
+  // 空态与仅数据字典的宿主没有线路与资产域，不探这两个页面接口。
+  const probes = empty || dictionariesOnly ? [] : ['/twin/meta-models', '/twin/scene-overview']
+  if (scenario === 'a') probes.push('/twin/api/plugins', '/twin/api/dictionaries')
   if (workbench) probes.push('/twin/dialogue-workbench', '/twin/api/dialogue-workbench/catalog')
+  if (dictionariesOnly) probes.push('/twin/dictionaries', '/twin/api/dictionaries')
   const served = async () => (await Promise.all(probes.map(path =>
     call(host.origin, path).then(response => response.status, () => null)))).every(status => status === 200)
   if (!await until(() => { check(run, what); return served() }, 60_000)) throw new Error(`宿主 ${host.profile} 的页面接口未就绪：\n${logText()}`)

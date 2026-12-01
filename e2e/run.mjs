@@ -176,6 +176,7 @@ async function main() {
   }
   const { grep, scenarios } = modes[mode]
   const includeDialogue = !specs.length || specs.includes('11-dialogue-workbench')
+  const includeDictionaries = !specs.length || specs.includes('12-dictionaries')
   const runId = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z-' + mode
   const artifacts = join(sandbox.repoRoot, 'e2e', 'artifacts', runId)
   await mkdir(dirname(artifacts), { recursive: true })
@@ -279,6 +280,11 @@ async function main() {
           const host = await sandbox.start(run, scenario)
           console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
         }
+      }
+      if (includeDictionaries) {
+        await sandbox.install(run, sandbox.dictionariesScenario, tarballs)
+        const host = await sandbox.start(run, sandbox.dictionariesScenario)
+        console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
       }
       const state = { runId, mode, grep, specs, repoRoot: sandbox.repoRoot, root: run.root, artifacts, candidate: report.candidate,
         environment: report.environment, tarballs, hosts: run.hosts }

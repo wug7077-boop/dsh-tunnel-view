@@ -181,7 +181,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 | `GET /` | 列出业务实例，可用 `spaceKind=tunnel\|line\|segment` 或 `type=meta-model:10`、`type=catalog:20` 选取同类实例。 |
 | `GET /:id` | 回读状态、资料及当前绑定。引用失效时返回原对象引用和名称。 |
 | `GET /bindings?ref=segment:123&ref=placement:456` | 批量读取业务类型和绑定摘要。摆放待定型时 `businessType` 为 `null`，无绑定时 `binding` 为 `null`，引用失效时绑定状态为 `invalid`。未知且无绑定的引用省略。 |
-| `GET /types`、`POST /types` | 读取普通摆放可选类型，或提交 `{ name }` 新增带稳定 `id` 的类型。 |
+| `GET /types`、`POST /types` | 读取普通摆放可选类型，或提交 `{ name }` 新增带稳定 `id` 的自定义类型。数据字典在线时先列出启用的设备与设施构件条目（`source: "dictionary"`），再列出名称不属于字典条目的自定义类型；与字典条目重名时返回 409。 |
 | `PUT /placements/:id/type` | 提交 `{ typeId, expectRevision }` 设置普通摆放的类型。读绑定摘要中的 `typeRevision` 作为修订，待定型时为 `0`。更换类型前先解绑。 |
 | `POST /` | 提交 `{ object: { kind, id }, name }`，按目标业务类型创建并绑定实例。待定型摆放须先设类型。 |
 | `PUT /:id/binding` | 用 `{ object, expectRevision }` 绑定现有实例。传 `object: null` 解除绑定，原实例、状态和资料可继续读取。已有有效绑定时先解除，失效时可直接重绑。 |
@@ -200,7 +200,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
 
-普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [空间管理与装配管理设计说明、两页底稿及生成清单](docs/explanation/design/space-assembly-binding/README.md) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
+普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。候选分「字典预置」与「自定义类型」两组，前者来自[数据字典](#数据字典)，弹窗里有前往维护的链接。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [空间管理与装配管理设计说明、两页底稿及生成清单](docs/explanation/design/space-assembly-binding/README.md) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
 ## 独立场景大屏与容器管理
 
@@ -285,11 +285,19 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
-隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在八个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在九个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
 
 ## 插件管理
 
 从「系统管理 → 插件管理」打开 `/twin/plugins`。可按名称、入口或状态定位插件，展开卡片查看 Cordis 服务、必需与可选依赖、路由和配置项。停用时页面会列出受影响的插件，确认后卡片状态和侧栏随实例刷新。启停即时作用于当前 DSH 实例。要让重启后的装配与操作一致，请同步修改对应 Profile 的 `cordis.patch.yml`。 [装配与 API](docs/reference/plugins.md#插件管理装配) · [Open Design 原型](docs/explanation/design/plugin-manager-prototype/README.md)
+
+## 数据字典
+
+装配数据字典插件后，从「系统管理 → 数据字典」打开 `/twin/dictionaries`。左侧是字典类别，右侧是所选类别的条目。内置三个类别：顶层类型（设备、构件）、设备类型（射流风机、灯具、控制器、CO传感器、车道指示器、交通信号灯）和设施与构件类型（疏散指示牌、限速标志、护栏、消防栓、紧急电话、可变情报板、检修门）。内置类别不可删除；内置条目可停用或调整名称与排序，不能删除。自定义类别与条目可增删改，类别编码与条目键创建后不可修改。
+
+设备类型与设施与构件类型里启用的条目，是[装配管理](#装配管理)中普通摆放可选的业务对象类型候选，与自定义类型分列。停用条目后它退出新的候选，已定型的摆放和业务实例保持原样；重新启用后沿用原类型的 `id`。数据字典未装配或被停用时，装配管理退回自身的类型表，不报错。 [装配、存储与接口](docs/reference/plugins.md#数据字典插件) · [Open Design 原型](docs/explanation/design/dictionaries-prototype/README.md)
+
+用 `npm run test:e2e:smoke -- 12-dictionaries` 复跑类别与条目维护、资产联动与降级，以及 1440×1000、390×844、320×844 三个尺寸的原型对照。 [复跑说明](e2e/README.md#数据字典)
 
 ## 会话能力与用例复跑
 
