@@ -180,6 +180,7 @@ test('启停资产即时刷新卡片、依赖和侧栏，保留 DSH Profile 配�
   await expect(status('legacy-bundle')).toHaveText('互斥不可用')
   await expect(card('plugin-manager').getByRole('button', { name: '停用 插件管理' })).toBeDisabled()
   await card('assets').getByText('服务、依赖与路由', { exact: true }).click()
+  await expect(page).toHaveURL(/\/twin\/plugins$/)
   await expect(card('assets').getByRole('link', { name: '模型管理', exact: true })).toHaveAttribute('href', '/twin/models')
   await expect(card('assets')).toContainText('正式场景（进入等待依赖）')
 
@@ -211,14 +212,37 @@ test('启停资产即时刷新卡片、依赖和侧栏，保留 DSH Profile 配�
     const stopped = await inspect('停用')
     expect(stopped).toMatchObject({ sameProfile: true, assets: 'disabled', formal: 'pending' })
     expect(stopped.routes.map(([, code]) => code)).toEqual([404, 404])
+    await expect(page).toHaveURL(/\/twin\/plugins$/)
     await recordShot(testInfo, 'plugin-manager-assets-disabled-1440', await page.screenshot())
+
+    await card('formal-scene').getByRole('link', { name: '正式场景', exact: true }).click()
+    const detail = page.locator('#plugin-detail-view')
+    await expect(detail.locator('#plugin-detail-state')).toHaveText('等待依赖')
+    await detail.getByRole('tab', { name: '调试与故障诊断' }).click()
+    await expect(detail.locator('#plugin-diagnostic-missing')).toHaveText('tunnelSceneAssets')
+    await detail.getByRole('link', { name: '返回插件列表' }).click()
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.getByRole('searchbox', { name: '搜索插件' }).fill('资产')
     await page.getByRole('combobox', { name: '筛选插件状态' }).selectOption('disabled')
     await expect(page.locator('.plugin-card')).toHaveCount(1)
     await page.getByRole('combobox', { name: '筛选插件状态' }).selectOption('')
-    await card('assets').getByRole('button', { name: '启用 资产与空间管理' }).click()
+    await card('assets').getByRole('link', { name: '资产与空间管理', exact: true }).click()
+    await expect(detail.locator('#plugin-detail-state')).toHaveText('已停用')
+    await expect(detail.locator('[data-node-id="consumer:formal-scene"]')).toHaveAttribute('data-status', 'pending')
+    await detail.getByRole('tab', { name: '插件配置项' }).click()
+    const profile = detail.getByRole('region', { name: '部署级 Profile 配置表' })
+    await expect(profile.getByRole('row').filter({ hasText: 'dataDir' })).toContainText('字符串')
+    await expect(profile.getByRole('columnheader', { name: '默认值' })).toBeVisible()
+    await expect(detail.getByText('来源为停用前保留的 Profile 配置，当前未生效。')).toBeVisible()
+    await expect(detail.getByText('插件已停用，业务配置面板不可用。', { exact: false })).toBeVisible()
+    await detail.getByRole('button', { name: '一键启用' }).click()
+    await expect(page).toHaveURL(/\/twin\/plugins\?plugin=assets&tab=config$/)
+    await expect(detail.locator('#plugin-detail-state')).toHaveText('运行中')
+    await expect(detail.getByText('当前未注册业务配置面板。')).toBeVisible()
+    await detail.getByRole('tab', { name: '架构拓扑' }).click()
+    await expect(detail.locator('[data-node-id="consumer:formal-scene"]')).toHaveAttribute('data-status', 'running')
+    await detail.getByRole('link', { name: '返回插件列表' }).click()
     await expect(status('assets')).toHaveText('运行中')
     await page.getByRole('button', { name: '页面导航' }).click()
     await expect(assetsLink).toHaveAttribute('href', '/twin/models')
@@ -233,4 +257,247 @@ test('启停资产即时刷新卡片、依赖和侧栏，保留 DSH Profile 配�
       expect((await page.request.post(`${api}/assets/enable`)).ok()).toBe(true)
     }
   }
+})
+
+test('插件详情恢复 URL，双图节点可交互并可在新标签页查看 @packed @smoke', async ({ page, context }, testInfo) => {
+  await page.goto('/twin/plugins')
+  const detail = page.locator('#plugin-detail-view')
+  const card = id => page.locator(`.plugin-card[data-plugin="${id}"]`)
+  await card('assets').getByRole('link', { name: '资产与空间管理', exact: true }).click()
+  await expect(page).toHaveURL(/\/twin\/plugins\?plugin=assets&tab=topology$/)
+  await expect(detail.locator('#plugin-detail-state')).toHaveText('运行中')
+
+  const diagrams = []
+  for (const [id, name, output] of [
+    ['topology', '架构拓扑', 'consumer:formal-scene'],
+    ['architecture', '功能架构图', 'service:tunnelSceneAssets'],
+  ]) {
+    const tab = detail.getByRole('tab', { name, exact: true })
+    await tab.click()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    const panel = detail.getByRole('tabpanel', { name })
+    const canvas = panel.getByRole('region', { name: `${name}画布` })
+    const inspector = panel.getByRole('complementary', { name: '节点详情' })
+    const hub = canvas.locator('[data-node-id="assets"]')
+    const upstream = canvas.locator('[data-from="dependency:webServer"][data-to="assets"]')
+    const downstream = canvas.locator(`[data-from="assets"][data-to="${output}"]`)
+    const input = canvas.locator('[data-node-id="dependency:webServer"]')
+    await input.click()
+    await expect(input).toHaveAttribute('aria-pressed', 'true')
+    await expect(inspector.locator('.plugin-node-name')).toHaveText('webServer')
+    await expect(inspector.locator('.plugin-node-downstream')).toHaveText('资产与空间管理')
+    await expect(upstream).toHaveAttribute('data-connected', '')
+    await expect(downstream).not.toHaveAttribute('data-connected', '')
+    await hub.focus()
+    await hub.press('Enter')
+    await expect(hub).toHaveAttribute('aria-pressed', 'true')
+    await expect(inspector.locator('.plugin-node-upstream')).toContainText('webServer')
+    await expect(downstream).toHaveAttribute('data-connected', '')
+    await expect(upstream).toHaveCSS('stroke', 'rgb(23, 89, 167)')
+
+    const [large] = await Promise.all([
+      context.waitForEvent('page'), panel.getByRole('link', { name: '新标签页查看大图' }).click(),
+    ])
+    await expect(large).toHaveURL(`/twin/plugins?plugin=assets&tab=${id}&diagram=large`)
+    await expect(large.locator('.plugin-graph-title')).toHaveText(name)
+    await expect(large.getByRole('tablist')).toBeHidden()
+    await large.locator('[data-node-id="dependency:webServer"]').click()
+    await expect(large.locator('.plugin-node-name')).toHaveText('webServer')
+    await expect(large.getByRole('link', { name: '返回插件详情' })).toHaveAttribute('href', `/twin/plugins?plugin=assets&tab=${id}`)
+    diagrams.push({ tab: id, upstream: true, downstream: true, expanded: new URL(large.url()).search })
+    await large.close()
+  }
+  await page.goBack()
+  await expect(detail.getByRole('tab', { name: '架构拓扑' })).toHaveAttribute('aria-selected', 'true')
+  await page.goForward()
+  await expect(detail.getByRole('tab', { name: '功能架构图' })).toHaveAttribute('aria-selected', 'true')
+  await page.reload()
+  await expect(page).toHaveURL(/plugin=assets&tab=architecture$/)
+  await expect(detail.getByRole('tab', { name: '功能架构图' })).toHaveAttribute('aria-selected', 'true')
+  await detail.getByRole('tab', { name: '功能架构图' }).press('ArrowRight')
+  await expect(page).toHaveURL(/plugin=assets&tab=config$/)
+  await detail.getByRole('link', { name: '返回插件列表' }).click()
+  await expect(page).toHaveURL(/\/twin\/plugins$/)
+
+  for (const [id, name, status] of [
+    ['dialogue-workbench', '会话能力工作台', '未装配'],
+    ['legacy-bundle', '旧组合兼容', '互斥不可用'],
+  ]) {
+    await card(id).getByRole('link', { name, exact: true }).click()
+    await expect(detail.getByRole('heading', { name, level: 1 })).toBeVisible()
+    await expect(detail.locator('#plugin-detail-state')).toHaveText(status)
+    await detail.getByRole('tab', { name: '插件配置项' }).click()
+    await expect(detail.locator('#plugin-config-note')).toContainText(status)
+    const enable = detail.getByRole('button', { name: '一键启用' })
+    if (id === 'dialogue-workbench') await expect(enable).toBeEnabled()
+    else await expect(enable).toBeDisabled()
+    await detail.getByRole('link', { name: '返回插件列表' }).click()
+  }
+  await record(testInfo, '插件详情 URL 与图交互', { diagrams, history: '前进、后退、刷新与键盘切换均恢复正确 Tab' })
+})
+
+test('插件详情四 Tab 与 Open Design 同尺寸对照 @packed @smoke', async ({ page, context }, testInfo) => {
+  const draftPath = '/__e2e__/plugin-detail-prototype/'
+  const draftDir = new URL('../../docs/explanation/design/plugin-detail-prototype/', import.meta.url)
+  await context.route('**' + draftPath + '*', route => {
+    const name = new URL(route.request().url()).pathname.split('/').at(-1)
+    const types = { 'plugin-detail.html': 'text/html', 'plugin-detail.css': 'text/css' }
+    if (!Object.hasOwn(types, name)) return route.abort()
+    return route.fulfill({ path: fileURLToPath(new URL(name, draftDir)), contentType: types[name] + '; charset=utf-8' })
+  })
+  const draft = await context.newPage()
+  const measure = target => target.evaluate(() => {
+    const tab = document.querySelector('[role="tab"][aria-selected="true"]')
+    const panel = document.getElementById(tab.getAttribute('aria-controls'))
+    const grid = panel.querySelector('.graph-grid, .plugin-graph-grid')
+    const scroll = panel.querySelector('.canvas, .plugin-graph-canvas, .table-wrap, .plugin-table-scroll')
+    const selected = grid?.querySelector('[aria-pressed="true"]')?.getBoundingClientRect()
+    const frame = scroll?.getBoundingClientRect()
+    const cards = panel.querySelectorAll(':scope > section')
+    const columns = element => getComputedStyle(element).gridTemplateColumns.split(' ').length
+    return { width: innerWidth, height: innerHeight, overflow: document.documentElement.scrollWidth - innerWidth,
+      tabColumns: columns(tab.parentElement), graphColumns: grid ? columns(grid) : null,
+      stackedCards: cards.length === 2 && cards[0].getBoundingClientRect().bottom < cards[1].getBoundingClientRect().top,
+      scrollWidth: scroll?.scrollWidth, clientWidth: scroll?.clientWidth,
+      selectedInFrame: selected && selected.x + selected.width / 2 >= frame.left && selected.x + selected.width / 2 <= frame.right
+        && selected.y + selected.height / 2 >= frame.top && selected.y + selected.height / 2 <= frame.bottom,
+      selectedColor: getComputedStyle(tab).backgroundColor, panelColor: getComputedStyle(cards[0] ?? panel).backgroundColor }
+  })
+  const measurements = []
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await Promise.all([page.setViewportSize(viewport), draft.setViewportSize(viewport)])
+    await Promise.all([page.goto('/twin/plugins?plugin=assets&tab=topology'), draft.goto(draftPath + 'plugin-detail.html')])
+    await Promise.all([settle(page), settle(draft)])
+    const narrow = viewport.width === 390
+    for (const [id, name] of [
+      ['topology', '架构拓扑'], ['architecture', '功能架构图'],
+      ['config', '插件配置项'], ['diagnostics', '调试与故障诊断'],
+    ]) {
+      const graph = id === 'topology' || id === 'architecture'
+      for (const target of [page, draft]) {
+        const tab = target.getByRole('tab', { name, exact: true })
+        await tab.click()
+        await expect(tab).toHaveAttribute('aria-selected', 'true')
+        await expect(target.getByRole('tabpanel', { name })).toBeVisible()
+        await target.evaluate(() => scrollTo(0, 0))
+        await target.mouse.move(0, 0)
+      }
+      const [actual, prototype] = await Promise.all([measure(page), measure(draft)])
+      measurements.push({ viewport, tab: id, actual, prototype })
+      for (const metrics of [actual, prototype]) {
+        expect(metrics).toMatchObject({ ...viewport, tabColumns: narrow ? 2 : 4, overflow: 0,
+          graphColumns: graph ? (narrow ? 1 : 2) : null, stackedCards: !graph })
+        expect(metrics.panelColor).toBe('rgb(255, 255, 255)')
+        expect(metrics.selectedColor).toBe('rgb(228, 239, 252)')
+        if (narrow && graph) expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth)
+      }
+      if (graph) expect(actual.selectedInFrame).toBe(true)
+      await recordShot(testInfo, `plugin-detail-open-design-${id}-${viewport.width}`, await draft.screenshot())
+      await recordShot(testInfo, `plugin-detail-packed-${id}-${viewport.width}`, await page.screenshot())
+    }
+  }
+  await record(testInfo, '插件详情同尺寸布局', measurements)
+})
+
+test('插件详情通过具名导出挂载配置，过滤、刷新及清空诊断 @packed @smoke', async ({ page }, testInfo) => {
+  // A2 无业务提供方。保留已装实包的详情响应，只补示例扩展段及清空回执。
+  const api = '/twin/api/plugins'
+  const modulePath = '/twin/plugins/assets/e2e-config-panel.js'
+  const timestamp = '2026-01-01T00:00:00Z'
+  const makeEvent = (level, message) => ({ level, message, timestamp })
+  let fixtureEvents = [makeEvent('debug', '调试样本'), makeEvent('info', '信息样本'), makeEvent('warn', '告警样本'), makeEvent('error', '故障样本')]
+  let clearCalls = 0
+  let failed = false
+  const failure = '夹具模拟启动失败，请查看 DSH 日志。'
+  const diagnostics = data => ({ ...data.diagnostics, canClear: !failed, events: fixtureEvents,
+    ...(failed ? { status: 'failed', statusMessage: failure } : {}) })
+
+  await page.route('**' + api, async route => {
+    if (!failed) return route.continue()
+    const response = await route.fetch()
+    const payload = await response.json()
+    const plugin = payload.data.plugins.find(row => row.id === 'dictionaries')
+    Object.assign(plugin, { status: 'failed', statusMessage: failure })
+    return route.fulfill({ response, json: payload })
+  })
+  await page.route('**' + api + '/dictionaries/detail', async route => {
+    const response = await route.fetch()
+    const payload = await response.json()
+    const { data } = payload
+    data.runtimeConfig.panelModuleUrl = modulePath
+    data.runtimeConfig.values = { name: '示例配置' }
+    data.runtimeConfig.profileValues.apiToken = '[已脱敏]'
+    data.profileConfigSpecs.fields = [{ key: 'apiToken', description: '示例凭据字段' }]
+    data.diagnostics = diagnostics(data)
+    if (failed) Object.assign(data, { status: 'failed', statusMessage: failure })
+    return route.fulfill({ response, json: payload })
+  })
+  await page.route('**' + api + '/dictionaries/diagnostics/clear', async route => {
+    expect(route.request().method()).toBe('POST')
+    clearCalls++
+    fixtureEvents = []
+    const response = await page.request.get(api + '/dictionaries/detail')
+    const { data } = await response.json()
+    return route.fulfill({ json: { code: 0, data: diagnostics(data) } })
+  })
+  await page.route('**' + modulePath, route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `export function mountPluginConfigPanel(host, { pluginId, values, signal }) {
+      const input = document.createElement('input')
+      input.setAttribute('aria-label', '业务配置示例')
+      input.value = values.name
+      input.dataset.plugin = pluginId
+      host.append(input)
+      signal.addEventListener('abort', () => { input.dataset.aborted = 'true' }, { once: true })
+      return () => { input.dataset.cleaned = 'true' }
+    }`,
+  }))
+
+  await page.goto('/twin/plugins?plugin=dictionaries&tab=config')
+  const detail = page.locator('#plugin-detail-view')
+  const input = detail.getByRole('textbox', { name: '业务配置示例' })
+  await expect(detail.getByRole('row').filter({ hasText: 'apiToken' })).toContainText('[已脱敏]')
+  await expect(input).toHaveValue('示例配置')
+  await expect(input).toHaveAttribute('data-plugin', 'dictionaries')
+  await input.fill('尚未保存的输入')
+  const original = await input.elementHandle()
+  const read = page.waitForResponse(response => response.url().endsWith('/dictionaries/detail'))
+  await read
+  await expect(input).toHaveValue('尚未保存的输入')
+  expect(await original.evaluate(node => node.isConnected)).toBe(true)
+
+  const diagnosticsTab = detail.getByRole('tab', { name: '调试与故障诊断' })
+  await diagnosticsTab.click()
+  expect(await original.evaluate(node => ({ mounted: node.isConnected, aborted: node.dataset.aborted, cleaned: node.dataset.cleaned })))
+    .toEqual({ mounted: false, aborted: 'true', cleaned: 'true' })
+  const level = detail.getByRole('combobox', { name: '级别' })
+  const messages = detail.locator('#plugin-events li p')
+  await expect(messages).toHaveText(['调试样本', '信息样本', '告警样本', '故障样本'])
+  for (const [name, message] of [['调试', '调试样本'], ['告警', '告警样本'], ['故障', '故障样本']]) {
+    await level.selectOption({ label: name })
+    await expect(messages).toHaveText([message])
+  }
+  fixtureEvents = [...fixtureEvents, makeEvent('error', '手动刷新读到新故障')]
+  await detail.getByRole('button', { name: '手动刷新' }).click()
+  await expect(messages).toHaveText(['故障样本', '手动刷新读到新故障'])
+  await expect(detail.getByText('诊断已刷新。')).toBeVisible()
+  await detail.getByRole('button', { name: '清空' }).click()
+  await expect(messages).toHaveCount(0)
+  await expect(detail.getByText('调试事件已清空。')).toBeVisible()
+  expect(clearCalls).toBe(1)
+
+  failed = true
+  await detail.getByRole('link', { name: '返回插件列表' }).click()
+  const card = page.locator('.plugin-card[data-plugin="dictionaries"]')
+  await expect(card.locator('.plugin-badge')).toHaveText('启动失败')
+  await card.getByRole('link', { name: '数据字典', exact: true }).click()
+  await expect(detail.locator('#plugin-detail-state')).toHaveText('启动失败')
+  await diagnosticsTab.click()
+  await expect(detail.locator('#plugin-diagnostic-error')).toHaveText(failure)
+  await expect(detail.getByRole('button', { name: '清空' })).toBeDisabled()
+  await detail.getByRole('tab', { name: '插件配置项' }).click()
+  await expect(input).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: '一键启用' })).toBeDisabled()
+  await record(testInfo, '详情扩展槽夹具', { sameOrigin: true, retainedDraft: true, abortedAndCleaned: true, clearCalls,
+    fixture: '在真实插件管理响应上补业务模块、事件和启动失败，清空回执由夹具返回' })
 })

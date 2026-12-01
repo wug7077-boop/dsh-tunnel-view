@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资产与空间管理 · DSH 隧道孪生管理工作台</title>
+<link rel="stylesheet" href="./plugin-detail.css">
+</head>
+<body>
+<header class="shell">
+  <div class="brand"><b>DSH</b><span>隧道孪生管理工作台</span></div>
+  <nav aria-label="工作台导航"><span>工作台概览</span><span>隧道孪生</span><a href="#plugins" data-list>插件管理</a></nav>
+  <span class="environment">合成示例</span>
+</header>
+<main>
+  <section class="card" id="plugins" hidden aria-labelledby="list-title">
+    <div class="card-head"><h1 id="list-title">插件管理</h1></div>
+    <a class="button" href="#detail" id="open-plugin">资产与空间管理 <span aria-hidden="true">→</span></a>
+  </section>
+  <div id="detail">
+    <a class="back" href="#plugins" data-list>← 返回插件列表</a>
+    <section class="intro" aria-labelledby="plugin-title">
+      <div class="title-row"><h1 id="plugin-title">资产与空间管理</h1><span class="status">运行正常</span></div>
+      <div class="meta"><span>插件入口</span><code>/assets/spaces</code></div>
+      <p class="muted">维护隧道空间层级和资产台账，为孪生场景与巡检提供查询服务。</p>
+    </section>
+    <div class="tabs" role="tablist" aria-label="插件详情">
+      <button id="tab-topology" role="tab" aria-controls="topology" aria-selected="true">架构拓扑</button>
+      <button id="tab-functions" role="tab" aria-controls="functions" aria-selected="false" tabindex="-1">功能架构图</button>
+      <button id="tab-profile" role="tab" aria-controls="profile" aria-selected="false" tabindex="-1">插件配置项</button>
+      <button id="tab-diagnostics" role="tab" aria-controls="diagnostics" aria-selected="false" tabindex="-1">调试与故障诊断</button>
+    </div>
+    <section class="card" id="topology" role="tabpanel" aria-labelledby="tab-topology" tabindex="0"></section>
+    <section class="card" id="functions" role="tabpanel" aria-labelledby="tab-functions" tabindex="0" hidden></section>
+    <section id="profile" role="tabpanel" aria-labelledby="tab-profile" tabindex="0" hidden>
+      <section class="card">
+        <div class="card-head"><h2>部署级 Profile 配置</h2></div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="部署级 Profile 配置表">
+          <table aria-label="部署级 Profile 配置">
+            <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">默认值</th><th scope="col">当前脱敏生效值</th><th scope="col">说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>enabled</code></td><td>布尔</td><td><code>true</code></td><td><code>true</code></td><td>随工作台启动插件</td></tr>
+              <tr><td><code>assetStore</code></td><td>字符串</td><td><code>demo</code></td><td><code>asset-••••</code></td><td>资产存储标识</td></tr>
+              <tr><td><code>queryTimeoutMs</code></td><td>整数</td><td><code>3000</code></td><td><code>3000</code></td><td>查询超时（毫秒）</td></tr>
+              <tr><td><code>logLevel</code></td><td>枚举</td><td><code>INFO</code></td><td><code>INFO</code></td><td>最低日志级别</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section class="card"><div class="card-head"><h2>业务配置</h2></div><p class="empty">当前未注册业务配置面板。</p></section>
+    </section>
+    <section id="diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics" tabindex="0" hidden>
+      <section class="card">
+        <div class="card-head"><h2>运行诊断</h2></div>
+        <dl class="checks">
+          <div><dt>状态</dt><dd><span class="status">运行正常</span></dd></div>
+          <div><dt>缺失依赖</dt><dd>无</dd></div>
+          <div><dt>启动错误</dt><dd>无</dd></div>
+          <div><dt>停用影响</dt><dd>资产台账与空间查询入口将停用。</dd></div>
+        </dl>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>调试事件流</h2></div>
+        <div class="toolbar">
+          <label>级别 <select id="level"><option value="all">全部</option><option>INFO</option><option>WARN</option><option>ERROR</option></select></label>
+          <button id="refresh" type="button">手动刷新</button><button id="clear" type="button">清空</button>
+        </div>
+        <ul class="events" id="events" hidden></ul>
+        <p class="empty" id="event-empty">暂无调试事件，点击「手动刷新」读取示例事件。</p>
+        <p class="event-note" id="event-note" role="status"></p>
+      </section>
+    </section>
+  </div>
+</main>
+<script>
+const graphs = {
+  topology: {
+    title: '插件依赖拓扑',
+    intro: '查看依赖、插件与下游服务之间的调用关系。',
+    lanes: ['上游依赖', '当前插件', '下游消费与路由'],
+    nodes: [
+      ['空间索引服务', '就绪', '隧道基础数据', '资产与空间管理', '提供区段、里程和空间层级索引。'],
+      ['资产存储服务', '就绪', '资产示例数据集', '资产与空间管理', '保存资产台账及其空间关联。'],
+      ['资产与空间管理', '运行中', '空间索引服务、资产存储服务', '隧道孪生场景、资产页面路由', '聚合空间层级和资产台账，提供统一查询。'],
+      ['隧道孪生场景', '已连接', '资产与空间管理', '孪生场景资产定位', '读取空间与资产关系，在场景中定位设备。'],
+      ['资产页面路由', '已注册', '资产与空间管理', '/assets/spaces', '提供工作台中的资产与空间管理入口。']
+    ]
+  },
+  functions: {
+    title: '资产与空间功能架构',
+    intro: '查看数据能力与工作台功能之间的关系。',
+    lanes: ['数据能力', '当前插件', '功能出口'],
+    nodes: [
+      ['空间层级维护', '可用', '隧道、区段与空间单元', '资产与空间管理', '维护层级关系与里程范围。'],
+      ['资产台账维护', '可用', '设备台账与位置绑定', '资产与空间管理', '维护设备属性与所属空间。'],
+      ['资产与空间管理', '运行中', '空间层级维护、资产台账维护', '资产检索、空间浏览', '将资产记录与空间位置关联后提供给工作台。'],
+      ['资产检索', '可用', '资产与空间管理', '台账查询与详情', '按名称、类型和所属空间检索设备。'],
+      ['空间浏览', '可用', '资产与空间管理', '空间树与资产清单', '按空间层级查看区段及其资产。']
+    ]
+  }
+};
+
+function mountGraph(id, graph) {
+  const points = [[36,86],[36,194],[318,140],[600,86],[600,194]];
+  const marker = id + '-arrow';
+  const edges = [
+    'M224 118 H266 Q280 118 280 132 V158 Q280 172 294 172 H318',
+    'M224 226 H266 Q280 226 280 212 V186 Q280 172 294 172 H318',
+    'M506 172 H530 Q544 172 544 158 V132 Q544 118 558 118 H600',
+    'M506 172 H530 Q544 172 544 186 V212 Q544 226 558 226 H600'
+  ];
+  const panel = document.getElementById(id);
+  panel.innerHTML = `
+    <div class="card-head">
+      <div><h2>${graph.title}</h2><p class="muted">${graph.intro}</p></div>
+      <a class="button" href="?view=${id}" target="_blank" rel="noopener">新标签页查看大图 <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="graph-grid">
+      <div class="figure">
+        <div class="canvas" tabindex="0" role="region" aria-label="${graph.title}画布，可横向滚动">
+          <svg class="diagram" viewBox="0 0 824 304" width="824" height="304" role="group" aria-label="${graph.title}">
+            <defs><marker id="${marker}" viewBox="0 0 8 8" markerWidth="7" markerHeight="7" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8z"/></marker></defs>
+            ${graph.lanes.map((lane,i) => `<text class="lane" x="${points[i*2][0]}" y="48">${lane}</text>`).join('')}
+            ${edges.map(edge => `<path class="edge" d="${edge}" marker-end="url(#${marker})"/>`).join('')}
+            ${graph.nodes.map(([name,state],i) => `
+              <g class="node ${i === 2 ? 'core' : ''}" transform="translate(${points[i].join(' ')})" role="button" tabindex="0" aria-label="${name}，${state}" aria-pressed="${i === 2}">
+                <rect width="188" height="64" rx="12"/>
+                <text x="16" y="26" font-size="16" font-weight="650">${name}</text>
+                <circle cx="20" cy="45" r="3.5"/><text class="caption" x="30" y="50">${state}</text>
+              </g>`).join('')}
+          </svg>
+        </div>
+        <div class="legend"><span><i class="dot core"></i> 当前插件</span><span><i class="dot"></i> 可用节点</span><span>箭头表示调用方向</span></div>
+      </div>
+      <aside class="inspector" aria-label="节点详情">
+        <h3>节点详情</h3>
+        <dl aria-live="polite"><dt>名称</dt><dd></dd><dt>上游</dt><dd></dd><dt>下游</dt><dd></dd><dt>说明</dt><dd></dd></dl>
+      </aside>
+    </div>`;
+  const nodes = [...panel.querySelectorAll('.node')];
+  const fields = panel.querySelectorAll('dd');
+  function selectNode(index) {
+    nodes.forEach((node,i) => node.setAttribute('aria-pressed', i === index));
+    const [name,, upstream, downstream, description] = graph.nodes[index];
+    [name, upstream, downstream, description].forEach((value,i) => fields[i].textContent = value);
+  }
+  nodes.forEach((node,i) => {
+    node.addEventListener('click', () => selectNode(i));
+    node.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        selectNode(i);
+      }
+    });
+  });
+  selectNode(2);
+}
+Object.entries(graphs).forEach(([id, graph]) => mountGraph(id, graph));
+
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+function activate(tab, focus = false) {
+  tabs.forEach(item => {
+    const selected = item === tab;
+    item.setAttribute('aria-selected', selected);
+    item.tabIndex = selected ? 0 : -1;
+    document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
+  });
+  if (focus) tab.focus();
+}
+tabs.forEach((tab,i) => {
+  tab.addEventListener('click', () => activate(tab));
+  tab.addEventListener('keydown', event => {
+    const indices = {ArrowLeft:(i+3)%4, ArrowRight:(i+1)%4, ArrowUp:(i+2)%4, ArrowDown:(i+2)%4, Home:0, End:3};
+    if (!Object.hasOwn(indices,event.key)) return;
+    event.preventDefault();
+    activate(tabs[indices[event.key]], true);
+  });
+});
+
+const view = new URLSearchParams(location.search).get('view');
+if (view === 'topology' || view === 'functions') {
+  document.body.classList.add('viewer');
+  activate(document.getElementById('tab-' + view));
+  document.title = graphs[view].title + ' · DSH';
+}
+const list = document.getElementById('plugins');
+const detail = document.getElementById('detail');
+const openPlugin = document.getElementById('open-plugin');
+document.querySelectorAll('[data-list]').forEach(link => link.addEventListener('click', event => {
+  event.preventDefault();
+  detail.hidden = true;
+  list.hidden = false;
+  openPlugin.focus();
+}));
+openPlugin.addEventListener('click', event => {
+  event.preventDefault();
+  list.hidden = true;
+  detail.hidden = false;
+  detail.querySelector('.back').focus();
+});
+
+const level = document.getElementById('level');
+const eventList = document.getElementById('events');
+const empty = document.getElementById('event-empty');
+const note = document.getElementById('event-note');
+const sampleEvents = [
+  ['10:40:12','INFO','资产与空间管理已完成启动。'],
+  ['10:40:13','INFO','空间索引同步完成。'],
+  ['10:42:08','WARN','示例区段缺少设备位置，已跳过该记录。']
+];
+let events = [];
+let cleared = false;
+function renderEvents() {
+  const visible = events.filter(event => level.value === 'all' || event[1] === level.value);
+  eventList.replaceChildren(...visible.map(([time, severity, message]) => {
+    const row = document.createElement('li');
+    const timestamp = document.createElement('code');
+    const label = document.createElement('strong');
+    timestamp.textContent = time;
+    label.textContent = severity;
+    row.append(timestamp,label,document.createTextNode(message));
+    return row;
+  }));
+  eventList.hidden = visible.length === 0;
+  empty.hidden = visible.length > 0;
+  empty.textContent = events.length ? '所选级别暂无事件。' : cleared
+    ? '事件已清空，暂无新事件。'
+    : '暂无调试事件，点击「手动刷新」读取示例事件。';
+  return visible.length;
+}
+level.addEventListener('change', () => { note.textContent = '当前显示 ' + renderEvents() + ' 条事件。'; });
+document.getElementById('refresh').addEventListener('click', () => {
+  events = cleared ? [] : sampleEvents;
+  note.textContent = '已刷新，当前显示 ' + renderEvents() + ' 条事件。';
+});
+document.getElementById('clear').addEventListener('click', () => {
+  events = [];
+  cleared = true;
+  renderEvents();
+  note.textContent = '已清空当前示例事件。';
+});
+</script>
+</body>
+</html>

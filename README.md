@@ -295,7 +295,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从「系统管理 → 插件管理」打开 `/twin/plugins`。可按名称、入口或状态定位插件，展开卡片查看 Cordis 服务、必需与可选依赖、路由和配置项。停用时页面会列出受影响的插件，确认后卡片状态和侧栏随实例刷新。启停即时作用于当前 DSH 实例。要让重启后的装配与操作一致，请同步修改对应 Profile 的 `cordis.patch.yml`。 [装配与 API](docs/reference/plugins.md#插件管理装配) · [Open Design 原型](docs/explanation/design/plugin-manager-prototype/README.md)
 
-受保护的 `GET /twin/api/plugins/:id/detail` 提供架构拓扑、功能架构图、脱敏配置和运行诊断。 [详情契约](docs/reference/plugins.md#插件详情契约)
+点击任意状态的插件名称进入详情。架构拓扑和功能架构图均可选择节点查看上下游，也可在新标签页放大。插件配置项展示部署级 Profile 脱敏值，并在运行中的插件提供配置模块时加载业务配置。调试与故障诊断可筛选、刷新事件，支持清空的插件还可清空事件。插件和当前 Tab 保存在 URL 中，刷新及前进、后退后可继续查看。 [详情契约](docs/reference/plugins.md#插件详情契约) · [四 Tab Open Design 原型与对照](docs/explanation/design/plugin-detail-prototype/README.md)
 
 ## 数据字典
 

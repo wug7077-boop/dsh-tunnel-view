@@ -85,6 +85,10 @@
 
 仓内提供方通过 L2 的 `ensurePluginDetailRegistry(ctx)` 获取根作用域服务，以 `ctx.effect(() => registry.register(provider))` 托管注销。独立包可从 L1 导入 `pluginDetailRegistryService`，在 `ctx.inject([pluginDetailRegistryService], scope => { ... })` 的子作用域获取服务并登记，业务插件可独立启动。每个 `pluginId` 只允许一条登记，提供方卸载后对应详情段恢复为通用内容。回调按请求执行，省略或返回 `undefined` 时采用对应兜底。提供方应生成受信任的 HTML、提供同源受保护的配置模块、避免在文本或事件里记录凭据，并使用内存数据或异步 I/O。
 
+详情页以 `/twin/plugins?plugin=<id>&tab=<tab>` 定位，`tab` 可选 `topology`、`architecture`、`config`、`diagnostics`，默认展示架构拓扑。图中的 `data-node-id` 可通过键盘和鼠标选择，SVG 节点的直属 `title` 可用「名称 · 说明」提供完整文本。图的 `data-status`、`data-from`、`data-to` 供状态色标和连接高亮使用。
+
+配置页的部署级表格展示接口返回的字段说明与脱敏 Profile 值，可从现值识别 JSON 类型。详情接口未提供默认值时显示「未声明」。运行中的插件可通过 `panelModuleUrl` 提供具名 ESM 导出 `mountPluginConfigPanel(container, { pluginId, values, signal })`。`values` 为接口提供的脱敏初始业务值，配置的读取、编辑和保存由该模块负责。函数可异步挂载并返回清理函数。切换插件、退出配置 Tab 或停用时，管理页中止 `signal`、移除挂载容器并调用清理函数。轮询详情时保留现有表单和编辑中的输入。
+
 ## 资产与空间装配
 
 资产插件由 WebServer 托管，沿用原 `management` 配置字段和数据文件。可独立挂载其入口，此时配置直接填到新条目的 `config`。与主插件并用时将主插件的 `modules.assets` 设为 `false`，避免两次初始化存储和注册路由。按桩号定位时读取主插件提供的线路快照。渲染消费者在同一读取请求里查询全部视口，资产插件负责发布版本、空间祖先、锚点和资源定位。
