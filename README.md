@@ -233,7 +233,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 新建后选择「树木」，打开「启用树木」即可展开物种参数。默认白橡树有 10 项「形态与树叶」、28 项「高级分枝」、9 项「树叶与材质」和 14 项「优化 / LOD」。第五组「放置与显示范围」另含覆盖与疏密、距离与精度、远景树卡、更远林冠。切换物种或混交行后，控件与默认值随所选物种变化。预设总开关决定绑定面的植被是否生效。
 
-「绑定」列出模型发布版本和具体的 glTF primitive。共享预设的更新会影响引用列表里的所有面；只调整一个面时选复制并改绑。保存遇到修订冲突时可保留当前草稿，核对最新内容后再提交。导出文件含已保存的完整植被预设和绑定。使用真实预览需装配资产插件和兼容的森林渲染器，并选一个可读取的已发布 GLB 面。[插件装配与数据位置](docs/reference/plugins.md#植被配置插件) · [配置与渲染边界](docs/adr/0002-vegetation-editor.md)
+「绑定」列出工程资产和带「地形」标识的独立地形模型。两者的逐面绑定按来源和版本分别保存。地形插件停用后，历史地形绑定只读展示；重新启用后，可继续预览和编辑当前版本。共享预设的更新会影响引用列表里的所有面；只调整一个面时选复制并改绑。保存遇到修订冲突时可保留当前草稿，核对最新内容后再提交。导出文件含已保存的完整植被预设和绑定。使用真实预览需装配所选模型的来源插件和兼容的森林渲染器，并选一个可读取的已发布 GLB 面。[插件装配与数据位置](docs/reference/plugins.md#植被配置插件) · [配置与渲染边界](docs/adr/0002-vegetation-editor.md)
 
 ## 全线大屏与作业三屏
 
@@ -368,7 +368,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ## 植被运行验证
 
-在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。正式大屏按工程轨上的林带模型装配植被。验收夹具另保留了旧地形的逐面绑定记录。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
+在已装配资产与正式场景的 profile 中加入 `dsh-tunnel-view/vegetation` 和 `dsh-seedthree-renderer`。全线和作业三屏按各容器实际选中的模型版本读取植被绑定，首次遇到启用的绑定时才加载渲染模块。两包的安装、升级、回滚及旧地址兼容矩阵见 [ADR 0001](docs/adr/0001-seedthree-renderer.md)。梧桐山的两套红枫预设在源数据中均为停用。要在独立 profile 看完整森林，使用原场景范围，并从[验收补丁](fixtures/vegetation/acceptance.patch.yml)取植被条目启用这两套预设。正式大屏可同时装配工程林带和独立地形的植被。验收夹具中的旧地形绑定仍属于资产库；新上传的地形须在植被管理页按其版本绑定。模型版本、种子、密度和导出命令见[绑定夹具说明](fixtures/vegetation/README.md)。
 
 正式大屏会先绘制主体并开放交互，其他模型和森林继续加载。复测时检查各槽位的资产问题、装配数量和植被颜色绘制记录；缺少右侧林带的运行不能用来评估完整森林。固定桥底与近树镜头的冷启动和拖动测试见[正式入口性能复跑说明](scripts/verify/verify-seedthree-performance.md)。
 

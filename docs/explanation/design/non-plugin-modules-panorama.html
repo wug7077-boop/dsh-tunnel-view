@@ -377,7 +377,7 @@
               <text x="26" y="283" font-size="10.8" fill="#991b1b">仅允许主仓使用 dist/index.js · dist/contract.js · dist/public/renderer.js（含 Three 0.184.0 import map）</text>
             </svg>
           </div>
-          <p class="hint">构建脚本 <code>scripts/build/build-viewport.mjs</code> 生成正式与验证入口，以及独立的拾取扩展和地形扩展 <code>dist/web/terrain/viewport-extension.js</code>。正式大屏通过服务快照发现插件模块，验证产物由 <code>test/viewport-core.test.js</code> 校验。</p>
+          <p class="hint">构建脚本 <code>scripts/build/build-viewport.mjs</code> 生成正式与验证入口，以及独立的拾取扩展和地形扩展 <code>dist/web/terrain/viewport-extension.js</code>。正式大屏按工程资产、独立地形两种来源匹配植被覆盖，森林渲染器按平直地表种植。验证产物由 <code>test/viewport-core.test.js</code> 校验。</p>
         </div>
 
         <!-- 右：前端双栈与共享同步 -->
@@ -492,7 +492,7 @@
         { "path": "src/viewport-interaction-contract.ts", "note": "公开包导出 ./viewport-interaction-contract：视口交互配置快照、候选与调试事件契约" },
         { "path": "src/viewport-interaction-rules.ts", "note": "视口交互配置校验、容器覆盖、拾取与聚焦纯规则" },
         { "path": "src/dictionaries-contract.ts", "note": "公开包导出 ./dictionaries-contract：数据字典只读服务 tunnelDictionaries 与类别、条目、摆放对象类型契约" },
-        { "path": "src/vegetation-contract.ts", "note": "公开包导出 ./vegetation-contract：植被只读服务与绑定类型契约" },
+        { "path": "src/vegetation-contract.ts", "note": "公开包导出 ./vegetation-contract：按 assets / terrain、模型及版本查找植被绑定，旧快照默认属于 assets" },
         { "path": "src/workspace-shell-contract.ts", "note": "公开包导出 ./workspace-shell-contract：微内核工作台导航与菜单分组契约" },
         { "path": "src/dialogue-workbench-contract.ts", "note": "公开包导出 ./dialogue-workbench-contract：会话能力登记表与工作台运行契约" },
         { "path": "src/plugin-detail-contract.ts", "note": "公开包导出 ./plugin-detail-contract：插件详情提供方与四 Tab 数据契约" },

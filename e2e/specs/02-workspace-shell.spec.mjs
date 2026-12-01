@@ -139,7 +139,7 @@ test('插件管理与 Open Design 同尺寸对照，桌面三列、窄屏单列�
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await Promise.all([page.setViewportSize(viewport), draft.setViewportSize(viewport)])
     await Promise.all([page.goto('/twin/plugins'), draft.goto(draftPath + 'plugin-manager.html')])
-    await expect(page.locator('.plugin-card')).toHaveCount(13)
+    await expect(page.locator('.plugin-card')).toHaveCount(14)
     await expect(draft.locator('.card').first()).toBeVisible()
     await Promise.all([settle(page), settle(draft)])
     const [actual, prototype] = await Promise.all([measure(page, '.plugin-grid'), measure(draft, '.cards')])

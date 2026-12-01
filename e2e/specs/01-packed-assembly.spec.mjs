@@ -7,9 +7,9 @@ import { call, line } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 import { listTarball, readTarEntry } from '../harness/tarball.mjs'
 
-// PR #19 实包验收的清单：九项必备产物须在主包内，三项视口源码不得进入主包的 web/。
+const terrainExtension = 'dist/web/terrain/viewport-extension.js'
 const required = [
-  'dist/web/scene-viewport.js', 'dist/web/verification-viewport.js', 'dist/web/vegetation-editor.js',
+  'dist/web/scene-viewport.js', 'dist/web/verification-viewport.js', terrainExtension, 'dist/web/vegetation-editor.js',
   'dist/workspace-shell.js', 'dist/domain-error.js', 'dist/legacy-bundle-plugin.js',
   'dist/formal-scene-contract.js', 'dist/line-snapshots-contract.js', 'dist/scene-types.js',
 ]
@@ -29,7 +29,7 @@ const apis = [
 ]
 // 先确认正式视口带着这些标记，再断言验证视口一个也没有：标记写错时两边都是零，不会误判通过。
 const markers = {
-  弯曲与首帧地形: /formalBendActive|terrainBend|firstFrameTerrain/g,
+  正式地形首帧: /firstFrameTerrain/g,
   植被覆盖: /mountSeedthreeCover|seedthreePrimitive|vegetationEnabled/g,
   图像调整: /imageAdjustmentsError|DisplayBloomTransfer|UnrealBloom/g,
   正式就绪时序: /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/g,
@@ -59,7 +59,7 @@ test.beforeAll(async () => {
     packed: await readTarEntry(context.tarballs[resource.tarball].path, resource.inTarball) })))
 })
 
-test('九项必备产物齐全，三项视口源码不进主包 web/ @packed @smoke', async ({}, testInfo) => {
+test('主包包含正式视口、验证视口与独立地形扩展等必备产物 @packed @smoke', async ({}, testInfo) => {
   const present = entries.main.filter(entry => required.includes(entry))
   await record(testInfo, '主包条目', { entries: entries.main.length, webFiles: entries.main.filter(entry => entry.startsWith('web/')).length,
     required: present, forbidden: entries.main.filter(entry => forbidden.includes(entry)) })
@@ -85,16 +85,24 @@ test('A 下发的验证视口、正式视口与渲染入口同包内文件逐字
   }
 })
 
-test('验证视口不含正式实现标记，只引用 three @packed @smoke', async ({}, testInfo) => {
+test('弯曲着色器仅进入地形扩展，验证视口不含正式实现标记且只引用 three @packed @smoke', async ({}, testInfo) => {
   const [verification, formal] = served.map(resource => resource.response.text)
-  const relativeImports = text => [...new Set([...text.matchAll(/\b(?:from\s*|import\s*)["'](\.{1,2}\/[^"']+)["']/g)]
-    .map(match => match[1]))]
+  const extension = (await readTarEntry(context.tarballs.main.path, 'package/' + terrainExtension)).toString('utf8')
+  const uniforms = ['terrainBendEnabled', 'terrainBendStart', 'terrainBendRadius', 'terrainFadeStart', 'terrainFadeEnd']
+  const staticImports = /\b(?:import|export)\s*(?:[^;"'`()]*?\bfrom\s*)?["']([^"']+)["']/g
+  const verificationImports = [...new Set([...verification.matchAll(staticImports)].map(match => match[1]))]
   const counts = Object.entries(markers).map(([marker, pattern]) =>
     ({ marker, formal: (formal.match(pattern) ?? []).length, verification: (verification.match(pattern) ?? []).length }))
-  await record(testInfo, '标记核对', { counts, verificationImports: relativeImports(verification) })
+  const shaders = uniforms.map(uniform => ({ uniform, extension: extension.includes('uniform float ' + uniform),
+    formal: formal.includes(uniform), verification: verification.includes(uniform) }))
+  await record(testInfo, '标记核对', { counts, shaders, verificationImports })
+  for (const row of shaders) expect(row, row.uniform).toMatchObject({ extension: true, formal: false, verification: false })
+  expect(formal).toContain('terrainModuleUrl')
+  expect(formal).not.toContain('formalBendActive')
+  expect(verification).not.toMatch(/terrain|\bimport\s*\(/i)
   for (const row of counts) expect(row.formal, row.marker).toBeGreaterThan(0)
   expect(counts.map(row => row.verification)).toEqual(counts.map(() => 0))
-  expect(relativeImports(verification)).toEqual(['./three.module.min.js'])
+  expect(verificationImports).toEqual(['./three.module.min.js'])
 })
 
 test('B legacy-bundle：元模型页、装配管理与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {

@@ -14,6 +14,10 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
 const diagnostics = []
+const terrainModules = []
+page.on('request', request => {
+  if (new URL(request.url()).pathname === '/twin/terrain/assets/viewport-extension.js') terrainModules.push(request.url())
+})
 page.on('pageerror', error => diagnostics.push(error.message))
 page.on('console', message => {
   const url = message.location().url
@@ -22,6 +26,21 @@ page.on('console', message => {
 const part = id => page.locator('.formal-part[data-slot="screen-' + id + '"]')
 const ready = id => page.locator('.formal-part[data-slot="screen-' + id + '"][data-state="ready"] canvas').waitFor({ timeout: 100000 })
 const canvas = id => part(id).locator('canvas')
+function samePoint(actual, expected) {
+  assert.ok(actual.length === 3 && expected.length === 3 &&
+    actual.every((value, axis) => Math.abs(value - expected[axis]) < 1e-6),
+  `镜头坐标 [${actual}] 与期望 [${expected}] 不一致。`)
+}
+async function chooseView(name, slot) {
+  await page.getByRole('combobox', { name: '取景预设' }).selectOption({ label: name })
+  const expected = name === '主体自动取景'
+    ? JSON.parse(await canvas('a').getAttribute('data-bounds-center'))
+    : slot.cameras.find(camera => camera.name === name).target
+  await page.waitForFunction(point => {
+    const current = JSON.parse(document.querySelector('.formal-part[data-slot="screen-a"] canvas').dataset.cameraTarget)
+    return current.every((value, axis) => Math.abs(value - point[axis]) < 1e-6)
+  }, expected)
+}
 const fit = async (id, width, height, x = 0, y = 0) => {
   const values = await part(id).evaluate(element => {
     const board = element.parentNode.getBoundingClientRect()
@@ -56,12 +75,13 @@ const exitFullscreen = async () => {
   await page.getByRole('button', { name: '退出全屏' }).click()
   await page.waitForFunction(() => document.fullscreenElement === null)
 }
-const shadowFrames = async suffix => {
+const shadowFrames = async (suffix, slot) => {
   await enterFullscreen()
   const frames = {}
-  const view = page.getByRole('combobox', { name: '取景预设' })
-  for (const name of ['总览', '恩上大桥']) {
-    await view.selectOption({ label: name })
+  for (const name of [slot.terrain ? '总览' : '主体自动取景', '恩上大桥']) {
+    // 自动取景沿当前镜头方向框住主体。两组截图统一从同一角度进入。
+    if (name === '主体自动取景') await chooseView('总览', slot)
+    await chooseView(name, slot)
     frames[name] = {
       evidence: await canvas('a').evaluate(element => ({ ...element.dataset })),
       image: await canvas('a').screenshot({ path: resolve(directory, name + '-' + suffix + '.png') }),
@@ -104,19 +124,25 @@ try {
   const scene = await rendered('a', 'scene-s0', overviewData.slots[0].geometries.length)
   const slot = overviewData.slots[0]
   assert.equal(Number(scene.terrainMeshes) > 0, Boolean(slot.terrain))
+  assert.equal(terrainModules.length > 0, Boolean(slot.terrain))
+  const view = page.getByRole('combobox', { name: '取景预设' })
+  if (!slot.terrain) {
+    assert.equal(slot.autoFrame, true)
+    assert.equal(slot.geometries.some(row => row.assetSource === 'terrain'), false)
+    assert.equal(await view.locator('option:checked').textContent(), '主体自动取景')
+    samePoint(JSON.parse(scene.cameraTarget), JSON.parse(scene.boundsCenter))
+  }
   await fit('a', 1, 1)
   await page.screenshot({ path: resolve(directory, '全线大屏-1920.png') })
   await assertDisplayChrome()
   assert.equal(await page.getByRole('heading', { name: '全线纵览', exact: true }).count(), 0)
-  const view = page.getByRole('combobox', { name: '取景预设' })
   const [control, viewport] = await Promise.all([view.boundingBox(), canvas('a').boundingBox()])
   assert.ok(control && viewport && control.width >= 250 && control.y + control.height <= viewport.y)
-  await view.selectOption({ label: '恩上大桥' })
-  assert.deepEqual(JSON.parse(await canvas('a').getAttribute('data-camera-target')), slot.cameras.find(row => row.name === '恩上大桥').target)
-  await view.selectOption({ label: '总览' })
-  assert.deepEqual(JSON.parse(await canvas('a').getAttribute('data-camera-target')), slot.cameras.find(row => row.name === '总览').target)
+  await chooseView('恩上大桥', slot)
+  await chooseView('总览', slot)
+  if (!slot.terrain) await chooseView('主体自动取景', slot)
 
-  const onFrames = await shadowFrames('开启阴影')
+  const onFrames = await shadowFrames('开启阴影', slot)
   await page.route(overviewSpec, async route => {
     const response = await route.fetch()
     const json = await response.json()
@@ -125,13 +151,13 @@ try {
   })
   await page.goto(overview)
   await ready('a')
-  const offFrames = await shadowFrames('关闭阴影')
+  const offFrames = await shadowFrames('关闭阴影', slot)
   await page.unroute(overviewSpec)
   for (const name of Object.keys(onFrames)) {
     const { evidence, image } = onFrames[name]
     const off = offFrames[name]
-    assert.equal(evidence.cameraPosition, off.evidence.cameraPosition)
-    assert.equal(evidence.cameraTarget, off.evidence.cameraTarget)
+    samePoint(JSON.parse(evidence.cameraPosition), JSON.parse(off.evidence.cameraPosition))
+    samePoint(JSON.parse(evidence.cameraTarget), JSON.parse(off.evidence.cameraTarget))
     assert.equal(JSON.parse(evidence.shadow).enabled, true)
     assert.equal(JSON.parse(off.evidence.shadow).enabled, false)
     const count = await darkenedPixels(image, off.image)
@@ -179,7 +205,7 @@ try {
   assert.ok(mobile[0].y + mobile[0].height <= mobile[1].y && mobile[1].y + mobile[1].height <= mobile[2].y)
   await page.screenshot({ path: resolve(directory, '作业三屏-390.png'), fullPage: true })
   assert.deepEqual(diagnostics, [])
-  console.log('全线和三屏绘制、原尺寸比例、顶部视角、三种窗口宽度、地形弯曲切换、拾取及全屏验证通过。')
+  console.log('全线和三屏绘制、容器地形与初始取景、顶部视角、阴影像素、多尺寸、拾取及全屏验证通过。')
 } catch (error) {
   console.error('页面', page.url(), (await page.locator('main').innerText().catch(() => '')).slice(0, 2000))
   console.error(diagnostics.slice(0, 6).map(item => item.slice(0, 1500)))

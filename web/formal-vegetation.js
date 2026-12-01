@@ -55,7 +55,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         try {
           const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config,
             presetId: binding.presetId, surfacePreset: binding.surfacePreset, scene, renderer,
-            ...options(), assetBase: vegetationRenderer.textureRoot })
+            ...options(), terrainBend: () => null, assetBase: vegetationRenderer.textureRoot })
           covers.push({ meshNodeId: binding.meshNodeId, cover })
         } catch (error) { message(error) }
       }
@@ -100,8 +100,8 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         && canvas.clientWidth > 0 && canvas.clientHeight > 0
       if (!cameraDrawPending) draw()
     },
-    async attach({ root, modelId, versionId }) {
-      const input = inputs[modelId + '/' + versionId]
+    async attach({ root, modelId, versionId, assetSource = 'assets' }) {
+      const input = inputs[assetSource + ':' + modelId + '/' + versionId]
       if (!input || signal.aborted || stopped || !compatibleDescriptor()) return
       const assetKey = root?.userData?.assetKey
       if (typeof assetKey === 'string' && assetKey && input.sha256 !== assetKey) {

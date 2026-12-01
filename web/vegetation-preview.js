@@ -31,6 +31,7 @@ function validateTarget({ model, binding, config }) {
   for (const key of ['modelId', 'versionId', 'sha256']) {
     if (binding[key] !== undefined && binding[key] !== model[key]) throw Error('绑定与已发布模型版本不匹配。')
   }
+  if (binding.assetSource !== undefined && binding.assetSource !== (model.assetSource ?? 'assets')) throw Error('绑定与已发布模型版本不匹配。')
   if (!config || typeof config !== 'object') throw Error('缺少植被预览配置。')
 }
 
@@ -253,7 +254,7 @@ export function createVegetationPreview({ container, onStatus = () => {}, depend
       draw()
       lastReport = performance.now()
       frame = requestFrame(tick)
-      return publish({ phase: 'running', model: { modelId: model.modelId, versionId: model.versionId,
+      return publish({ phase: 'running', model: { assetSource: model.assetSource ?? 'assets', modelId: model.modelId, versionId: model.versionId,
         sha256: asset.sha256, bytes: asset.bytes }, binding: { meshNodeId: binding.meshNodeId, ...mesh.userData.gltfPrimitive } })
     } catch (error) {
       if (signal.aborted || view !== current) return { ...stats(), phase: 'cancelled' }

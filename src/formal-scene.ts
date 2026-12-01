@@ -8,13 +8,15 @@ import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { HttpDomainError } from './domain-error.js'
 import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
-import { vegetationService, type VegetationView } from './vegetation-contract.js'
+import { vegetationModelKey, vegetationService, type VegetationAssetSource, type VegetationView } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { viewportInteractionService } from './viewport-interaction-contract.js'
 import { terrainService, type ResolvedContainerTerrain } from './terrain-contract.js'
 
 type Asset = Pick<SceneAsset, 'url' | 'bytes'>
-type SubjectGeometry = Omit<SceneAsset, keyof Asset> & { assetSource?: 'assets' }
+type Geometry = Omit<SceneAsset, keyof Asset | 'tagId'> & {
+  tagId?: number; assetSource?: VegetationAssetSource; meshPattern?: string
+}
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
 function selectSlot(catalog: FormalCatalog, slot: Slot, spaceOverrides: Record<string, number[]>, legacyTerrain: Set<number>) {
@@ -41,17 +43,15 @@ async function assemble(catalog: FormalCatalog, selection: ReturnType<typeof sel
   const { slot, container, subject, legacyTerrain } = selection
   const { definition } = container
   const issues = resolved.issues.filter(row => row.modelId === undefined || !legacyTerrain.has(row.modelId))
-  const subjects: SubjectGeometry[] = resolved.assets.filter(row => !legacyTerrain.has(row.modelId)).map(({ url, bytes, ...geometry }) => {
+  const geometries: Geometry[] = resolved.assets.filter(row => !legacyTerrain.has(row.modelId)).map(({ url, bytes, ...geometry }) => {
     assets[geometry.assetKey] ??= { url, bytes }
     return geometry
   })
-  let ground
   if (terrain) {
     const { terrainModelId, terrainVersionId, url, bytes, ...asset } = terrain.asset
     assets[asset.assetKey] = { url, bytes }
-    ground = { ...asset, assetSource: 'terrain' as const, modelId: terrainModelId, versionId: terrainVersionId }
+    geometries.push({ ...asset, assetSource: 'terrain', modelId: terrainModelId, versionId: terrainVersionId })
   }
-  const geometries = ground ? [...subjects, ground] : subjects
   if (!geometries.length) issues.push({ message: '当前容器未绑定工程主体且地形未启用。' })
   const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'
   const boundPreset = environmentBindings.get(container.id)
@@ -160,10 +160,11 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
         for (const slot of slots) {
           const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
-            if (geometry.assetSource === 'terrain' || !vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
-            const key = geometry.modelId + '/' + geometry.versionId
+            const { modelId, versionId, assetSource = 'assets' } = geometry
+            if (!vegetation.hasBindings(modelId, versionId, assetSource)) continue
+            const key = vegetationModelKey(geometry)
             if (!inputs.has(key)) {
-              const value = vegetation.resolve(geometry.modelId, geometry.versionId)
+              const value = vegetation.resolve(modelId, versionId, assetSource)
               inputs.set(key, value)
               if (value?.presets.some(preset => preset.config.enabled && value.meshes.some(mesh => mesh.presetId === preset.id))) enabled.add(key)
             }

@@ -1,6 +1,7 @@
 // AC-B2：默认 bundle、真实 WebGL 点击、聚焦运镜与工具打断、插件管理热停用。
 // AC-B3：插件详情、配置热更新、实际调试事件与同尺寸原型对照。
 import { viewportInteractionModuleUrl, viewportInteractionPath } from 'dsh-tunnel-view/viewport-interaction-contract'
+import { terrainApiPath, terrainExtensionModuleUrl } from 'dsh-tunnel-view/terrain-contract'
 import { fileURLToPath } from 'node:url'
 import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
 import { openAssemblyBoard, openAssemblyChat, observeAssemblyReceipts } from '../harness/assembly-chat-browser.mjs'
@@ -21,7 +22,7 @@ const api = viewportInteractionPath
 const ref = (kind, id) => ({ kind, id })
 const ids = entries => entries.map(row => row.id).sort((a, b) => a - b)
 const world = position => ({ kind: 'world', position, rotation: [0, 0, 0] })
-const { initialCamera, pending, terrain } = viewportFixture
+const { pending, terrain } = viewportFixture
 let seed
 
 test.use({ baseURL: base, locale: 'en-US', viewport: { width: 1000, height: 650 } })
@@ -140,7 +141,7 @@ test('AC-B2.1 默认 bundle 启动视口交互，模块与实包字节一致 @pa
 })
 
 test('AC-B2.2–3 拾取过滤、三档画布描边、待归属回退与原地热更新 @packed @smoke @webgl', async ({ page }, info) => {
-  const { rear, peer, across, front, decoration, groundPlacement } = seed
+  const { rear, peer, across, front, decoration } = seed
   const board = await setupBoard(page)
   await markCanvases(page)
   const identity = await documentIdentity(page)
@@ -323,6 +324,76 @@ async function configureOnBoard(page, options) {
   await expect(canvasFor(page)).toHaveAttribute('data-interaction-revision', String(snapshot.revision))
   return snapshot
 }
+
+test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、双击聚焦 @packed @webgl', async ({ page, context }, info) => {
+  const { peer } = seed
+  const [x, y, z] = peer.position
+  // 实例锚点在 (65, 0, 0)。超过平直半径 16 米，下移 16² / (2 × 2) = 64 米，超过方柱全高 60 米。
+  const shifted = [x, y - 64, z]
+  const bend = { enabled: true, bendStart: 49, radius: 2, fadeStart: 500, fadeEnd: 1000 }
+  const ground = [28, 0, -5]
+  const extensionRequests = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === terrainExtensionModuleUrl) extensionRequests.push(request.url())
+  })
+  const board = await setupBoard(page)
+  const preset = page.getByLabel('取景预设')
+  await expect(preset.locator('option:checked')).toHaveText('主体自动取景')
+  const initial = await readScene(base, 'layout-overview')
+  expect(initial.slots[0].terrain).toBeNull()
+  expect(extensionRequests).toHaveLength(0)
+  const { revision } = await configure(page, { focus: { enabled: true } })
+  await expect(board).toHaveAttribute('data-interaction-revision', String(revision))
+
+  const observations = []
+  async function checkPlacement(view, position, miss) {
+    await preset.selectOption({ label: view })
+    const start = await cameraState(board)
+    const [hitPoint, missPoint] = await clickPositions(board, [{ position }, { position: miss }])
+    await clickAt(page, hitPoint)
+    await expectPick(board, ref('placement', peer.id), [peer.id])
+    await clickAt(page, missPoint)
+    await expectPick(board, null, [])
+    await page.mouse.dblclick(hitPoint.x, hitPoint.y)
+    const center = [position[0], position[1] + 30, position[2]]
+    await expect.poll(async () => (await cameraState(board)).target).toEqual(center.map(value => expect.closeTo(value, 5)))
+    await expectPick(board, ref('placement', peer.id), [peer.id])
+    observations.push({ view, start, hitPoint, missPoint, center, focused: await cameraState(board) })
+  }
+  await checkPlacement('总览', peer.position, shifted)
+
+  const settings = await context.newPage()
+  await settings.goto(base + '/twin/plugins')
+  const card = settings.locator('[data-plugin="terrain"]')
+  await card.getByRole('button', { name: '启用 地形', exact: true }).click()
+  await expect(card.locator('.plugin-badge')).toHaveText('运行中')
+  try {
+    const model = await data(terrainApiPath + '/models', 'POST', { name: '视口拾取地形' })
+    const bytes = minimalGlb()
+    const version = await data(`${terrainApiPath}/models/${model.id}/versions`, 'POST', {
+      fileName: 'viewport-terrain.glb', fileSize: bytes.length, expectRevision: model.revision,
+    })
+    must(await call(base, version.uploadUrl, { method: 'PUT', body: bytes, type: 'model/gltf-binary' }), 200, '上传地形')
+    await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
+      enabled: true, modelId: model.id, position: ground, rotation: [0, 0, 0], bend, expectRevision: 0,
+    })
+    await page.bringToFront()
+    await setupBoard(page)
+    await expect(board).toHaveAttribute('data-first-frame-terrain', 'true')
+    expect(extensionRequests.length).toBeGreaterThan(0)
+    // 两个真实镜头分处旧目录的高度阈值两侧，远距实例在同一个世界坐标上。
+    for (const view of ['总览', '高位']) await checkPlacement(view, shifted, peer.position)
+    await preset.selectOption({ label: '总览' })
+    const [groundPoint] = await clickPositions(board, [{ position: ground }])
+    await clickAt(page, groundPoint)
+    await expectPick(board, null, [])
+    await record(info, '无地形及启用地形时的拾取与聚焦', { bend, ground, groundPoint, extensionRequests, observations })
+  } finally {
+    settings.once('dialog', dialog => dialog.accept())
+    await card.getByRole('button', { name: '停用 地形', exact: true }).click()
+    await expect(card.locator('.plugin-badge')).toHaveText('已停用')
+  }
+})
 
 test('AC-B2.5 插件管理热停用，画布保持原位并恢复基础单击 @packed @smoke @webgl', async ({ page, monitor }, info) => {
   const { front, decoration } = seed
@@ -577,7 +648,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
     await watchOpenBoard(workPage, triple, ['screen-a', 'screen-b', 'screen-c'])]
   const board = canvasFor(overviewPage)
   const work = canvasFor(workPage)
-  const { rear, peer, across, front, groundPlacement } = seed
+  const { rear, peer, across, front } = seed
   const [overlap, pendingPoint] = await clickPositions(board, [rear, pending])
   const [workOverlap] = await clickPositions(work, [rear])
   const configured = { selectionGranularity: 'tunnel', rules: [ref('meta-model', front.metaModelId)],

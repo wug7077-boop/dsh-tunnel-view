@@ -120,7 +120,7 @@ function startBoard() {
 }
 
 function addCameraSelect(spec, slotId) {
-  if (!spec.cameras.length && spec.terrain) return
+  if (!spec.cameras.length) return
   const label = document.createElement('label')
   label.className = 'formal-camera-field'
   label.textContent = layout === 'layout-overview' ? '视角' : spec.name + '视角'

@@ -1,8 +1,9 @@
-import { Mesh, PlaneGeometry, ShaderChunk, ShadowMaterial } from 'three'
+import { Material, Mesh, PlaneGeometry, ShaderChunk, ShadowMaterial } from 'three'
 
 export function createSceneShadows(renderer, scene) {
   let receiver
   const meshes = new Set()
+  const patched = new WeakSet()
   let receives = false
   let renders = 0
   let enabled = false
@@ -20,13 +21,22 @@ export function createSceneShadows(renderer, scene) {
       }
     })
     for (const material of materials) {
-      material.onBeforeCompile = shader => {
+      if (patched.has(material)) continue
+      patched.add(material)
+      const previous = material.onBeforeCompile
+      // Three 的默认 key 读取当前钩子的源码；替换前保留它，自定义变体仍按需取值。
+      const previousKey = material.customProgramCacheKey === Material.prototype.customProgramCacheKey
+        ? () => previous.toString() : material.customProgramCacheKey.bind(material)
+      material.customProgramCacheKey = () => previousKey() + '/tunnel-model-shadow'
+      material.onBeforeCompile = function (shader, renderer) {
+        previous.call(this, shader, renderer)
         shader.uniforms.modelShadowStrength = strength
         shader.fragmentShader = 'uniform float modelShadowStrength;\n' + shader.fragmentShader.replace(
           '#include <lights_fragment_begin>',
           ShaderChunk.lights_fragment_begin.replace('directionalLightShadow.shadowIntensity,', 'directionalLightShadow.shadowIntensity * modelShadowStrength,'),
         )
       }
+      material.needsUpdate = true
     }
   }
 

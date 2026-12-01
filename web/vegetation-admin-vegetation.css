@@ -19,3 +19,4 @@
 @media(max-width:720px){.dsh .legacy-panel .st3-control-grid,.dsh .legacy-panel .st3-control-grid.is-two-col{grid-template-columns:minmax(0,1fr)}.legacy-panel .st3-species-fields,.legacy-panel .st3-species-seed,.legacy-panel .st3-control-row{max-width:100%;min-width:0}.dsh .element-nav{gap:var(--s1)}.dsh .complete-config>.pair{grid-template-columns:minmax(0,1fr)}}
 
 .preview-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.preview-canvas{min-height:320px;background:#edf2f7}.preview-canvas canvas{display:block;width:100%}.change-item,.template-item,.resource-item{padding:.65rem 0;border-bottom:1px solid #dbe3ed}.change-item button,.template-item button{margin-left:.5rem}.resource-item small{display:block;overflow-wrap:anywhere}dialog{max-width:min(90vw,760px);max-height:85vh;overflow:auto}@media(max-width:700px){.preview-comparison{grid-template-columns:1fr}}
+.dsh button:not(.legacy-panel *):disabled{cursor:not-allowed;opacity:.5}

@@ -1,8 +1,12 @@
 import { fileURLToPath } from 'node:url'
 import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
-import { minimalGlb } from '../harness/seed-minimal.mjs'
+import { documentIdentity, screenPositions } from '../harness/boards.mjs'
+import { ensureModel, minimalGlb } from '../harness/seed-minimal.mjs'
 
 const api = '/twin/api/terrain'
+const admin = '/twin/api/vegetation/admin'
+const layoutPath = '/twin/api/formal-scene?layout=layout-overview'
+const readLayout = async page => (await page.request.get(layoutPath)).json()
 const read = async page => page.evaluate(async path => {
   const response = await fetch(path)
   const result = await response.json()
@@ -10,8 +14,74 @@ const read = async page => page.evaluate(async path => {
   return result.data
 }, api)
 
-test('地形插件管理、版本、容器与双尺寸配置面板 @packed', async ({ page, context, monitor }, info) => {
-  test.setTimeout(120_000)
+const subjectBounds = canvas => canvas.evaluate(({ dataset }) => ({
+  min: JSON.parse(dataset.boundsMin), max: JSON.parse(dataset.boundsMax),
+  center: JSON.parse(dataset.boundsCenter), target: JSON.parse(dataset.cameraTarget),
+}))
+const expectAutoFrame = bounds => bounds.center.forEach((value, axis) =>
+  expect(bounds.target[axis]).toBeCloseTo(value, 6))
+
+// 统计上传的自发光绿色 GLB 在两个世界坐标投影附近的像素。截图来自实际大屏。
+async function groundPixels(canvas, positions, info, name) {
+  const points = await screenPositions(canvas, positions)
+  const image = await canvas.screenshot()
+  await recordShot(info, name, image)
+  return canvas.evaluate(async (_, { png, points }) => {
+    const response = await fetch('data:image/png;base64,' + png)
+    const bitmap = await createImageBitmap(await response.blob())
+    const { width, height } = bitmap
+    const ctx = new OffscreenCanvas(width, height).getContext('2d')
+    ctx.drawImage(bitmap, 0, 0)
+    bitmap.close()
+    const radius = 12
+    return points.map(point => {
+      const x = Math.round(point.x * width), y = Math.round(point.y * height)
+      const { data } = ctx.getImageData(x - radius, y - radius, radius * 2 + 1, radius * 2 + 1)
+      let green = 0
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 1] > 85 && data[i + 1] - Math.max(data[i], data[i + 2]) > 35) green++
+      }
+      return green
+    })
+  }, { png: image.toString('base64'), points })
+}
+
+async function selectPrimitive(editor, model, version, source) {
+  const select = editor.getByRole('combobox', { name: '模型面', exact: true })
+  const valueOf = () => select.locator('option').evaluateAll((options, match) =>
+    options.find(option => {
+      if (!option.value) return false
+      const target = JSON.parse(option.value)
+      return target.assetSource === match.source && target.modelId === match.modelId && target.versionId === match.versionId
+    })?.value, { source, modelId: model.id, versionId: version.id })
+  await expect.poll(valueOf, { message: `植被管理页应列出 ${source} ${model.id}/${version.id} 的 primitive` }).toBeTruthy()
+  const value = await valueOf()
+  await select.selectOption(value)
+  if (source === 'terrain') await expect(select.locator('option:checked')).toContainText('地形')
+  return JSON.parse(value)
+}
+
+async function bindPrimitive(editor, target, presetId) {
+  const [response] = await Promise.all([
+    editor.waitForResponse(res => new URL(res.url()).pathname === admin && res.request().method() === 'POST'),
+    editor.getByRole('button', { name: presetId === null ? '解绑' : '绑定当前预设', exact: true }).click(),
+  ])
+  expect(response.request().postDataJSON()).toMatchObject({ operation: 'bind', target, presetId })
+  expect(response.status()).toBe(200)
+  const option = editor.getByRole('combobox', { name: '模型面', exact: true }).locator('option:checked')
+  await expect(option).toContainText(presetId === null ? '未绑定' : '已绑定')
+}
+
+async function renderedCovers(canvas, count) {
+  const covers = () => canvas.evaluate(({ dataset }) => (JSON.parse(dataset.vegetation || '{}').covers ?? [])
+    .map(({ meshNodeId, slots, errors }) => ({ meshNodeId, slots, errors })))
+  await expect.poll(covers, { timeout: 30_000, message: '等待已绑定的植被覆盖挂载并实际绘制' }).toHaveLength(count)
+  return covers()
+}
+
+test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置面板 @packed @webgl', async ({ page, baseURL, context, monitor }, info) => {
+  test.setTimeout(180_000)
+  const { model: engineering, placement } = await ensureModel(baseURL)
   const detail = page.locator('#plugin-detail-view')
   const panel = page.locator('.terrain-config')
   const events = []
@@ -21,8 +91,16 @@ test('地形插件管理、版本、容器与双尺寸配置面板 @packed', asy
     if (new URL(req.url()).pathname === '/twin/terrain/assets/viewport-extension.js') extensionRequests.push(req.url())
   })
   await observer.goto('/twin/scene-overview')
+  const board = observer.locator('.formal-part[data-container="scene-s0"]')
+  const viewport = board.locator('.formal-viewport')
+  const canvas = board.locator('canvas')
+  const openedDocument = await documentIdentity(observer)
   const camera = observer.getByLabel('取景预设')
   await expect(camera.locator('option:checked')).toHaveText('主体自动取景')
+  await expect(board).toHaveAttribute('data-state', 'ready')
+  const originalBounds = await subjectBounds(canvas)
+  expectAutoFrame(originalBounds)
+  await expect(canvas).toHaveAttribute('data-terrain-meshes', '0')
   expect(extensionRequests).toHaveLength(0)
   await observer.evaluate(() => {
     window.terrainMessages = []
@@ -49,7 +127,9 @@ test('地形插件管理、版本、容器与双尺寸配置面板 @packed', asy
   await panel.getByLabel('模型名称').fill('实包验收地形')
   await panel.getByRole('button', { name: '新建模型' }).click()
   await expect(panel.getByRole('heading', { name: '实包验收地形' })).toBeVisible()
-  const file = { name: 'terrain.glb', mimeType: 'model/gltf-binary', buffer: minimalGlb() }
+  const file = { name: 'terrain.glb', mimeType: 'model/gltf-binary',
+    buffer: minimalGlb({ name: '地形见证', emissiveFactor: [0, 1, 0],
+      pbrMetallicRoughness: { baseColorFactor: [0, 1, 0, 1], metallicFactor: 0 }, doubleSided: true }) }
   for (const version of ['v1', 'v2']) {
     await panel.getByLabel('版本号').fill(version)
     await panel.getByLabel('GLB 文件').setInputFiles(file)
@@ -76,40 +156,122 @@ test('地形插件管理、版本、容器与双尺寸配置面板 @packed', asy
   expect(containerId).toBeTruthy()
   await form.getByLabel('启用地形').check()
   await form.getByLabel('地形模型').selectOption(String(model.id))
-  // 把最小地形放入已发布的总览视锥，使首帧经过实际 GPU 绘制。
-  const layout = await (await page.request.get('/twin/api/formal-scene?layout=layout-overview')).json()
-  await form.getByLabel('位置 X, Y, Z').fill(layout.slots[0].baseline.camera.target.join(','))
-  await form.getByLabel('启用弯曲').check()
+  const layout = await readLayout(page)
+  expect(layout.slots[0].autoFrame).toBe(true)
+  expect(layout.slots[0].geometries.some(row => row.placementId === placement.id)).toBe(true)
+  const [x, y, z] = layout.slots[0].baseline.camera.target
+  const radius = 450
+  await form.getByLabel('位置 X, Y, Z').fill([x, y, z].join(','))
+  await form.getByLabel('启用弯曲').uncheck()
+  await form.getByLabel('起始距离').fill('0')
+  await form.getByLabel('曲率半径').fill(String(radius))
   await form.getByRole('button', { name: '保存容器配置' }).click()
   await expect.poll(async () => (await read(page)).bindings.find(row => row.containerId === containerId)?.modelId).toBe(model.id)
   await expect(panel.locator('[data-status]')).toHaveText('容器地形配置已保存。')
 
-  const board = observer.locator('.formal-part[data-container="scene-s0"]')
   await expect(board).toHaveAttribute('data-state', 'ready')
   await expect(camera.locator('option:checked')).toHaveText('总览')
-  const canvas = board.locator('canvas')
   await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
   expect(Number(await canvas.getAttribute('data-first-frame-triangles'))).toBeGreaterThan(0)
   expect(extensionRequests).toHaveLength(1)
-  const activeLayout = await (await page.request.get('/twin/api/formal-scene?layout=layout-overview')).json()
+  const activeLayout = await readLayout(page)
   const terrainAsset = activeLayout.slots[0].geometries.find(row => row.assetSource === 'terrain')
   expect(terrainAsset).toMatchObject({ assetKey: first.sha256, versionId: first.id })
   expect(terrainAsset).not.toHaveProperty('placementId')
   expect(activeLayout.assets[first.sha256].url).toBe(api + '/assets/' + first.id)
 
+  const positions = [[x, y, z], [x, y - (x * x + z * z) / (2 * radius), z]]
+  const flat = await groundPixels(canvas, positions, info, '地形-平直')
+  const flatBounds = await subjectBounds(canvas)
+  const flatInstance = await viewport.getAttribute('data-instance-id')
+  await form.getByLabel('启用弯曲').check()
+  await form.getByRole('button', { name: '保存容器配置' }).click()
+  await expect(viewport).not.toHaveAttribute('data-instance-id', flatInstance)
+  await expect(board).toHaveAttribute('data-state', 'ready')
+  const bent = await groundPixels(canvas, positions, info, '地形-远距弯曲')
+  expect(flat[0]).toBeGreaterThan(5)
+  expect(flat[1]).toBe(0)
+  expect(bent[0]).toBe(0)
+  expect(bent[1]).toBeGreaterThan(5)
+  const bentBounds = await subjectBounds(canvas)
+  for (const bound of ['min', 'max']) {
+    expect(bentBounds[bound][0]).toBeCloseTo(flatBounds[bound][0], 5)
+    expect(bentBounds[bound][2]).toBeCloseTo(flatBounds[bound][2], 5)
+    expect(bentBounds[bound][1]).toBeLessThan(flatBounds[bound][1] - 1)
+  }
+  await record(info, '弯曲前后地形原位与下弯位置像素、工程主体包围盒', { positions, flat, bent, flatBounds, bentBounds })
+
+  const editor = await context.newPage()
+  await editor.goto('/twin/vegetation-config')
+  // 共用现有预设，避免为闭环引入无关的预设编辑动作。
+  const catalog = await (await editor.request.get(admin)).json()
+  const preset = catalog.presets.find(row => row.config.enabled)
+  expect(preset).toBeDefined()
+  await editor.locator('#presets').getByText(preset.name, { exact: true }).click()
+  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  const assetTarget = await selectPrimitive(editor, engineering, engineering.currentVersion, 'assets')
+  await bindPrimitive(editor, assetTarget, preset.id)
+  const groundTarget = await selectPrimitive(editor, model, first, 'terrain')
+  await bindPrimitive(editor, groundTarget, preset.id)
+  const assetKey = `assets:${engineering.id}/${engineering.currentVersion.id}`
+  const terrainKey = `terrain:${model.id}/${first.id}`
+  const bound = await readLayout(page)
+  for (const key of [assetKey, terrainKey]) {
+    const input = bound.vegetationInputs[key]
+    expect(input.meshes.some(mesh => mesh.presetId === preset.id)).toBe(true)
+    expect(bound.slots[0].geometries.find(row => row.modelId === input.modelId && row.versionId === input.versionId &&
+      (row.assetSource ?? 'assets') === (input.assetSource ?? 'assets'))?.vegetationEnabled).toBe(true)
+  }
+
   // 两个版本的 GLB 字节相同，只切换发布版本也应替换视口。
-  const viewport = board.locator('.formal-viewport')
   const oldInstance = await viewport.getAttribute('data-instance-id')
   await panel.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' }).click()
   await expect(viewport).not.toHaveAttribute('data-instance-id', oldInstance)
   await expect(board).toHaveAttribute('data-state', 'ready')
   await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
+  const switched = await readLayout(page)
+  expect(switched.slots[0].geometries.find(row => row.assetSource === 'terrain').versionId).toBe(second.id)
+  expect(switched.vegetationInputs[terrainKey]).toBeUndefined()
+  expect(switched.vegetationInputs[assetKey]).toBeDefined()
+  const secondInstance = await viewport.getAttribute('data-instance-id')
+  await panel.locator('.terrain-version').filter({ hasText: 'v1' }).getByRole('button', { name: '设为当前版本' }).click()
+  await expect.poll(async () => (await readLayout(page)).vegetationInputs[terrainKey]?.versionId).toBe(first.id)
+  await expect(viewport).not.toHaveAttribute('data-instance-id', secondInstance)
+  await expect(board).toHaveAttribute('data-state', 'ready')
+  const activeCovers = await renderedCovers(canvas, 2)
 
   await page.getByRole('link', { name: '返回插件列表' }).click()
   const card = page.locator('[data-plugin="terrain"]')
   await card.getByRole('button', { name: '停用 地形' }).click()
   await expect(camera.locator('option:checked')).toHaveText('主体自动取景')
   await expect(board.locator('canvas[data-first-frame-terrain="true"]')).toHaveCount(0)
+  await expect(board).toHaveAttribute('data-state', 'ready')
+  await expect(canvas).toHaveAttribute('data-terrain-meshes', '0')
+  const restoredBounds = await subjectBounds(canvas)
+  expectAutoFrame(restoredBounds)
+  expect(restoredBounds.center).toEqual(originalBounds.center)
+  expect(await documentIdentity(observer)).toEqual(openedDocument)
+  const stopped = await readLayout(page)
+  expect(stopped.slots[0]).toMatchObject({ terrain: null, autoFrame: true })
+  expect(stopped.vegetationInputs[assetKey].meshes.some(mesh => mesh.presetId === preset.id)).toBe(true)
+  expect(stopped.vegetationInputs[terrainKey]).toBeUndefined()
+  await editor.reload()
+  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  await selectPrimitive(editor, model, first, 'terrain')
+  await expect(editor.getByRole('button', { name: '绑定当前预设', exact: true })).toBeDisabled()
+  await expect(editor.getByRole('button', { name: '解绑', exact: true })).toBeDisabled()
+  await expect(editor.locator('#bindingAvailability')).toContainText('地形插件未启用')
+  await editor.getByRole('button', { name: '真实预览', exact: true }).click()
+  const preview = editor.getByRole('combobox', { name: '目标面', exact: true })
+  const terrainOption = preview.locator('option').filter({ hasText: '实包验收地形' })
+  await preview.selectOption(await terrainOption.getAttribute('value'))
+  await expect(editor.getByRole('button', { name: '开启 / 更新比较' })).toBeDisabled()
+  await expect(editor.locator('#previewAvailability')).toContainText('地形插件未启用')
+  const remainingCovers = await renderedCovers(canvas, 1)
+  await record(info, '地形停用后原大屏与植被绑定', {
+    document: openedDocument, originalBounds, restoredBounds, active: [assetKey, terrainKey], offline: Object.keys(stopped.vegetationInputs),
+    activeCovers, remainingCovers,
+  })
   await card.getByRole('button', { name: '启用 地形' }).click()
   await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
   await expect(board).toHaveAttribute('data-state', 'ready')
@@ -169,6 +331,22 @@ test('地形插件管理、版本、容器与双尺寸配置面板 @packed', asy
   await expect(camera.locator('option:checked')).toHaveText('主体自动取景')
   await expect(board.locator('canvas[data-first-frame-terrain="true"]')).toHaveCount(0)
   await expect(panel.locator('[data-status]')).toHaveText('容器地形配置已保存。')
+  // 解除容器引用后，只剩地形 primitive 的植被绑定仍然阻止删除。
+  monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
+  const [guard] = await Promise.all([
+    page.waitForResponse(res => res.request().method() === 'DELETE' && new URL(res.url()).pathname === `${api}/models/${model.id}`),
+    panel.getByRole('button', { name: '删除模型' }).click(),
+  ])
+  expect(guard.status()).toBe(409)
+  await expect(panel.locator('[data-status]')).toContainText('植被绑定')
+  expect((await read(page)).models.some(row => row.id === model.id)).toBe(true)
+  await editor.reload()
+  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  await selectPrimitive(editor, model, first, 'terrain')
+  await bindPrimitive(editor, groundTarget, null)
+  await selectPrimitive(editor, engineering, engineering.currentVersion, 'assets')
+  await bindPrimitive(editor, assetTarget, null)
+  await editor.close()
   await panel.getByRole('button', { name: '删除模型' }).click()
   await expect.poll(async () => (await read(page)).models.some(row => row.id === model.id)).toBe(false)
 

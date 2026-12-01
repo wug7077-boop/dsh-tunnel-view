@@ -11,7 +11,7 @@
 | 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
 | 可选业务插件（默认 bundle 装配） | `dsh-tunnel-view/viewport-interaction` | 保存拾取、颗粒度与双击聚焦配置，提供正式大屏按需加载的浏览器模块和受保护的配置、候选、调试接口。[视口交互装配与 API](#视口交互配置) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
-| 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断工程资产轨选中的模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
+| 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
@@ -137,17 +137,19 @@
 
 ## 植被配置插件
 
-`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产服务可选，提供模型当前发布的版本、GLB SHA-256、下载地址和逐面身份。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏沿用按模型和版本的只读服务。
+`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按来源调用 `hasBindings(modelId, versionId, assetSource?)` 与 `resolve(modelId, versionId, assetSource?)`。
 
 | 接口 | 用途 |
 | --- | --- |
 | `GET /twin/api/vegetation/vocabulary` | 20 种旧树种的控件描述、稀疏空白草稿、地表着色器定义，可使用 ETag。 |
 | `GET /twin/api/vegetation/admin` | 已保存的预设、修订、模型版本及各个 primitive 的绑定、可用渲染描述。 |
-| `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定身份含 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
+| `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定目标含可选的 assetSource，以及 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
-| `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。模型引用地表预设时随响应提供对应定义。 |
+| `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 
 在植被插件的 profile 条目用 `stateFile` 指定可写 SQLite 文件的绝对路径。初次启动从 `snapshotFile` 或随包目录初始化；重启读取已保存的修订。多个独立 profile 应各自指定数据库。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。
+
+地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
 
 ## 正式场景装配
 
@@ -163,7 +165,7 @@
 
 正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
 
-植被覆盖沿用工程模型入画后的世界矩阵。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
+布局用 `assets:<modelId>/<versionId>` 和 `terrain:<modelId>/<versionId>` 标识 `vegetationInputs`。植被覆盖沿用模型的世界矩阵。正式视口传给森林渲染器的 `terrainBend` 回调固定返回 `null`，树木按平直地表种植。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
 
 从渲染包 1.2.0 起，宿主在模块加载和环境切换时调用 `setSeedthreeMountainFog(renderer, fog, sunFrame)`，把本视口解析出的山地雾同步给树卡。雾色沿用环境预设的 sRGB 色值，太阳颜色使用灯光帧的线性 RGB。切到线性雾、关闭雾或释放视口时，宿主清除该视口的树卡山地雾。
 

@@ -87,14 +87,25 @@ test('同号工程与地形来自各自的服务，地形版本、位姿、网�
   let current = ground
   board.ctx.provide('tunnelTerrain', { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
   const lookups = []
-  board.ctx.provide('tunnelSceneVegetation', { hasBindings(...ids) { lookups.push(ids); return false } })
+  board.ctx.provide('tunnelSceneVegetation', {
+    hasBindings(...ids) { lookups.push(ids); return true },
+    resolve(modelId, versionId, assetSource) {
+      return { modelId, versionId, assetSource, sha256: assetSource === 'terrain' ? sha256 : 'model-5',
+        meshes: [{ presetId: assetSource }], presets: [{ id: assetSource, config: { enabled: assetSource === 'terrain' } }] }
+    },
+  })
   const view = await board.read()
   const slot = view.slots[0]
   assert.deepEqual(slot.geometries.map(row => [row.modelId, row.placementId]), [[5, 10], [5, undefined]])
   const terrain = slot.geometries[1]
   assert.deepEqual(terrain, { ...pose, assetKey: sha256, name: '地形', assetSource: 'terrain', modelId: 5,
-    versionId: 8, meshPattern: 'ground' })
-  assert.deepEqual(lookups, [[5, 8]])
+    versionId: 8, meshPattern: 'ground', vegetationBound: true, vegetationEnabled: true })
+  assert.deepEqual(lookups, [[5, 8, 'assets'], [5, 8, 'terrain']])
+  assert.equal(slot.geometries[0].vegetationBound, true)
+  assert.equal(slot.geometries[0].vegetationEnabled, false)
+  assert.deepEqual(Object.keys(view.vegetationInputs).sort(), ['assets:5/8', 'terrain:5/8'])
+  assert.equal(view.vegetationInputs['assets:5/8'].meshes[0].presetId, 'assets')
+  assert.equal(view.vegetationInputs['terrain:5/8'].meshes[0].presetId, 'terrain')
   assert.deepEqual(view.assets[sha256], { url: '/twin/api/terrain/assets/8', bytes: 42 })
   assert.deepEqual(slot.terrain, bend)
   assert.equal(slot.terrainModuleUrl, terrainExtensionModuleUrl)
