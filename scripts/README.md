@@ -20,4 +20,4 @@
 
 ## 移动或新增脚本时
 
-同步 `package.json` 的 `scripts` 与 `files`、`test/` 的导入和断言、`checks/check-architecture.mjs` 的 `whiteBox`，以及 [README.md](../README.md)、[插件约定](../docs/reference/plugins.md)、[产品流程索引](../docs/reference/product-flows.md) 中的路径。
+同步 `package.json` 的 `scripts` 与 `files`、`test/` 的导入和断言、`checks/check-architecture.mjs` 的 `whiteBox`，以及 [README.md](../README.md)、[插件约定](../docs/reference/plugins.md)、[产品流程索引](../docs/reference/product-flows.md) 和 [脚本与测试体系全景图](../docs/explanation/design/scripts-and-testing-panorama.html) 中的路径与 `#panorama-manifest` 清单。

@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>脚本与测试体系全景图 — 构建、门禁、工具、专项验证与隔离实包 E2E</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --muted: #f1f5f9;
+      --fg: #0f172a;
+      --fg-sub: #475569;
+      --border: #e2e8f0;
+      --radius: 10px;
+      --c-build: #2563eb;
+      --c-check: #dc2626;
+      --c-tool: #0d9488;
+      --c-verify: #d97706;
+      --c-diag: #7c3aed;
+      --c-e2e: #059669;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.55;
+    }
+    .shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--muted);
+      color: #334155;
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+    h2 { margin: 0; font-size: 17px; font-weight: 700; }
+    h3 { margin: 0 0 8px; font-size: 14px; font-weight: 700; }
+    .subtitle { margin: 0; font-size: 14px; color: var(--fg-sub); max-width: 880px; }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .hint { font-size: 12px; color: var(--fg-sub); }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .kpi {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border-left: 4px solid var(--c-build);
+    }
+    .kpi.k-check { border-left-color: var(--c-check); }
+    .kpi.k-tool { border-left-color: var(--c-tool); }
+    .kpi.k-verify { border-left-color: var(--c-verify); }
+    .kpi.k-e2e { border-left-color: var(--c-e2e); }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; }
+    .kpi-num { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+    .kpi-desc { margin-top: 4px; font-size: 12px; color: var(--fg-sub); }
+
+    .svg-wrap {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+    }
+    svg.diagram { width: 100%; min-width: 720px; height: auto; display: block; user-select: none; }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+      gap: 16px;
+      align-items: start;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 900px) {
+      .split-grid, .two-col { grid-template-columns: 1fr; }
+    }
+
+    .dir-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .dir-btn {
+      text-align: left;
+      width: 100%;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+    .dir-btn:hover { border-color: #94a3b8; }
+    .dir-btn.active {
+      background: #fff;
+      border-color: var(--fg);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+    .dir-top { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 13px; }
+    .dir-sub { font-size: 12px; color: var(--fg-sub); margin-top: 3px; }
+
+    .panel-box {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: #334155;
+      font-family: var(--mono);
+    }
+    .pill.p-red { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+    .pill.p-green { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+    .pill.p-blue { border-color: #bfdbfe; background: #eff6ff; color: #1d4ed8; }
+
+    .chip-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .file-chip {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--fg);
+    }
+    .file-chip.highlight {
+      border-color: #f59e0b;
+      background: #fffbeb;
+      font-weight: 600;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th { background: var(--muted); font-weight: 700; color: #334155; white-space: nowrap; }
+    code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .search-input {
+      margin-left: auto;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+      min-width: 220px;
+      background: #fff;
+      color: var(--fg);
+    }
+    .gov-box {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 4px solid #d97706;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 13px;
+    }
+    .gov-box ul { margin: 8px 0 0; padding-left: 20px; }
+    .gov-box li { margin: 4px 0; }
+    .foot { font-size: 12px; color: var(--fg-sub); text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="card">
+      <span class="badge">dsh-tunnel-view · 工程效能与质量体系全景</span>
+      <h1>脚本与测试体系全景图：<code>scripts/</code> 分层 + <code>test/</code> + <code>e2e/</code> + 渲染包测试</h1>
+      <p class="subtitle">
+        回答「全仓 6 大脚本子目录、串行门禁链 <code>npm test</code>、隔离实包黑盒回归 <code>e2e/</code> 与渲染包脚本各负责什么、从哪调用、路径如何约定，以及改动时受哪些约束」。
+      </p>
+      <div class="kpis" id="kpi-strip"></div>
+    </header>
+
+    <!-- 板块一：全链路门禁与验证流水线 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>一、全链路门禁与四层验证流水线</h2>
+        <span class="hint">静态门禁与双包单测全入 <code>npm test</code>；黑盒实包走 <code>e2e/</code>；真资产与满载性能走 <code>scripts/verify/</code></span>
+      </div>
+      <div class="svg-wrap">
+        <svg class="diagram" viewBox="0 0 1080 285" role="img" aria-label="脚本门禁与测试流水线全景图">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+            </marker>
+          </defs>
+
+          <!-- 顶行：npm test 串行门禁链 -->
+          <rect x="12" y="12" width="1056" height="122" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4" />
+          <text x="26" y="34" font-size="12.5" font-weight="700" fill="#0f172a">主门禁链：npm test（本地提交与 CI 必过）</text>
+
+          <rect x="26" y="46" width="168" height="72" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" />
+          <text x="36" y="66" font-size="12" font-weight="700" fill="#991b1b">1. 架构与元数据门禁</text>
+          <text x="36" y="83" font-size="10.5" fill="#7f1d1d">check:architecture</text>
+          <text x="36" y="99" font-size="10" fill="#7f1d1d">五层白名单 + 插件目录事实源</text>
+
+          <line x1="194" y1="82" x2="214" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)" />
+
+          <rect x="218" y="46" width="176" height="72" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" />
+          <text x="228" y="66" font-size="12" font-weight="700" fill="#991b1b">2. 类型 / 孤儿 / 同步</text>
+          <text x="228" y="83" font-size="10.5" fill="#7f1d1d">check:types + dead-modules</text>
+          <text x="228" y="99" font-size="10" fill="#7f1d1d">check:shared-sync（6 份同步）</text>
+
+          <line x1="394" y1="82" x2="414" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)" />
+
+          <rect x="418" y="46" width="194" height="72" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4" />
+          <text x="428" y="66" font-size="12" font-weight="700" fill="#1e40af">3. 双包全栈构建</text>
+          <text x="428" y="83" font-size="10.5" fill="#1e3a8a">npm run build + build:vegetation</text>
+          <text x="428" y="99" font-size="10" fill="#1e3a8a">tsc + scripts/build/* → dist/</text>
+
+          <line x1="612" y1="82" x2="632" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)" />
+
+          <rect x="636" y="46" width="206" height="72" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.4" />
+          <text x="646" y="66" font-size="12" font-weight="700" fill="#065f46">4. 主包单元与契约测试</text>
+          <text x="646" y="83" font-size="10.5" fill="#064e3b">node --test "test/**/*.test.js"</text>
+          <text x="646" y="99" font-size="10" fill="#064e3b">Cordis 生命周期 · 壳层 · 存储隔离</text>
+
+          <line x1="842" y1="82" x2="862" y2="82" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)" />
+
+          <rect x="866" y="46" width="188" height="72" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.4" />
+          <text x="876" y="66" font-size="12" font-weight="700" fill="#065f46">5. 独立渲染包测试</text>
+          <text x="876" y="83" font-size="10.5" fill="#064e3b">dsh-seedthree-renderer test</text>
+          <text x="876" y="99" font-size="10" fill="#064e3b">27 项渲染包独立回归</text>
+
+          <!-- 下行：三条并行验证/运维轨道 -->
+          <rect x="12" y="150" width="420" height="122" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.4" />
+          <text x="26" y="172" font-size="12.5" font-weight="700" fill="#065f46">L2 隔离实包黑盒 E2E（e2e/）</text>
+          <text x="26" y="192" font-size="11" fill="#064e3b">npm run test:e2e:smoke / test:e2e:packed · dialogue:runner</text>
+          <text x="26" y="211" font-size="10.8" fill="#047857">双包 npm pack → 临时 DSH_HOME + dsh plugin add → 4 套装配宿主</text>
+          <text x="26" y="229" font-size="10.8" fill="#047857">11 份 specs（01~11）+ Playwright WebGL2 + 严禁穿透源码导入</text>
+          <text x="26" y="250" font-size="10.2" fill="#065f46">产物与截图归档于 e2e/artifacts/&lt;runId&gt;/（已 .gitignore）</text>
+
+          <rect x="448" y="150" width="320" height="122" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.4" />
+          <text x="462" y="172" font-size="12.5" font-weight="700" fill="#92400e">L3 专项验收与离线诊断（scripts/verify &amp; diagnostics）</text>
+          <text x="462" y="192" font-size="11" fill="#78350f">verify/（36）：真资产大屏 · 满载 GPU 性能 · 植被预览 · Open Design</text>
+          <text x="462" y="211" font-size="11" fill="#78350f">diagnostics/（9）：桥底着色器/GPU 探针 · 远卡回放（唯一白盒放行）</text>
+          <text x="462" y="230" font-size="10.5" fill="#92400e">fixtures/（10）：探针、profile 清单与测试夹具</text>
+          <text x="462" y="250" font-size="10.2" fill="#92400e">另含渲染包独立校验 scripts/verify-vegetation-*.mjs（3 个）</text>
+
+          <rect x="784" y="150" width="284" height="122" rx="10" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.4" />
+          <text x="798" y="172" font-size="12.5" font-weight="700" fill="#115e59">数据导出与迁移工具（scripts/tools/）</text>
+          <text x="798" y="192" font-size="11" fill="#134e4a">snapshot:export → 线路快照导出</text>
+          <text x="798" y="211" font-size="11" fill="#134e4a">vegetation:export → 植被导出（随包发布）</text>
+          <text x="798" y="230" font-size="11" fill="#134e4a">migrate-legacy-storage · verify-storage-objects</text>
+          <text x="798" y="250" font-size="10.2" fill="#0f766e">全部脚本须从仓库根目录调用，内部按 ../.. 取根</text>
+        </svg>
+      </div>
+    </section>
+
+    <!-- 板块二：scripts/ 六大子目录浏览器 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>二、<code>scripts/</code> 分层目录浏览器（共 6 个子目录 + <code>scripts/README.md</code>）</h2>
+        <span class="hint">点击左侧目录切换文件明细；黄色高亮为随包发布或架构白名单特殊标记文件</span>
+      </div>
+      <div class="split-grid">
+        <div class="dir-list" id="dir-buttons"></div>
+        <div class="panel-box" id="dir-detail"></div>
+      </div>
+    </section>
+
+    <!-- 板块三：test/ 与 e2e/ 及渲染包测试全景 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>三、测试套件与隔离实包 E2E 清单</h2>
+        <span class="hint">主包 <code>test/</code> 覆盖单元/契约/架构/文档自检；<code>e2e/specs/</code> 覆盖双包 tarball 真实安装与端到端页面</span>
+      </div>
+      <div class="two-col">
+        <div>
+          <div class="toolbar">
+            <h3 style="margin:0;">主包 <code>test/</code>（<span id="unit-count"></span> 个文件）</h3>
+            <input class="search-input" id="test-search" type="search" placeholder="筛选测试文件…" style="min-width:170px;" />
+          </div>
+          <div class="panel-box" style="max-height:360px;overflow-y:auto;">
+            <div class="chip-grid" id="unit-test-list" style="margin-top:0;"></div>
+          </div>
+        </div>
+        <div>
+          <h3>黑盒实包 <code>e2e/specs/</code>（<span id="e2e-count"></span> 份规格）与渲染包脚本</h3>
+          <div style="overflow-x:auto;max-height:240px;overflow-y:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;">
+            <table>
+              <thead><tr><th>规格文件</th><th>核心验证范围</th></tr></thead>
+              <tbody id="e2e-tbody"></tbody>
+            </table>
+          </div>
+          <div class="panel-box">
+            <div style="font-size:12.5px;font-weight:700;margin-bottom:6px;">独立渲染包 <code>packages/dsh-seedthree-renderer/scripts/</code></div>
+            <div class="chip-grid" id="renderer-scripts-list" style="margin-top:0;"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 板块四：常用命令与路径红线 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>四、常用命令入口与路径约定</h2>
+        <span class="hint">所有脚本统一从仓库根目录运行，权威细则见 <code>scripts/README.md</code></span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>目标</th><th>命令</th><th>关键约束</th></tr></thead>
+          <tbody>
+            <tr><td>全量本地/CI 门禁</td><td><code>npm test</code></td><td>依次执行 4 项静态门禁 + 双包构建 + 主包与渲染包全部单测</td></tr>
+            <tr><td>单独架构与插件目录门禁</td><td><code>npm run check:architecture</code></td><td>校验五层依赖、前端隔离域、渲染包边界、e2e 黑盒与插件目录单一事实源</td></tr>
+            <tr><td>隔离实包冒烟 / 全集 E2E</td><td><code>npm run test:e2e:smoke</code> / <code>test:e2e:packed</code></td><td>自动打出主包与渲染包 tarball 装入临时 <code>DSH_HOME</code>，严禁污染本机配置</td></tr>
+            <tr><td>会话能力复跑运行器</td><td><code>npm run dialogue:runner -- --port 17864</code></td><td>支持 <code>--scene-snapshot</code> 按真实场景快照复验</td></tr>
+            <tr><td>导出线路 / 植被快照</td><td><code>npm run snapshot:export</code> / <code>npm run vegetation:export</code></td><td><code>scripts/tools/export-vegetation.mjs</code> 随主包 <code>files</code> 发布</td></tr>
+            <tr><td>脚本内路径解析规范</td><td><code>new URL('../..', import.meta.url)</code></td><td>子目录脚本统一向上两级定位仓库根；跨目录引用写 <code>../verify/</code>、<code>../fixtures/</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 板块五：更新规范与机检约束 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>五、全景图更新规范与机检约束</h2>
+        <span class="hint">权威落点：<code>docs/document-governance.md</code> · <code>scripts/README.md</code> · <code>test/panorama-docs.test.js</code></span>
+      </div>
+      <div class="gov-box">
+        <strong>必须同步更新本全景图（含内嵌 <code>#panorama-manifest</code>）的触发条件：</strong>
+        <ul>
+          <li><strong>脚本目录变动</strong>：在 <code>scripts/</code> 下新增、移动、重命名或删除脚本/子目录时，必须同步更新 <code>scripts/README.md</code> 与本页 <code>#panorama-manifest.scriptGroups</code>。</li>
+          <li><strong>测试与 E2E 变动</strong>：新增或移除 <code>test/*.test.js</code>、<code>e2e/specs/*.spec.mjs</code> 或 <code>packages/dsh-seedthree-renderer/scripts/*</code> 文件，或调整 <code>npm test</code> 门禁链顺序时，随对应改动同步更新本页。</li>
+          <li><strong>机检强约束</strong>：<code>test/panorama-docs.test.js</code> 已纳入 <code>npm test</code>，自动核对本页 <code>#panorama-manifest</code> 与真实仓库的 <code>scripts/*</code> 六个子目录全量文件、<code>test/*.test.js</code>、<code>e2e/specs/*.spec.mjs</code> 及渲染包脚本清单是否完全一致；遗漏或冗余将直接报错阻断。</li>
+          <li><strong>不触发更新的边界</strong>：仅修改脚本或测试用例内部断言逻辑、不增删/移动文件也不改变门禁拓扑时，无需修改本页；本页只记录当前有效结构，不存放历史运行日志或临时实验数据。</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="foot">基线文档位置：<code>docs/explanation/design/scripts-and-testing-panorama.html</code> · 配套非插件模块全景：<code>non-plugin-modules-panorama.html</code></div>
+  </div>
+
+  <!-- 单一事实源清单：由页面渲染与 test/panorama-docs.test.js 共同读取 -->
+  <script type="application/json" id="panorama-manifest">
+  {
+    "schemaVersion": 1,
+    "scriptGroups": {
+      "build": {
+        "title": "scripts/build/ · 前端与视口构建",
+        "entry": "npm run build",
+        "desc": "使用 esbuild 将视口三层、React 管理域和植被编辑器打包到 dist/web/（须在仓库根目录运行）。",
+        "files": [
+          "build-management.mjs",
+          "build-vegetation-admin.mjs",
+          "build-viewport.mjs"
+        ]
+      },
+      "checks": {
+        "title": "scripts/checks/ · 架构与质量门禁",
+        "entry": "npm run check:architecture / check:dead-modules / check:shared-sync",
+        "desc": "全部串入 npm test：五层白名单与插件目录单一事实源、前端与渲染包孤儿模块扫描、双包 6 份共享源码 SHA-256 同步校验。",
+        "files": [
+          "check-architecture.mjs",
+          "check-dead-modules.mjs",
+          "check-shared-sync.mjs"
+        ]
+      },
+      "tools": {
+        "title": "scripts/tools/ · 数据导出与迁移工具",
+        "entry": "npm run snapshot:export / vegetation:export · node scripts/tools/<脚本>",
+        "desc": "面向真实数据的线路快照采集、植被绑定/词表导出、PostgreSQL 与 MinIO 存量迁移和 SHA-256 对账。",
+        "highlights": { "export-vegetation.mjs": "随主包 package.json files 发布" },
+        "files": [
+          "export-line-snapshot.mjs",
+          "export-vegetation-vocabulary.mjs",
+          "export-vegetation.mjs",
+          "migrate-legacy-storage.mjs",
+          "verify-storage-objects.mjs"
+        ]
+      },
+      "verify": {
+        "title": "scripts/verify/ · L3 专项验收与性能复跑",
+        "entry": "npm run verify:scene / verify:scene-stage / verify:vegetation · node scripts/verify/<脚本>",
+        "desc": "面向真资产大屏、满载 GPU 性能、植被编辑器预览、Open Design 对照及双包变体构建的专项 Playwright 验收脚本。",
+        "files": [
+          "verify-container-spaces.mjs",
+          "verify-formal-bridge-recovery.mjs",
+          "verify-formal-bridge-witness.mjs",
+          "verify-formal-progressive.mjs",
+          "verify-formal-scene.mjs",
+          "verify-management.mjs",
+          "verify-open-design.mjs",
+          "verify-scene-stage.mjs",
+          "verify-scene.mjs",
+          "verify-seedthree-packages-build-variants.mjs",
+          "verify-seedthree-packages-lib.mjs",
+          "verify-seedthree-packages.mjs",
+          "verify-seedthree-performance-browser.mjs",
+          "verify-seedthree-performance-match.mjs",
+          "verify-seedthree-performance-orbit.mjs",
+          "verify-seedthree-performance-probe.mjs",
+          "verify-seedthree-performance-six.json",
+          "verify-seedthree-performance-smoke.mjs",
+          "verify-seedthree-performance-summary.mjs",
+          "verify-seedthree-performance.md",
+          "verify-seedthree-performance.mjs",
+          "verify-seedthree-profile-browser.mjs",
+          "verify-vegetation-admin-http.mjs",
+          "verify-vegetation-admin-menu.mjs",
+          "verify-vegetation-admin-packed.mjs",
+          "verify-vegetation-admin-preview-cases.mjs",
+          "verify-vegetation-admin-preview-color-probe.mjs",
+          "verify-vegetation-admin-preview-light-probe.mjs",
+          "verify-vegetation-admin-preview-species.mjs",
+          "verify-vegetation-admin-preview.mjs",
+          "verify-vegetation-admin.mjs",
+          "verify-vegetation-leaf-tint-pixels.mjs",
+          "verify-vegetation-leaf-tint.mjs",
+          "verify-vegetation-legacy-reference.mjs",
+          "verify-vegetation-reference-repairs.py",
+          "verify-vegetation.mjs"
+        ]
+      },
+      "diagnostics": {
+        "title": "scripts/diagnostics/ · 离线排障与着色器对照",
+        "entry": "node / python3 scripts/diagnostics/<脚本>",
+        "desc": "用于桥底 GPU 设备丢失、透射着色器计时、远卡提交回放与旧植被画面对照的深度排障工具。",
+        "highlights": { "diagnose-vegetation-bridge.mjs": "架构检查 whiteBox 唯一白盒放行项" },
+        "files": [
+          "compare-formal-bridge-shader.mjs",
+          "compare-vegetation-reference.py",
+          "diagnose-formal-bridge-gpu.mjs",
+          "diagnose-formal-bridge-models.mjs",
+          "diagnose-formal-bridge-probe.mjs",
+          "diagnose-vegetation-bridge.md",
+          "diagnose-vegetation-bridge.mjs",
+          "prepare-seedthree-profile.py",
+          "summarize-formal-bridge-shader.py"
+        ]
+      },
+      "fixtures": {
+        "title": "scripts/fixtures/ · 验证与诊断共享夹具",
+        "entry": "不单独运行，供 verify/ 与 diagnostics/ 引用",
+        "desc": "桥底探针、SeedThree 变体清单、植被预览浏览器测试壳与旧参考样板。",
+        "files": [
+          "bridge-clip.mjs",
+          "bridge-glass-occlusion.mjs",
+          "bridge-packed-samples.mjs",
+          "bridge-shader-timing.mjs",
+          "seedthree-profile-assets.mjs",
+          "seedthree-profiles.json",
+          "seedthree-variant-build.json",
+          "vegetation-admin-profile.mjs",
+          "vegetation-harness.js",
+          "vegetation-legacy-reference.jsx"
+        ]
+      }
+    },
+    "unitTests": [
+      "architecture.test.js",
+      "dead-modules.test.js",
+      "dialogue-workbench.test.js",
+      "engineering-objects.test.js",
+      "environment-editor.test.js",
+      "formal-frame-pacing.test.js",
+      "formal-scene-downloads.test.js",
+      "formal-scene-models.test.js",
+      "formal-vegetation.test.js",
+      "image-adjustments.test.js",
+      "layout-csv.test.js",
+      "legacy-bundle.test.js",
+      "line-snapshot.test.js",
+      "linear-span.test.js",
+      "management-published-assets.test.js",
+      "mileage.test.js",
+      "panorama-docs.test.js",
+      "plugin-manager.test.js",
+      "plugin.test.js",
+      "preset-references.test.js",
+      "product-flows.test.js",
+      "scene-config-write.test.js",
+      "scene-image-adjustments.test.js",
+      "scene-shadows.test.js",
+      "scene-verification.test.js",
+      "seedthree-packages.test.js",
+      "seedthree-performance.test.js",
+      "seedthree-three-peer.test.js",
+      "shared-sync.test.js",
+      "storage-isolation.test.js",
+      "vegetation-admin-pages.test.js",
+      "vegetation-editor-draft.test.js",
+      "vegetation-management.test.js",
+      "vegetation-preview.test.js",
+      "vegetation-vocabulary.test.js",
+      "vegetation.test.js",
+      "viewport-core.test.js",
+      "workspace-shell.test.js"
+    ],
+    "e2eSpecs": [
+      { "file": "01-packed-assembly.spec.mjs", "scope": "双包实装装配矩阵（标准/旧组合/重复挂载守卫）与接口探活" },
+      { "file": "02-workspace-shell.spec.mjs", "scope": "全部管理页与正式大屏的 5 组导航契约、390×844 抽屉、插件管理原型对照与动态启停" },
+      { "file": "03-environment-presets.spec.mjs", "scope": "环境预设编辑、容器绑定、删除引用保护与深浅主题切换" },
+      { "file": "04-image-adjustments.spec.mjs", "scope": "SMAA/Bloom 持久化保存、修订冲突与同源大屏即时更新" },
+      { "file": "05-vegetation-admin.spec.mjs", "scope": "植被预设编辑、20 树种词表、逐面绑定与导出回读" },
+      { "file": "06-formal-boards.spec.mjs", "scope": "全线大屏与作业三屏首帧渲染、视角切换、拾取描边与空间绑定" },
+      { "file": "07-scene-verification.spec.mjs", "scope": "场景验证运行轨迹、验证大屏多格切换与基线回执" },
+      { "file": "08-assembly-management.spec.mjs", "scope": "装配管理工程对象树、双线归属调整、定位锚点与原型同尺寸对照" },
+      { "file": "09-assembly-dialogue.spec.mjs", "scope": "DSH 对话调用 tw_assembly_view 操作正式大屏视口与歧义续办" },
+      { "file": "10-assembly-business-binding.spec.mjs", "scope": "普通摆放定型、业务实例主绑定、状态/资料保存与事件流刷新" },
+      { "file": "11-dialogue-workbench.spec.mjs", "scope": "会话能力目录浏览、版本化用例试跑、回归集发布与失败项复跑" }
+    ],
+    "rendererScripts": [
+      "build.mjs",
+      "verify-vegetation-exemplar-parts.mjs",
+      "verify-vegetation-layout.mjs",
+      "verify-vegetation-leaf-tint-atlases.mjs"
+    ]
+  }
+  </script>
+
+  <script>
+    const manifest = JSON.parse(document.getElementById('panorama-manifest').textContent)
+    const groups = manifest.scriptGroups
+    const totalScripts = Object.values(groups).reduce((n, g) => n + g.files.length, 0)
+
+    const kpis = [
+      { cls: '', title: 'scripts/ 六大子目录', num: totalScripts + ' 文件', desc: 'build(3) checks(3) tools(5) verify(36) diag(9) fix(10)' },
+      { cls: 'k-check', title: '串行静态门禁', num: '4 项强制', desc: 'architecture · types · dead-modules · shared-sync' },
+      { cls: 'k-e2e', title: '主包 test/ 单测', num: manifest.unitTests.length + ' 文件', desc: '覆盖 Cordis、架构、存储隔离与文档自检' },
+      { cls: 'k-tool', title: '隔离实包 e2e/specs/', num: manifest.e2eSpecs.length + ' 份规格', desc: '双包 tarball + 临时 DSH_HOME + Playwright' },
+      { cls: 'k-verify', title: '渲染包脚本与单测', num: manifest.rendererScripts.length + ' 脚本 / 27 用例', desc: 'packages/dsh-seedthree-renderer 独立验收' },
+    ]
+    document.getElementById('kpi-strip').innerHTML = kpis.map(k =>
+      `<div class="kpi ${k.cls}"><div class="kpi-top"><span>${k.title}</span><span class="kpi-num">${k.num}</span></div><div class="kpi-desc">${k.desc}</div></div>`
+    ).join('')
+
+    const groupKeys = Object.keys(groups)
+    let activeGroup = 'checks'
+    function renderDirPanel() {
+      document.getElementById('dir-buttons').innerHTML = groupKeys.map(key => {
+        const g = groups[key]
+        return `<button type="button" class="dir-btn ${key === activeGroup ? 'active' : ''}" data-group="${key}">
+          <div class="dir-top"><span>${g.title}</span><span class="pill">${g.files.length}</span></div>
+          <div class="dir-sub">${g.entry}</div>
+        </button>`
+      }).join('')
+      document.querySelectorAll('.dir-btn').forEach(btn => btn.addEventListener('click', () => {
+        activeGroup = btn.dataset.group
+        renderDirPanel()
+      }))
+
+      const g = groups[activeGroup]
+      const hl = g.highlights || {}
+      document.getElementById('dir-detail').innerHTML = `
+        <h3>${g.title}</h3>
+        <div style="font-size:12.5px;color:var(--fg-sub);margin-bottom:8px;">${g.desc}</div>
+        <div style="margin-bottom:8px;"><span class="pill p-blue">调用入口：${g.entry}</span></div>
+        <div class="chip-grid">
+          ${g.files.map(f => {
+            const tip = hl[f] ? ` title="${hl[f]}"` : ''
+            const label = hl[f] ? `${f} ★ ${hl[f]}` : f
+            return `<span class="file-chip ${hl[f] ? 'highlight' : ''}"${tip}>${label}</span>`
+          }).join('')}
+        </div>
+      `
+    }
+    renderDirPanel()
+
+    document.getElementById('unit-count').textContent = String(manifest.unitTests.length)
+    document.getElementById('e2e-count').textContent = String(manifest.e2eSpecs.length)
+
+    function renderUnitTests() {
+      const q = document.getElementById('test-search').value.trim().toLowerCase()
+      const list = manifest.unitTests.filter(f => !q || f.toLowerCase().includes(q))
+      document.getElementById('unit-test-list').innerHTML = list.map(f => `<span class="file-chip">${f}</span>`).join('')
+        || '<span style="font-size:12px;color:var(--fg-sub);">没有匹配的测试文件</span>'
+    }
+    document.getElementById('test-search').addEventListener('input', renderUnitTests)
+    renderUnitTests()
+
+    document.getElementById('e2e-tbody').innerHTML = manifest.e2eSpecs.map(s =>
+      `<tr><td><code>${s.file}</code></td><td>${s.scope}</td></tr>`
+    ).join('')
+    document.getElementById('renderer-scripts-list').innerHTML = manifest.rendererScripts.map(f =>
+      `<span class="file-chip">${f}</span>`
+    ).join('')
+  </script>
+</body>
+</html>

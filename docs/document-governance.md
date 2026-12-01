@@ -13,6 +13,7 @@
 | 迁移实施进度与批次验收 | [README 迁移清单](../README.md#迁移清单) | 开工前说明本批来源、范围、依赖与验收方式；验收后补记提交号、结果和已知边界，清单更新可单独提交。 |
 | 当前技术债 | [TECH_DEBT.md](other/TECH_DEBT.md) | 新增延期项、取得新证据或恢复条件变化时更新；恢复并验收后结档。 |
 | 脚本目录、运行位置与路径约定 | [脚本目录索引](../scripts/README.md) | 脚本新增、移动或改名时随对应改动更新。 |
+| 结构与测试全景图（HTML 离线版） | [非插件模块全景图](explanation/design/non-plugin-modules-panorama.html)、[脚本与测试体系全景图](explanation/design/scripts-and-testing-panorama.html) | 增删 `src/` L0～L2 模块、前端隔离域、3D 视口分层或双包同步文件时同步更新非插件全景图；增删或移动 `scripts/*`、`test/*.test.js`、`e2e/specs/*.spec.mjs`、渲染包脚本或调整 `npm test` 门禁链时同步更新脚本与测试全景图；由 `test/panorama-docs.test.js` 在 `npm test` 自动校验，仅改内部实现不触发更新。 |
 | 需求、验收和任务依赖 | [GitHub Issue 与方案约定](agents/issue-tracker.md) | 工单正文记录目标、范围、方案和验收条件。返修结论回到同一 Issue。 |
 | 分诊角色与标签 | [分诊标签映射](agents/triage-labels.md) | 标签改名或分诊职责调整时同步更新。 |
 | 开工与执行 | [任务卡要求](agents/task-card.md) | 登记时固定工单版本、执行范围、允许路径和验收项。 |

@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>非插件模块全景图 — 服务端共享底座与前端/3D 视口架构</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --muted: #f1f5f9;
+      --fg: #0f172a;
+      --fg-sub: #475569;
+      --border: #e2e8f0;
+      --radius: 10px;
+      --c-l0: #2563eb;
+      --c-l1: #0d9488;
+      --c-l2: #d97706;
+      --c-l3: #7c3aed;
+      --c-vp: #0284c7;
+      --c-fe: #059669;
+      --c-sync: #dc2626;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.55;
+    }
+    .shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--muted);
+      color: #334155;
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+    h2 { margin: 0; font-size: 17px; font-weight: 700; }
+    h3 { margin: 0 0 8px; font-size: 14px; font-weight: 700; }
+    .subtitle { margin: 0; font-size: 14px; color: var(--fg-sub); max-width: 860px; }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .hint { font-size: 12px; color: var(--fg-sub); }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .kpi {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border-left: 4px solid var(--c-l0);
+    }
+    .kpi.k-l1 { border-left-color: var(--c-l1); }
+    .kpi.k-l2 { border-left-color: var(--c-l2); }
+    .kpi.k-vp { border-left-color: var(--c-vp); }
+    .kpi.k-fe { border-left-color: var(--c-fe); }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; }
+    .kpi-num { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+    .kpi-desc { margin-top: 4px; font-size: 12px; color: var(--fg-sub); }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 18px;
+      align-items: stretch;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    @media (max-width: 900px) {
+      .split-grid, .two-col { grid-template-columns: 1fr; }
+    }
+    .svg-wrap {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    svg.diagram { width: 100%; height: auto; display: block; user-select: none; }
+    .node-btn { cursor: pointer; transition: opacity 0.14s ease; }
+    .node-btn:hover { opacity: 0.9; }
+    .node-btn.active rect.node-frame { stroke-width: 2.6; filter: drop-shadow(0 2px 5px rgba(15,23,42,0.12)); }
+
+    .detail-box {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .detail-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: #334155;
+      font-family: var(--mono);
+    }
+    .pill.rule-ok { border-color: #99f6e4; background: #f0fdfa; color: #0f766e; }
+    .pill.rule-deny { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+
+    .file-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 310px;
+      overflow-y: auto;
+    }
+    .file-item {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+    .file-path {
+      font-family: var(--mono);
+      font-weight: 600;
+      color: var(--fg);
+      word-break: break-all;
+    }
+    .file-note { color: var(--fg-sub); margin-top: 2px; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: #334155;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--fg);
+      color: #fff;
+      border-color: var(--fg);
+    }
+    .search-input {
+      margin-left: auto;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+      min-width: 220px;
+      background: #fff;
+      color: var(--fg);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--muted);
+      font-weight: 700;
+      color: #334155;
+      white-space: nowrap;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .domain-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+    }
+    .domain-card {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .domain-card .name { font-family: var(--mono); font-weight: 700; font-size: 12.5px; }
+    .domain-card .desc { font-size: 12px; color: var(--fg-sub); margin-top: 4px; }
+
+    .gov-box {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 4px solid #d97706;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 13px;
+    }
+    .gov-box ul { margin: 8px 0 0; padding-left: 20px; }
+    .gov-box li { margin: 4px 0; }
+    .foot { font-size: 12px; color: var(--fg-sub); text-align: right; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="card">
+      <span class="badge">dsh-tunnel-view · 架构全景（非插件模块）</span>
+      <h1>非插件模块全景图：服务端共享底座 + 前端与 3D 视口模块</h1>
+      <p class="subtitle">
+        回答「除 11 个 DSH 插件入口外，本仓的服务端共享层、前端双栈、3D 视口三层内核、跨包同步源码与数据夹具如何分层协作，并由哪些机检门禁守住边界」。点击架构图区块或切换标签页可逐项查看文件清单与依赖红线。
+      </p>
+      <div class="kpis" id="kpi-strip"></div>
+    </header>
+
+    <!-- 板块一：服务端共享底座 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>一、服务端共享底座（<code>src/</code> 非插件层：L0 → L1 → L2）</h2>
+        <span class="hint">点击左侧层级查看模块明细与允许导入方向；由 <code>scripts/checks/check-architecture.mjs</code> 默认拒绝白名单强制拦截</span>
+      </div>
+      <div class="split-grid">
+        <div class="svg-wrap">
+          <svg class="diagram" viewBox="0 0 640 420" role="img" aria-label="服务端五层单向依赖架构图">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+              </marker>
+            </defs>
+            <!-- 背景边界框：业务插件上层参考 -->
+            <rect x="16" y="14" width="608" height="96" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-dasharray="5 4" />
+            <text x="30" y="34" font-size="11.5" font-weight="700" fill="#6d28d9">上层消费方（插件层，仅供边界参照）</text>
+            <g class="node-btn" data-layer="L4">
+              <rect class="node-frame" x="30" y="44" width="215" height="52" rx="7" fill="#ffffff" stroke="#8b5cf6" stroke-width="1.5" />
+              <text x="42" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L4 组合兼容入口（2）</text>
+              <text x="42" y="83" font-size="11" fill="#6b7280">index.ts · legacy-bundle-plugin.ts</text>
+            </g>
+            <g class="node-btn" data-layer="L3">
+              <rect class="node-frame" x="262" y="44" width="348" height="52" rx="7" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5" />
+              <text x="274" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L3 独立业务插件私有实现（9 个隔离域）</text>
+              <text x="274" y="83" font-size="11" fill="#6b7280">严禁 L3 横向互引 · 跨插件只经 L1 契约 + Cordis 服务</text>
+            </g>
+
+            <!-- 箭头：L3/L4 -> L2 -->
+            <line x1="320" y1="110" x2="320" y2="132" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)" />
+
+            <!-- L2 -->
+            <g class="node-btn active" data-layer="L2">
+              <rect class="node-frame" x="16" y="136" width="608" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8" />
+              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（11 个非插件模块）</text>
+              <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航壳层 · 页面静态托管 · 鉴权路由 · 按文件分桶写锁 · 只读目录解析 · 渲染/能力登记</text>
+              <text x="32" y="198" font-size="10.5" fill="#b45309">允许导入：L0、L1、L2 ｜ 禁止导入：L3、L4</text>
+            </g>
+
+            <line x1="320" y1="212" x2="320" y2="234" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)" />
+
+            <!-- L1 -->
+            <g class="node-btn" data-layer="L1">
+              <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
+              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（13 个非插件模块）</text>
+              <text x="32" y="282" font-size="11.5" fill="#134e4a">8 个对外 package.json 导出契约 · Cordis Context 强类型 · HttpDomainError · 对话工作台纯规则</text>
+              <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
+            </g>
+
+            <line x1="320" y1="314" x2="320" y2="336" stroke="#64748b" stroke-width="1.6" marker-end="url(#arrow)" />
+
+            <!-- L0 -->
+            <g class="node-btn" data-layer="L0">
+              <rect class="node-frame" x="16" y="340" width="608" height="68" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8" />
+              <text x="32" y="364" font-size="13.5" font-weight="700" fill="#1e40af">L0 纯领域核心（5 个非插件模块）</text>
+              <text x="32" y="384" font-size="11.5" fill="#1e3a8a">桩号解析 · 分段里程 · 线性段投影 · 输入快照类型 · 参考点（零 Node I/O、零 Cordis、零 DOM）</text>
+              <text x="32" y="400" font-size="10.5" fill="#1d4ed8">允许导入：仅 L0</text>
+            </g>
+          </svg>
+        </div>
+        <div class="detail-box" id="server-detail"></div>
+      </div>
+    </section>
+
+    <!-- 板块二：3D 视口三层内核与前端双栈 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>二、3D 视口三层内核与前端双栈架构</h2>
+        <span class="hint">通用视口进内核、场景差异写扩展；轻量运维页走原生 ESM，复杂多视图编辑器走 React + AntD 隔离域</span>
+      </div>
+      <div class="two-col">
+        <!-- 左：3D 视口三层内核 -->
+        <div>
+          <h3>3D 视口三层内核（<code>web/</code> + 渲染包边界）</h3>
+          <div class="svg-wrap" style="margin-bottom:10px;">
+            <svg class="diagram" viewBox="0 0 540 315" role="img" aria-label="3D视口三层内核架构图">
+              <defs>
+                <marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284c7" />
+                </marker>
+              </defs>
+              <!-- 两个场景入口 -->
+              <rect x="14" y="14" width="248" height="86" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.6" />
+              <text x="26" y="35" font-size="12.5" font-weight="700" fill="#0369a1">正式场景入口 scene-viewport.js</text>
+              <text x="26" y="53" font-size="10.8" fill="#0c4a6e">扩展：formal-scene-terrain / models /</text>
+              <text x="26" y="68" font-size="10.8" fill="#0c4a6e">selection / downloads · formal-vegetation</text>
+              <text x="26" y="83" font-size="10.8" fill="#0c4a6e">scene-image-adjustments · gltf-primitive-identity</text>
+
+              <rect x="278" y="14" width="248" height="86" rx="8" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.6" />
+              <text x="290" y="35" font-size="12.5" font-weight="700" fill="#15803d">验证入口 verification-viewport.js</text>
+              <text x="290" y="53" font-size="10.8" fill="#14532d">精简单模型 GLB 加载与首帧回执</text>
+              <text x="290" y="70" font-size="10.5" font-weight="600" fill="#b91c1c">门禁拦截：不得含 formal-*、后处理、</text>
+              <text x="290" y="85" font-size="10.5" font-weight="600" fill="#b91c1c">primitive 身份或森林实现</text>
+
+              <line x1="138" y1="100" x2="215" y2="128" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2)" />
+              <line x1="402" y1="100" x2="325" y2="128" stroke="#0284c7" stroke-width="1.5" marker-end="url(#arrow2)" />
+
+              <!-- 纯视口内核 -->
+              <rect x="14" y="132" width="512" height="74" rx="8" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" />
+              <text x="26" y="154" font-size="13" font-weight="700" fill="#0f172a">纯视口内核 web/viewport-core.js（无双模分支）</text>
+              <text x="26" y="173" font-size="11" fill="#334155">WebGLRenderer · PerspectiveCamera · OrbitControls · ResizeObserver · 上下文丢失恢复</text>
+              <text x="26" y="191" font-size="11" fill="#475569">基础环境栈：scene-shadows · scene-fog · scene-sky · scene-ambience · scene-clouds</text>
+
+              <!-- 渲染包服务发现边界 -->
+              <rect x="14" y="224" width="512" height="76" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-dasharray="5 3" stroke-width="1.5" />
+              <text x="26" y="246" font-size="12.5" font-weight="700" fill="#991b1b">跨包隔离：packages/dsh-seedthree-renderer（运行时服务发现）</text>
+              <text x="26" y="265" font-size="11" fill="#7f1d1d">宿主构建期零导入森林源码；运行时经 seedThreeRenderer.describe() 按同源 URL 加载</text>
+              <text x="26" y="283" font-size="10.8" fill="#991b1b">仅允许主仓使用 dist/index.js · dist/contract.js · dist/public/renderer.js（含 Three 0.184.0 import map）</text>
+            </svg>
+          </div>
+          <p class="hint">打包入口：<code>scripts/build/build-viewport.mjs</code> → <code>dist/web/{scene-viewport,verification-viewport,vegetation-preview,three.*}.js</code>；产物纯净性由 <code>test/viewport-core.test.js</code> 守卫。</p>
+        </div>
+
+        <!-- 右：前端双栈与共享同步 -->
+        <div>
+          <h3>前端双栈与双包共享同步（<code>web/</code> + <code>frontend/</code>）</h3>
+          <div class="detail-box" style="gap:12px;">
+            <div>
+              <div class="detail-meta" style="margin-bottom:6px;">
+                <span class="pill rule-ok">栈 A：web/ 原生 ESM + open-design.css</span>
+                <span class="pill" id="web-count-pill"></span>
+              </div>
+              <div style="font-size:12px;color:var(--fg-sub);">
+                承载轻量运维/配置/表单页与大屏壳层：线路 4 页、环境预设、场景验证/大屏、场景容器、图像调整、会话工作台、插件管理、正式大屏，以及共享侧栏脚本 <code>workspace-menu.js</code> 与样式基座 <code>open-design.css</code>。
+              </div>
+            </div>
+            <div>
+              <div class="detail-meta" style="margin-bottom:6px;">
+                <span class="pill rule-ok">栈 B：frontend/ React 19 + AntD 6 + esbuild</span>
+                <span class="pill" id="domain-count-pill"></span>
+              </div>
+              <div style="font-size:12px;color:var(--fg-sub);margin-bottom:8px;">
+                承载复杂多视图交互编辑器（元模型/模型/空间管理、装配管理、环境参数面板、植被 20 树种编辑器）。由 <code>check:architecture</code> 禁止 <code>domains/*</code> 跨领域内部互引，共用能力统一进 <code>frontend/src/shared/</code>，无引用源码由 <code>check:dead-modules</code> 拦截。
+              </div>
+              <div class="domain-grid" id="frontend-domains"></div>
+            </div>
+            <div>
+              <div class="detail-meta" style="margin-bottom:6px;">
+                <span class="pill rule-deny">双包 SHA-256 同步红线（check:shared-sync）</span>
+              </div>
+              <div id="shared-sync-list" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 板块三：全量非插件模块与数据资产检索表 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>三、非插件模块与配套资产清单（可筛选）</h2>
+        <span class="hint">与 <code>scripts/checks/check-architecture.mjs</code>、<code>scripts/checks/check-shared-sync.mjs</code> 同步校验</span>
+      </div>
+      <div class="toolbar">
+        <button class="tab-btn active" data-tab="all">全部</button>
+        <button class="tab-btn" data-tab="L0">服务端 L0</button>
+        <button class="tab-btn" data-tab="L1">服务端 L1</button>
+        <button class="tab-btn" data-tab="L2">服务端 L2</button>
+        <button class="tab-btn" data-tab="viewport">3D 视口内核与扩展</button>
+        <button class="tab-btn" data-tab="frontend">前端共享与域</button>
+        <button class="tab-btn" data-tab="assets">夹具与持久化红线</button>
+        <input class="search-input" id="module-search" type="search" placeholder="按路径或关键词筛选…" />
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>分类</th>
+              <th>路径 / 模块</th>
+              <th>职责与边界</th>
+              <th>守护门禁</th>
+            </tr>
+          </thead>
+          <tbody id="module-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 板块四：更新规范与机检约束 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>四、全景图更新规范与机检约束</h2>
+        <span class="hint">权威落点：<code>docs/document-governance.md</code> · <code>AGENTS.md</code> · <code>test/panorama-docs.test.js</code></span>
+      </div>
+      <div class="gov-box">
+        <strong>必须同步更新本全景图（含内嵌 <code>#panorama-manifest</code>）的触发条件：</strong>
+        <ul>
+          <li><strong>服务端共享层变动</strong>：在 <code>src/</code> 中新增、删除或调整 <strong>L0 / L1 / L2</strong> 模块，或修改五层依赖白名单规则。</li>
+          <li><strong>前端与视口结构变动</strong>：增删 <code>frontend/src/admin/domains/*</code> 隔离域、调整 <code>web/viewport-core.js</code> 三层视口入口与环境栈、或修改 <code>scripts/checks/check-shared-sync.mjs</code> 同步文件列表。</li>
+          <li><strong>机检强约束</strong>：<code>test/panorama-docs.test.js</code> 已纳入 <code>npm test</code>，自动核对本页 <code>#panorama-manifest</code> 与真实仓库的 L0/L1/L2 白名单、前端隔离域目录、双包共享同步清单及关键视口文件是否逐项一致；漂移将直接阻断测试。</li>
+          <li><strong>不触发更新的边界</strong>：仅修改既有文件内部实现、未改变分层归属/目录结构/共享清单/边界规则时，无需重复修改本页；本页只记录当前有效基线，不记录历史过程、工单进度或运行日志。</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="foot">基线文档位置：<code>docs/explanation/design/non-plugin-modules-panorama.html</code> · 配套脚本与测试全景：<code>scripts-and-testing-panorama.html</code></div>
+  </div>
+
+  <!-- 单一事实源清单：由页面渲染与 test/panorama-docs.test.js 共同读取 -->
+  <script type="application/json" id="panorama-manifest">
+  {
+    "schemaVersion": 1,
+    "serverBase": {
+      "L0": [
+        { "path": "src/chainage.ts", "note": "工程桩号文本解析与格式化（如 K8+005 / YK8+005）" },
+        { "path": "src/linear-span.ts", "note": "线段范围汇总、桩号区间、中心线与诊断投影算法" },
+        { "path": "src/linear-span-input.ts", "note": "线性快照纯输入 DTO 与结构类型定义" },
+        { "path": "src/mileage.ts", "note": "分段里程计算、标定轴解析与容差校验" },
+        { "path": "src/reference-point.ts", "note": "测量参考点纯结构与定位模型" }
+      ],
+      "L1": [
+        { "path": "src/domain-error.ts", "note": "跨插件统一 HttpDomainError（状态码与错误信封映射）" },
+        { "path": "src/scene-types.ts", "note": "场景布局、容器与视口通用领域类型" },
+        { "path": "src/line-snapshots-contract.ts", "note": "线路快照服务契约 tunnelLineSnapshots" },
+        { "path": "src/scene-assets-contract.ts", "note": "公开包导出 ./scene-assets-contract：空间目录与场景资产查询契约" },
+        { "path": "src/engineering-objects-contract.ts", "note": "公开包导出 ./engineering-objects-contract：工程对象、Assembly 成员与业务绑定契约" },
+        { "path": "src/dsh-dialogue-contract.ts", "note": "DSH 对话工具与回合上下文共享契约" },
+        { "path": "src/scene-environment-contract.ts", "note": "公开包导出 ./environment-contract：环境服务与 PresetReferenceProvider 反向引用协议" },
+        { "path": "src/formal-scene-contract.ts", "note": "公开包导出 ./formal-scene-contract：正式容器只读目录与视口操作契约" },
+        { "path": "src/image-adjustments-contract.ts", "note": "公开包导出 ./image-adjustments-contract：图像调整只读快照服务契约" },
+        { "path": "src/vegetation-contract.ts", "note": "公开包导出 ./vegetation-contract：植被只读服务与绑定类型契约" },
+        { "path": "src/workspace-shell-contract.ts", "note": "公开包导出 ./workspace-shell-contract：微内核工作台导航与菜单分组契约" },
+        { "path": "src/dialogue-workbench-contract.ts", "note": "公开包导出 ./dialogue-workbench-contract：会话能力登记表与工作台运行契约" },
+        { "path": "src/dialogue-workbench-rules.ts", "note": "会话用例版本、回归判定与比较纯规则（零 Node I/O）" }
+      ],
+      "L2": [
+        { "path": "src/web-resource.ts", "note": "受保护 HTTP 路由注册（auth: required）、同源校验 allowOrigin 与请求体读取" },
+        { "path": "src/workspace-shell.ts", "note": "根作用域共享微内核工作台壳层（5 菜单分组、顶栏、侧栏动态渲染）" },
+        { "path": "src/admin-pages.ts", "note": "各业务作用域管理页模板异步加载、共享静态资源引用计数与路由注册" },
+        { "path": "src/scene-config-write.ts", "note": "按规范化文件路径分桶串行写锁 serializeFileWrite 与跨文件全局锁 serializeSceneWrite" },
+        { "path": "src/scene-baseline.ts", "note": "验证基线清单加载与 GLB SHA-256 校验" },
+        { "path": "src/scene-environment-audio.ts", "note": "受保护的环境声静态音频资源路由托管" },
+        { "path": "src/scene-environment-bindings.ts", "note": "正式容器环境预设绑定文件读写与乐观修订" },
+        { "path": "src/scene-stage-catalog.ts", "note": "验证大屏目录加载与只读/可写副本解析" },
+        { "path": "src/formal-scene-directory.ts", "note": "正式容器外置 catalogFile 目录加载与默认夹具兜底" },
+        { "path": "src/vegetation-renderer.ts", "note": "森林渲染器服务发现（seedThreeRenderer.describe）与旧入口兼容转发" },
+        { "path": "src/dialogue-capability-registry.ts", "note": "根作用域共享的会话能力登记服务 tunnelDialogueCapabilities" }
+      ]
+    },
+    "viewport": {
+      "core": "web/viewport-core.js",
+      "entries": ["web/scene-viewport.js", "web/verification-viewport.js"],
+      "baseEnvStack": [
+        "web/scene-shadows.js",
+        "web/scene-fog.js",
+        "web/scene-sky.js",
+        "web/scene-ambience.js",
+        "web/scene-clouds.js"
+      ],
+      "formalExtensions": [
+        "web/formal-scene-terrain.js",
+        "web/formal-scene-models.js",
+        "web/formal-scene-selection.js",
+        "web/formal-scene-downloads.js",
+        "web/formal-vegetation.js",
+        "web/scene-image-adjustments.js",
+        "web/gltf-primitive-identity.js"
+      ]
+    },
+    "frontendDomains": [
+      { "id": "assembly-management", "name": "装配管理", "desc": "工程对象树、直属成员、递归摆放与业务绑定面板" },
+      { "id": "environment-presets", "name": "环境预设编辑器", "desc": "天空/灯光/阴影/雾/云/风场/深浅主题分类参数面板" },
+      { "id": "meta-model", "name": "元模型管理", "desc": "共享 GLB 元模型、模块网格引用与多实例维护" },
+      { "id": "models", "name": "模型与网格管理", "desc": "普通模型上传/发布/版本坐标变换与网格目录" },
+      { "id": "seedthree", "name": "植被参数控件", "desc": "20 种树种控件 Schema、形态/分枝/材质/LOD 编辑器" },
+      { "id": "tags", "name": "空间与摆放管理", "desc": "隧道/线路/段层级、多锚点定位与待归属摆放表单" }
+    ],
+    "sharedSyncFiles": [
+      "types/panorama-config.ts",
+      "types/scene-config.ts",
+      "types/scene-environment.ts",
+      "types/seedthree-config.ts",
+      "types/seedthree-mountain-config.ts",
+      "utils/srgb.ts"
+    ]
+  }
+  </script>
+
+  <script>
+    const manifest = JSON.parse(document.getElementById('panorama-manifest').textContent)
+
+    // 1. KPI 概览
+    const kpis = [
+      { cls: '', title: '服务端 L0 纯领域', num: manifest.serverBase.L0.length + ' 模块', desc: '零 Node I/O、零 Cordis、纯算法' },
+      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 8 个对外 *-contract 导出' },
+      { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁' },
+      { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: '5 基础环境栈 + 7 正式扩展' },
+      { cls: 'k-fe', title: '前端隔离域 & 同步源码', num: manifest.frontendDomains.length + ' 域 / ' + manifest.sharedSyncFiles.length + ' 同步', desc: '禁止跨领域互引 + SHA-256 强同步' },
+    ]
+    document.getElementById('kpi-strip').innerHTML = kpis.map(k =>
+      `<div class="kpi ${k.cls}"><div class="kpi-top"><span>${k.title}</span><span class="kpi-num">${k.num}</span></div><div class="kpi-desc">${k.desc}</div></div>`
+    ).join('')
+
+    document.getElementById('web-count-pill').textContent = '原生页面 + 视口脚本（web/）'
+    document.getElementById('domain-count-pill').textContent = manifest.frontendDomains.length + ' 个隔离业务域'
+    document.getElementById('frontend-domains').innerHTML = manifest.frontendDomains.map(d =>
+      `<div class="domain-card"><div class="name">${d.id}</div><div class="desc"><strong>${d.name}</strong>：${d.desc}</div></div>`
+    ).join('')
+    document.getElementById('shared-sync-list').innerHTML = manifest.sharedSyncFiles.map(f =>
+      `<span class="pill">frontend/src/shared/${f}</span>`
+    ).join('')
+
+    // 2. 服务端五层交互面板
+    const layerMeta = {
+      L0: {
+        title: 'L0 纯领域核心（5 个模块）',
+        allow: '仅 L0',
+        deny: '禁止 Node I/O、Cordis、L1～L4',
+        gate: 'check:architecture（lineRules 纯度规则）',
+        files: manifest.serverBase.L0,
+      },
+      L1: {
+        title: 'L1 公开契约、领域错误与纯规则（13 个模块）',
+        allow: 'L0、L1',
+        deny: '禁止 node:*、L2、L3、L4',
+        gate: 'check:architecture（L1 零 Node 内置模块拦截）',
+        files: manifest.serverBase.L1,
+      },
+      L2: {
+        title: 'L2 壳层与宿主基础设施（11 个模块）',
+        allow: 'L0、L1、L2',
+        deny: '禁止导入任何 L3 插件或 L4 组合入口',
+        gate: 'check:architecture + test/workspace-shell.test.js',
+        files: manifest.serverBase.L2,
+      },
+      L3: {
+        title: 'L3 独立业务插件私有实现（9 个隔离域，边界参照）',
+        allow: 'L0、L1、L2 与本域私有模块',
+        deny: '严禁横向导入其它 L3 域或 L4',
+        gate: 'check:architecture + pluginDirectory 单一事实源',
+        files: [
+          { path: 'L3:line / assets(src/management/*) / environment', note: '线路读面、资产空间 PG+MinIO 与工程业务实例、环境预设' },
+          { path: 'L3:formal / verification / vegetation', note: '正式大屏与对话视口工具、验证大屏与回执、植被编辑器与绑定' },
+          { path: 'L3:imageAdjustments / workbench / pluginManager', note: 'SMAA/Bloom 后处理配置、会话能力工作台、插件运行时管理' },
+        ],
+      },
+      L4: {
+        title: 'L4 组合兼容入口（2 个模块，边界参照）',
+        allow: 'L0～L4（按显式边界规则）',
+        deny: '任何下层禁止回引 L4；不穿透图像调整/环境/植被私有实现',
+        gate: 'check:architecture + test/legacy-bundle.test.js',
+        files: [
+          { path: 'src/index.ts', note: '主插件入口（线路域 + 默认兼容旧组合装配，与 legacy-bundle 互斥）' },
+          { path: 'src/legacy-bundle-plugin.ts', note: '旧组合兼容插件（资产/正式场景/预设管理/验证，不含线路域）' },
+        ],
+      },
+    }
+
+    function renderServerDetail(layer) {
+      const info = layerMeta[layer]
+      document.querySelectorAll('.node-btn').forEach(el => el.classList.toggle('active', el.dataset.layer === layer))
+      document.getElementById('server-detail').innerHTML = `
+        <h3>${info.title}</h3>
+        <div class="detail-meta">
+          <span class="pill rule-ok">允许：${info.allow}</span>
+          <span class="pill rule-deny">禁止：${info.deny}</span>
+          <span class="pill">${info.gate}</span>
+        </div>
+        <ul class="file-list">
+          ${info.files.map(f => `<li class="file-item"><div class="file-path">${f.path}</div><div class="file-note">${f.note}</div></li>`).join('')}
+        </ul>
+      `
+    }
+    document.querySelectorAll('.node-btn').forEach(el => el.addEventListener('click', () => renderServerDetail(el.dataset.layer)))
+    renderServerDetail('L2')
+
+    // 3. 全量筛选表
+    const rows = [
+      ...manifest.serverBase.L0.map(f => ({ cat: 'L0', catLabel: '服务端 L0', path: f.path, note: f.note, gate: 'check:architecture' })),
+      ...manifest.serverBase.L1.map(f => ({ cat: 'L1', catLabel: '服务端 L1', path: f.path, note: f.note, gate: 'check:architecture' })),
+      ...manifest.serverBase.L2.map(f => ({ cat: 'L2', catLabel: '服务端 L2', path: f.path, note: f.note, gate: 'check:architecture' })),
+      { cat: 'viewport', catLabel: '3D 视口内核', path: manifest.viewport.core, note: '通用 WebGL/相机/轨道控制/尺寸监听/环境栈/上下文恢复，严禁导入正式场景或森林实现', gate: 'check:architecture + viewport-core.test.js' },
+      ...manifest.viewport.entries.map(p => ({ cat: 'viewport', catLabel: '3D 视口入口', path: p, note: p.includes('verification') ? '单模型 GLB 验证入口（构建产物不含正式实现）' : '正式大屏视口入口（注入地形、合批、植被、后处理、拾取扩展）', gate: 'build-viewport + viewport-core.test.js' })),
+      ...manifest.viewport.baseEnvStack.map(p => ({ cat: 'viewport', catLabel: '基础环境栈', path: p, note: '由 viewport-core.js 统一托管的通用 3D 环境子模块', gate: 'build-viewport' })),
+      ...manifest.viewport.formalExtensions.map(p => ({ cat: 'viewport', catLabel: '正式视口扩展', path: p, note: '仅在 scene-viewport.js 装配的正式大屏能力，禁止被内核或验证入口导入', gate: 'check:architecture' })),
+      { cat: 'frontend', catLabel: '原生工作台基座', path: 'web/open-design.css · web/workspace-menu.js · web/admin-query.js', note: '全部管理页共用的视觉基座、窄屏抽屉菜单脚本与线路参数透传工具', gate: 'e2e/02-workspace-shell' },
+      { cat: 'frontend', catLabel: 'React 共享底座', path: 'frontend/src/shared/{api,diagnostics,navigation,types,utils,validation,ws}', note: '管理域共享 API 客户端、诊断上报、导航桥接与类型定义', gate: 'check:types + check:dead-modules' },
+      { cat: 'frontend', catLabel: 'React 壳层与主题', path: 'frontend/src/admin/{components,theme,management.tsx,vegetation-editor.tsx}', note: 'AntD Open Design 主题、受限页脚手架与 esbuild 多入口', gate: 'check:types + check:dead-modules' },
+      { cat: 'frontend', catLabel: '场景运行时工具', path: 'frontend/src/scene-runtime/{container,material}', note: '容器内容范围与表面叶色计算辅助模块', gate: 'check:types + check:dead-modules' },
+      ...manifest.frontendDomains.map(d => ({ cat: 'frontend', catLabel: 'React 隔离域', path: 'frontend/src/admin/domains/' + d.id + '/', note: d.name + '：' + d.desc + '（禁止跨领域内部互引）', gate: 'check:architecture + check:dead-modules' })),
+      ...manifest.sharedSyncFiles.map(f => ({ cat: 'frontend', catLabel: '双包同步源码', path: 'frontend/src/shared/' + f, note: '与 packages/dsh-seedthree-renderer/src/frontend/src/shared/' + f + ' 强制逐字节一致', gate: 'check:shared-sync' })),
+      { cat: 'assets', catLabel: '基准数据夹具', path: 'fixtures/{formal-scene,scene-stage,scene-verification,vegetation}/', note: '随包/验证基线快照、环境预设、地形植被与验收补丁', gate: 'package.json files + e2e' },
+      { cat: 'assets', catLabel: '渲染包内部源码', path: 'packages/dsh-seedthree-renderer/src/{frontend,vendor/seedthree}/', note: '独立 npm 包内部渲染内核与适配器，主仓禁止静态穿透（仅白盒诊断脚本例外）', gate: 'check:architecture + 渲染包单测' },
+      { cat: 'assets', catLabel: '新域持久化红线', path: 'tunnel_view.catalog（冻结）→ tunnel_view.<domain>_*（独立表）', note: 'catalog 单行 JSONB 与全局咨询锁仅归 src/management/storage.ts；高频新域独立建表 + 行级 revision 乐观锁', gate: 'test/storage-isolation.test.js' },
+    ]
+
+    let currentTab = 'all'
+    function renderTable() {
+      const q = document.getElementById('module-search').value.trim().toLowerCase()
+      const filtered = rows.filter(r =>
+        (currentTab === 'all' || r.cat === currentTab) &&
+        (!q || (r.path + ' ' + r.note + ' ' + r.catLabel + ' ' + r.gate).toLowerCase().includes(q))
+      )
+      document.getElementById('module-tbody').innerHTML = filtered.map(r =>
+        `<tr><td><span class="pill">${r.catLabel}</span></td><td><code>${r.path}</code></td><td>${r.note}</td><td><code>${r.gate}</code></td></tr>`
+      ).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--fg-sub);">没有匹配的模块</td></tr>'
+    }
+    document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => {
+      currentTab = btn.dataset.tab
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn))
+      renderTable()
+    }))
+    document.getElementById('module-search').addEventListener('input', renderTable)
+    renderTable()
+  </script>
+</body>
+</html>
