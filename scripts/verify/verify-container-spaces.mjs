@@ -73,7 +73,8 @@ try {
   assert.ok(updated.ok())
   const overview = await get(route('/twin/api/formal-scene?layout=layout-overview'))
   const fixed = overview.slots[0].geometries.filter(item => item.placementId === undefined)
-  assert.ok(fixed.length > 0 && fixed.every(item => item.terrainPattern))
+  assert.equal(fixed.length, overview.slots[0].terrain ? 1 : 0)
+  assert.ok(fixed.every(item => item.assetSource === 'terrain'))
   const revision = (await updated.json()).revision
   assert.ok((await page.request.post(binding, { data: { id: 'scene-s0', spaceIds: null, expectRevision: revision } })).ok())
   console.log('空间绑定、正式场景快捷入口、已打开的三屏同步及左线范围过滤通过。')

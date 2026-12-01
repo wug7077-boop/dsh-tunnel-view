@@ -65,12 +65,13 @@ function attachPicking(viewport, config, revision) {
     if (!bounds) throw new Error('已选摆放没有可聚焦的包围盒。')
     const { position: camera } = currentCamera()
     const { focus } = config
-    const fit = ({ center, radius }) => ({
+    const { center, radius } = bounds
+    const pose = {
       target: center,
       position: computeFocusPosition(camera, center, computeFocusDistance(radius, focus), focus.minHeightAbove),
-    })
+    }
     trace('debug', 'double-click-focus', `双击聚焦 ${object.kind} #${object.id}。`)
-    const result = await animateCameraTo({ ...fit(bounds), fit }, focus.transitionMs)
+    const result = await animateCameraTo(pose, focus.transitionMs)
     if (result.status === 'interrupted') trace('debug', 'focus-interrupted', `聚焦已打断（${result.reason}）。`)
     if (result.status === 'unavailable') throw new Error('聚焦时视口尚未就绪。')
   }

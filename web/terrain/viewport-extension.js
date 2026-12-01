@@ -115,22 +115,23 @@ export function createTerrainViewportExtension({ bend: input, meshPattern } = {}
   }
 
   function bendObject(object) {
-    if (!bend.enabled) return
+    if (!bend.enabled) return 0
     object.updateWorldMatrix(true, false)
     const saved = objects.get(object)
     const base = saved ?? object.matrix
     const parent = object.parent?.matrixWorld
     const world = parent ? parent.clone().multiply(base) : base
     const dy = terrainBendOffset(world.elements[12], world.elements[14], bend)
-    if (!dy && !saved) return
+    if (!dy && !saved) return 0
     if (!saved) objects.set(object, base.clone())
     object.matrix.copy(base)
     displace(object.matrix, parent?.clone().invert(), dy)
     updateObject(object)
     if (!dy) objects.delete(object)
+    return dy
   }
 
-  function bendInstanced(mesh) {
+  function bendInstanced(mesh, inheritedY = 0) {
     if (!bend.enabled) return
     mesh.updateWorldMatrix(true, false)
     const saved = instances.get(mesh) ?? new Map()
@@ -143,7 +144,7 @@ export function createTerrainViewportExtension({ bend: input, meshPattern } = {}
       if (original) local.copy(original)
       else mesh.getMatrixAt(index, local)
       world.multiplyMatrices(mesh.matrixWorld, local)
-      const dy = terrainBendOffset(world.elements[12], world.elements[14], bend)
+      const dy = terrainBendOffset(world.elements[12], world.elements[14], bend) - inheritedY
       if (!dy && !original) continue
       if (!original) saved.set(index, local.clone())
       displace(local, inverse, dy)

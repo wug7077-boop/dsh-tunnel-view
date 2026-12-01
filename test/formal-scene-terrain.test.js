@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import * as formalPlugin from 'dsh-tunnel-view/formal-scene'
+import { loadFormalCatalog } from '../dist/formal-scene-directory.js'
+import { terrainExtensionModuleUrl } from 'dsh-tunnel-view/terrain-contract'
+
+const pose = { position: [1, 2, 3], rotation: [0, 0.2, 0], transform: { upAxis: 'Y', forwardAxis: 'Z', scale: 1 } }
+const bend = { enabled: true, bendStart: 1000, radius: 5000, fadeStart: 2000, fadeEnd: 3000 }
+const sha256 = 'a'.repeat(64)
+const ground = { containerId: 'scene-s0', revision: 7, extensionModuleUrl: terrainExtensionModuleUrl, bend,
+  asset: { ...pose, terrainModelId: 5, terrainVersionId: 8, name: '地形', assetKey: sha256,
+    url: '/twin/api/terrain/assets/8', bytes: 42, meshPattern: 'ground' } }
+
+async function formalBoard(t, { legacy = false, placements = [], override = false } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'formal-terrain-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/formal-scene/catalog.json', import.meta.url)))
+  const overview = catalog.containers.find(row => row.id === 'scene-s0')
+  const input = modelId => ({ modelId, tagId: 1, position: [0, 0, 0], rotation: [0, 0, 0] })
+  catalog.legacyAssets = legacy ? [input(1), input(9757)] : []
+  if (legacy) {
+    overview.definition.assetRefs.meshRefs = [{ role: 'terrain', modelId: 1, meshPattern: 'ground' }]
+    catalog.terrainRules = [{ enabled: true, owner: { templateId: overview.id }, params: { mode: 'altitude' } }]
+  } else delete catalog.terrainRules
+  const catalogFile = join(dir, 'catalog.json')
+  const spaceBindingsFile = join(dir, 'spaces.json')
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  if (override) await writeFile(spaceBindingsFile, JSON.stringify({ revision: 2, byContainer: { 'scene-s0': [99] } }))
+
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
+  const queries = []
+  ctx.provide('tunnelSceneAssets', { resolve(rows) {
+    queries.push(...rows)
+    return rows.map(query => ({ issues: [], assets: [...placements, ...query.legacyAssets].map(row => ({
+      ...pose, assetKey: 'model-' + row.modelId, versionId: 8, url: '/twin/api/model-versions/assets/8',
+      bytes: 42, name: '工程模型', ...row,
+    })) }))
+  } })
+  await ctx.plugin(formalPlugin, { catalogFile, spaceBindingsFile }).await()
+  return { ctx, queries, async read(layout = 'layout-overview') {
+    const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://local/twin/api/formal-scene?layout=' + layout))
+    assert.equal(response.status, 200)
+    return response.json()
+  } }
+}
+
+test('随包全线纵览移除旧地形并保留非地形历史资产', async () => {
+  const { containers, legacyAssets, terrainRules } = await loadFormalCatalog()
+  const overview = containers.find(row => row.id === 'scene-s0')
+  assert.equal(overview.definition.assetRefs.meshRefs, undefined)
+  assert.deepEqual(terrainRules, [])
+  assert.ok(!legacyAssets.some(row => row.modelId === 1))
+  assert.ok(legacyAssets.some(row => row.modelId === 9757))
+})
+
+test('旧 catalogFile 的历史注入和空间摆放两路均排除地形，保留其余模型及相机预设', async t => {
+  const board = await formalBoard(t, { legacy: true, placements: [{ modelId: 1, placementId: 10 }] })
+  const view = await board.read()
+  const slot = view.slots[0]
+  assert.deepEqual(slot.geometries.map(row => row.modelId), [9757])
+  assert.deepEqual(board.queries[0].legacyAssets.map(row => row.modelId), [9757])
+  assert.equal(Object.hasOwn(board.queries[0], 'meshPrefixes'), false)
+  assert.equal(Object.hasOwn(view.assets, 'model-1'), false)
+  assert.equal(slot.autoFrame, true)
+  assert.ok(slot.cameras.some(camera => camera.name === '总览'))
+  assert.equal(slot.terrain, null)
+  assert.equal(slot.terrainModuleUrl, undefined)
+  assert.deepEqual(view.terrainState, { online: false, containers: {} })
+  const work = await board.read('layout-work')
+  assert.ok(work.slots.every(row => row.geometries.every(asset => asset.modelId !== 1)))
+
+  const overridden = await formalBoard(t, { legacy: true, override: true })
+  assert.deepEqual((await overridden.read()).slots[0].geometries, [])
+  assert.deepEqual(overridden.queries[0].spaceIds, [99])
+  assert.deepEqual(overridden.queries[0].legacyAssets, [])
+})
+
+test('同号工程与地形来自各自的服务，地形版本、位姿、网格和参数随布局发布', async t => {
+  const board = await formalBoard(t, { placements: [{ modelId: 5, placementId: 10 }] })
+  let current = ground
+  board.ctx.provide('tunnelTerrain', { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
+  const lookups = []
+  board.ctx.provide('tunnelSceneVegetation', { hasBindings(...ids) { lookups.push(ids); return false } })
+  const view = await board.read()
+  const slot = view.slots[0]
+  assert.deepEqual(slot.geometries.map(row => [row.modelId, row.placementId]), [[5, 10], [5, undefined]])
+  const terrain = slot.geometries[1]
+  assert.deepEqual(terrain, { ...pose, assetKey: sha256, name: '地形', assetSource: 'terrain', modelId: 5,
+    versionId: 8, meshPattern: 'ground' })
+  assert.deepEqual(lookups, [[5, 8]])
+  assert.deepEqual(view.assets[sha256], { url: '/twin/api/terrain/assets/8', bytes: 42 })
+  assert.deepEqual(slot.terrain, bend)
+  assert.equal(slot.terrainModuleUrl, terrainExtensionModuleUrl)
+  assert.equal(slot.autoFrame, false)
+  assert.deepEqual(view.terrainState, { online: true, containers: {
+    'scene-s0': { revision: 7, versionId: 8, assetKey: sha256, bend },
+  } })
+  current = { ...ground, asset: { ...ground.asset, terrainVersionId: 9, url: '/twin/api/terrain/assets/9' } }
+  const updated = await board.read()
+  assert.notDeepEqual(updated.terrainState, view.terrainState)
+  assert.equal(updated.assets[sha256].url, '/twin/api/terrain/assets/9')
+})
+
+test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取景并解释空态', async t => {
+  const board = await formalBoard(t)
+  board.ctx.provide('tunnelTerrain', { async resolveForContainer() { return null } })
+  const view = await board.read()
+  const slot = view.slots[0]
+  assert.equal(view.terrainState.online, true)
+  assert.deepEqual(slot.geometries, [])
+  assert.equal(slot.autoFrame, true)
+  assert.ok(slot.issues.some(row => row.message.includes('未绑定工程主体且地形未启用')))
+})

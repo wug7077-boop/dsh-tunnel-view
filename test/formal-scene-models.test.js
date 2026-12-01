@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
+import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three'
 import { loadFormalModels } from '../web/formal-scene-models.js'
 import { gltfPrimitiveOf, tagGltfPrimitiveIdentities } from '../web/gltf-primitive-identity.js'
+import { createTerrainViewportExtension } from '../dist/web/terrain/viewport-extension.js'
+import { createFormalOutline } from '../web/formal-scene-selection.js'
 
-function row(key, id, terrainPattern) {
-  return { assetKey: key, name: key, placementId: id, position: [id, 0, 0], rotation: [0, 0, 0],
-    transform: { upAxis: 'y', forwardAxis: 'z' }, terrainPattern }
+function row(key, id, extra = {}) {
+  return { assetKey: key, name: key, ...(extra.assetSource === 'terrain' ? {} : { placementId: id }),
+    position: [id, 0, 0], rotation: [0, 0, 0],
+    transform: { upAxis: 'y', forwardAxis: 'z' }, ...extra }
 }
 
 function mesh() {
@@ -20,7 +23,7 @@ test('地形首先装配，等待可见帧后再接纳后台组，同一哈希�
   const admitted = []
   const painted = Promise.withResolvers()
   const reveal = Promise.withResolvers()
-  const result = loadFormalModels(parent, [row('objects', 1), row('ground', 2, 'surface'), row('objects', 3)],
+  const result = loadFormalModels(parent, [row('objects', 1), row('ground', 2, { assetSource: 'terrain', meshPattern: 'surface' }), row('objects', 3)],
     async key => { admitted.push(key); return mesh() }, new AbortController().signal, assert.fail,
     async (asset, report, terrainMeshes) => {
       if (terrainMeshes) {
@@ -70,7 +73,8 @@ test('解析完成时槽位已取消则释放迟到模型并停止下一项', as
 test('相同哈希的发布版本有独立挂载根，实例批次保留来源图元', async () => {
   const root = new Group()
   const places = [1, 2, 3].map((id, index) => ({
-    ...row('shared', id, 'surface'), modelId: 7, versionId: index < 2 ? 8 : 9,
+    ...row('shared', id, { assetSource: 'terrain', meshPattern: 'surface' }),
+    modelId: 7, versionId: index < 2 ? 8 : 9,
   }))
   const mounts = []
   await loadFormalModels(root, places, async () => {
@@ -87,7 +91,10 @@ test('相同哈希的发布版本有独立挂载根，实例批次保留来源�
     })
     return true
   })
-  assert.deepEqual(mounts, [{ assetKey: 'shared', modelId: 7, versionId: 8 }, { assetKey: 'shared', modelId: 7, versionId: 9 }])
+  assert.deepEqual(mounts, [
+    { assetKey: 'shared', assetSource: 'terrain', modelId: 7, versionId: 8 },
+    { assetKey: 'shared', assetSource: 'terrain', modelId: 7, versionId: 9 },
+  ])
   assert.equal(root.children[0].children[0].isInstancedMesh, true)
 })
 
@@ -126,9 +133,9 @@ test('同哈希普通摆放跨模型版本只解析一次，射线命中仍对�
 
 test('同一哈希下普通、植被绑定和地形各自成批，绑定的同版本摆放共享实例根', async () => {
   const root = new Group()
-  const place = (id, versionId, extra = {}) => ({ ...row('shared', id), modelId: 7, versionId, ...extra })
+  const place = (id, versionId, extra = {}) => ({ ...row('shared', id, extra), modelId: 7, versionId })
   const entries = [place(1, 8), place(2, 8, { vegetationBound: true }), place(3, 8, { vegetationBound: true }),
-    place(4, 9, { vegetationBound: true }), place(5, 8, { terrainPattern: 'surface' }), place(6, 9)]
+    place(4, 9, { vegetationBound: true }), place(5, 8, { assetSource: 'terrain', meshPattern: 'surface' }), place(6, 9)]
   const batches = []
   await loadFormalModels(root, entries, async () => mesh(), new AbortController().signal, assert.fail,
     (asset, report, terrainMeshes) => {
@@ -139,7 +146,7 @@ test('同一哈希下普通、植被绑定和地形各自成批，绑定的同�
       return true
     })
   assert.deepEqual(batches, [
-    [[5], 1, 7, 8, undefined], [[1, 6], 0, undefined, undefined, undefined],
+    [[undefined], 1, 7, 8, undefined], [[1, 6], 0, undefined, undefined, undefined],
     [[2, 3], 0, 7, 8, true], [[4], 0, 7, 9, true],
   ])
 })
@@ -149,7 +156,7 @@ test('地形先绘制，启用的林带随后接纳；停用时保留目录顺�
     const root = new Group()
     const forest = { modelId: 9757, versionId: 9764, vegetationBound: true, vegetationEnabled: enabled }
     const entries = [row('building', 1), { ...row('disabled', 2), vegetationBound: true, vegetationEnabled: false },
-      row('terrain', 3, 'surface'), row('bridge', 4), ...[5, 6].map(id => ({ ...row('forest', id), ...forest }))]
+      row('terrain', 3, { assetSource: 'terrain', meshPattern: 'surface' }), row('bridge', 4), ...[5, 6].map(id => ({ ...row('forest', id), ...forest }))]
     const requests = []
     await loadFormalModels(root, entries, async key => { requests.push(key); return mesh() },
       new AbortController().signal, assert.fail, () => true)
@@ -158,5 +165,96 @@ test('地形先绘制，启用的林带随后接纳；停用时保留目录顺�
     const [hit] = new Raycaster(new Vector3(6, 0, 3), new Vector3(0, 0, -1)).intersectObject(root)
     assert.equal(hit.instanceId, 1)
     assert.deepEqual(hit.object.userData.placements[hit.instanceId], entries.at(-1))
+  }
+})
+
+test('省略网格前缀时只有地形根下的全部网格着色和扩大裁剪范围', async () => {
+  const root = new Group()
+  const entries = [row('shared', 1), row('shared', 100, { assetSource: 'terrain' })]
+  const extension = createTerrainViewportExtension({
+    bend: { enabled: true, bendStart: 10, radius: 1000, fadeStart: 200, fadeEnd: 300 },
+  })
+  try {
+    const report = await loadFormalModels(root, entries, async () => new Group().add(mesh(), mesh()),
+      new AbortController().signal, assert.fail, () => true, extension)
+    assert.equal(report.terrainMeshes, 2)
+    assert.equal(report.focusBounds.max.x, 1.5)
+    assert.equal(report.loadedBounds.max.x, 100.5)
+    for (const asset of root.children) asset.traverse(node => {
+      if (node.isMesh) assert.equal(node.material.customProgramCacheKey().includes(':terrain-bend'),
+        asset.userData.assetSource === 'terrain')
+    })
+  } finally { extension.dispose() }
+})
+
+test('远距模型实例移位后，拾取身份和描边包围盒使用相同位置', async () => {
+  const root = new Group()
+  const placements = [110, 130].map((x, index) => ({ ...row('bridge', index + 1), position: [x, 0, 0] }))
+  const terrain = createTerrainViewportExtension({
+    bend: { enabled: true, bendStart: 10, radius: 100, fadeStart: 200, fadeEnd: 300 },
+  })
+  try {
+    await loadFormalModels(root, placements, async () => mesh(), new AbortController().signal,
+      assert.fail, () => true, terrain)
+    const batch = root.children[0].children[0]
+    assert.equal(batch.isInstancedMesh, true)
+    const matrix = new Matrix4()
+    batch.getMatrixAt(0, matrix)
+    assert.equal(matrix.elements[13], -50)
+    batch.getMatrixAt(1, matrix)
+    assert.equal(matrix.elements[13], -72)
+
+    const outline = createFormalOutline(root, [1])
+    try {
+      assert.deepEqual(outline.placementIds, [1])
+      const bounds = outline.bounds()
+      assert.equal(bounds.min.y, -50.5)
+      const ray = new Raycaster(new Vector3(110, -50, 3), new Vector3(0, 0, -1))
+      const [hit] = ray.intersectObject(root)
+      assert.equal(hit.instanceId, 0)
+      assert.equal(hit.object.userData.placements[hit.instanceId].placementId, 1)
+      const line = outline.root.children[0]
+      assert.deepEqual(new Vector3().setFromMatrixPosition(line.matrix).toArray(), [110, -50, 0])
+    } finally {
+      outline.dispose()
+    }
+  } finally {
+    terrain.dispose()
+  }
+})
+
+test('原生 GLB 内嵌实例按摆放根变换后的世界坐标弯曲', async () => {
+  const root = new Group()
+  const placement = { ...row('native', 9), position: [100, 0, 0] }
+  const terrain = createTerrainViewportExtension({
+    bend: { enabled: true, bendStart: 0, radius: 100, fadeStart: 200, fadeEnd: 300 },
+  })
+  try {
+    await loadFormalModels(root, [placement], async () => {
+      const scene = new Group()
+      const native = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 1)
+      native.setMatrixAt(0, new Matrix4().makeTranslation(20, 0, 0))
+      native.instanceMatrix.needsUpdate = true
+      scene.add(native, mesh())
+      return scene
+    }, new AbortController().signal, assert.fail, () => true, terrain)
+    let native
+    root.traverse(node => { if (node.isInstancedMesh) native = node })
+    assert.equal(native.isInstancedMesh, true)
+    const matrix = new Matrix4()
+    native.getMatrixAt(0, matrix)
+    assert.equal(matrix.elements[12], 20)
+    assert.equal(matrix.premultiply(native.matrixWorld).elements[13], -72)
+    const outline = createFormalOutline(root, [9])
+    try {
+      assert.equal(outline.bounds().min.y, -72.5)
+      assert.equal(outline.bounds().max.y, -49.5)
+    } finally { outline.dispose() }
+    const ray = new Raycaster(new Vector3(120, -72, 3), new Vector3(0, 0, -1))
+    const [hit] = ray.intersectObject(root)
+    assert.equal(hit.instanceId, 0)
+    assert.equal(hit.object.userData.placements[hit.instanceId].placementId, 9)
+  } finally {
+    terrain.dispose()
   }
 })

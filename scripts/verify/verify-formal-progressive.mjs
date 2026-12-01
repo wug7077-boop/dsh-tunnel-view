@@ -25,18 +25,21 @@ function slot(index, total) {
     position: [0, 0, 0], rotation: [0, 0, 0], transform: { upAxis: 'y', forwardAxis: 'z' } }
   const tail = { ...geometry, name: '背景', assetKey: 'tail', modelId: 3, placementId: 13, position: [7, 0, 0] }
   const overview = total === 1
+  const { placementId, ...ground } = geometry
   return { id: 'run-' + index, name: '测试格', rect: { x: index / total, y: 0, w: 1 / total, h: 1 }, issues: [],
     baseline: { slot: { id: 'slot-' + index, containerId: 'container-' + index }, container: { id: 'container-' + index }, camera, model },
-    cameras: index === 0 ? [camera, { ...camera, name: '近景', position: [0, 0, 3] }] : [], autoFrame: index !== 0,
-    geometries: overview ? [tail, { ...geometry, terrainPattern: 'surface' }] : [geometry, tail],
-    terrain: overview ? { mode: 'static', enabled: false, radius: 900, fadeStart: 200, fadeEnd: 400 } : undefined }
+    cameras: index === 0 ? [camera, { ...camera, name: '近景', position: [0, 0, 3] }] : [], autoFrame: !overview,
+    geometries: overview ? [tail, { ...ground, assetSource: 'terrain', meshPattern: 'surface' }] : [geometry, tail],
+    terrain: overview ? { enabled: true, bendStart: 50, radius: 900, fadeStart: 200, fadeEnd: 400 } : null,
+    terrainModuleUrl: overview ? '/twin/terrain/assets/viewport-extension.js' : undefined }
 }
 
 const files = new Map(['open-design.css', 'line-query.css', 'admin-query.js'].map(name =>
   ['/twin/formal-scene/assets/' + name, 'web/' + name]))
 for (const name of ['scene-viewport.js', 'three.module.min.js', 'three.core.min.js'])
   files.set('/twin/formal-scene/assets/' + name, 'dist/web/' + name)
-for (const name of ['formal-scene.js', 'formal-scene.css']) files.set('/twin/formal-scene/' + name, 'web/' + name)
+files.set('/twin/terrain/assets/viewport-extension.js', 'dist/web/terrain/viewport-extension.js')
+for (const name of ['formal-scene.js', 'formal-scene.css', 'formal-image-settings.js', 'formal-viewport-client.js']) files.set('/twin/formal-scene/' + name, 'web/' + name)
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
   args: ['--enable-unsafe-swiftshader'] })
 try {
@@ -45,6 +48,7 @@ try {
     const release = Promise.withResolvers()
     const errors = []
     const downloads = []
+    const extensions = []
     let scenario = 'normal'
     const finishDownload = Promise.withResolvers()
     await page.addInitScript(() => {
@@ -59,6 +63,8 @@ try {
     await page.route(address + '/**', async intercepted => {
       const pathname = new URL(intercepted.request().url()).pathname
       if (pathname === '/twin/' + route) return intercepted.fulfill({ path: path('web/formal-scene.html') })
+      if (pathname === '/twin/api/formal-scene/client') return intercepted.fulfill({ status: 204 })
+      if (pathname === '/twin/terrain/assets/viewport-extension.js') extensions.push(pathname)
       if (files.has(pathname)) return intercepted.fulfill({ path: path(files.get(pathname)) })
       if (pathname === '/twin/api/formal-scene') {
         const slots = Array.from({ length: total }, (_, i) => slot(i, total))
@@ -92,9 +98,20 @@ try {
         item.mountedCount === '1' && !item.allReadyAt))
       assert.ok(first.every(item => item.firstFrameModel === '1' && item.firstFrameMesh === 'surface'))
       if (total === 1) assert.equal(first[0].firstFrameTerrain, 'true')
-      await page.locator('select').selectOption('1')
+      assert.equal(extensions.length, total === 1 ? 1 : 0)
+      const view = page.locator('select').first()
+      assert.equal(await view.inputValue(), total === 1 ? '0' : 'auto')
+      await view.selectOption('1')
       await parts.first().locator('canvas').click()
-      assert.equal(await parts.first().getAttribute('data-picked-placement'), '11')
+      if (total === 1) assert.equal(await parts.first().getAttribute('data-picked-placement') || '', '')
+      else await page.waitForFunction(() => document.querySelector('.formal-part').dataset.pickedPlacement === '11')
+      if (total === 3) {
+        const box = await parts.nth(1).locator('canvas').boundingBox()
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 10, { steps: 3 })
+        await page.mouse.up()
+      }
       const before = await snapshot()
       const firstSlot = parts.first()
       const loseContext = total === 3 && await firstSlot.locator('canvas').evaluateHandle(canvas =>
@@ -104,7 +121,7 @@ try {
         await firstSlot.locator('.formal-error:not([hidden])').waitFor()
         assert.equal(await firstSlot.getAttribute('data-state'), 'recovering')
         assert.match(await firstSlot.locator('.formal-error').textContent(), /图形设备已中断/)
-        assert.equal(await page.locator('select').isDisabled(), true)
+        assert.equal(await view.isDisabled(), true)
       }
       release.resolve()
       if (loseContext) {
@@ -119,12 +136,16 @@ try {
         assert.equal(await firstSlot.locator('canvas').getAttribute('data-context-state'), 'restored')
         assert.ok(Number(await firstSlot.locator('canvas').getAttribute('data-triangles')) > 0)
         assert.equal(await firstSlot.locator('.formal-error').isHidden(), true)
-        assert.equal(await page.locator('select').isEnabled(), true)
+        assert.equal(await view.isEnabled(), true)
       }
       const after = await snapshot()
       assert.deepEqual(downloads, ['/models/primary', '/models/tail'])
       assert.ok(after.every(item => item.mountedCount === '2' && Number(item.allReadyAt) > Number(item.interactiveAt)))
-      assert.deepEqual(after.map(item => [item.cameraPosition, item.cameraTarget]), before.map(item => [item.cameraPosition, item.cameraTarget]))
+      for (const index of total === 1 ? [0] : [0, 1]) {
+        assert.equal(after[index].cameraPosition, before[index].cameraPosition)
+        assert.equal(after[index].cameraTarget, before[index].cameraTarget)
+      }
+      if (total === 3) assert.deepEqual(JSON.parse(after[2].cameraTarget), [3.5, 0, 0])
       assert.deepEqual(errors, [])
       console.log(route, after.map(item => [item.firstFrameAt, item.interactiveAt, item.allReadyAt].map(Number)))
       if (total === 1) {
@@ -165,6 +186,25 @@ try {
           return events
         }, slot(0, 1))
         assert.deepEqual(receipts, ['interactive', ['surface', 1, 2, 0], 'ready', [7, 0, 0], 'disposed'])
+        const terrainOnly = await page.evaluate(async spec => {
+          const { createSceneContainerInstance } = await import('/twin/formal-scene/assets/scene-viewport.js')
+          const host = document.createElement('div')
+          host.style.cssText = 'position:fixed;inset:0;width:400px;height:300px'
+          document.body.append(host)
+          const ground = spec.geometries.find(row => row.assetSource === 'terrain')
+          const instance = createSceneContainerInstance(host, {
+            ...spec, cameras: [], autoFrame: true, terrain: { ...spec.terrain, enabled: false },
+            geometries: [{ ...ground, position: [10000, 0, 0] }],
+            assetBuffer: async key => (await fetch('/models/' + key)).arrayBuffer(),
+          })
+          try {
+            await instance.mount()
+            return { ...host.querySelector('canvas').dataset }
+          } finally { instance.dispose(); host.remove() }
+        }, slot(0, 1))
+        assert.ok(Number(terrainOnly.firstFrameTriangles) > 0)
+        assert.deepEqual(JSON.parse(terrainOnly.cameraTarget), [10000, 0, 0])
+        assert.equal(terrainOnly.boundsCenter, undefined)
         const refresh = () => page.evaluate(() => {
           const channel = new BroadcastChannel('tunnel-formal-space-bindings')
           channel.postMessage('container-0')
@@ -178,7 +218,7 @@ try {
         await page.waitForSelector('.formal-part[data-state="ready"] details:not([hidden])')
         assert.match(await parts.first().locator('details').textContent(), /背景.*无进度.*3 次/)
         assert.equal((await snapshot())[0].mountedCount, '1')
-        assert.equal(await page.locator('select').isEnabled(), true)
+        assert.equal(await view.isEnabled(), true)
         finishDownload.resolve()
         scenario = 'recover'
         await refresh()

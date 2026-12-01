@@ -24,7 +24,7 @@ function placementMatrix(place) {
 }
 
 function needsVersionRoot(row) {
-  return row.vegetationBound === true || Boolean(row.terrainPattern)
+  return row.vegetationBound === true || row.assetSource === 'terrain'
 }
 
 function grouped(values) {
@@ -32,7 +32,7 @@ function grouped(values) {
   for (const value of values) {
     // 普通实例按文件复用，拾取身份随摆放保留。绑定根同时承载具体版本和网格角色。
     const key = JSON.stringify(needsVersionRoot(value)
-      ? [value.assetKey, value.modelId, value.versionId, value.terrainPattern, value.vegetationBound === true]
+      ? [value.assetSource, value.assetKey, value.modelId, value.versionId, value.meshPattern, value.vegetationBound === true]
       : [value.assetKey])
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(value)
@@ -47,6 +47,7 @@ function mountAsset(parent, parsed, items) {
   if (needsVersionRoot(first)) {
     asset.userData.modelId = first.modelId
     asset.userData.versionId = first.versionId
+    if (first.assetSource === 'terrain') asset.userData.assetSource = 'terrain'
     if (first.vegetationBound === true) asset.userData.vegetationBound = true
   }
   parsed.updateMatrixWorld(true)
@@ -98,14 +99,14 @@ function mountAsset(parent, parsed, items) {
 
 function loadPriority(items) {
   const first = items[0]
-  if (first.terrainPattern) return 0
+  if (first.assetSource === 'terrain') return 0
   if (first.vegetationBound === true && items.some(row => row.vegetationEnabled === true)) return 1
   return 2
 }
 
-export async function loadFormalModels(parent, entries, load, signal, release, onMounted) {
+export async function loadFormalModels(parent, entries, load, signal, release, onMounted, terrainExtension) {
   const assets = grouped(entries).sort((a, b) => loadPriority(a) - loadPriority(b))
-  const report = { count: 0, focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
+  const report = { count: 0, loadedBounds: new Box3(), focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
   let cursor = 0
 
   async function mountNext() {
@@ -125,14 +126,31 @@ export async function loadFormalModels(parent, entries, load, signal, release, o
       return false
     }
     let terrainMeshes = 0
-    asset.traverse(mesh => {
-      if (mesh.isMesh && mesh.userData.placements.some(row =>
-        row.terrainPattern && mesh.name.startsWith(row.terrainPattern))) {
-        mesh.userData.formalTerrain = true
-        terrainMeshes++
+    const isTerrainAsset = items[0].assetSource === 'terrain'
+    if (isTerrainAsset) {
+      terrainExtension?.attach(asset)
+      asset.traverse(mesh => {
+        if (mesh.isMesh && (!items[0].meshPattern || mesh.name.startsWith(items[0].meshPattern))) {
+          mesh.userData.formalTerrain = true
+          terrainMeshes++
+        }
+      })
+    } else if (terrainExtension) {
+      for (const child of asset.children) {
+        if (child.isInstancedMesh) {
+          terrainExtension.bendInstanced(child)
+        } else {
+          // 普通网格随摆放根整体移动；GLB 自带的实例按各自原世界位置补足位移。
+          const inheritedY = terrainExtension.bendObject(child)
+          child.traverse(mesh => {
+            if (mesh.isInstancedMesh) terrainExtension.bendInstanced(mesh, inheritedY)
+          })
+        }
       }
-    })
-    if (!items.some(row => row.terrainPattern)) report.focusBounds.union(new Box3().setFromObject(asset))
+    }
+    const bounds = new Box3().setFromObject(asset)
+    report.loadedBounds.union(bounds)
+    if (!isTerrainAsset) report.focusBounds.union(bounds)
     report.count += items.length
     report.terrainMeshes += terrainMeshes
     return onMounted(asset, report, terrainMeshes)

@@ -1,11 +1,10 @@
-import { Box3, Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
+import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
-import { createFormalTerrain } from './formal-scene-terrain.js'
 import { createFormalOutline, placementAt } from './formal-scene-selection.js'
 
 function defaultPicking({ canvas, signal, isInteractive, raycast, select }) {
@@ -40,7 +39,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let forest
   let adjustments
   let imageSettings = run.imageAdjustments
-  const loadedBounds = new Box3()
+  let focusExpanded = false
   const forestAssets = new Set(run.geometries.filter(row => row.vegetationEnabled).map(row => row.assetKey))
 
   const imageAdjustments = {
@@ -55,22 +54,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     dispose: () => adjustments.dispose(),
   }
 
-  const terrainExtension = {
-    // 地形弯曲随镜头高度启停；弯曲后阴影相机改为覆盖弯曲的模型。
-    beforeDraw(frame) {
-      if (!terrain) return
-      const bend = String(terrain.update(core.camera.position.y))
-      if (core.canvas.dataset.terrainBend !== bend) {
-        core.canvas.dataset.terrainBend = bend
-        core.lighting.invalidateShadow()
-      }
-      if (core.lighting.castsShadow) frame.lightTarget = terrain.shadowTarget(core.controls.target, core.bounds)
-    },
-    dispose() { terrain?.dispose() },
-  }
-
   const selection = {
-    beforeDraw() { outline?.beforeDraw(terrain?.bend()) },
+    beforeDraw() { outline?.drawn.clear() },
     afterDraw() { outlineFrame++ },
     dispose() { outline?.dispose() },
   }
@@ -82,7 +67,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         signal: core.signal, scene: core.scene, renderer: core.renderer, camera: core.camera, draw: core.draw,
         report: message => run.onVegetationIssue?.(message),
         options: () => ({
-          sunLight: core.lighting.sun, wind: () => core.wind, terrainBend: () => terrain?.bend() ?? null,
+          sunLight: core.lighting.sun, wind: () => core.wind,
           treeShadow: { castTiers: core.lighting.castsShadow ? [0] : [],
             receiveTiers: core.environment?.shadow?.canvasEnabled && core.environment.shadow.modelReceiveShadow ? [0, 1] : [] },
         }),
@@ -107,16 +92,14 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     const rect = core.canvas.getBoundingClientRect()
     if (!rect.width || !rect.height) return []
     const ray = new Raycaster()
-    const bend = terrain?.bend()
     core.camera.updateMatrixWorld()
     ray.setFromCamera(new Vector2((clientX - rect.left) / rect.width * 2 - 1,
       1 - (clientY - rect.top) / rect.height * 2), core.camera)
     const seen = new Set()
     const hits = []
     for (const hit of ray.intersectObject(model)) {
-      if (bend && hit.object.userData.formalTerrain) continue
       const place = placementAt(hit.object, hit.instanceId)
-      if (!place || seen.has(place)) continue
+      if (!place?.placementId || seen.has(place)) continue
       seen.add(place)
       const { name, placementId, modelId, versionId, metaModelId, isDecorative, spaceId } = place
       hits.push({ name, placementId, modelId, versionId, metaModelId, isDecorative, spaceId, meshName: hit.object.name })
@@ -172,23 +155,22 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     return witness
   }
 
+  function frameNewSubjects() {
+    if (focusExpanded && core.autoFrame && core.sphere.radius > 0) core.frameBounds()
+    focusExpanded = false
+  }
+
   async function attachFormalAsset(asset, report, terrainMeshes, signal) {
     core.registerModel(asset)
-    if (terrain) terrain.attach(asset)
-    else if (run.terrain && terrainMeshes) {
-      const center = new Box3().setFromObject(asset).getCenter(new Vector3())
-      terrain = createFormalTerrain(model, run.terrain, center)
-      if (outline) terrain.styleOutline(outline.material)
-    }
-    // 裁剪范围覆盖全部已入画模型（含远景地形），取景范围只含主体。
-    loadedBounds.expandByObject(asset)
-    core.setBounds(report.focusBounds.isEmpty() ? loadedBounds : report.focusBounds, loadedBounds)
+    // 位移已落在模型矩阵上。远裁剪包含地形，主体取景始终只看工程摆放。
+    focusExpanded ||= !core.bounds.equals(report.focusBounds)
+    core.setBounds(report.focusBounds, report.loadedBounds)
     const { canvas } = core
     canvas.dataset.mountedCount = String(report.count)
     canvas.dataset.terrainMeshes = String(report.terrainMeshes)
-    if (core.bounds.isEmpty() || !Number.isFinite(core.sphere.radius) || core.sphere.radius <= 0) return false
+    if (report.loadedBounds.isEmpty()) return false
+    if (!core.bounds.isEmpty()) core.recordBounds()
 
-    core.recordBounds()
     const notifyTerrain = () => {
       if (asset.userData.vegetationBound && forestAssets.has(asset.userData.assetKey)) void forest.attach({
         root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
@@ -201,6 +183,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     if (interactive) {
       notifyTerrain()
       backgroundFrame ??= nextFrame(signal).then(() => {
+        frameNewSubjects()
         core.shadows.updateBounds(core.bounds)
         core.lighting.invalidateShadow()
         core.draw()
@@ -208,7 +191,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       await backgroundFrame
       return true
     }
-    if (core.autoFrame) core.frameBounds()
+    if (core.autoFrame && run.geometries.every(row => row.assetSource === 'terrain')) {
+      // 纯地形且无预设时只设置一次初始镜头。主体包围盒仍为空。
+      core.frameBounds(report.loadedBounds)
+    } else frameNewSubjects()
     core.clouds.configure(core.cloudConfig, core.sphere.center)
     core.shadows.updateBounds(core.bounds)
     core.lighting.invalidateShadow()
@@ -232,6 +218,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   async function mountFormalModels(signal) {
+    if (run.terrain && run.terrainModuleUrl) {
+      const { createTerrainViewportExtension } = await import(run.terrainModuleUrl)
+      signal.throwIfAborted()
+      const ground = run.geometries.find(row => row.assetSource === 'terrain')
+      terrain = createTerrainViewportExtension({ bend: run.terrain, meshPattern: ground?.meshPattern })
+    }
     model = new Group()
     core.placement.add(model)
     // 下载按字节进度和尝试次数限时；各次解析与绘制从实际开始时单独计时。
@@ -243,7 +235,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         run.onGltfParsed?.(gltf)
       })
     }, signal, disposeModel, (asset, current, terrainMeshes) =>
-      attachFormalAsset(asset, current, terrainMeshes, phaseSignal()))
+      attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain)
     if (!report.count) {
       const failure = report.failures[0]
       throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
@@ -271,24 +263,6 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     }))
   }
 
-  function frameOutline(outline) {
-    const bend = terrain?.bend()
-    const bounds = outline.bounds(bend)
-    core.frameBounds(bounds)
-    terrain?.update(core.camera.position.y)
-    const adjusted = terrain?.bend()
-    if (Boolean(adjusted) === Boolean(bend)) return bounds
-
-    // 聚焦可能越过地形弯曲的高度阈值，按落位后的世界包围盒重新取景。
-    const adjustedBounds = outline.bounds(adjusted)
-    core.frameBounds(adjustedBounds)
-    terrain.update(core.camera.position.y)
-    if (Boolean(terrain.bend()) === Boolean(adjusted)) return adjustedBounds
-    bounds.union(adjustedBounds)
-    core.frameBounds(bounds)
-    return bounds
-  }
-
   function currentCamera() {
     return { position: core.camera.position.toArray(), target: core.controls.target.toArray() }
   }
@@ -302,30 +276,17 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   function resolveBounds(placementIds) {
     if (!model) return null
     if (outline?.placementIds.length === placementIds.length && placementIds.every(id => outline.placementIds.includes(id))) {
-      return describeBounds(outline.bounds(terrain?.bend()))
+      return describeBounds(outline.bounds())
     }
     const candidate = createFormalOutline(model, placementIds, core.camera)
-    try { return describeBounds(candidate.bounds(terrain?.bend())) }
+    try { return describeBounds(candidate.bounds()) }
     finally { candidate.dispose() }
   }
 
-  function correctLanding(pose, fit) {
-    if (!terrain || !outline || !fit) return pose
-    const bend = terrain.bend()
-    const landingBend = terrain.bendAt(pose.position[1])
-    if (Boolean(bend) === Boolean(landingBend)) return pose
-    // 过渡的高度单调变化。预先按落位的弯曲状态重算，避免最后一帧跳向另一组边界。
-    const bounds = outline.bounds(landingBend)
-    const corrected = fit(describeBounds(bounds))
-    if (Boolean(terrain.bendAt(corrected.position[1])) === Boolean(landingBend)) return corrected
-    return fit(describeBounds(bounds.union(outline.bounds(bend))))
-  }
-
-  async function animateCameraTo({ position, target, fit }, durationMs) {
+  async function animateCameraTo(to, durationMs) {
     animation?.cancel('superseded')
     if (!isInteractive()) return { status: 'unavailable' }
     const from = currentCamera()
-    const to = correctLanding({ position, target }, fit)
     const { camera, controls, canvas } = core
     const document = canvas.ownerDocument
     if (durationMs === 0 || document.hidden) {
@@ -392,7 +353,6 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       return { status: 'outside-viewport', message: '目标对象在此视口没有可描边的摆放。' }
     }
     const previous = outline
-    if (next && terrain) terrain.styleOutline(next.material)
     previous?.root.removeFromParent()
     outline = next
     if (next) core.scene.add(next.root)
@@ -401,7 +361,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     let focusedBounds, focusedCamera
     try {
       if (previousCamera) {
-        focusedBounds = frameOutline(next)
+        focusedBounds = next.bounds()
+        core.frameBounds(focusedBounds)
         focusedCamera = currentCamera()
       }
       core.draw()
@@ -410,7 +371,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       if (outlineFrame === before || gl.isContextLost() || !core.canvas.clientWidth || !core.canvas.clientHeight) {
         throw new Error('目标视口尚未提交操作后的画面。')
       }
-      if (focusedBounds && (!core.boundsInView(next.bounds(terrain?.bend())) ||
+      if (focusedBounds && (!core.boundsInView(focusedBounds) ||
           core.controls.target.distanceTo(focusedBounds.getCenter(new Vector3())) > 1e-6 ||
           next.drawn.size !== next.placementIds.length)) {
         throw new Error('聚焦后未能核实摆放边线完整入镜。')
@@ -442,7 +403,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [imageAdjustments, terrainExtension, selection, vegetation, interactionLifecycle].filter(Boolean),
+    extensions: [imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
   })
   core.controls.enabled = false
   // 先恢复轨道控制，再让 OrbitControls 的同一次输入接管镜头。
@@ -468,7 +429,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       interruptInteraction('camera-change')
       core.setCamera(preset)
     },
-    focus() {
+    async focus() {
+      if (core.bounds.isEmpty()) throw new Error('当前容器没有可取景的工程主体。')
       interruptInteraction('viewport-operation')
       return core.focus()
     },

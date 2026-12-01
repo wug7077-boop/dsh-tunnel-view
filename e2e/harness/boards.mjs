@@ -2,7 +2,7 @@
 import { runContext } from './run-context.mjs'
 
 // 空目录是视口入口主动抛出的业务错误，由页面在各分格内展示。
-export const EMPTY_MESSAGE = '没有可绘制的模型。请检查场景资产。'
+export const EMPTY_MESSAGE = '当前容器未绑定工程主体且地形未启用。'
 const settled = () => [...document.querySelectorAll('.formal-part')]
   .every(part => !['loading', 'recovering'].includes(part.dataset.state))
 

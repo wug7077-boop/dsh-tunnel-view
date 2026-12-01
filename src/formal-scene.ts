@@ -7,45 +7,52 @@ import { sceneSpaceBindings } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { HttpDomainError } from './domain-error.js'
 import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
-import { sceneAssetsService, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
+import { sceneAssetsService, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationService, type VegetationView } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { viewportInteractionService } from './viewport-interaction-contract.js'
+import { terrainService, type ResolvedContainerTerrain } from './terrain-contract.js'
 
-type Asset = { url: string; bytes: number }
+type Asset = Pick<SceneAsset, 'url' | 'bytes'>
+type SubjectGeometry = Omit<SceneAsset, keyof Asset> & { assetSource?: 'assets' }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
-function selectSlot(catalog: FormalCatalog, slot: Slot, spaceOverrides: Record<string, number[]>) {
+function selectSlot(catalog: FormalCatalog, slot: Slot, spaceOverrides: Record<string, number[]>, legacyTerrain: Set<number>) {
   const container = catalog.containers.find(row => row.id === slot.initial.templateId)
   if (!container) throw new HttpDomainError(503, '布局引用的原场景容器不存在。')
   const selectedSpaces = spaceOverrides[container.id]
   const subject = selectedSpaces ? null : slot.initial.subject
   const originalSources = container.definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
-  const meshPrefixes = container.definition.assetRefs.meshRefs ?? []
-  const terrainModels = new Set(meshPrefixes.map(ref => ref.modelId))
   const query: SceneAssetQuery = {
     spaceIds: selectedSpaces ?? originalSources,
     reportMissingSpaces: Boolean(selectedSpaces),
     requiredAncestorId: subject?.kind === 'segment' ? Number(subject.id) : undefined,
     legacyComponentId: subject?.kind === 'component' ? Number(subject.id) : undefined,
-    legacyAssets: slot.initial.subject ? [] : catalog.legacyAssets.filter(item =>
-      originalSources.includes(item.tagId) && (!selectedSpaces || terrainModels.has(item.modelId))),
-    meshPrefixes,
+    legacyAssets: selectedSpaces || slot.initial.subject ? [] : catalog.legacyAssets.filter(item =>
+      originalSources.includes(item.tagId) && !legacyTerrain.has(item.modelId)),
   }
-  return { slot, container, subject, query }
+  return { slot, container, subject, query, legacyTerrain }
 }
 
 async function assemble(catalog: FormalCatalog, selection: ReturnType<typeof selectSlot>,
   resolved: Awaited<ReturnType<SceneAssets['resolve']>>[number],
-  assets: Record<string, Asset>, provider: SceneEnvironmentService | undefined, environmentBindings: Map<string, string | null>) {
-  const { slot, container, subject } = selection
+  assets: Record<string, Asset>, provider: SceneEnvironmentService | undefined, environmentBindings: Map<string, string | null>,
+  terrain: ResolvedContainerTerrain | null) {
+  const { slot, container, subject, legacyTerrain } = selection
   const { definition } = container
-  const { issues } = resolved
-  const geometries = resolved.assets.map(({ url, bytes, ...geometry }) => {
+  const issues = resolved.issues.filter(row => row.modelId === undefined || !legacyTerrain.has(row.modelId))
+  const subjects: SubjectGeometry[] = resolved.assets.filter(row => !legacyTerrain.has(row.modelId)).map(({ url, bytes, ...geometry }) => {
     assets[geometry.assetKey] ??= { url, bytes }
     return geometry
   })
-  if (!geometries.length) issues.push({ message: '当前容器没有可装配的真实模型。' })
+  let ground
+  if (terrain) {
+    const { terrainModelId, terrainVersionId, url, bytes, ...asset } = terrain.asset
+    assets[asset.assetKey] = { url, bytes }
+    ground = { ...asset, assetSource: 'terrain' as const, modelId: terrainModelId, versionId: terrainVersionId }
+  }
+  const geometries = ground ? [...subjects, ground] : subjects
+  if (!geometries.length) issues.push({ message: '当前容器未绑定工程主体且地形未启用。' })
   const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'
   const boundPreset = environmentBindings.get(container.id)
   let selected
@@ -56,11 +63,11 @@ async function assemble(catalog: FormalCatalog, selection: ReturnType<typeof sel
     }
   } else if (boundPreset) issues.push({ message: '环境预设插件未启用。' })
   const cameras = catalog.cameraRules.find(rule => rule.enabled && rule.owner.templateId === container.id)?.params.presets ?? []
-  const terrain = catalog.terrainRules.find(rule => rule.enabled && rule.owner.templateId === container.id)?.params
   const modelName = container.name.replace('|', '与')
   return {
-    id: randomUUID(), name: slot.name, rect: slot.rect, geometries, issues, subject, cameras, terrain,
-    autoFrame: !cameras.length,
+    id: randomUUID(), name: slot.name, rect: slot.rect, geometries, issues, subject, cameras,
+    terrain: terrain?.bend ?? null, terrainModuleUrl: terrain?.extensionModuleUrl,
+    autoFrame: !terrain || !cameras.length,
     baseline: {
       container: { id: container.id, name: modelName, revision: container.revision }, slot: { id: slot.id, containerId: container.id },
       model: { id: container.id, name: modelName, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
@@ -76,6 +83,9 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
     if (!service) throw new HttpDomainError(503, '当前实例未启用资产与空间插件。')
     return service
   }
+  // 外部旧目录可能同时从 legacyAssets 和空间摆放引用同一地形模型。
+  const legacyTerrain = new Set(catalog.containers.flatMap(row => (row.definition.assetRefs.meshRefs ?? [])
+    .filter(ref => !ref.role || ref.role === 'terrain').map(ref => ref.modelId)))
   const containers = environmentContainers(catalog)
   const bindings = formalEnvironmentBindings(containers, bindingFile)
   const spaces = sceneSpaceBindings(containers.map(row => row.id), spaceFile)
@@ -127,9 +137,17 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService)
-      const selection = layout.config.slots.map(slot => selectSlot(catalog, slot, spaceSettings.byContainer))
-      const resolved = await sceneAssets().resolve(selection.map(row => row.query))
-      const slots = await Promise.all(selection.map((row, index) => assemble(catalog, row, resolved[index], assets, provider, byId)))
+      const selection = layout.config.slots.map(slot => selectSlot(catalog, slot, spaceSettings.byContainer, legacyTerrain))
+      const terrainProvider = ctx.get(terrainService)
+      const [resolved, terrainRows] = await Promise.all([
+        sceneAssets().resolve(selection.map(row => row.query)),
+        Promise.all(selection.map(row => terrainProvider?.resolveForContainer(row.container.id) ?? null)),
+      ])
+      const terrainState = { online: Boolean(terrainProvider), containers: Object.fromEntries(
+        terrainRows.filter(row => row !== null).map(row => [row.containerId, { revision: row.revision,
+          versionId: row.asset.terrainVersionId, assetKey: row.asset.assetKey, bend: row.bend }])) }
+      const slots = await Promise.all(selection.map((row, index) =>
+        assemble(catalog, row, resolved[index], assets, provider, byId, terrainRows[index])))
       if (imageAdjustments === null) {
         for (const slot of slots) slot.issues.push({ message: '暂时无法读取图像调整，大屏将重试。' })
       }
@@ -142,7 +160,7 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
         for (const slot of slots) {
           const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
-            if (!vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
+            if (geometry.assetSource === 'terrain' || !vegetation.hasBindings(geometry.modelId, geometry.versionId)) continue
             const key = geometry.modelId + '/' + geometry.versionId
             if (!inputs.has(key)) {
               const value = vegetation.resolve(geometry.modelId, geometry.versionId)
@@ -166,7 +184,7 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
           }
         }
       }
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, vegetationInputs, imageAdjustments, viewportInteraction,
+      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, terrainState, vegetationInputs, imageAdjustments, viewportInteraction,
         surfacePresets: [...surfacePresets.values()],
         vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })

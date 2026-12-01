@@ -67,7 +67,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     runtimeName: 'dsh-tunnel-formal-scene', layer: '业务',
     summary: '组装全线大屏、作业三屏和正式容器，提供空间与环境绑定，并向 DSH 对话注册视口操作工具。',
     services: ['tunnelFormalContainerDirectory', 'tunnelFormalEnvironmentBindings', 'tunnelDialogueCapabilities'],
-    required: ['webServer', 'tunnelSceneAssets'], optional: ['tunnelSceneEnvironment', 'tunnelSceneVegetation',
+    required: ['webServer', 'tunnelSceneAssets'], optional: ['tunnelTerrain', 'tunnelSceneEnvironment', 'tunnelSceneVegetation',
       'tunnelImageAdjustments', 'tunnelViewportInteraction', 'seedThreeRenderer', 'tools', 'agents', 'tunnelEngineeringObjects', 'tunnelLineSnapshots'],
     pages: [
       { title: '场景容器', path: '/twin/scene-containers' }, { title: '全线大屏', path: '/twin/scene-overview' },

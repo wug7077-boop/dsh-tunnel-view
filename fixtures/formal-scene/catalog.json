@@ -10,9 +10,6 @@
         "features": {
           "environment": {
             "presetId": "1241277b-8577-4da4-a5af-b59a824601e9"
-          },
-          "terrainBend": {
-            "presetId": "1"
           }
         },
         "assetRefs": {
@@ -49,14 +46,6 @@
               "tagIds": [
                 14259
               ]
-            }
-          ],
-          "meshRefs": [
-            {
-              "role": "terrain",
-              "scope": "pattern",
-              "modelId": 1,
-              "meshPattern": "Wutong_Terrain"
             }
           ],
           "modelRefs": []
@@ -243,20 +232,6 @@
   ],
   "legacyAssets": [
     {
-      "tagId": 1,
-      "modelId": 1,
-      "position": [
-        0,
-        0,
-        0
-      ],
-      "rotation": [
-        0,
-        0,
-        0
-      ]
-    },
-    {
       "tagId": 8582,
       "modelId": 9758,
       "position": [
@@ -356,26 +331,5 @@
       "enabled": true
     }
   ],
-  "terrainRules": [
-    {
-      "id": "tb-scene-s0",
-      "name": "迁移自容器 scene-s0",
-      "owner": {
-        "subject": null,
-        "templateId": "scene-s0"
-      },
-      "params": {
-        "mode": "altitude",
-        "radius": 80000,
-        "enabled": true,
-        "fadeEnd": 9900,
-        "altitude": {
-          "exitHeight": 1200,
-          "enterHeight": 1500
-        },
-        "fadeStart": 4500
-      },
-      "enabled": true
-    }
-  ]
+  "terrainRules": []
 }
