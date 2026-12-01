@@ -12,6 +12,8 @@ function PlacementTypeEditor({ id, initial, close }: { id: number; initial: Type
   const types = useQuery(businessQueries.types)
   const [selected, setSelected] = useState(initial.typeId ? String(initial.typeId) : '')
   const [adding, setAdding] = useState(false)
+  const dictionaryTypes = types.data?.filter(type => type.source === 'dictionary') ?? []
+  const customTypes = types.data?.filter(type => type.source !== 'dictionary') ?? []
 
   if (adding) return <BusinessForm key="add" title="新增对象类型" action="新增类型" close={() => setAdding(false)}
     submit={async data => {
@@ -27,9 +29,15 @@ function PlacementTypeEditor({ id, initial, close }: { id: number; initial: Type
     <label>对象类型
       <select data-control-kind="input" required value={selected} onChange={event => setSelected(event.target.value)}>
         <option value="">请选择</option>
-        {types.data?.map(type => <option key={type.id} value={type.id}>{type.name} · #{type.id}</option>)}
+        {dictionaryTypes.length > 0 && <optgroup label="字典预置">
+          {dictionaryTypes.map(type => <option key={type.id} value={type.id}>{type.name} · #{type.id}</option>)}
+        </optgroup>}
+        {customTypes.length > 0 && <optgroup label={dictionaryTypes.length ? '自定义类型' : '对象类型'}>
+          {customTypes.map(type => <option key={type.id} value={type.id}>{type.name} · #{type.id}</option>)}
+        </optgroup>}
       </select>
     </label>
+    {dictionaryTypes.length > 0 && <p className="assembly-message">字典预置类型在 <a className="assembly-link" href="/twin/dictionaries" target="_blank" rel="noopener">数据字典</a> 中维护。</p>}
     {types.isPending && <p className="assembly-message" role="status">正在读取对象类型…</p>}
     {types.isError && <p className="assembly-message" data-tone="danger" role="alert">
       {requestMessage(types.error)} <button type="button" className="assembly-link" onClick={() => void types.refetch()}>重试读取</button>

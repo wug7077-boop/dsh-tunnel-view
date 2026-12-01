@@ -67,7 +67,8 @@ type BusinessMetaModelTypeRef = { kind: 'meta-model'; metaModelId: number }
 type BusinessCatalogTypeRef = { kind: 'catalog'; id: number }
 
 export type BusinessTypeRef = BusinessSpaceTypeRef | BusinessMetaModelTypeRef | BusinessCatalogTypeRef
-export type BusinessCatalogType = BusinessCatalogTypeRef & { name: string }
+/** source 标记类型目录里由数据字典同步来的条目，便于界面分组。 */
+export type BusinessCatalogType = BusinessCatalogTypeRef & { name: string; source?: 'dictionary' }
 export type BusinessTypeSummary =
   | (BusinessSpaceTypeRef & { name: string })
   | (BusinessMetaModelTypeRef & { name: string | null })

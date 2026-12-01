@@ -49,7 +49,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     id: 'assets', name: '资产与空间管理', entry: 'dsh-tunnel-view/assets', runtimeName: 'dsh-tunnel-assets', layer: '业务',
     summary: '管理元模型、模型版本、Mesh、空间摆放、工程对象、装配归属与业务实例。',
     services: ['tunnelSceneAssets', 'tunnelEngineeringObjects', 'tunnelEngineeringBusiness'],
-    required: ['webServer'], optional: ['tunnelLineSnapshots'],
+    required: ['webServer'], optional: ['tunnelLineSnapshots', 'tunnelDictionaries'],
     pages: [
       { title: '元模型管理', path: '/twin/meta-models' }, { title: '模型管理', path: '/twin/models' },
       { title: '空间与对象', path: '/twin/tags' }, { title: '装配管理', path: '/twin/assembly-management' },
@@ -117,6 +117,15 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     optional: ['tunnelEngineeringObjects'],
     pages: [{ title: '会话能力', path: '/twin/dialogue-workbench' }], api: ['/twin/api/dialogue-workbench'],
     configuration: 'stateFile 保存工作台记录；运行用例需配置 runnerUrl，可用 runnerTimeoutMs、profile 和 seed 限定运行器。', bootstrap: true,
+  },
+  {
+    id: 'dictionaries', name: '数据字典', entry: 'dsh-tunnel-view/dictionaries',
+    runtimeName: 'dsh-tunnel-dictionaries', layer: '可选',
+    summary: '维护装配与业务对象使用的字典类别和条目，启用条目同步为业务对象类型候选。',
+    services: ['tunnelDictionaries'], required: ['webServer'], optional: [],
+    pages: [{ title: '数据字典', path: '/twin/dictionaries' }], api: ['/twin/api/dictionaries'],
+    configuration: 'stateFile 指定本地 JSON 数据文件；storageConfigFile 指向含 databaseUrl 的配置时改用 PostgreSQL 独立表。',
+    bootstrap: true,
   },
   {
     id: 'plugin-manager', name: '插件管理', entry: 'dsh-tunnel-view/plugin-manager',

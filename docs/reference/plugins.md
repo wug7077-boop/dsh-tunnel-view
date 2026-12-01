@@ -12,9 +12,10 @@
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，以 hasBindings 判断场景已选的地形或普通模型版本是否包含植被绑定，按版本返回 Mesh 及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
-| 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
+| 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，环境和 DSH 工具服务可选。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
+| 可选业务插件 | `dsh-tunnel-view/dictionaries` | 维护字典类别与条目，内置顶层类型、设备类型和设施与构件类型的种子。依赖 `webServer`，提供 `tunnelDictionaries` 与受保护的 `/twin/api/dictionaries`。按 profile 显式装配，可独立启停。[字典入口](../../src/dictionaries-plugin.ts) |
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
@@ -24,6 +25,7 @@
 | 普通包导出 | `dsh-tunnel-view/environment-contract` | 提供环境服务名、接口类型与 `PresetReferenceProvider` 反向引用协议。 |
 | 普通包导出 | `dsh-tunnel-view/image-adjustments-contract` | 提供图像调整只读服务名与快照类型。 |
 | 普通包导出 | `dsh-tunnel-view/dialogue-workbench-contract` | 提供能力登记表 `tunnelDialogueCapabilities`、工作台服务名和运行任务与结果类型。 |
+| 普通包导出 | `dsh-tunnel-view/dictionaries-contract` | 提供字典服务名 `tunnelDictionaries`、接口与页面路径，以及类别、条目和摆放对象类型。 |
 
 ## 职责与维护时机
 
@@ -38,6 +40,7 @@
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的摆放和模型资源。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |
+| 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
 
 ## 插件管理装配
 
@@ -51,7 +54,7 @@
 
 「系统管理 → 插件管理」位于 `/twin/plugins`。目录覆盖主包入口和独立的 `dsh-seedthree-renderer`。状态取自当前 Cordis 根注册表。组合装配的资产与正式场景仍各有自己的 Fiber，可以单独管理。停用组合会一起卸载它拥有的子插件，重新启用组合会按原配置装配子插件。
 
-运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用图像调整、植被配置和会话能力工作台可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境预设管理页由主插件或旧组合登记，独立环境插件提供该页使用的预设服务。
+运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用图像调整、植被配置、会话能力工作台和数据字典可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境预设管理页由主插件或旧组合登记，独立环境插件提供该页使用的预设服务。
 
 管理入口和承载它的上层插件受自停保护。主插件与旧组合互斥。存在多个同名 Fiber 时请先在 Profile 处理重复装配。启停操作串行执行。需要在重启后保持装配状态时，请修改对应 Profile 的 `cordis.patch.yml`。
 
@@ -72,6 +75,38 @@
 业务实例、类型目录和定型记录保存在 `management.dataDir` 下的 `business-objects.json`。本地定型和绑定在同一目录串行完成校验和原子替换。使用 `storageConfigFile` 时，业务仓储连接配置数据库的 `tunnel_view.business_instances`、`tunnel_view.business_types` 和 `tunnel_view.business_placement_types`。定型记录使用独立修订，定型和绑定事务锁定对应类型行并校验当前空间目录快照。业务实例按实例修订和目标唯一约束写入。数据库目录为空时可读取本地种子。启用 PostgreSQL 业务仓储需要创建业务表的权限，或由部署先建表。
 
 业务查询在有效元模型源记录尚无业务实例时，按原摆放实例号登记业务实例和绑定。后续读取已保存的业务记录，保留其状态、资料和显式解绑结果。空间或业务提交后，`tunnelEngineeringBusiness` 和受保护事件流通知本宿主的订阅者刷新读取。 [业务实例接口](../../README.md#空间节点与业务实例)
+
+业务对象类型目录可选并入[数据字典](#数据字典插件)：设备类型与设施与构件类型里启用的条目各对应一条类型行，排在自定义类型之前。
+
+## 数据字典插件
+
+`dsh-tunnel-view/dictionaries` 依赖 `webServer`，按 profile 显式装配，拥有菜单页 `/twin/dictionaries`（「系统管理 → 数据字典」）。它不需要资产、线路域或其它业务插件，可以单独装配，也可在插件管理页启停。主包的 `cordis.patch.yml` 随 bundle 装配，条目 ID 为 `tunnel-dictionaries`；自定义装配的 Profile 可加入下面的条目。
+
+```yaml
+- insert:
+    - id: tunnel-dictionaries
+      name: dsh-tunnel-view/dictionaries
+      config:
+        stateFile: /path/to/dictionaries.json
+```
+
+`stateFile` 是本地 JSON 数据文件的绝对路径，省略时取 `$DSH_HOME/data/dictionaries.json`，测试可用 `:memory:`。指定 `storageConfigFile` 时改用 PostgreSQL：该文件是含 `databaseUrl` 的 JSON，数据保存在 `tunnel_view.dictionaries` 和 `tunnel_view.dictionary_items` 两张独立表，不进入目录的 JSONB，也不使用目录的咨询锁；表已存在时直接复用，否则需要建表权限。多个独立 profile 应各自指定数据文件或数据库。
+
+启动时按种子补齐缺失的内置类别与条目，不覆盖已保存的名称、排序和启停。内置类别 `assembly_type`（顶层类型）、`device_type`（设备类型）和 `structure_type`（设施与构件类型）不可删除；内置条目可停用、改名和调序，不可删除。
+
+| 接口（相对 `/twin/api/dictionaries`） | 用途 |
+| --- | --- |
+| `GET /`、`POST /` | 列出类别，或提交 `{ code, name, remark? }` 新增类别。 |
+| `PUT /:id`、`DELETE /:id` | 用 `{ name, remark, expectRevision }` 保存类别，或提交 `{ expectRevision }` 删除自定义类别及其条目。 |
+| `GET /:code/items?enabledOnly=true` | 列出类别条目，可只取启用的。 |
+| `POST /:code/items` | 提交 `{ key, label, sortOrder?, enabled? }` 新增条目。 |
+| `PUT /:code/items/:id`、`DELETE /:code/items/:id` | 用 `{ label, sortOrder, enabled, expectRevision }` 保存条目，或提交 `{ expectRevision }` 删除自定义条目。 |
+
+类别编码须匹配 `^[a-z][a-z0-9_]{0,63}$`，条目键须匹配 `^[a-z0-9][a-z0-9_-]{0,63}$`，创建后不可修改。响应信封为 `{ code, data, message }`。编码或键重复、修订落后时返回 409；删除内置类别或条目、字段不合法时返回 400；未知路径返回 404；跨源写入返回 403；方法不支持返回 405。
+
+服务 `tunnelDictionaries` 提供 `listCategories()`、`listItems(code, { enabledOnly })`、`listPlacementObjectTypes({ enabledOnly })` 和 `subscribe(listener)`。`listPlacementObjectTypes` 返回设备类型与设施与构件类型的条目，默认只含启用的；字典变更后通知订阅者。 [契约源码](../../src/dictionaries-contract.ts)
+
+资产插件经 `ctx.inject` 可选订阅该服务。`GET /twin/api/business-objects/types` 先为每个启用的条目按名称取或建一条类型行并标记 `source: "dictionary"`，再并入名称不属于任何字典条目的自定义类型，类型 `id` 因此稳定；与字典条目同名的类型不能再经 `POST /types` 新增。字典变更会触发业务目录变更事件，已打开的装配管理页随之刷新候选。停用的条目退出新候选，已定型的摆放和业务实例按原类型行解析。字典未装配或被停用时，资产退回自身的类型表，不报错；此时分不出类型行的来源，启用过后又停用的条目也已同步过类型行，会随自身类型表一并出现在候选中，字典恢复在线后退出。 [页面用法](../../README.md#数据字典)
 
 ## 植被配置插件
 

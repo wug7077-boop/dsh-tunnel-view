@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { asRecord } from '../domain-error.js'
+import type { DictionariesService } from '../dictionaries-contract.js'
 import {
   businessTypeKey, type BusinessBindingSummary, type BusinessCatalogType, type BusinessInstance, type BusinessInstanceSummary,
   type BusinessTypeRef, type BusinessTypeSummary, type BusinessWriteReceipt, type EngineeringBusiness,
@@ -91,7 +92,27 @@ function documentReference(value: unknown) {
 export function engineeringBusiness(
   catalog: Catalog, store: ReturnType<typeof openBusinessStore>, subscribe: EngineeringBusiness['subscribe'],
   onBusinessChange: (placementId?: number) => void,
+  dictionaries?: () => DictionariesService | undefined,
 ) {
+  /**
+   * 类型目录：字典在线时先保证启用的字典条目各有一条稳定 id 的类型行，
+   * 再并入名称不属于任何字典条目的自定义类型；字典离线时退回自身类型表。
+   */
+  async function typeDirectory(): Promise<BusinessCatalogType[]> {
+    const provider = dictionaries?.()
+    if (!provider) return store.listTypes()
+    const all = await provider.listPlacementObjectTypes({ enabledOnly: false })
+    const known = new Set<string>()
+    const enabled: string[] = []
+    for (const item of all) {
+      known.add(item.label)
+      if (item.enabled && !enabled.includes(item.label)) enabled.push(item.label)
+    }
+    const types: BusinessCatalogType[] = []
+    for (const name of enabled) types.push({ ...(await store.ensureType(name)), source: 'dictionary' })
+    const custom = (await store.listTypes()).filter(row => !known.has(row.name))
+    return [...types, ...custom]
+  }
   async function readView() {
     const state = await catalog.read()
     if (await store.registerMetaInstances(state)) onBusinessChange()
@@ -237,7 +258,7 @@ export function engineeringBusiness(
     }
     if (route === '/types') {
       if (method === 'POST') return createType(input)
-      if (method === 'GET') return store.listTypes()
+      if (method === 'GET') return typeDirectory()
       return failure(405, '类型目录不支持该操作。')
     }
     const placementType = /^\/placements\/(\d+)\/type$/.exec(route)

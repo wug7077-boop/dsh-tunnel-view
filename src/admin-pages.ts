@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { dialogueWorkbenchPage } from './dialogue-workbench-contract.js'
+import { dictionariesPage } from './dictionaries-contract.js'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
 import { formalViewportModuleUrl } from './formal-scene-contract.js'
 import { ensureWorkspaceShell } from './workspace-shell.js'
@@ -25,7 +26,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager'
+type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -70,6 +71,10 @@ const scopes: Record<Scope, ScopePages> = {
   pluginManager: {
     home: '/twin/plugins', shared: '/twin/plugins/assets/',
     pages: [{ path: '/twin/plugins', file: 'plugin-manager.html', title: '插件管理', group: 'system-mgmt', order: 10 }],
+  },
+  dictionaries: {
+    home: dictionariesPage, shared: dictionariesPage + '/assets/',
+    pages: [{ path: dictionariesPage, file: 'dictionaries.html', title: '数据字典', group: 'system-mgmt', order: 20 }],
   },
   assets: {
     home: '/twin/meta-models', shared: '/twin/assets/static/',
@@ -130,6 +135,10 @@ const assets = {
   pluginManager: [
     ['/twin/plugins/assets/plugin-manager.js', 'plugin-manager.js'],
     ['/twin/plugins/assets/plugin-manager.css', 'plugin-manager.css'],
+  ],
+  dictionaries: [
+    [dictionariesPage + '/assets/dictionaries.js', 'dictionaries.js'],
+    [dictionariesPage + '/assets/dictionaries.css', 'dictionaries.css'],
   ],
   assets: [
     ['/twin/admin-assets/management.js', 'management.js'],
