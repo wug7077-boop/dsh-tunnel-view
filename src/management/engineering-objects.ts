@@ -38,10 +38,14 @@ function objectView(state: State, source: TunnelLineSnapshots | undefined) {
 
   function placementObject(row: Placement, ownership: PlacementOwnership): EngineeringPlacementObject {
     const { id, name, modelId, metaModelId, anchor, revision } = row
+    const template = metaModelId == null ? undefined : templates.get(metaModelId)
     const businessType: EngineeringPlacementObject['businessType'] = metaModelId == null
       ? { kind: 'ordinary-model' }
-      : { kind: 'meta-model', metaModelId, name: templates.get(metaModelId)?.name ?? null }
-    return { ref: { kind: 'placement', id }, name, modelId, businessType, ownership, anchor: anchor ?? null, revision }
+      : { kind: 'meta-model', metaModelId, name: template?.name ?? null }
+    return {
+      ref: { kind: 'placement', id }, name, modelId, businessType,
+      ...(template?.isDecorative === true ? { isDecorative: true } : {}), ownership, anchor: anchor ?? null, revision,
+    }
   }
 
   async function placementDetail(row: Placement) {

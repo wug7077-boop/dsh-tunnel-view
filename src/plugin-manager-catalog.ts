@@ -104,6 +104,15 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
   },
   {
+    id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',
+    runtimeName: 'dsh-tunnel-viewport-interaction', layer: '可选',
+    summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',
+    services: ['tunnelViewportInteraction'], required: ['webServer'],
+    optional: ['tunnelFormalContainerDirectory', 'tunnelEngineeringObjects', 'tunnelSceneAssets'],
+    pages: [], api: ['/twin/api/viewport-interaction'],
+    configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
+  },
+  {
     id: 'vegetation', name: '植被配置', entry: 'dsh-tunnel-view/vegetation', runtimeName: 'dsh-tunnel-vegetation', layer: '可选',
     summary: '提供树种词表、植被与地表预设编辑、发布模型逐面绑定和正式场景只读供数。',
     services: ['tunnelSceneVegetation'], required: ['webServer'], optional: ['tunnelSceneAssets', 'seedThreeRenderer'],

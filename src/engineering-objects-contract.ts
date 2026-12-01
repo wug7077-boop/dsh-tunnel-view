@@ -33,6 +33,8 @@ export interface EngineeringPlacementObject {
   name: string
   modelId: number
   businessType: { kind: 'ordinary-model' } | { kind: 'meta-model'; metaModelId: number; name: string | null }
+  /** True when the associated meta-model is marked as decoration. */
+  isDecorative?: boolean
   ownership: PlacementOwnership
   anchor: PlacementAnchor | null
   revision: number

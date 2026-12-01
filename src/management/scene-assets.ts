@@ -85,6 +85,13 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
     async listSpaces() {
       return (await catalog.read()).spaces.map(({ id, name, parentId }) => ({ id, name, parentId }))
     },
+    async listModelDirectory() {
+      const { models, templates } = await catalog.read()
+      return {
+        models: models.map(({ id, name }) => ({ id, name })),
+        metaModels: templates.map(({ id, name, isDecorative }) => ({ id, name, isDecorative: isDecorative === true })),
+      }
+    },
     async resolve(queries) {
       const state = await catalog.read()
       const lines = readLines()

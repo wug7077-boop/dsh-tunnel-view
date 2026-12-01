@@ -279,6 +279,10 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。同源 `POST` 提交 `{containerId, revision, smaa, bloom}`，其他人已保存时返回 HTTP 409。停用插件会移除菜单和设置接口，大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
 
+## 视口交互配置
+
+视口交互后端可从插件管理启用，提供独立的拾取与双击聚焦配置、容器覆盖和最近 200 条调试记录。配置保存在独立 SQLite 文件，读写通过受保护的 `/twin/api/viewport-interaction`。浏览器扩展在后续切片接入。[装配方式与 API](docs/reference/plugins.md#视口交互配置)
+
 ## 工作台导航与窄屏布局
 
 管理导航按线路工程、场景运维、资源管理、系统管理、可视化大屏分组，网格目录可先选择有已发布版本的模型，也可从模型版本或摆放实例直达。窄窗口通过「页面导航」展开菜单。从管理菜单点击大屏入口会打开独立标签页。场景验证按基线、视口和执行轨迹顺序排列。作业三屏在桌面及浏览器全屏保留原三格比例，窄窗口按单体、分段、构件与设备依次排列。

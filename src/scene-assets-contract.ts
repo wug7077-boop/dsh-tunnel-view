@@ -42,6 +42,13 @@ export interface SceneAssets {
   }[]>
   /** Optional inventory of confirmed, currently published management GLBs. */
   listPublishedModels?(): Promise<PublishedSceneModel[]>
+  /** Lightweight model and meta-model identities, including entries without a published GLB or placement. */
+  listModelDirectory?(): Promise<SceneModelDirectory>
+}
+
+export interface SceneModelDirectory {
+  models: { id: number; name: string }[]
+  metaModels: { id: number; name: string; isDecorative: boolean }[]
 }
 
 export interface PublishedScenePrimitive {

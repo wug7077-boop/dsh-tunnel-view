@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import * as formal from 'dsh-tunnel-view/formal-scene'
 import * as legacy from 'dsh-tunnel-view/legacy-bundle'
 import * as manager from 'dsh-tunnel-view/plugin-manager'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
+import { viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 import { ensurePluginDetailRegistry } from '../dist/plugin-detail-registry.js'
 import * as renderer from '../packages/dsh-seedthree-renderer/dist/index.js'
 
@@ -393,7 +394,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     else process.env.DSH_HOME = originalHome
     await rm(home, { recursive: true, force: true })
   })
-  const { list, change, request } = await open(t)
+  const { ctx, list, change, request } = await open(t)
   const originalRead = fs.readFileSync
   fs.readFileSync = () => { throw new Error('请求期同步读文件') }
   syncBuiltinESMExports()
@@ -412,6 +413,25 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     }
     assert.equal(row((await change('vegetation', 'enable')).data, 'vegetation').status, 'running')
     assert.equal((await request('/twin/api/vegetation/vocabulary')).status, 200)
+
+    const id = 'viewport-interaction'
+    const metadata = row(await list(), id)
+    assert.equal(metadata.status, 'unassembled')
+    assert.deepEqual(metadata.pages, [])
+    assert.equal(row((await change(id, 'enable')).data, id).status, 'running')
+    assert.ok((await stat(join(home, 'data', 'viewport-interaction.sqlite'))).isFile())
+    const initial = await ctx.get(viewportInteractionService).read()
+    const saved = await request(viewportInteractionPath, { method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ expectRevision: initial.revision, config: { ...initial.config, mode: 'block' } }) })
+    assert.equal(saved.status, 200)
+    assert.equal((await saved.json()).data.revision, initial.revision + 1)
+    assert.equal(row((await change(id, 'disable')).data, id).status, 'disabled')
+    assert.equal(ctx.get(viewportInteractionService), undefined)
+    assert.equal((await request(viewportInteractionPath)).status, 404)
+    assert.equal(row((await change(id, 'enable')).data, id).status, 'running')
+    const restored = await request(viewportInteractionPath)
+    assert.equal(restored.status, 200)
+    assert.equal((await restored.json()).data.config.mode, 'block')
   } finally {
     fs.readFileSync = originalRead
     syncBuiltinESMExports()
