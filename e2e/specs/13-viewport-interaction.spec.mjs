@@ -367,15 +367,20 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
   const card = settings.locator('[data-plugin="terrain"]')
   await card.getByRole('button', { name: '启用 地形', exact: true }).click()
   await expect(card.locator('.plugin-badge')).toHaveText('运行中')
+  let modelId = null
   try {
     const model = await data(terrainApiPath + '/models', 'POST', { name: '视口拾取地形' })
+    modelId = model.id
     const bytes = minimalGlb()
     const version = await data(`${terrainApiPath}/models/${model.id}/versions`, 'POST', {
       fileName: 'viewport-terrain.glb', fileSize: bytes.length, expectRevision: model.revision,
     })
     must(await call(base, version.uploadUrl, { method: 'PUT', body: bytes, type: 'model/gltf-binary' }), 200, '上传地形')
+    const current = await data(terrainApiPath, 'GET')
+    const binding = current.bindings.find(row => row.containerId === 'scene-s0')
     await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
-      enabled: true, modelId: model.id, position: ground, rotation: [0, 0, 0], bend, expectRevision: 0,
+      enabled: true, modelId: model.id, position: ground, rotation: [0, 0, 0], bend,
+      expectRevision: binding?.revision ?? 0,
     })
     await page.bringToFront()
     await setupBoard(page)
@@ -389,9 +394,24 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
     await expectPick(board, null, [])
     await record(info, '无地形及启用地形时的拾取与聚焦', { bend, ground, groundPoint, extensionRequests, observations })
   } finally {
+    if (modelId !== null) {
+      const latest = await data(terrainApiPath, 'GET')
+      const binding = latest.bindings.find(row => row.containerId === 'scene-s0')
+      if (binding && (binding.enabled || binding.modelId === modelId)) {
+        await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
+          enabled: false, modelId: null, position: binding.position, rotation: binding.rotation, bend: binding.bend,
+          expectRevision: binding.revision,
+        })
+      }
+      const latestModel = (await data(terrainApiPath, 'GET')).models.find(row => row.id === modelId)
+      if (latestModel) {
+        await data(`${terrainApiPath}/models/${modelId}`, 'DELETE', { expectRevision: latestModel.revision })
+      }
+    }
     settings.once('dialog', dialog => dialog.accept())
     await card.getByRole('button', { name: '停用 地形', exact: true }).click()
     await expect(card.locator('.plugin-badge')).toHaveText('已停用')
+    await settings.close()
   }
 })
 
