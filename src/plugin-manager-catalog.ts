@@ -109,7 +109,8 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',
     services: ['tunnelViewportInteraction'], required: ['webServer'],
     optional: ['tunnelFormalContainerDirectory', 'tunnelEngineeringObjects', 'tunnelSceneAssets'],
-    pages: [], api: ['/twin/api/viewport-interaction', '/twin/viewport-interaction/assets/viewport-extension.js'],
+    pages: [], api: ['/twin/api/viewport-interaction', '/twin/viewport-interaction/assets/viewport-extension.js',
+      '/twin/viewport-interaction/assets/config-panel.js'],
     configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
   },
   {

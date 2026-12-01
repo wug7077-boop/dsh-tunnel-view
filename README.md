@@ -297,6 +297,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 点击任意状态的插件名称进入详情。架构拓扑和功能架构图均可选择节点查看上下游，也可在新标签页放大。插件配置项展示部署级 Profile 脱敏值，并在运行中的插件提供配置模块时加载业务配置。调试与故障诊断可筛选、刷新事件，支持清空的插件还可清空事件。插件和当前 Tab 保存在 URL 中，刷新及前进、后退后可继续查看。 [详情契约](docs/reference/plugins.md#插件详情契约) · [四 Tab Open Design 原型与对照](docs/explanation/design/plugin-detail-prototype/README.md)
 
+在「视口交互 → 插件配置项」编辑拾取模式、策略规则、默认颗粒度、双击聚焦和正式容器覆盖。保存后，已打开的全线大屏和作业三屏就地应用新修订，保留当前镜头。遇到修订冲突时，先保留草稿并刷新修订，再核对内容后保存。资产插件离线时仍可查看和删除已有规则。进入「调试与故障诊断」按级别查看或清空最近 200 条交互事件。停用时可在配置 Tab 一键启用。 [视口交互配置](docs/reference/plugins.md#视口交互配置) · [Open Design 原型与实包对照](docs/explanation/design/viewport-interaction-config-prototype/README.md)
+
 ## 数据字典
 
 装配数据字典插件后，从「系统管理 → 数据字典」打开 `/twin/dictionaries`。左侧是字典类别，右侧是所选类别的条目。内置三个类别：顶层类型（设备、构件）、设备类型（射流风机、灯具、控制器、CO传感器、车道指示器、交通信号灯）和设施与构件类型（疏散指示牌、限速标志、护栏、消防栓、紧急电话、可变情报板、检修门）。内置类别不可删除；内置条目可停用或调整名称与排序，不能删除。自定义类别与条目可增删改，类别编码与条目键创建后不可修改。

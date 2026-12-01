@@ -135,7 +135,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     interactionLifetime = new AbortController()
     const signal = AbortSignal.any([interactionLifetime.signal, core.signal])
     resetPicking = attach({
-      canvas: core.canvas, containerId: baseline.container.id, signal, isInteractive,
+      canvas: core.canvas, containerId: baseline.container.id, slotId: baseline.slot.id, signal, isInteractive,
       raycast, resolveBounds, currentCamera, animateCameraTo,
       select(hit, selection, actionSignal = signal) {
         const lifetime = AbortSignal.any([signal, actionSignal])

@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/cordis'
 export const viewportInteractionService = 'tunnelViewportInteraction'
 export const viewportInteractionPath = '/twin/api/viewport-interaction'
 export const viewportInteractionModuleUrl = '/twin/viewport-interaction/assets/viewport-extension.js'
+export const viewportInteractionConfigModuleUrl = '/twin/viewport-interaction/assets/config-panel.js'
 
 export type ViewportSelectionGranularity = 'placement' | 'segment' | 'tunnel'
 
@@ -51,6 +52,7 @@ export interface ViewportInteractionService {
 interface Candidate { id: number; name: string }
 
 export interface ViewportInteractionCandidates {
+  assetsAvailable: boolean
   metaModels: Candidate[]
   models: Candidate[]
   placements: (Candidate & { modelId: number; metaModelId?: number })[]
@@ -64,6 +66,7 @@ export interface ViewportTelemetryEntry {
   message: string
   event?: string
   containerId?: string
+  slotId?: string
   timestamp: string
 }
 

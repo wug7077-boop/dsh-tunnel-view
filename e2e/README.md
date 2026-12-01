@@ -107,7 +107,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/10-assembly-business-binding.spec.mjs` | 工程段绑定与失效恢复、逐摆放定型（字典预置类型与自定义类型各一）、同类及唯一绑定、元模型原实例号、移段和解绑后状态资料回读。记录 1440×1000、390×844 的段和摆放业务详情截图与布局 |
 | `specs/11-dialogue-workbench.spec.mjs` | 工作台显式和单插件装配、在线停用、真实浏览器两轮试跑、预期反例、版本入组、批次失败项复跑、逐轮比较，以及两个尺寸的原型对照 |
 | `specs/12-dictionaries.spec.mjs` | 仅装配数据字典时的类别与条目维护、内置保护和输入校验；与资产联动时的类型候选、停用条目与已定型摆放、经插件管理停用后的降级与恢复；1440×1000、390×844、320×844 三个尺寸的原型对照 |
-| `specs/13-viewport-interaction.spec.mjs` | 默认 bundle 和浏览器模块实包比对、装饰与规则过滤、三档高亮和待归属回退、限距抬升与地形校正、拖拽与真实 `tw_assembly_view` 打断、插件管理热停用 |
+| `specs/13-viewport-interaction.spec.mjs` | 默认 bundle 和浏览器模块实包比对、装饰与规则过滤、三档高亮、待归属回退、双击聚焦和真实工具打断。经插件管理验证专属双图、配置冲突和双屏就地生效、调试过滤与清空、停用与一键启用，以及 1440×900、390×844 原型对照 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 

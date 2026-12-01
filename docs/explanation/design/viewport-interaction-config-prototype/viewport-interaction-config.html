@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>视口交互配置 · 工程工作台</title>
+<link rel="stylesheet" href="./viewport-interaction-config.css">
+</head>
+<body>
+<header class="workbench-header"><div class="brand"><span class="brand-mark" aria-hidden="true">工</span>工程工作台</div><span class="environment"><i></i>演示环境</span></header>
+<div class="workbench-layout">
+<aside class="workspace-sidebar" aria-label="工作区位置">
+<div class="workspace"><span class="workspace-mark" aria-hidden="true">S</span><div>三维工程工作区<small>示例项目</small></div></div>
+<p class="sidebar-label">工作区</p><div class="sidebar-current"><span aria-hidden="true">⊞</span> 插件管理</div>
+</aside>
+<main>
+<div class="breadcrumbs">插件管理 <span aria-hidden="true">/</span> 插件详情</div>
+<header class="plugin-heading"><div class="plugin-icon" aria-hidden="true">⌖</div><div><h1>视口交互插件 <span class="badge version">v1.4.0</span></h1><p>管理三维场景中的拾取、选择和聚焦行为。</p></div></header>
+<div class="tabs" role="tablist" aria-label="插件详情">
+<button type="button" role="tab" id="tab-0" aria-controls="panel-0" aria-selected="false" tabindex="-1">交互架构</button>
+<button type="button" role="tab" id="tab-1" aria-controls="panel-1" aria-selected="false" tabindex="-1">功能架构</button>
+<button type="button" role="tab" id="tab-2" aria-controls="panel-2" aria-selected="true" tabindex="0">配置项</button>
+<button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1">调试与故障</button>
+</div>
+<section class="auxiliary" role="tabpanel" id="panel-0" aria-labelledby="tab-0" tabindex="0" hidden><h2>交互架构</h2><p>视口输入依次经过拾取规则、对象选择与镜头聚焦。</p></section>
+<section class="auxiliary" role="tabpanel" id="panel-1" aria-labelledby="tab-1" tabindex="0" hidden><h2>功能架构</h2><p>全局设置提供默认策略，容器可按字段覆盖。</p></section>
+<section class="auxiliary" role="tabpanel" id="panel-3" aria-labelledby="tab-3" tabindex="0" hidden><h2>调试与故障</h2><p>检查当前配置修订与本地保存状态。</p><p id="history-entry">修订 12 · 初始化示例配置</p></section>
+<section class="settings" role="tabpanel" id="panel-2" aria-labelledby="tab-2">
+<details class="profile"><summary><span>Profile 配置</span><span class="profile-value">默认 Profile</span></summary><p>此示例使用默认 Profile。下方设置适用于当前 Profile。</p></details>
+<form aria-labelledby="config-title">
+<header class="config-heading"><div><h2 id="config-title">视口交互配置</h2><p>全局设置为默认值，容器可逐项覆盖。</p></div><span class="badge revision" id="revision">修订 12</span></header>
+<section class="form-section global-section" aria-labelledby="global-title">
+<h3 id="global-title">全局策略</h3>
+<div class="global-fields">
+<fieldset><legend>拾取模式</legend><div class="choices"><label><input type="radio" name="pickingMode" value="skip" checked>穿透跳过</label><label><input type="radio" name="pickingMode" value="block">完全阻断</label></div></fieldset>
+<fieldset><legend>选择粒度</legend><div class="choices"><label><input type="radio" name="granularity" value="placement" checked>摆放实例</label><label><input type="radio" name="granularity" value="segment">工程段</label><label><input type="radio" name="granularity" value="tunnel">单体</label></div></fieldset>
+</div></section>
+<div class="configuration-columns">
+<section class="form-section" aria-labelledby="rules-title">
+<h3 id="rules-title">拾取规则</h3>
+<table class="data-table rules-table" role="table" aria-labelledby="rules-title">
+<thead><tr><th scope="col">对象类别</th><th scope="col">对象</th><th scope="col">操作</th></tr></thead>
+<tbody id="rule-rows" role="rowgroup"></tbody>
+</table>
+<p class="rules-empty" id="rules-empty" hidden>暂无规则。请从下方候选对象中添加。</p>
+<fieldset class="candidate-set"><legend>候选对象</legend><div class="candidate-fields">
+<label class="field"><span>元模型</span><select id="candidate-metamodel"><option value="">选择元模型</option><option value="MM-101">线路元模型</option><option value="MM-102">站点元模型</option></select></label>
+<label class="field"><span>模型</span><select id="candidate-model"><option value="">选择模型</option><option value="MD-201">区间模型</option><option value="MD-202">站厅模型</option></select></label>
+<label class="field"><span>摆放实例</span><select id="candidate-placement"><option value="">选择摆放实例</option><option value="PL-301">北线实例</option><option value="PL-302">换乘实例</option></select></label>
+</div>
+<div class="candidate-actions">
+<label class="field"><span>候选 ID</span><input id="candidate-id" type="text" readonly placeholder="选择对象后填充"></label>
+<button class="btn btn-ghost" id="add-rule" type="button" disabled>添加</button>
+</div>
+<p class="rule-feedback" id="rule-feedback" role="status"></p></fieldset></section>
+<section class="form-section" aria-labelledby="focus-title">
+<div class="section-heading"><h3 id="focus-title">视口聚焦</h3><label class="focus-toggle"><input name="enabled" type="checkbox" checked>启用聚焦</label></div>
+<div class="focus-fields">
+<label class="field"><span>双击间隔</span><span class="number-field"><input type="number" name="doubleClickMs" min="0" step="any" value="500" required aria-describedby="doubleClickMs-unit"><span class="unit" id="doubleClickMs-unit">ms</span></span></label>
+<label class="field"><span>尺寸系数</span><span class="number-field"><input type="number" name="sizeFactor" min="1" step="any" value="3" required aria-describedby="sizeFactor-unit"><span class="unit" id="sizeFactor-unit">×</span></span></label>
+<label class="field"><span>最小距离</span><span class="number-field"><input type="number" name="minDistance" min="0" step="any" value="10" required aria-describedby="minDistance-unit"><span class="unit" id="minDistance-unit">m</span></span></label>
+<label class="field"><span>最大距离</span><span class="number-field"><input type="number" name="maxDistance" min="0" step="any" value="500" required aria-describedby="maxDistance-unit"><span class="unit" id="maxDistance-unit">m</span></span></label>
+<label class="field"><span>回退距离</span><span class="number-field"><input type="number" name="fallbackDistance" min="0" step="any" value="100" required aria-describedby="fallbackDistance-unit"><span class="unit" id="fallbackDistance-unit">m</span></span></label>
+<label class="field"><span>最小抬升高度</span><span class="number-field"><input type="number" name="minHeightAbove" min="0" step="any" value="3" required aria-describedby="minHeightAbove-unit"><span class="unit" id="minHeightAbove-unit">m</span></span></label>
+<label class="field"><span>过渡时长</span><span class="number-field"><input type="number" name="transitionMs" min="0" step="any" value="200" required aria-describedby="transitionMs-unit"><span class="unit" id="transitionMs-unit">ms</span></span></label>
+</div></section></div>
+<section class="form-section container-section" aria-labelledby="containers-title">
+<div class="section-heading"><h3 id="containers-title">容器配置</h3><span class="section-note" id="distance-hint">最大距离留空时继承全局</span></div>
+<table class="data-table container-table" role="table" aria-labelledby="containers-title"><thead><tr><th scope="col">容器</th><th scope="col">选择粒度</th><th scope="col">视口聚焦</th><th scope="col">最大距离</th></tr></thead>
+<tbody>
+<tr role="row"><th role="rowheader" scope="row"><span class="row-name">北线区间</span><span class="row-code">CT-01</span></th>
+<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="north-granularity" aria-label="北线区间选择粒度"><option value="inherit" selected>继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment">覆盖 · 工程段</option><option value="tunnel">覆盖 · 单体</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="north-focus" aria-label="北线区间视口聚焦"><option value="inherit" selected>继承全局</option><option value="on">覆盖 · 开启</option><option value="off">覆盖 · 关闭</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="north-distance" min="0" step="any" placeholder="继承全局" aria-describedby="distance-hint" aria-label="北线区间最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
+<tr role="row"><th role="rowheader" scope="row"><span class="row-name">换乘节点</span><span class="row-code">CT-02</span></th>
+<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="station-granularity" aria-label="换乘节点选择粒度"><option value="inherit">继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment" selected>覆盖 · 工程段</option><option value="tunnel">覆盖 · 单体</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="station-focus" aria-label="换乘节点视口聚焦"><option value="inherit">继承全局</option><option value="on">覆盖 · 开启</option><option value="off" selected>覆盖 · 关闭</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="station-distance" min="0" step="any" value="300" placeholder="继承全局" aria-describedby="distance-hint" aria-label="换乘节点最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
+<tr role="row"><th role="rowheader" scope="row"><span class="row-name">附属通道</span><span class="row-code">CT-03</span></th>
+<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="aux-granularity" aria-label="附属通道选择粒度"><option value="inherit">继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment">覆盖 · 工程段</option><option value="tunnel" selected>覆盖 · 单体</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="aux-focus" aria-label="附属通道视口聚焦"><option value="inherit" selected>继承全局</option><option value="on">覆盖 · 开启</option><option value="off">覆盖 · 关闭</option></select></td>
+<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="aux-distance" min="0" step="any" placeholder="继承全局" aria-describedby="distance-hint" aria-label="附属通道最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
+</tbody></table>
+</section>
+<footer class="form-footer"><p id="save-status" role="status">示例数据 · 本地配置</p><div class="form-actions"><button class="btn btn-ghost" type="reset">重置</button><button class="btn btn-primary" type="submit">保存配置</button></div></footer>
+</form></section>
+</main></div>
+<script>
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+
+function activateTab(tab) {
+  for (const item of tabs) {
+    const active = item === tab;
+    item.setAttribute('aria-selected', active);
+    item.tabIndex = active ? 0 : -1;
+    document.getElementById(item.getAttribute('aria-controls')).hidden = !active;
+  }
+}
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener('click', () => activateTab(tab));
+  tab.addEventListener('keydown', event => {
+    const destinations = {ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1};
+    if (!Object.hasOwn(destinations, event.key)) return;
+    event.preventDefault();
+    const next = tabs[destinations[event.key]];
+    activateTab(next);
+    next.focus();
+  });
+}
+
+const form = document.querySelector('form');
+const status = document.getElementById('save-status');
+const controls = [...form.querySelectorAll('input[name], select[name]')];
+const minimum = form.elements.minDistance;
+const maximum = form.elements.maxDistance;
+const ruleRows = document.getElementById('rule-rows');
+const rulesEmpty = document.getElementById('rules-empty');
+const candidateId = document.getElementById('candidate-id');
+const addRule = document.getElementById('add-rule');
+const ruleFeedback = document.getElementById('rule-feedback');
+const candidateGroups = [
+  ['元模型', document.getElementById('candidate-metamodel')],
+  ['模型', document.getElementById('candidate-model')],
+  ['摆放实例', document.getElementById('candidate-placement')]
+];
+const catalog = new Map(candidateGroups.flatMap(([category, picker]) =>
+  [...picker.options].filter(option => option.value).map(option =>
+    [option.value, {category, name: option.textContent}]
+  )
+));
+const storageKey = 'viewport-interaction-config-demo-v2';
+let revision = 12;
+let ruleIds = ['MM-101', 'MD-201'];
+
+function renderRules() {
+  ruleRows.replaceChildren();
+  for (const id of ruleIds) {
+    const {category, name} = catalog.get(id);
+    const row = ruleRows.insertRow();
+    row.setAttribute('role', 'row');
+    const categoryCell = document.createElement('th');
+    categoryCell.scope = 'row';
+    categoryCell.setAttribute('role', 'rowheader');
+    categoryCell.textContent = category;
+    row.append(categoryCell);
+    const objectCell = row.insertCell();
+    const actionCell = row.insertCell();
+    for (const [cell, label] of [[objectCell, '对象'], [actionCell, '操作']]) {
+      cell.setAttribute('role', 'cell');
+      const mobileLabel = document.createElement('span');
+      mobileLabel.className = 'mobile-label';
+      mobileLabel.setAttribute('aria-hidden', 'true');
+      mobileLabel.textContent = label;
+      cell.append(mobileLabel);
+    }
+    const object = document.createElement('span');
+    object.textContent = name + ' · ' + id;
+    objectCell.append(object);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn-ghost rule-delete';
+    remove.textContent = '删除';
+    remove.setAttribute('aria-label', '删除规则：' + name);
+    remove.addEventListener('click', () => {
+      const index = ruleIds.indexOf(id);
+      ruleIds.splice(index, 1);
+      renderRules();
+      const buttons = ruleRows.querySelectorAll('button');
+      (buttons[index] || buttons[index - 1] || candidateGroups[0][1]).focus();
+      ruleFeedback.textContent = '已删除 ' + name;
+      status.textContent = '有未保存的更改';
+    });
+    actionCell.append(remove);
+  }
+  rulesEmpty.hidden = ruleIds.length > 0;
+}
+
+for (const [, picker] of candidateGroups) {
+  picker.addEventListener('change', () => {
+    for (const [, other] of candidateGroups) {
+      if (other !== picker) other.value = '';
+    }
+    candidateId.value = picker.value;
+    addRule.disabled = !picker.value;
+    ruleFeedback.textContent = '';
+  });
+}
+addRule.addEventListener('click', () => {
+  const id = candidateId.value;
+  if (!catalog.has(id)) return;
+  const {name} = catalog.get(id);
+  if (ruleIds.includes(id)) {
+    ruleFeedback.textContent = name + ' 已在规则中。';
+    return;
+  }
+  ruleIds.push(id);
+  renderRules();
+  ruleFeedback.textContent = '已添加 ' + name;
+  status.textContent = '有未保存的更改';
+});
+
+function isToggle(control) {
+  return control.matches('[type="radio"], [type="checkbox"]');
+}
+function snapshot() {
+  return {values: controls.map(control => isToggle(control) ? control.checked : control.value), ruleIds: [...ruleIds]};
+}
+function sync() {
+  maximum.setCustomValidity(minimum.valueAsNumber > maximum.valueAsNumber ? '最大距离须大于或等于最小距离。' : '');
+}
+function restore(state) {
+  controls.forEach((control, index) => {
+    if (isToggle(control)) control.checked = state.values[index];
+    else control.value = state.values[index];
+  });
+  ruleIds = [...state.ruleIds];
+  renderRules();
+  sync();
+}
+function updateRevision() {
+  document.getElementById('revision').textContent = '修订 ' + revision;
+  document.getElementById('history-entry').textContent = '修订 ' + revision + ' · 已保存示例配置';
+}
+
+let saved = snapshot();
+try {
+  let stored = JSON.parse(localStorage.getItem(storageKey));
+  if (!stored) {
+    const previous = JSON.parse(localStorage.getItem('viewport-interaction-config-demo-v1'));
+    if (Array.isArray(previous?.values) && previous.values.length === 30) {
+      const values = previous.values;
+      const containers = [18, 22, 26].flatMap(index =>
+        [values[index], values[index + 1], values[index + 2] === 'inherit' ? '' : values[index + 3]]
+      );
+      stored = {revision: previous.revision, values: [...values.slice(0, 5), ...values.slice(10, 18), ...containers], ruleIds: saved.ruleIds};
+    }
+  }
+  if (stored && Number.isInteger(stored.revision) && stored.revision >= 12 &&
+      Array.isArray(stored.values) && stored.values.length === saved.values.length &&
+      stored.values.every((value, index) => typeof value === typeof saved.values[index]) &&
+      Array.isArray(stored.ruleIds) && stored.ruleIds.every(id => catalog.has(id))) {
+    revision = stored.revision;
+    saved = {values: stored.values, ruleIds: [...new Set(stored.ruleIds)]};
+    updateRevision();
+  }
+} catch {
+  // In-memory saving also works when the preview blocks browser storage.
+}
+restore(saved);
+
+form.addEventListener('input', event => {
+  if (!event.target.name) return;
+  sync();
+  status.textContent = '有未保存的更改';
+});
+form.addEventListener('submit', event => {
+  event.preventDefault();
+  const state = snapshot();
+  if (JSON.stringify(state) === JSON.stringify(saved)) {
+    status.textContent = '配置无更改';
+    return;
+  }
+  saved = state;
+  revision += 1;
+  updateRevision();
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({revision, ...saved}));
+    status.textContent = '已保存至此浏览器';
+  } catch {
+    status.textContent = '已保存至当前页面';
+  }
+});
+form.addEventListener('reset', event => {
+  event.preventDefault();
+  restore(saved);
+  for (const [, picker] of candidateGroups) picker.value = '';
+  candidateId.value = '';
+  addRule.disabled = true;
+  ruleFeedback.textContent = '';
+  status.textContent = '已恢复上次保存的配置';
+});
+</script>
+</body>
+</html>

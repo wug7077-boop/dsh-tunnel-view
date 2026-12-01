@@ -107,6 +107,11 @@
 .plugin-detail-note:empty { display: none; }
 .dsh .plugin-detail-card :is(.plugin-feedback, .plugin-table-scroll, #plugin-config-enable, #plugin-config-panel) { margin-top: var(--space-3); }
 #plugin-config-panel:empty { display: none; }
+.dsh #plugin-profile-disclosure summary { cursor: pointer; }
+.dsh #plugin-profile-heading { display: inline; }
+.dsh .plugin-detail-card:has(#plugin-profile-disclosure:not([open])) { padding-block: var(--space-3); }
+.dsh #plugin-config-card[data-module] { padding: 0; border: 0; background: transparent; }
+.dsh #plugin-config-card[data-module] #plugin-config-panel { margin: 0; }
 
 .plugin-graph-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 27%); align-items: start; gap: var(--space-4); margin-top: var(--space-4); }
 .plugin-graph-canvas, .plugin-node-inspector, .plugin-diagnostic-checks div {
@@ -163,6 +168,41 @@
 .plugin-diagram-page .plugin-graph-canvas svg { min-width: 968px; }
 .plugin-diagram-page .plugin-graph-large { display: none; }
 
+.viewport-interaction-diagram .vi-diagram-group rect {
+  fill: color-mix(in srgb, var(--color-primary-soft) 28%, var(--color-surface-panel));
+  stroke: var(--color-border);
+}
+.viewport-interaction-diagram .vi-diagram-group text {
+  fill: var(--color-info);
+  font-size: 14px;
+  font-weight: 650;
+}
+.viewport-interaction-diagram [data-node-id] > rect { stroke-width: 1.25; }
+.viewport-interaction-diagram [data-node-id]:focus-visible { outline: none; }
+.viewport-interaction-diagram .vi-diagram-name {
+  fill: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 650;
+}
+.viewport-interaction-diagram :is(.vi-diagram-subtitle, .vi-diagram-state) {
+  fill: var(--color-text-muted);
+  font-size: 12px;
+}
+.viewport-interaction-diagram .vi-diagram-state { font-weight: 650; }
+.viewport-interaction-diagram :is([data-status="online"], [data-status="running"]) .vi-diagram-state { fill: var(--color-success); }
+.viewport-interaction-diagram [data-from][data-to] {
+  stroke: color-mix(in srgb, var(--color-primary) 42%, var(--color-text-muted));
+  stroke-width: 1.5;
+  opacity: .72;
+}
+.viewport-interaction-diagram :is([data-node-id] > rect, .vi-diagram-group rect, [data-from][data-to]) {
+  vector-effect: non-scaling-stroke;
+}
+.viewport-interaction-diagram marker path {
+  fill: var(--color-text-muted);
+  fill: context-stroke;
+}
+
 .plugin-table-scroll { border: 1px solid var(--color-border); border-radius: var(--radius-md); }
 .plugin-table-scroll table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
 .plugin-table-scroll :is(th, td) { padding: 8px 12px; vertical-align: top; }
@@ -180,6 +220,8 @@
 .plugin-events li { display: flex; gap: var(--space-2) var(--space-3); align-items: baseline; padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
 .plugin-events time { color: var(--color-text-muted); font-size: 12px; white-space: nowrap; }
 .plugin-events p { min-width: 0; font-size: 14px; }
+.plugin-event-context { display: grid; gap: 2px; flex: 0 1 180px; min-width: 0; color: var(--color-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.plugin-event-context + p { overflow-wrap: anywhere; }
 @media (max-width: 1199px) {
   .plugin-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -204,5 +246,6 @@
   .plugin-detail-back { padding-block: 12px; }
   .plugin-graph-canvas { max-height: 264px; }
   .plugin-events li { flex-wrap: wrap; }
+  .plugin-event-context { flex: 1 0 100%; }
   .plugin-events p { flex-basis: 100%; }
 }

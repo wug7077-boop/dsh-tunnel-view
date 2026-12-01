@@ -5,10 +5,10 @@ import {
 
 const engineeringObjects = '/twin/api/engineering-objects'
 
-function report(level, event, message, containerId) {
+function report(level, event, message, containerId, slotId) {
   void fetch(viewportInteractionPath + '/telemetry', {
     method: 'POST', keepalive: true, headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ level, event, message, containerId }),
+    body: JSON.stringify({ level, event, message, containerId, slotId }),
   }).catch(() => {})
 }
 
@@ -24,7 +24,7 @@ async function resolveSelection(hit, kind, signal, trace) {
   const placement = { object: { kind: 'placement', id }, placementIds: [id] }
   if (kind === 'placement') return placement
   const fallback = reason => {
-    trace('info', 'selection-fallback', `摆放 #${id} 从 ${kind} 回退到 placement（${reason}）。`)
+    trace('warn', 'selection-fallback', `摆放 #${id} 从 ${kind} 回退到 placement（${reason}）。`)
     return { ...placement, fallback: { requested: kind, reason } }
   }
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(4000)])
@@ -44,8 +44,8 @@ async function resolveSelection(hit, kind, signal, trace) {
 }
 
 function attachPicking(viewport, config, revision) {
-  const { canvas, containerId, signal, isInteractive, raycast, select, resolveBounds, currentCamera, animateCameraTo } = viewport
-  const trace = (level, event, message) => report(level, event, message, containerId)
+  const { canvas, containerId, slotId, signal, isInteractive, raycast, select, resolveBounds, currentCamera, animateCameraTo } = viewport
+  const trace = (level, event, message) => report(level, event, message, containerId, slotId)
   let gesture = new AbortController()
   let queued = Promise.resolve()
   let previousClick
@@ -69,13 +69,13 @@ function attachPicking(viewport, config, revision) {
       target: center,
       position: computeFocusPosition(camera, center, computeFocusDistance(radius, focus), focus.minHeightAbove),
     })
-    trace('info', 'double-click-focus', `双击聚焦 ${object.kind} #${object.id}。`)
+    trace('debug', 'double-click-focus', `双击聚焦 ${object.kind} #${object.id}。`)
     const result = await animateCameraTo({ ...fit(bounds), fit }, focus.transitionMs)
-    if (result.status === 'interrupted') trace('info', 'focus-interrupted', `聚焦已打断（${result.reason}）。`)
+    if (result.status === 'interrupted') trace('debug', 'focus-interrupted', `聚焦已打断（${result.reason}）。`)
     if (result.status === 'unavailable') throw new Error('聚焦时视口尚未就绪。')
   }
 
-  const fault = error => trace('warn', 'interaction-fault', error.message || '视口交互失败。')
+  const fault = error => trace('error', 'interaction-fault', error.message || '视口交互失败。')
 
   async function handleClick(hits, time, number, clickSignal) {
     clickSignal.throwIfAborted()
@@ -101,6 +101,7 @@ function attachPicking(viewport, config, revision) {
       return
     }
     const { object } = selection
+    trace('debug', 'pick-hit', `命中摆放 #${hit.placementId}，选中 ${object.kind} #${object.id}。`)
     const double = config.focus.enabled && previousClick && time - previousClick.time <= config.focus.doubleClickMs &&
       previousClick.object.kind === object.kind && previousClick.object.id === object.id
     previousClick = double ? undefined : { time, object }
@@ -172,7 +173,7 @@ export function watchViewportInteraction(initial, install, signal) {
   }
 
   async function refresh() {
-    if (watching.aborted || document.hidden) return
+    if (watching.aborted) return
     pending?.abort()
     const request = new AbortController()
     pending = request
@@ -197,14 +198,18 @@ export function watchViewportInteraction(initial, install, signal) {
     }
   }
 
+  function refreshWhenVisible() {
+    if (!document.hidden) void refresh()
+  }
+
   apply(initial)
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-viewport-interaction') : null
   channel?.addEventListener('message', refresh, { signal: watching })
-  document.addEventListener('visibilitychange', refresh, { signal: watching })
-  const timer = setInterval(refresh, 15000)
+  document.addEventListener('visibilitychange', refreshWhenVisible, { signal: watching })
+  const timer = setInterval(refreshWhenVisible, 15000)
   watching.addEventListener('abort', () => {
     clearInterval(timer)
     channel?.close()
   }, { once: true })
-  void refresh()
+  refreshWhenVisible()
 }

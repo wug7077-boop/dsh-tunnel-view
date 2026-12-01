@@ -89,6 +89,9 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   const largeLink = graph.querySelector('.plugin-graph-large')
   const nodeDetails = graph.querySelector('.plugin-node-inspector')
   const graphLabels = { ...labels, online: '在线', offline: '未就绪' }
+  const profileDisclosure = byId('plugin-profile-disclosure')
+  const configCard = byId('plugin-config-card')
+  const configHeading = byId('plugin-config-heading')
   const configNote = byId('plugin-config-note')
   const configFeedback = byId('plugin-config-feedback')
   const configHost = byId('plugin-config-panel')
@@ -235,6 +238,13 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     const running = plugin.status === 'running'
     enable.hidden = running
     const path = running && plugin.runtimeConfig.panelModuleUrl
+    const hasModule = Boolean(path)
+    if (session.hasConfigModule !== hasModule) {
+      session.hasConfigModule = hasModule
+      profileDisclosure.open = !hasModule
+    }
+    configHeading.hidden = hasModule
+    configCard.toggleAttribute('data-module', hasModule)
     if (path && configPanel?.path === path) return
     unmountConfig()
     if (path) {
@@ -256,12 +266,26 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     if (session.events !== signature) {
       events.replaceChildren(...visible.map(event => {
         const row = newElement('li')
+        row.dataset.level = event.level
         const time = newElement('time', event.timestamp)
         time.dateTime = event.timestamp
         const badge = newElement('span', { debug: '调试', info: '信息', warn: '告警', error: '故障' }[event.level] ?? event.level)
         badge.className = 'plugin-badge'
         badge.dataset.state = { info: 'starting', warn: 'pending', error: 'failed' }[event.level] ?? ''
-        row.append(time, badge, newElement('p', event.message))
+        row.append(time, badge)
+        const { containerId, slotId, event: eventType } = event
+        if (containerId || slotId || eventType) {
+          const context = newElement('span')
+          context.className = 'plugin-event-context'
+          if (containerId) row.dataset.containerId = containerId
+          if (slotId) row.dataset.slotId = slotId
+          if (eventType) row.dataset.event = eventType
+          const location = [containerId, slotId].filter(Boolean).join(' / ')
+          if (location) context.append(newElement('span', location))
+          if (eventType) context.append(newElement('code', eventType))
+          row.append(context)
+        }
+        row.append(newElement('p', event.message))
         return row
       }))
       session.events = signature

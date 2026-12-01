@@ -19,8 +19,8 @@ for (const entry of ['scene-viewport', 'verification-viewport']) {
   })
 }
 
-// 独立插件模块随包发布，浏览器按需加载并复用服务端的纯规则。
+// 独立插件模块随包发布，浏览器按需加载并复用服务端的契约和纯规则。
 await build({
-  entryPoints: ['web/viewport-extension.js'], outfile: 'dist/web/viewport-extension.js',
-  bundle: true, minify: true, format: 'esm', target: 'es2022',
+  entryPoints: { 'viewport-extension': 'web/viewport-extension.js', 'config-panel': 'web/viewport-interaction/config-panel.js' },
+  outdir: 'dist/web', bundle: true, minify: true, format: 'esm', target: 'es2022',
 })

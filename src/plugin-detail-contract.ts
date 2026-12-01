@@ -27,6 +27,9 @@ export interface PluginDiagnosticEvent {
   timestamp: string
   level: 'debug' | 'info' | 'warn' | 'error'
   message: string
+  containerId?: string
+  slotId?: string
+  event?: string
 }
 
 export interface PluginDiagnostics {
