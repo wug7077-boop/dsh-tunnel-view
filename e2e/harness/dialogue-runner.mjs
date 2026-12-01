@@ -178,12 +178,14 @@ async function executeJob(run, host, job, executablePath, environment, signal) {
 }
 
 /** 独立回环入口只接收版本化任务；管理页面经 DSH 受保护 API 调用。 */
-export async function startDialogueRunner(run, tarballs, executablePath, port = 0) {
+export async function startDialogueRunner(run, tarballs, executablePath, port = 0, sceneSnapshot) {
   const scenario = sandbox.dialogueRunnerScenario
-  await sandbox.install(run, scenario, tarballs)
+  await sandbox.install(run, scenario, tarballs, { sceneSnapshot })
   const host = await sandbox.start(run, scenario)
-  await seedDialogueBoard(host.origin)
-  const environment = { build: 'sha256:' + tarballs.main.sha256, profile: host.profile, seed: dialogueSeedVersion }
+  if (!sceneSnapshot) await seedDialogueBoard(host.origin)
+  const environment = {
+    build: 'sha256:' + tarballs.main.sha256, profile: host.profile, seed: sceneSnapshot?.seed ?? dialogueSeedVersion,
+  }
   let active
   const server = createServer({ requestTimeout: 30_000 }, async (req, res) => {
     const reply = (status, body) => {
