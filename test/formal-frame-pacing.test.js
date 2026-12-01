@@ -90,7 +90,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
     geometries: [{ ...model, assetKey: 'ground', placementId: 17, modelId: 1, versionId: 2, vegetationBound: Boolean(config),
       vegetationEnabled: config?.enabled === true,
       transform: { upAxis: 'y', forwardAxis: 'z' } }],
-    vegetationInputs: config && { '1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
+    vegetationInputs: config && { 'assets:1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
       presets: [{ id: 'trees', config }] } },
     vegetationRenderer: { apiMajor: 1, version: 'test', moduleUrl: '/twin/formal-scene/assets/seedthree-viewport.js',
       textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },

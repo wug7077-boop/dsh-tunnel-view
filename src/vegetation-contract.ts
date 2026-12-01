@@ -1,6 +1,18 @@
 export const vegetationService = 'tunnelSceneVegetation'
 export const vegetationPath = '/twin/api/vegetation'
 
+export type VegetationAssetSource = 'assets' | 'terrain'
+
+export function isVegetationAssetSource(value: unknown): value is VegetationAssetSource {
+  return value === 'assets' || value === 'terrain'
+}
+
+export function vegetationModelKey({ assetSource = 'assets', modelId, versionId }: Pick<
+  VegetationSnapshot, 'assetSource' | 'modelId' | 'versionId'
+>): string {
+  return `${assetSource}:${modelId}/${versionId}`
+}
+
 export interface VegetationMesh {
   meshNodeId: number
   name: string
@@ -38,6 +50,8 @@ export interface VegetationSnapshot {
   containerId: string
   containerRevision: number
   meshPattern?: string
+  /** Snapshots written before terrain had its own model directory belong to the asset library. */
+  assetSource?: VegetationAssetSource
   modelId: number
   modelName: string
   versionId: number
@@ -78,9 +92,9 @@ export interface VegetationView extends VegetationSnapshot {
 }
 
 export interface SceneVegetationService {
-  hasBindings(modelId: number, versionId: number): boolean
-  /** Both identifiers come from the loaded scene asset. Unknown versions have no bindings. */
-  resolve(modelId: number, versionId: number): VegetationView | null
+  hasBindings(modelId: number, versionId: number, assetSource?: VegetationAssetSource): boolean
+  /** IDs belong to the selected directory. Omitted source selects the asset library. */
+  resolve(modelId: number, versionId: number, assetSource?: VegetationAssetSource): VegetationView | null
 }
 
 // 植被插件提供；正式大屏与植被管理按需读取，未装配时为 undefined。

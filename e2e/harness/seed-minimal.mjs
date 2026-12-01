@@ -120,7 +120,10 @@ export async function writeViewportSeed(seed, repoRoot) {
 }
 
 /** 合成一个 30×60×30 米的方柱 GLB：12 个三角形，带位置与法线，缓冲内嵌，约 1 KB。 */
-export function minimalGlb() {
+export function minimalGlb(material = {
+  name: 'e2e', pbrMetallicRoughness: { baseColorFactor: [0.95, 0.4, 0.1, 1], metallicFactor: 0, roughnessFactor: 0.9 },
+  doubleSided: true,
+}) {
   const w = 15, h = 60
   const faces = [
     [[0, 0, 1], [[-w, 0, w], [w, 0, w], [w, h, w], [-w, h, w]]],
@@ -147,8 +150,7 @@ export function minimalGlb() {
     asset: { version: '2.0', generator: 'dsh-tunnel-view e2e' },
     scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: modelName, mesh: 0 }],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1 }, material: 0, mode: 4 }] }],
-    materials: [{ name: 'e2e', pbrMetallicRoughness: { baseColorFactor: [0.95, 0.4, 0.1, 1], metallicFactor: 0, roughnessFactor: 0.9 },
-      doubleSided: true }],
+    materials: [material],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 36, type: 'VEC3', min: [-w, 0, -w], max: [w, h, w] },
       { bufferView: 1, componentType: 5126, count: 36, type: 'VEC3' },

@@ -173,7 +173,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
     const notifyTerrain = () => {
       if (asset.userData.vegetationBound && forestAssets.has(asset.userData.assetKey)) void forest.attach({
-        root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
+        root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId, assetSource: asset.userData.assetSource,
       })
       if (terrainMeshes) run.onTerrainMounted?.({
         root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,

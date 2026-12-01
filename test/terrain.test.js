@@ -14,6 +14,8 @@ import { Client } from 'minio'
 import pg from 'pg'
 import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial } from 'three'
 import * as terrain from 'dsh-tunnel-view/terrain'
+import * as vegetation from 'dsh-tunnel-view/vegetation'
+import { vegetationPath } from 'dsh-tunnel-view/vegetation-contract'
 import { terrainApiPath, terrainService } from 'dsh-tunnel-view/terrain-contract'
 import { inspectGlbStream } from '../dist/glb-inspect.js'
 import { normalizeTerrainBinding, terrainBendOffset, validateTerrainBend } from '../dist/terrain-rules.js'
@@ -413,7 +415,7 @@ test('a restart finishes failed upload compensation without touching a published
   } finally { await restarted.close() }
 })
 
-test('protected terrain HTTP endpoints enforce origin, row revisions, online guards, live/fallback directories and a 200-entry ring', async t => {
+async function terrainHttpHost(t) {
   const home = await isolateHome(t)
   const ctx = new Context()
   const routes = new Map()
@@ -425,10 +427,8 @@ test('protected terrain HTTP endpoints enforce origin, row revisions, online gua
   } })
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname
-    if (path === terrainApiPath || path.startsWith(terrainApiPath + '/')) {
-      const route = routes.get(terrainApiPath)
-      if (route) return route.handler(req, res)
-    }
+    const route = routes.get(path) ?? (path.startsWith(terrainApiPath + '/') ? routes.get(terrainApiPath) : undefined)
+    if (route?.handler) return route.handler(req, res)
     res.writeHead(404).end()
   })
   t.after(() => ctx.fiber.dispose())
@@ -447,6 +447,91 @@ test('protected terrain HTTP endpoints enforce origin, row revisions, online gua
     assert.equal(response.code, status === 200 ? 0 : status)
     return response
   }
+  return { home, ctx, api, origin, routes }
+}
+
+test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫随地形启停恢复', async t => {
+  const { ctx, api, origin, routes } = await terrainHttpHost(t)
+  const veg = ctx.plugin(vegetation)
+  await veg.await()
+  let ground = ctx.plugin(terrain)
+  await ground.await()
+  let model = (await api('/models', 'POST', { name: '同号地形' })).data
+  assert.equal(model.id, 1)
+  const path = '/models/1'
+  const bytes = minimalGlb()
+  async function upload(version) {
+    const slot = (await api(path + '/versions', 'POST', versionInput(bytes, version, model.revision))).data
+    model = (await api(slot.uploadUrl.slice(terrainApiPath.length), 'PUT', bytes)).data.model
+    return slot.versionId
+  }
+  const v1 = await upload('v1')
+  assert.equal(v1, 1)
+  const [published] = await ctx.get(terrainService).listPublishedModels()
+  ctx.provide('tunnelSceneAssets', { listPublishedModels: async () => [
+    { ...published, modelName: '同号工程', glbUrl: '/twin/api/model-versions/assets/1' },
+  ] })
+
+  const url = origin + '/twin/api/vegetation/admin'
+  const read = () => fetch(url).then(res => res.json())
+  const initial = await read()
+  const pair = state => state.models.filter(row => row.modelId === 1 && row.versionId === 1)
+  assert.deepEqual(pair(initial).map(row => [row.assetSource, row.glbUrl]), [
+    ['assets', '/twin/api/model-versions/assets/1'], ['terrain', '/twin/api/terrain/assets/1'],
+  ])
+  let revision = initial.revision
+  const { gltfNodeIndex, gltfMeshIndex, primitiveIndex } = published.meshes[0]
+  const identity = { modelId: 1, versionId: 1, sha256: published.sha256, gltfNodeIndex, gltfMeshIndex, primitiveIndex }
+  const [assetPreset, terrainPreset] = initial.presets.map(row => row.id)
+  async function bind(assetSource, presetId, status = 200) {
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operation: 'bind', target: { ...identity, assetSource }, presetId, expectRevision: revision }) })
+    const body = await res.json()
+    assert.equal(res.status, status, JSON.stringify(body))
+    if (status === 200) revision = body.revision
+  }
+  await bind('other', terrainPreset, 400)
+  await bind(undefined, assetPreset)
+  await bind('terrain', terrainPreset)
+  const bindings = ctx.get('tunnelSceneVegetation')
+  assert.equal(bindings.resolve(1, 1).meshes[0].presetId, assetPreset)
+  assert.equal(bindings.resolve(1, 1, 'terrain').meshes[0].presetId, terrainPreset)
+  for (const [query, preset] of [['', assetPreset], ['&source=assets', assetPreset], ['&source=terrain', terrainPreset]]) {
+    const response = await routes.get(vegetationPath).resource(new Request(origin + vegetationPath + '?modelId=1&versionId=1' + query))
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).meshes[0].presetId, preset)
+  }
+
+  const v2 = await upload('v2')
+  assert.equal(bindings.hasBindings(1, v2, 'terrain'), false)
+  assert.match((await api(path, 'DELETE', { expectRevision: model.revision }, 409)).message, /植被绑定/)
+  await api(path + '/current-version', 'PUT', { versionId: v1, expectRevision: model.revision })
+  await ground.dispose()
+  const historical = pair(await read()).find(row => row.assetSource === 'terrain')
+  assert.equal(historical.glbUrl, null)
+  assert.equal(historical.meshes[0].presetId, terrainPreset)
+  await bind('terrain', null, 409)
+  assert.ok(bindings.hasBindings(9757, 9764))
+  assert.ok(bindings.resolve(9757, 9764).meshes.some(mesh => mesh.presetId))
+
+  // Reload both plugins from their own SQLite files, with the dependency mounted first this time.
+  await veg.dispose()
+  ground = ctx.plugin(terrain)
+  await ground.await()
+  await ctx.plugin(vegetation).await()
+  const restored = pair(await read())
+  assert.deepEqual(restored.map(row => [row.assetSource, row.glbUrl, row.meshes[0].presetId]), [
+    ['assets', '/twin/api/model-versions/assets/1', assetPreset], ['terrain', '/twin/api/terrain/assets/1', terrainPreset],
+  ])
+  const expectRevision = (await api()).data.models[0].revision
+  assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /植被绑定/)
+  await bind('terrain', null)
+  await api(path, 'DELETE', { expectRevision })
+  assert.ok(ctx.get('tunnelSceneVegetation').hasBindings(1, 1, 'assets'))
+})
+
+test('protected terrain HTTP endpoints enforce origin, row revisions, online guards, live/fallback directories and a 200-entry ring', async t => {
+  const { home, ctx, api, origin, routes } = await terrainHttpHost(t)
   const catalogFile = join(home, 'catalog.json')
   const mounted = await Promise.allSettled([1, 2].map(() => ctx.plugin(terrain, { catalogFile }).await()))
   assert.deepEqual(mounted.map(r => r.status).sort(), ['fulfilled', 'rejected'])

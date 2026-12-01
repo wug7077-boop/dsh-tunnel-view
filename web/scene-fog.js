@@ -1,4 +1,4 @@
-import { Color, Fog, Vector3, Vector4 } from 'three'
+import { Color, Fog, Material, Vector3, Vector4 } from 'three'
 
 const worldPosition = /* glsl */ `
   vec4 tunnelFogWorld = vec4(transformed, 1.0);
@@ -53,6 +53,7 @@ const mountainFog = /* glsl */ `
 `
 
 export function createSceneFog(scene) {
+  const patched = new WeakSet()
   const uniforms = {
     tunnelFogRange: { value: new Vector4() },
     tunnelFogColor: { value: new Color() },
@@ -73,9 +74,12 @@ export function createSceneFog(scene) {
         }
       })
       for (const material of materials) {
+        if (patched.has(material)) continue
+        patched.add(material)
         const previous = material.onBeforeCompile
-        const cacheKey = material.customProgramCacheKey()
-        material.customProgramCacheKey = () => cacheKey + '/tunnel-mountain-fog'
+        const previousKey = material.customProgramCacheKey === Material.prototype.customProgramCacheKey
+          ? () => previous.toString() : material.customProgramCacheKey.bind(material)
+        material.customProgramCacheKey = () => previousKey() + '/tunnel-mountain-fog'
         material.onBeforeCompile = function (shader, renderer) {
           previous.call(this, shader, renderer)
           Object.assign(shader.uniforms, uniforms)
@@ -86,6 +90,7 @@ export function createSceneFog(scene) {
             .replace('#include <common>', '#include <common>\n' + mountainFog)
             .replace('#include <opaque_fragment>', 'outgoingLight = applyTunnelMountainFog(outgoingLight);\n#include <opaque_fragment>')
         }
+        material.needsUpdate = true
       }
     },
     configure(fog, lighting) {

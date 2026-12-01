@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { VegetationCatalog, VegetationSnapshot, VegetationView } from './vegetation-contract.js'
+import { isVegetationAssetSource, vegetationModelKey, type VegetationAssetSource, type VegetationCatalog,
+  type VegetationSnapshot, type VegetationView } from './vegetation-contract.js'
 import { HttpDomainError } from './domain-error.js'
 import { vegetationSurfacePreset } from './vegetation-vocabulary.js'
 
 export type CatalogModel = VegetationCatalog['models'][number]
 export const serialize = (value: unknown) => JSON.stringify(value, null, 2) + '\n'
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
-const modelKey = (model: { modelId: number; versionId: number }) => model.modelId + '/' + model.versionId
 
 function catalogFrom(source: VegetationSnapshot | VegetationCatalog): VegetationCatalog {
   if (source.schemaVersion === 2) return source
@@ -47,8 +47,10 @@ function validate(catalog: VegetationCatalog) {
         model.versionId > 0
     )
     assert.match(model.sha256, /^[a-f0-9]{64}$/)
-    assert.ok(!versions.has(modelKey(model)))
-    versions.add(modelKey(model))
+    assert.ok(model.assetSource === undefined || isVegetationAssetSource(model.assetSource))
+    const key = vegetationModelKey(model)
+    assert.ok(!versions.has(key))
+    versions.add(key)
     const slots = new Set<string>(),
       ids = new Set<number>()
     for (const mesh of model.meshes) {
@@ -110,7 +112,7 @@ export async function openVegetationStore(file: string, sourceFile: string | URL
     const catalogSourceSha256 = hash(original)
     const sourceHashes = new Map(
       originalCatalog.models.map((model) => [
-        modelKey(model),
+        vegetationModelKey(model),
         originalShape.schemaVersion === 1
           ? catalogSourceSha256
           : hash(serialize(snapshot(originalCatalog, model))),
@@ -130,6 +132,7 @@ export async function openVegetationStore(file: string, sourceFile: string | URL
     let current: VegetationCatalog
     const views = new Map<string, VegetationView>()
     const bound = new Set<string>()
+    const boundTerrainModels = new Set<number>()
 
     function read() {
       const revision = Number(getRevision.get()!.revision)
@@ -148,8 +151,9 @@ export async function openVegetationStore(file: string, sourceFile: string | URL
             : {}
         views.clear()
         bound.clear()
+        boundTerrainModels.clear()
         for (const model of effective.models) {
-          const key = modelKey(model)
+          const key = vegetationModelKey(model)
           const value = snapshot(effective, model)
           const effectiveSha256 = hash(serialize(value))
           const sourceSha256 = sourceHashes.get(key) ?? model.sha256
@@ -166,7 +170,10 @@ export async function openVegetationStore(file: string, sourceFile: string | URL
               ...catalogHashes,
             },
           })
-          if (model.meshes.some((m) => m.presetId)) bound.add(key)
+          if (model.meshes.some((m) => m.presetId)) {
+            bound.add(key)
+            if (model.assetSource === 'terrain') boundTerrainModels.add(model.modelId)
+          }
         }
         cachedRevision = Number(row.revision)
       }
@@ -194,13 +201,17 @@ export async function openVegetationStore(file: string, sourceFile: string | URL
       read,
       edit,
       close: () => db.close(),
-      hasBindings(modelId: number, versionId: number) {
+      hasTerrainBindings(modelId: number) {
         read()
-        return bound.has(modelId + '/' + versionId)
+        return boundTerrainModels.has(modelId)
       },
-      resolve(modelId: number, versionId: number) {
+      hasBindings(modelId: number, versionId: number, assetSource?: VegetationAssetSource) {
         read()
-        return structuredClone(views.get(modelId + '/' + versionId) ?? null)
+        return bound.has(vegetationModelKey({ modelId, versionId, assetSource }))
+      },
+      resolve(modelId: number, versionId: number, assetSource?: VegetationAssetSource) {
+        read()
+        return structuredClone(views.get(vegetationModelKey({ modelId, versionId, assetSource })) ?? null)
       },
     }
   } catch (error) {

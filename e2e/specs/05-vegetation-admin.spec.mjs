@@ -124,3 +124,48 @@ test('390px 工作台可新建、选择、编辑和删除植被预设，每次�
     expect(afterDelete.revision).toBe(deleted.revision)
     expect(deletedPreset).toBeNull()
   })
+
+test('同号植被模型按来源选择绑定并保留离线地形只读状态 @packed', async ({ page, baseURL }, testInfo) => {
+  const catalog = await read(baseURL)
+  const { defaultConfig } = await read(baseURL, '/twin/api/vegetation/vocabulary')
+  const presetId = 'e2e-source-preset'
+  const mesh = { meshNodeId: 1, name: '同号面', gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0,
+    presetId, materialPresetId: null, bindingSource: 'explicit' }
+  const model = { modelId: 1, versionId: 2, version: 'v1', sha256: 'a'.repeat(64), meshes: [mesh] }
+  const mock = { ...catalog, presets: [{ id: presetId, name: '同号绑定预设', config: defaultConfig }], models: [
+    { ...model, modelName: '资产模型', glbUrl: '/assets.glb' },
+    { ...model, modelName: '地形模型', assetSource: 'terrain', glbUrl: null },
+  ] }
+  const writes = []
+  await page.route(`**${adminPath}`, async route => {
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().postDataJSON())
+      return route.fulfill({ json: { revision: mock.revision + 1 } })
+    }
+    return route.fulfill({ json: mock })
+  })
+  await page.goto(`${editorPath}?assetSource=terrain&modelId=1&versionId=2&gltfNodeIndex=0&gltfMeshIndex=0&primitiveIndex=0`)
+  await expect(page.locator('#allTargets')).toHaveValue(/"assetSource":"terrain"/)
+  await expect(page.locator('#bindingAvailability')).toHaveText('地形插件未启用，暂不可预览或新建地形绑定')
+  await expect(page.locator('#bind')).toBeDisabled()
+  await expect(page.locator('#unbind')).toBeDisabled()
+  await expect(page.locator('#refs .ref').filter({ hasText: '地形模型' }).getByRole('button')).toBeDisabled()
+  await page.getByRole('button', { name: '真实预览' }).click()
+  await page.locator('#targets').selectOption(await page.locator('#targets option').filter({ hasText: '地形 · 地形模型' }).getAttribute('value'))
+  await expect(page.locator('#previewAvailability')).toHaveText('地形插件未启用，暂不可预览或新建地形绑定')
+  await expect(page.locator('#openPreview')).toBeDisabled()
+  await recordShot(testInfo, 'offline-terrain-preview', await page.screenshot())
+  await page.getByRole('button', { name: '绑定面', exact: true }).click()
+  await page.locator('#allTargets').selectOption(await page.locator('#allTargets option').filter({ hasText: '资产模型' }).getAttribute('value'))
+  await expect(page.locator('#bind')).toBeEnabled()
+  await page.locator('#bind').click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].target).toMatchObject({ assetSource: 'assets', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
+  mock.models[1].glbUrl = '/terrain.glb'
+  await page.reload()
+  await page.locator('#bind').click()
+  await expect.poll(() => writes.length).toBe(2)
+  expect(writes[1].target).toMatchObject({ assetSource: 'terrain', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
+  await record(testInfo, '双来源同号选择', { offlineTerrainReadOnly: true, postedTargets: writes.map(write => write.target) })
+  await recordShot(testInfo, 'same-id-source-selection', await page.screenshot())
+})

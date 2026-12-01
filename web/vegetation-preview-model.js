@@ -81,7 +81,7 @@ export function createPreviewModelCache({
     } catch (error) { disposeModel(gltf.scene); throw error }
   }
   return function acquire(model) {
-    const key = JSON.stringify([model.modelId, model.versionId, model.glbUrl, model.sha256.toLowerCase()])
+    const key = JSON.stringify([model.assetSource ?? 'assets', model.modelId, model.versionId, model.glbUrl, model.sha256.toLowerCase()])
     let entry = entries.get(key)
     if (!entry) {
       const controller = new AbortController()

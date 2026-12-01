@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PublishedSceneModel, SceneAssets } from './scene-assets-contract.js'
+import type { PublishedSceneModel } from './scene-assets-contract.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
+import { terrainService } from './terrain-contract.js'
 import { HttpDomainError, asRecord } from './domain-error.js'
-import type { VegetationCatalog, VegetationMesh, VegetationPreset } from './vegetation-contract.js'
+import { isVegetationAssetSource, vegetationModelKey, type VegetationAssetSource,
+  type VegetationCatalog, type VegetationMesh, type VegetationPreset } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { openVegetationStore, referencedSurfaces, type CatalogModel } from './vegetation-store.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
@@ -12,14 +14,15 @@ const adminPath = '/twin/api/vegetation/admin'
 type Store = Awaited<ReturnType<typeof openVegetationStore>>
 type Mesh = VegetationMesh & { assetMeshId?: number }
 type Model = CatalogModel & { glbUrl: string | null; meshes: Mesh[] }
+type PublishedModel = PublishedSceneModel & { assetSource: VegetationAssetSource }
 const slotKey = (row: Pick<Mesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) =>
   [row.gltfNodeIndex, row.gltfMeshIndex, row.primitiveIndex].join('/')
-const versionKey = (row: { modelId: number; versionId: number }) => row.modelId + '/' + row.versionId
 
-function adminModels(catalog: VegetationCatalog, published: PublishedSceneModel[]): Model[] {
-  const all = new Map<string, Model>(catalog.models.map((row) => [versionKey(row), { ...row, glbUrl: null }]))
+function adminModels(catalog: VegetationCatalog, published: PublishedModel[]): Model[] {
+  const all = new Map<string, Model>(catalog.models.map((row) =>
+    [vegetationModelKey(row), { ...row, assetSource: row.assetSource ?? 'assets', glbUrl: null }]))
   for (const live of published) {
-    const key = versionKey(live),
+    const key = vegetationModelKey(live),
       stored = all.get(key)
     if (stored && stored.sha256 !== live.sha256) continue
     const meshes = new Map<string, Mesh>(stored?.meshes.map((m) => [slotKey(m), m]))
@@ -104,9 +107,11 @@ function savedPreset(catalog: VegetationCatalog, id: unknown) {
   return preset
 }
 
+type BindingInventory = { assetSource: VegetationAssetSource; models?: PublishedModel[] }
+
 function targetMesh(
   catalog: VegetationCatalog,
-  inventory: PublishedSceneModel[] | undefined,
+  { assetSource, models }: BindingInventory,
   input: Record<string, unknown>
 ) {
   const target = asRecord(input.target)
@@ -120,16 +125,17 @@ function targetMesh(
     )
   )
     bad('需要发布模型、版本、GLB SHA-256 和完整的 primitive 身份。')
-  const matches = (m: { modelId: number; versionId: number }) =>
-    m.modelId === target.modelId && m.versionId === target.versionId
+  const matches = (m: Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>) =>
+    (m.assetSource ?? 'assets') === assetSource && m.modelId === target.modelId && m.versionId === target.versionId
   const matchesMesh = (m: Pick<Mesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) =>
     m.gltfNodeIndex === target.gltfNodeIndex &&
     m.gltfMeshIndex === target.gltfMeshIndex &&
     m.primitiveIndex === target.primitiveIndex
   let stored = catalog.models.find(matches)
-  const published = inventory?.find(matches)
+  const published = models?.find(matches)
+  if (!models && assetSource === 'terrain') changed('地形插件未启用，暂不可预览或新建地形绑定。')
   if (
-    (inventory && !published) ||
+    (models && !published) ||
     (published && published.sha256 !== target.sha256) ||
     (stored && stored.sha256 !== target.sha256)
   )
@@ -150,7 +156,7 @@ function targetMesh(
 
 function write(
   catalog: VegetationCatalog,
-  inventory: PublishedSceneModel[] | undefined,
+  inventory: BindingInventory | undefined,
   input: Record<string, unknown>
 ) {
   if (input.operation === 'create') {
@@ -175,7 +181,7 @@ function write(
     catalog.presets = catalog.presets.filter((p) => p.id !== preset.id)
     return undefined
   }
-  if (input.operation !== 'bind' && input.operation !== 'fork-and-bind') bad('未知的植被管理操作。')
+  if (!inventory) bad('未知的植被管理操作。')
   const mesh = targetMesh(catalog, inventory, input)
   let id = input.presetId === null ? null : savedPreset(catalog, input.presetId).id
   if (input.operation === 'fork-and-bind') {
@@ -201,14 +207,18 @@ function write(
 }
 
 export function registerVegetationManagement(ctx: Context, store: Store) {
-  const published = () => ctx.get(sceneAssetsService)?.listPublishedModels?.()
+  async function published(assetSource: VegetationAssetSource) {
+    const directory = assetSource === 'terrain' ? ctx.get(terrainService) : ctx.get(sceneAssetsService)
+    const models = await directory?.listPublishedModels?.()
+    return models?.map(model => ({ ...model, assetSource }))
+  }
   const snapshot = async () => {
-    const available = await published()
+    const [assets, terrain] = await Promise.all([published('assets'), published('terrain')])
     const { revision, catalog } = store.read()
     return {
       revision,
       presets: catalog.presets,
-      models: adminModels(catalog, available ?? []),
+      models: adminModels(catalog, [...(assets ?? []), ...(terrain ?? [])]),
       ...referencedSurfaces(catalog.presets),
       renderer: vegetationRenderer(ctx),
     }
@@ -227,8 +237,12 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
           throw new HttpDomainError(405, '不支持的请求方法。')
         }
         const input = await readInput(req, 1024 * 1024)
-        const inventory =
-          input.operation === 'bind' || input.operation === 'fork-and-bind' ? await published() : undefined
+        let inventory: BindingInventory | undefined
+        if (input.operation === 'bind' || input.operation === 'fork-and-bind') {
+          const { assetSource = 'assets' } = asRecord(input.target)
+          if (!isVegetationAssetSource(assetSource)) bad('assetSource 须为 assets 或 terrain。')
+          inventory = { assetSource, models: await published(assetSource) }
+        }
         const result = store.edit(input.expectRevision, (catalog) => write(catalog, inventory, input))
         res.end(JSON.stringify(result))
       } catch (error) {

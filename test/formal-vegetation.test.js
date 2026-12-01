@@ -15,7 +15,7 @@ function fixture(load, enabled = true, hooks = {}) {
   const { input: _input, root: _root, surfacePresets, ...adapterHooks } = hooks
   const renderer = { domElement: canvas, getContext: () => ({ isContextLost: () => false }) }
   const vegetation = createFormalVegetation({
-    inputs: { '1/9779': input }, surfacePresets, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
+    inputs: { 'assets:1/9779': input }, surfacePresets, vegetationRenderer: Object.hasOwn(hooks, 'vegetationRenderer')
       ? hooks.vegetationRenderer : vegetationRenderer,
     signal: controller.signal, camera: {}, scene: {},
     renderer,
@@ -130,6 +130,7 @@ test('每帧只挂一块，首绘来自运行时，卸载取消下一帧并释�
     mountSeedthreeCover: options => {
       mounted++
       assert.equal(options.assetBase, vegetationRenderer.textureRoot)
+      assert.equal(options.terrainBend(), null)
       return { update() {}, stats: () => ({ firstDrawMs: { near: null } }), dispose() { released++ } }
     },
   }))
@@ -204,4 +205,23 @@ test('单帧绘制异常可恢复，持续失败时报告并释放覆盖', async
   assert.equal(queued, undefined)
   view.controller.abort()
   assert.equal(released, 1)
+})
+
+ test('同号模型按来源读取独立植被绑定', async () => {
+  const controller = new AbortController()
+  const canvas = new EventTarget(); canvas.dataset = {}
+  const makeInput = id => ({ sha256: id, meshes: [{ presetId: id }], presets: [{ id, config: { enabled: true } }] })
+  const seen = []
+  const view = createFormalVegetation({
+    inputs: { 'assets:1/2': makeInput('asset'), 'terrain:1/2': makeInput('terrain') },
+    vegetationRenderer, signal: controller.signal, camera: {}, scene: {},
+    renderer: { domElement: canvas, getContext: () => ({ isContextLost: () => false }) },
+    options: () => ({}), draw() {}, report: assert.fail,
+    load: async () => ({ resolveSeedthreeBindings: (root, input) => { seen.push(input.sha256); return { bindings: [], diagnostics: [] } },
+      prioritizeSeedthreeBindings: rows => rows }),
+  })
+  await view.attach({ root: {}, modelId: 1, versionId: 2 })
+  await view.attach({ root: {}, modelId: 1, versionId: 2, assetSource: 'terrain' })
+  assert.deepEqual(seen, ['asset', 'terrain'])
+  controller.abort()
 })

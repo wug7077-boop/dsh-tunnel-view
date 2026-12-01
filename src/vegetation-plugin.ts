@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
-import { vegetationPath, vegetationService } from './vegetation-contract.js'
+import { isVegetationAssetSource, vegetationPath, vegetationService } from './vegetation-contract.js'
+import { terrainService } from './terrain-contract.js'
 import { openVegetationStore } from './vegetation-store.js'
 import { registerVegetationManagement } from './vegetation-management.js'
 import { registerVegetationAdminPages } from './vegetation-admin-pages.js'
@@ -31,6 +32,14 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   registerVegetationVocabulary(ctx)
   registerVegetationManagement(ctx,service)
   ctx.provide(vegetationService, service)
+  await ctx.inject([terrainService], scope => {
+    scope.effect(() => scope.tunnelTerrain.registerReferenceGuard({
+      id: 'vegetation',
+      async hasReferences(modelId) {
+        return service.hasTerrainBindings(modelId) ? '地形模型仍有植被绑定，请先解除绑定。' : null
+      },
+    }))
+  }).await()
   ctx.effect(() => registerProtectedResource(ctx, vegetationPath, async request => {
     if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
     const query = new URL(request.url).searchParams
@@ -39,7 +48,10 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       return query.getAll(key).length === 1 && /^[1-9]\d*$/.test(value) ? Number(value) : NaN
     })
     if (!ids.every(Number.isSafeInteger)) return Response.json({ error: '需要有效的 modelId 和 versionId。' }, { status: 400 })
-    const result = service.resolve(ids[0], ids[1])
+    const assetSource = query.get('source') ?? 'assets'
+    if (query.getAll('source').length > 1 || !isVegetationAssetSource(assetSource))
+      return Response.json({ error: 'source 须为 assets 或 terrain。' }, { status: 400 })
+    const result = service.resolve(ids[0], ids[1], assetSource)
     if (!result) return Response.json({ error: '该模型版本没有植被快照。' }, { status: 404 })
     return Response.json(result, { headers: { 'cache-control': 'no-store' } })
   }))

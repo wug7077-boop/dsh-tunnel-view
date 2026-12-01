@@ -101,7 +101,7 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
   const { slots, vegetationInputs, vegetationRenderer, surfacePresets } = await response.json()
   assert.equal(vegetationRenderer, null)
   assert.equal(reads, 1)
-  assert.deepEqual(vegetationInputs['9757/9764'], input)
+  assert.deepEqual(vegetationInputs['assets:9757/9764'], input)
   assert.deepEqual(surfacePresets, [surfacePreset])
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationBound), [true, true, undefined])
   assert.deepEqual(slots[0].geometries.map(row => row.vegetationEnabled), [true, true, undefined])

@@ -26,8 +26,11 @@ function editDraft(value) {
   if (active !== 'new' && equal(value, savedRecord(active))) store.discard(active)
   else store.set(active, value, base())
 }
-const target = x => ({ modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
-const label = x => `${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
+const source = x => x.model.assetSource ?? 'assets'
+const unavailable = x => source(x) === 'terrain' && x.model.glbUrl === null
+const unavailableMessage = '地形插件未启用，暂不可预览或新建地形绑定'
+const target = x => ({ assetSource: source(x), modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
+const label = x => `${source(x) === 'terrain' ? '地形 · ' : ''}${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
 const targetKey = x => JSON.stringify(target(x))
 const visibleTargets = () => targets.filter(targetFilter)
 const selectedBindingTarget = () => visibleTargets().find(x => targetKey(x) === $('allTargets').value)
@@ -39,9 +42,10 @@ const bindingLabel = x => {
 }
 function updateBindingControls() {
   const selection = selectedBindingTarget()
-  $('bind').disabled = !selection || !rows().some(row => row.id === active)
-  $('unbind').disabled = !selection || selection.mesh.presetId == null
-  for (const button of $('refs').querySelectorAll('[data-target-key]')) button.disabled = restrictBindingActions && (!selection || button.dataset.targetKey !== targetKey(selection))
+  $('bindingAvailability').textContent = selection && unavailable(selection) ? unavailableMessage : ''
+  $('bind').disabled = !selection || unavailable(selection) || !rows().some(row => row.id === active)
+  $('unbind').disabled = !selection || unavailable(selection) || selection.mesh.presetId == null
+  for (const button of $('refs').querySelectorAll('[data-target-key]')) button.disabled = button.dataset.unavailable === 'true' || (restrictBindingActions && (!selection || button.dataset.targetKey !== targetKey(selection)))
 }
 function select(id) {
   disposePreview()
@@ -113,12 +117,12 @@ function render() {
   $('refs').replaceChildren(); $('targets').replaceChildren()
   refs(active).forEach(x => {
     const box = element('div', null, 'ref'); box.append(element('strong', label(x)))
-    const button = element('button', '复制预设并改绑此面'); button.dataset.targetKey = targetKey(x)
+    const button = element('button', '复制预设并改绑此面'); button.dataset.targetKey = targetKey(x); button.dataset.unavailable = String(unavailable(x))
     button.onclick = () => {
       const name = prompt('新预设名称', current().name + ' 副本')
       if (name && validDraft({ name, config: current().config })) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
     }
-    box.append(button); $('refs').append(box)
+    box.append(button); if (unavailable(x)) box.append(element('p', unavailableMessage, 'hint')); $('refs').append(box)
     const option = element('option', label(x)); option.value = String(targets.indexOf(x)); $('targets').append(option)
   })
   $('allTargets').replaceChildren()
@@ -132,9 +136,15 @@ function render() {
     if (showAssetCandidates) $('assetCandidates').append(element('p', description, 'hint'))
   }
   $('allTargets').value = [...$('allTargets').options].some(o => o.value === selectedTarget) ? selectedTarget : ''
-  $('openPreview').disabled = !refs(active).length
+  updatePreviewControls()
   $('delete').disabled = !p || refs(active).length > 0
   updateBindingControls()
+}
+function updatePreviewControls() {
+  const x = $('targets').selectedIndex < 0 ? undefined : targets[Number($('targets').value)]
+  const blocked = !x || unavailable(x)
+  $('openPreview').disabled = blocked
+  $('previewAvailability').textContent = x && unavailable(x) ? unavailableMessage : ''
 }
 function notice(title, lines, action, actionLabel = '确认') {
   $('noticeTitle').textContent = title
@@ -243,8 +253,8 @@ $('save').onclick = () => {
 }
 $('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
 $('allTargets').onchange = updateBindingControls
-$('bind').onclick = () => { const x = selectedBindingTarget(); if (x && active !== 'new') mutate({ operation: 'bind', target: target(x), presetId: active }) }
-$('unbind').onclick = () => { const x = selectedBindingTarget(); if (x && x.mesh.presetId != null) mutate({ operation: 'bind', target: target(x), presetId: null }) }
+$('bind').onclick = () => { const x = selectedBindingTarget(); if (x && !unavailable(x) && active !== 'new') mutate({ operation: 'bind', target: target(x), presetId: active }) }
+$('unbind').onclick = () => { const x = selectedBindingTarget(); if (x && !unavailable(x) && x.mesh.presetId != null) mutate({ operation: 'bind', target: target(x), presetId: null }) }
 $('dismiss').onclick = () => $('notice').close()
 $('admin-menu-toggle').onclick = () => document.body.toggleAttribute('data-menu-open')
 $('templates').onclick = async () => {
@@ -294,14 +304,14 @@ document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () =>
 })
 $('openPreview').onclick = async () => {
   const x = targets[Number($('targets').value)], p = rows().find(row => row.id === active)
-  if (!x || !p) return
+  if (!x || !p || unavailable(x)) return
   disposePreview()
   const generation = previewGeneration
   $('savedStatus').textContent = $('draftStatus').textContent = '正在加载预览…'
   try {
     const { createVegetationPreview } = await import('/twin/vegetation-config/preview.js')
     if (generation !== previewGeneration) return
-    const model = { modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, glbUrl: x.model.glbUrl }
+    const model = { assetSource: source(x), modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, glbUrl: x.model.glbUrl }
     const binding = { meshNodeId: x.mesh.meshNodeId, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex }
     const snapshots = [['saved', clone(p.config)], ['draft', clone(current().config)]]
     await Promise.all(snapshots.map(async ([source, config]) => {
@@ -320,17 +330,17 @@ $('openPreview').onclick = async () => {
   } catch (error) { if (generation === previewGeneration) $('savedStatus').textContent = $('draftStatus').textContent = error.message }
 }
 $('camera').onchange = () => previews.forEach(preview => preview.setCamera($('camera').value))
-$('targets').onchange = disposePreview
+$('targets').onchange = () => { disposePreview(); updatePreviewControls() }
 window.addEventListener('beforeunload', event => { if (store.pending.size) { event.preventDefault(); event.returnValue = '' } })
 window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview() })
 try {
   await load()
   const q = new URLSearchParams(location.search)
   const indexKeys = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']
-  const hasIdentity = q.has('modelId') || q.has('versionId') || q.has('assetMeshId') || indexKeys.some(key => q.has(key)) || q.has('sha256')
+  const hasIdentity = q.has('assetSource') || q.has('modelId') || q.has('versionId') || q.has('assetMeshId') || indexKeys.some(key => q.has(key)) || q.has('sha256')
   const hasIndices = indexKeys.every(key => q.has(key))
   const partialIndices = indexKeys.some(key => q.has(key)) && !hasIndices
-  const matchesScope = x => String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (!q.has('assetMeshId') || String(x.mesh.assetMeshId) === q.get('assetMeshId'))
+  const matchesScope = x => source(x) === (q.get('assetSource') ?? 'assets') && String(x.model.modelId) === q.get('modelId') && String(x.model.versionId) === q.get('versionId') && (!q.has('sha256') || x.model.sha256 === q.get('sha256')) && (!q.has('assetMeshId') || String(x.mesh.assetMeshId) === q.get('assetMeshId'))
   const candidates = hasIdentity && !partialIndices ? targets.filter(matchesScope) : []
   const precise = hasIndices ? candidates.filter(x => indexKeys.every(key => String(x.mesh[key]) === q.get(key))) : []
   const valid = hasIdentity && q.has('modelId') && q.has('versionId') && !partialIndices && (hasIndices ? precise.length === 1 : q.has('assetMeshId') && candidates.length > 0)
