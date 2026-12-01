@@ -71,7 +71,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 
 | 装配 | profile | 条目 | 用途 |
 | --- | --- | --- | --- |
-| A | `e2e-a` | DSH Web 对话与脚本模型，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整、插件管理、数据字典，渲染器 | 01 的路由矩阵与资源比对，02 至 10、12 的联动与降级用例 |
+| A | `e2e-a` | DSH Web 对话与脚本模型，主插件（关闭 assets、formal 模块），独立资产、正式场景、场景验证、场景环境、植被、图像调整、插件管理、数据字典，渲染器 | 01 的路由矩阵与资源比对，02 至 10、12、14 的联动与降级用例 |
 | B | `e2e-b` | `local-web` 与 `dsh-tunnel-view/legacy-bundle` | 01 的兼容入口核对 |
 | C | `e2e-c-core-first`、`e2e-c-assets-first` | `local-web`，主插件（保留资产模块），独立资产，其余同 A；资产条目排在主插件之后、之前各一次 | 01 的重复挂载守卫核对 |
 | 仅数据字典 | `e2e-dictionaries-standalone` | `local-web` 与 `dsh-tunnel-view/dictionaries` | 12 的独立装配与原型对照 |
@@ -108,6 +108,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/11-dialogue-workbench.spec.mjs` | 工作台显式和单插件装配、在线停用、真实浏览器两轮试跑、预期反例、版本入组、批次失败项复跑、逐轮比较，以及两个尺寸的原型对照 |
 | `specs/12-dictionaries.spec.mjs` | 仅装配数据字典时的类别与条目维护、内置保护和输入校验；与资产联动时的类型候选、停用条目与已定型摆放、经插件管理停用后的降级与恢复；1440×1000、390×844、320×844 三个尺寸的原型对照 |
 | `specs/13-viewport-interaction.spec.mjs` | 默认 bundle 和浏览器模块实包比对、装饰与规则过滤、三档高亮、待归属回退、双击聚焦和真实工具打断。经插件管理验证专属双图、配置冲突和双屏就地生效、调试过滤与清空、停用与一键启用，以及 1440×900、390×844 原型对照 |
+| `specs/14-terrain.spec.mjs` | 从插件管理启用地形并上传两个 GLB 版本，切回历史版本、保存绑定，核对删除守卫、启停广播与双尺寸配置面板 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 

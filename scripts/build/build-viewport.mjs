@@ -24,3 +24,8 @@ await build({
   entryPoints: { 'viewport-extension': 'web/viewport-extension.js', 'config-panel': 'web/viewport-interaction/config-panel.js' },
   outdir: 'dist/web', bundle: true, minify: true, format: 'esm', target: 'es2022',
 })
+
+await build({
+  entryPoints: ['web/terrain/viewport-extension.js', 'web/terrain/config-panel.js'],
+  outdir: 'dist/web/terrain', bundle: true, minify: true, format: 'esm', target: 'es2022',
+})

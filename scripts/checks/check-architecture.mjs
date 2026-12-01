@@ -11,6 +11,8 @@ const verification = 'src/scene-verification-plugin.ts'
 const environment = 'src/scene-environment-plugin.ts'
 const imageAdjustments = 'src/image-adjustments-plugin.ts'
 const viewportInteraction = 'src/viewport-interaction-plugin.ts'
+const terrain = 'src/terrain-plugin.ts'
+const terrainPrivate = [terrain, 'src/terrain-store.ts', 'src/terrain-storage.ts', 'src/terrain-detail-diagrams.ts']
 const vegetation = 'src/vegetation-plugin.ts'
 const pluginManager = 'src/plugin-manager-plugin.ts'
 const dictionaries = 'src/dictionaries-plugin.ts'
@@ -25,11 +27,11 @@ const srcLayers = new Map([
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
     'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract', 'plugin-detail-contract',
-    'viewport-interaction-contract', 'viewport-interaction-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
+    'viewport-interaction-contract', 'viewport-interaction-rules', 'terrain-contract', 'terrain-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
-    'dialogue-capability-registry', 'plugin-detail-registry']
+    'dialogue-capability-registry', 'plugin-detail-registry', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
@@ -41,6 +43,7 @@ const srcLayers = new Map([
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
   ...viewportInteractionPrivate.map(m => [m, 'L3:viewportInteraction']),
+  ...terrainPrivate.map(m => [m, 'L3:terrain']),
   ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']
     .map(m => [m, 'L3:workbench']),
   ...[pluginManager, 'src/plugin-manager-catalog.ts', 'src/plugin-manager-runtime.ts']
@@ -82,7 +85,7 @@ const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-
   ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
     'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager',
-    'dictionaries', 'dictionaries-contract', 'plugin-detail-contract', 'viewport-interaction', 'viewport-interaction-contract']
+    'dictionaries', 'dictionaries-contract', 'plugin-detail-contract', 'viewport-interaction', 'viewport-interaction-contract', 'terrain', 'terrain-contract']
     .map(name => 'dsh-tunnel-view/' + name)]
 const extensions = ['.ts', '.tsx', '.js', '.jsx']
 const aliases = { '@shared': 'frontend/src/shared', '@admin': 'frontend/src/admin', legacy: 'frontend/src/admin/domains/seedthree' }
@@ -97,6 +100,20 @@ function boundaries(modules) {
       rejects: target => target === imageAdjustments },
     { from: [imageAdjustments], rule: '图像调整插件独立提供设置和管理页面。',
       rejects: target => [main, formal, assets, verification, environment, 'src/formal-scene.ts'].includes(target) },
+    { from: modules.filter(module => /^(src|web|frontend)\//.test(module) && !terrainPrivate.includes(module)),
+      rule: '地形插件独立装配，宿主和其他领域只使用地形公开契约。', direct: true,
+      rejects: target => terrainPrivate.includes(target) },
+    { from: terrainPrivate, rule: '地形插件只经下层契约和基础设施访问其他服务。',
+      rejects: target => /^(web|frontend)\//.test(target) || layerOf(target) === 'L4' ||
+        (layerOf(target)?.startsWith('L3:') && !terrainPrivate.includes(target)) },
+    { from: modules.filter(module => /^(src|web|frontend)\//.test(module) && !module.startsWith('web/terrain/')),
+      rule: '独立地形面板和视口扩展通过受保护模块 URL 加载。', direct: true,
+      rejects: target => target.startsWith('web/terrain/') },
+    { from: modules.filter(module => module.startsWith('web/terrain/')),
+      rule: '地形浏览器模块只复用本域资源与纯规则。', direct: true,
+      rejects: target => !target.startsWith('web/terrain/') && !['src/terrain-rules.ts', 'src/terrain-contract.ts', 'three'].includes(target) },
+    { from: ['src/terrain-rules.ts'], rule: '地形纯规则只依赖领域错误和地形契约。', direct: true,
+      rejects: target => !['src/domain-error.ts', 'src/terrain-contract.ts'].includes(target) },
     { from: modules.filter(module => /^(src|web|frontend)\//.test(module) && !viewportInteractionPrivate.includes(module)),
       rule: '视口交互插件由 Profile 或插件管理独立装配，其他模块只使用公开契约与纯规则。', direct: true,
       rejects: target => viewportInteractionPrivate.includes(target) },
@@ -170,6 +187,8 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/environment') return environment
   if (specifier === 'dsh-tunnel-view/image-adjustments') return imageAdjustments
   if (specifier === 'dsh-tunnel-view/image-adjustments-contract') return 'src/image-adjustments-contract.ts'
+  if (specifier === 'dsh-tunnel-view/terrain') return terrain
+  if (specifier === 'dsh-tunnel-view/terrain-contract') return 'src/terrain-contract.ts'
   if (specifier === 'dsh-tunnel-view/viewport-interaction') return viewportInteraction
   if (specifier === 'dsh-tunnel-view/viewport-interaction-contract') return 'src/viewport-interaction-contract.ts'
   if (specifier === 'dsh-tunnel-view/environment-contract') return 'src/scene-environment-contract.ts'

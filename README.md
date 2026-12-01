@@ -279,6 +279,10 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。同源 `POST` 提交 `{containerId, revision, smaa, bloom}`，其他人已保存时返回 HTTP 409。停用插件会移除菜单和设置接口，大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
 
+## 地形模型与容器绑定
+
+在「系统管理 → 插件管理」启用可选插件「地形」，打开详情中的「插件配置项」。新建模型后选择 GLB 文件并填写版本号，上传完成即成为当前版本。历史版本可以切回。在容器表单中选择模型、设置位姿与远距弯曲并保存。网格名前缀留空时，弯曲作用于整个地形模型。删除模型前请先解除容器与其他在线插件的引用。部署参数、受保护的 HTTP 接口与扩展工厂见[地形插件参考](docs/reference/plugins.md#独立地形插件)。
+
 ## 视口交互配置
 
 默认装配的视口交互插件为全线大屏和作业三屏提供点击高亮与双击聚焦。可按摆放、工程段或单体选中，拖动、滚轮或切换视角可中断聚焦。配置和最近 200 条调试记录经受保护的 `/twin/api/viewport-interaction` 读取。通过插件管理停用后，大屏恢复基础单击选中。 [装配方式与 API](docs/reference/plugins.md#视口交互配置)

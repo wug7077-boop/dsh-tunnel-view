@@ -556,6 +556,7 @@
       "vegetation-vocabulary.test.js",
       "vegetation.test.js",
       "viewport-core.test.js",
+      "terrain.test.js",
       "viewport-interaction-rules.test.js",
       "viewport-interaction.test.js",
       "workspace-shell.test.js"
@@ -573,7 +574,8 @@
       { "file": "10-assembly-business-binding.spec.mjs", "scope": "普通摆放定型、业务实例主绑定、状态/资料保存与事件流刷新" },
       { "file": "11-dialogue-workbench.spec.mjs", "scope": "会话能力目录浏览、版本化用例试跑、回归集发布与失败项复跑" },
       { "file": "12-dictionaries.spec.mjs", "scope": "数据字典独立装配维护与内置保护、与资产联动的类型候选、停用降级与恢复、三尺寸原型对照" },
-      { "file": "13-viewport-interaction.spec.mjs", "scope": "拾取、选中与聚焦、真实工具打断、停用回退、视口交互详情、配置热更新及调试" }
+      { "file": "13-viewport-interaction.spec.mjs", "scope": "拾取、选中与聚焦、真实工具打断、停用回退、视口交互详情、配置热更新及调试" },
+      { "file": "14-terrain.spec.mjs", "scope": "地形默认停用、一键启停、两阶段上传与历史版本、容器绑定、广播和双尺寸原型对照" }
     ],
     "rendererScripts": [
       "build.mjs",
@@ -592,7 +594,7 @@
     const kpis = [
       { cls: '', title: 'scripts/ 六大子目录', num: totalScripts + ' 文件', desc: 'build(3) checks(3) tools(5) verify(36) diag(9) fix(10)' },
       { cls: 'k-check', title: '串行静态门禁', num: '4 项强制', desc: 'architecture · types · dead-modules · shared-sync' },
-      { cls: 'k-e2e', title: '主包 test/ 单测', num: manifest.unitTests.length + ' 文件', desc: '覆盖 Cordis、架构、存储隔离与文档自检' },
+      { cls: 'k-e2e', title: '主包 test/ 单测', num: manifest.unitTests.length + ' 文件', desc: '覆盖 Cordis、架构、地形双模式仓储、存储隔离与文档自检' },
       { cls: 'k-tool', title: '隔离实包 e2e/specs/', num: manifest.e2eSpecs.length + ' 份规格', desc: '双包 tarball + 临时 DSH_HOME + Playwright' },
       { cls: 'k-verify', title: '渲染包脚本与单测', num: manifest.rendererScripts.length + ' 脚本 / 27 用例', desc: 'packages/dsh-seedthree-renderer 独立验收' },
     ]

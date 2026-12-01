@@ -195,6 +195,25 @@ test('五层默认拒绝白名单拦截越层依赖、横向插件互引和未�
   ]) assert.ok(reported.includes(chain), chain)
 })
 
+test('地形仓储、浏览器扩展和公共 GLB 解析遵守双向隔离', t => {
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/index.ts': 'import "dsh-tunnel-view/terrain"',
+    'src/glb-inspect.ts': 'import "./management/model-bounds.js"',
+    'src/terrain-store.ts': 'import "./management/storage.js"',
+    'src/formal-scene.ts': 'import "dsh-tunnel-view/terrain-contract"',
+    'src/terrain-rules.ts': 'import "three"',
+    'web/formal-scene.js': 'import "./terrain/viewport-extension.js"',
+    'web/terrain/viewport-extension.js': 'import "../viewport-core.js"',
+  }), { strictLayers: true })
+  const pairs = violations.map(({ chain }) => chain.join(' '))
+  for (const pair of [
+    'src/index.ts src/terrain-plugin.ts', 'src/glb-inspect.ts src/management/model-bounds.ts',
+    'src/terrain-store.ts src/management/storage.ts', 'src/terrain-rules.ts three',
+    'web/formal-scene.js web/terrain/viewport-extension.js', 'web/terrain/viewport-extension.js web/viewport-core.js',
+  ]) assert.ok(pairs.includes(pair), pair)
+  assert.ok(!pairs.includes('src/formal-scene.ts src/terrain-contract.ts'))
+})
+
 test('视口交互插件双向隔离，正式场景可读契约，验证视口和内核保持通用', t => {
   const { violations } = checkArchitecture(fixture(t, {
     'src/index.ts': 'import "dsh-tunnel-view/viewport-interaction"',

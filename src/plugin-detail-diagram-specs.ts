@@ -326,6 +326,33 @@ const architectures: Record<string, () => string> = {
     ['apply', 'page'], ['page', 'api'], ['api', 'save'], ['service', 'formal'],
   ]),
 
+  terrain: () => layout([
+    {
+      title: '装配与仓储', idPrefix: 'host', nodes: [
+        { id: 'apply', name: '地形插件', subtitle: '独立启停', description: '提供地形只读服务并登记四页签详情。', source: 'src/terrain-plugin.ts#apply' },
+        { id: 'directory', name: '正式容器目录', subtitle: '服务或备用文件', description: '读取可用容器及其名称。', source: 'src/terrain-plugin.ts#containers' },
+        { id: 'store', name: '地形仓储', subtitle: '远端或本地', description: '独立连接与对象前缀保存模型、版本和绑定。', source: 'src/terrain-storage.ts#connectTerrainStorage' },
+      ],
+    },
+    {
+      title: '版本与绑定', idPrefix: 'model', nodes: [
+        { id: 'upload', name: '两阶段上传', subtitle: '一次性令牌 · SHA-256', description: '预留版本后流式校验并发布，更新当前版本。', source: 'src/terrain-store.ts#upload' },
+        { id: 'inspect', name: '共享 GLB 解析', subtitle: 'primitive 与包围盒', description: '检查外链并提取各网格的逐面标识。', source: 'src/glb-inspect.ts#inspectGlbStream' },
+        { id: 'binding', name: '解析容器绑定', subtitle: '模型、位姿与弯曲', description: '通过绑定和当前版本解析容器地形。', source: 'src/terrain-store.ts#resolveForContainer' },
+      ],
+    },
+    {
+      title: '页面与接口', idPrefix: 'api', nodes: [
+        { id: 'panel', name: '地形配置面板', subtitle: '插件管理 → 插件配置项', description: '上传模型、切换版本、保存容器配置。', source: 'web/terrain/config-panel.js#mountPluginConfigPanel' },
+        { id: 'api', name: '受保护 API', subtitle: '/twin/api/terrain', description: '提供模型、版本、容器、诊断与流式文件接口。', source: 'src/terrain-contract.ts#terrainApiPath' },
+        { id: 'bend', name: '视口扩展', subtitle: '世界原点远距弯曲', description: '地形顶点下弯和淡出，普通摆放沿世界 Y 轴平移。', source: 'web/terrain/viewport-extension.js#createTerrainViewportExtension' },
+      ],
+    },
+  ], [
+    ['apply', 'store'], ['apply', 'directory'], ['directory', 'binding'], ['store', 'upload'], ['upload', 'inspect'],
+    ['store', 'binding'], ['panel', 'api'], ['api', 'upload'], ['api', 'binding'], ['binding', 'bend'],
+  ]),
+
   vegetation: () => layout([
     {
       title: '装配与存储',

@@ -262,7 +262,7 @@
       <span class="badge">dsh-tunnel-view · 架构全景（非插件模块）</span>
       <h1>非插件模块全景图：服务端共享底座 + 前端与 3D 视口模块</h1>
       <p class="subtitle">
-        回答「除 13 个 DSH 插件入口外，本仓的服务端共享层、前端双栈、3D 视口三层内核、跨包同步源码与数据夹具如何分层协作，并由哪些机检门禁守住边界」。点击架构图区块或切换标签页可逐项查看文件清单与依赖红线。
+        回答「除 14 个 DSH 插件入口外，本仓的服务端共享层、前端双栈、3D 视口三层内核、跨包同步源码与数据夹具如何分层协作，并由哪些机检门禁守住边界」。点击架构图区块或切换标签页可逐项查看文件清单与依赖红线。
       </p>
       <div class="kpis" id="kpi-strip"></div>
     </header>
@@ -291,7 +291,7 @@
             </g>
             <g class="node-btn" data-layer="L3">
               <rect class="node-frame" x="262" y="44" width="348" height="52" rx="7" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5" />
-              <text x="274" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L3 独立业务插件私有实现（11 个隔离域）</text>
+              <text x="274" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L3 独立业务插件私有实现（12 个隔离域）</text>
               <text x="274" y="83" font-size="11" fill="#6b7280">严禁 L3 横向互引 · 跨插件只经 L1 契约 + Cordis 服务</text>
             </g>
 
@@ -301,8 +301,8 @@
             <!-- L2 -->
             <g class="node-btn active" data-layer="L2">
               <rect class="node-frame" x="16" y="136" width="608" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8" />
-              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（12 个非插件模块）</text>
-              <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航 · 静态托管 · 鉴权路由 · 分桶写锁 · 只读目录 · 会话能力与插件详情登记</text>
+              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（14 个非插件模块）</text>
+              <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航 · 静态托管 · 鉴权路由 · 分桶写锁 · 只读目录 · 详情登记 · GLB 头解析与存储配置</text>
               <text x="32" y="198" font-size="10.5" fill="#b45309">允许导入：L0、L1、L2 ｜ 禁止导入：L3、L4</text>
             </g>
 
@@ -311,8 +311,8 @@
             <!-- L1 -->
             <g class="node-btn" data-layer="L1">
               <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
-              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（19 个非插件模块）</text>
-              <text x="32" y="282" font-size="11.5" fill="#134e4a">11 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话工作台与视口交互纯规则</text>
+              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（21 个非插件模块）</text>
+              <text x="32" y="282" font-size="11.5" fill="#134e4a">12 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话、视口交互与地形纯规则</text>
               <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
             </g>
 
@@ -487,6 +487,8 @@
         { "path": "src/scene-environment-contract.ts", "note": "公开包导出 ./environment-contract：环境服务与 PresetReferenceProvider 反向引用协议" },
         { "path": "src/formal-scene-contract.ts", "note": "公开包导出 ./formal-scene-contract：正式容器只读目录与视口操作契约" },
         { "path": "src/image-adjustments-contract.ts", "note": "公开包导出 ./image-adjustments-contract：图像调整只读快照服务契约" },
+        { "path": "src/terrain-contract.ts", "note": "公开包导出 ./terrain-contract，提供已发布地形、容器解析与引用守卫" },
+        { "path": "src/terrain-rules.ts", "note": "校验位姿、网格前缀与弯曲参数，计算以世界原点为中心的 Y 位移" },
         { "path": "src/viewport-interaction-contract.ts", "note": "公开包导出 ./viewport-interaction-contract：视口交互配置快照、候选与调试事件契约" },
         { "path": "src/viewport-interaction-rules.ts", "note": "视口交互配置校验、容器覆盖、拾取与聚焦纯规则" },
         { "path": "src/dictionaries-contract.ts", "note": "公开包导出 ./dictionaries-contract：数据字典只读服务 tunnelDictionaries 与类别、条目、摆放对象类型契约" },
@@ -499,6 +501,8 @@
         { "path": "src/plugin-detail-diagram-specs.ts", "note": "各插件专属功能架构图的声明式规格：三列泳道、真实代码锚点与处理步骤" }
       ],
       "L2": [
+        { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒" },
+        { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，连接由每个领域自行建立" },
         { "path": "src/web-resource.ts", "note": "受保护 HTTP 路由注册（auth: required）、同源校验 allowOrigin 与请求体读取" },
         { "path": "src/workspace-shell.ts", "note": "根作用域共享微内核工作台壳层（5 菜单分组、顶栏、侧栏动态渲染）" },
         { "path": "src/admin-pages.ts", "note": "各业务作用域管理页模板异步加载、共享静态资源引用计数与路由注册" },
@@ -532,7 +536,7 @@
         "web/scene-image-adjustments.js",
         "web/gltf-primitive-identity.js"
       ],
-      "pluginExtensions": ["web/viewport-extension.js"]
+      "pluginExtensions": ["web/viewport-extension.js", "web/terrain/viewport-extension.js"]
     },
     "frontendDomains": [
       { "id": "assembly-management", "name": "装配管理", "desc": "工程对象树、直属成员、递归摆放与业务绑定面板" },
@@ -559,7 +563,7 @@
     // 1. KPI 概览
     const kpis = [
       { cls: '', title: '服务端 L0 纯领域', num: manifest.serverBase.L0.length + ' 模块', desc: '零 Node I/O、零 Cordis、纯算法' },
-      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 11 个对外 *-contract 导出' },
+      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 12 个对外 *-contract 导出' },
       { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁、详情登记' },
       { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: '5 基础环境栈 + 7 正式扩展' },
       { cls: 'k-fe', title: '前端隔离域 & 同步源码', num: manifest.frontendDomains.length + ' 域 / ' + manifest.sharedSyncFiles.length + ' 同步', desc: '禁止跨领域互引 + SHA-256 强同步' },
@@ -587,25 +591,26 @@
         files: manifest.serverBase.L0,
       },
       L1: {
-        title: 'L1 公开契约、领域错误与纯规则（19 个模块）',
+        title: 'L1 公开契约、领域错误与纯规则（21 个模块）',
         allow: 'L0、L1',
         deny: '禁止 node:*、L2、L3、L4',
         gate: 'check:architecture（L1 零 Node 内置模块拦截）',
         files: manifest.serverBase.L1,
       },
       L2: {
-        title: 'L2 壳层与宿主基础设施（12 个模块）',
+        title: 'L2 壳层与宿主基础设施（14 个模块）',
         allow: 'L0、L1、L2',
         deny: '禁止导入任何 L3 插件或 L4 组合入口',
         gate: 'check:architecture + test/workspace-shell.test.js + test/plugin-manager.test.js',
         files: manifest.serverBase.L2,
       },
       L3: {
-        title: 'L3 独立业务插件私有实现（11 个隔离域，边界参照）',
+        title: 'L3 独立业务插件私有实现（12 个隔离域，边界参照）',
         allow: 'L0、L1、L2 与本域私有模块',
         deny: '严禁横向导入其它 L3 域或 L4',
         gate: 'check:architecture + pluginDirectory 单一事实源',
         files: [
+          { path: 'L3:terrain', note: '可选地形插件、独立仓储、详情面板与只读地形服务' },
           { path: 'L3:line / assets(src/management/*) / environment', note: '线路读面、资产空间 PG+MinIO 与工程业务实例、环境预设' },
           { path: 'L3:formal / verification / vegetation', note: '正式大屏与对话视口工具、验证大屏与回执、植被编辑器与绑定' },
           { path: 'L3:imageAdjustments / workbench / pluginManager', note: 'SMAA/Bloom 后处理配置、会话能力工作台、插件运行时管理' },
@@ -652,7 +657,7 @@
       ...manifest.viewport.entries.map(p => ({ cat: 'viewport', catLabel: '3D 视口入口', path: p, note: p.includes('verification') ? '单模型 GLB 验证入口（构建产物不含正式实现）' : '正式大屏视口入口（注入地形、合批、植被、后处理、拾取扩展）', gate: 'build-viewport + viewport-core.test.js' })),
       ...manifest.viewport.baseEnvStack.map(p => ({ cat: 'viewport', catLabel: '基础环境栈', path: p, note: '由 viewport-core.js 统一托管的通用 3D 环境子模块', gate: 'build-viewport' })),
       ...manifest.viewport.formalExtensions.map(p => ({ cat: 'viewport', catLabel: '正式视口扩展', path: p, note: '仅在 scene-viewport.js 装配的正式大屏能力，禁止被内核或验证入口导入', gate: 'check:architecture' })),
-      ...manifest.viewport.pluginExtensions.map(p => ({ cat: 'viewport', catLabel: '插件浏览器模块', path: p, note: '正式大屏经可选服务快照发现，按需安装拾取、工程选中、双击聚焦与配置热更新', gate: 'viewport-core.test.js + e2e/13-viewport-interaction' })),
+      ...manifest.viewport.pluginExtensions.map(p => ({ cat: 'viewport', catLabel: '插件浏览器模块', path: p, note: p.includes('/terrain/') ? '地形材质下弯、淡出与普通对象的刚性位移' : '拾取、工程选中、双击聚焦与配置热更新', gate: p.includes('/terrain/') ? 'terrain.test.js' : 'viewport-core.test.js + e2e/13-viewport-interaction' })),
       { cat: 'frontend', catLabel: '原生工作台基座', path: 'web/open-design.css · web/workspace-menu.js · web/admin-query.js', note: '全部管理页共用的视觉基座、窄屏抽屉菜单脚本与线路参数透传工具', gate: 'e2e/02-workspace-shell' },
       { cat: 'frontend', catLabel: 'React 共享底座', path: 'frontend/src/shared/{api,diagnostics,navigation,types,utils,validation,ws}', note: '管理域共享 API 客户端、诊断上报、导航桥接与类型定义', gate: 'check:types + check:dead-modules' },
       { cat: 'frontend', catLabel: 'React 壳层与主题', path: 'frontend/src/admin/{components,theme,management.tsx,vegetation-editor.tsx}', note: 'AntD Open Design 主题、受限页脚手架与 esbuild 多入口', gate: 'check:types + check:dead-modules' },
