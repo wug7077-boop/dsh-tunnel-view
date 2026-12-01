@@ -321,7 +321,8 @@ test('模型下载失败时回执带上服务端原因', async t => {
 test('内核与验证入口不含正式实现，验证产物不打包正式代码', () => {
   // 禁止的不只是导入：内核里不留按 run.geometries 分流的双模分支，也不出现正式场景的概念。
   for (const name of ['viewport-core.js', 'verification-viewport.js']) {
-    assert.doesNotMatch(readFileSync(new URL(name, web), 'utf8'), /run\.geometries|formal|imageAdjust|seedthree|vegetation|terrain/i, name)
+    assert.doesNotMatch(readFileSync(new URL(name, web), 'utf8'),
+      /run\.geometries|formal|imageAdjust|seedthree|vegetation|terrain|viewportInteraction|animateCameraTo|selectionFallback/i, name)
   }
   const formal = readFileSync(new URL('../dist/web/scene-viewport.js', import.meta.url), 'utf8')
   const verification = readFileSync(new URL('../dist/web/verification-viewport.js', import.meta.url), 'utf8')
@@ -338,8 +339,15 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
     ['渐进首帧', /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/],
     ['模型身份标注', /gltfPrimitive/],
     ['选中描边', /selectedPlacementIds/],
+    ['可替换交互与平滑运镜', /setInteraction|animateCameraTo|cameraAnimating/],
   ]) {
     assert.match(formal, marker, label)
     assert.doesNotMatch(verification, marker, label)
+  }
+  const plugin = readFileSync(new URL('../dist/web/viewport-extension.js', import.meta.url), 'utf8')
+  for (const marker of [/tunnel-viewport-interaction/, /selection-fallback/, /double-click-focus/]) {
+    assert.match(plugin, marker)
+    assert.doesNotMatch(formal, marker)
+    assert.doesNotMatch(verification, marker)
   }
 })

@@ -177,6 +177,7 @@ async function main() {
   const { grep, scenarios } = modes[mode]
   const includeDialogue = !specs.length || specs.includes('11-dialogue-workbench')
   const includeDictionaries = !specs.length || specs.includes('12-dictionaries')
+  const includeViewport = !specs.length || specs.includes('13-viewport-interaction')
   const runId = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z-' + mode
   const artifacts = join(sandbox.repoRoot, 'e2e', 'artifacts', runId)
   await mkdir(dirname(artifacts), { recursive: true })
@@ -265,8 +266,13 @@ async function main() {
       const tarballs = await sandbox.pack(run)
       report.sandbox.tarballs = tarballs
       for (const scenario of scenarios) await sandbox.install(run, scenario, tarballs)
+      if (includeViewport) await sandbox.install(run, sandbox.viewportDefaultScenario, tarballs)
       for (const scenario of scenarios) {
         const host = await sandbox.start(run, scenario)
+        console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
+      }
+      if (includeViewport) {
+        const host = await sandbox.start(run, sandbox.viewportDefaultScenario)
         console.log(`宿主 ${host.profile} 就绪：${host.origin}（${host.readyMs} ms）`)
       }
       if (includeDialogue) {

@@ -9,7 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
-import { viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
+import { viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
 const emptyCandidates = { metaModels: [], models: [], placements: [] }
 
@@ -74,12 +74,16 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   const mounted = await Promise.allSettled(fibers.map(fiber => fiber.await()))
   assert.equal(mounted.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(mounted.find(result => result.status === 'rejected').reason.message, /请勿重复挂载/)
-  assert.equal(routes.size, 1)
+  assert.equal(routes.size, 2)
 
   const { containers, ...snapshot } = await request()
   assert.deepEqual(containers, [{ id: 'offline', name: '离线容器' }])
   assert.equal(snapshot.revision, 1)
-  assert.equal(snapshot.extensionModuleUrl, null)
+  assert.equal(snapshot.extensionModuleUrl, viewportInteractionModuleUrl)
+  const module = await routes.get(viewportInteractionModuleUrl).resource(new Request('http://localhost' + viewportInteractionModuleUrl))
+  assert.equal(module.headers.get('content-type'), 'application/javascript; charset=utf-8')
+  assert.equal(module.headers.get('cache-control'), 'no-store')
+  assert.match(await module.text(), /watchViewportInteraction/)
   const service = ctx.get(viewportInteractionService)
   assert.deepEqual(await service.read(), snapshot)
   assert.deepEqual(await request('/candidates'), emptyCandidates)

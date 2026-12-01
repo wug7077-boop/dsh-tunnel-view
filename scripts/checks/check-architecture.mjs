@@ -109,7 +109,7 @@ function boundaries(modules) {
       rejects: seedthreeImplementation },
     { from: ['web/viewport-core.js', 'web/verification-viewport.js'],
       rule: '视口内核与单模型验证入口只含通用视口能力，不得依赖正式场景实现、图像后处理、视口交互插件或森林实现。',
-      rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\.|viewport-interaction[.-]/.test(target) || seedthreeImplementation(target) },
+      rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\.|viewport-interaction[.-]|viewport-extension\./.test(target) || seedthreeImplementation(target) },
     { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
       rejects: target => target === environment },
     { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',

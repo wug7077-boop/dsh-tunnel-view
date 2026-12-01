@@ -75,6 +75,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | B | `e2e-b` | `local-web` 与 `dsh-tunnel-view/legacy-bundle` | 01 的兼容入口核对 |
 | C | `e2e-c-core-first`、`e2e-c-assets-first` | `local-web`，主插件（保留资产模块），独立资产，其余同 A；资产条目排在主插件之后、之前各一次 | 01 的重复挂载守卫核对 |
 | 仅数据字典 | `e2e-dictionaries-standalone` | `local-web` 与 `dsh-tunnel-view/dictionaries` | 12 的独立装配与原型对照 |
+| 默认视口交互 | `e2e-viewport-default` | 安装得到的默认 bundle，附 DSH Web 与脚本模型。Profile 只给主插件配置合成资产、线路和正式场景目录 | 13 的点击、运镜、真实工具回执与热停用 |
 
 ## 最小种子
 
@@ -106,6 +107,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/10-assembly-business-binding.spec.mjs` | 工程段绑定与失效恢复、逐摆放定型（字典预置类型与自定义类型各一）、同类及唯一绑定、元模型原实例号、移段和解绑后状态资料回读。记录 1440×1000、390×844 的段和摆放业务详情截图与布局 |
 | `specs/11-dialogue-workbench.spec.mjs` | 工作台显式和单插件装配、在线停用、真实浏览器两轮试跑、预期反例、版本入组、批次失败项复跑、逐轮比较，以及两个尺寸的原型对照 |
 | `specs/12-dictionaries.spec.mjs` | 仅装配数据字典时的类别与条目维护、内置保护和输入校验；与资产联动时的类型候选、停用条目与已定型摆放、经插件管理停用后的降级与恢复；1440×1000、390×844、320×844 三个尺寸的原型对照 |
+| `specs/13-viewport-interaction.spec.mjs` | 默认 bundle 和浏览器模块实包比对、装饰与规则过滤、三档高亮和待归属回退、限距抬升与地形校正、拖拽与真实 `tw_assembly_view` 打断、插件管理热停用 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。
 
@@ -139,6 +141,14 @@ npm run test:e2e:smoke -- 12-dictionaries
 12 在仅装配数据字典的宿主上完成类别与条目的新增、编辑、启停和删除，核对内置条目不可删除、重复与非法输入被接口拒绝。页面从 [Open Design 归档](../docs/explanation/design/dictionaries-prototype/dictionaries.html)读取原型，在 1440×1000、390×844 和 320×844 分别对照类别与条目两栏、新增条目对话框和窄屏导航抽屉：两边都无横向溢出，桌面两栏左右并排、窄屏上下堆叠，对话框宽度与原型相差不超过 2 像素。两栏相对主区内容盒与原型比较，左沿相差不超过 2 像素，宽度占比相差不超过 0.5%。工作台壳层的主区内边距和原型的顶栏高度与页面不同，这两处带来的位置差异只记录不判定。
 
 联动用例在 A 上执行。数据字典排在资产之后装配，候选弹窗分「字典预置」与「自定义类型」。用例先让一个摆放按字典条目定型，再在另一处停用该条目，核对已打开的候选即时刷新、停用的条目不能保存、已定型的摆放不变；随后经插件管理停用数据字典，核对页面与接口下线、类型目录退回资产自身类型表，启用后联动恢复。
+
+### 正式视口交互
+
+```bash
+npm run test:e2e:packed -- 13-viewport-interaction
+````
+
+夹具包含同一点击射线前后的两次摆放、装饰元模型、跨段成员、可渲染的存量待归属摆放及低空弯曲阈值。配置经公开 API 写入并通过浏览器广播刷新。用例采样原生点击与运镜轨迹，实包 DSH 工具负责调度和回执，测试脚本模型提供固定的工具调用参数。
 
 ## 证据与失败排查
 

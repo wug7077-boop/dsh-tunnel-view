@@ -281,7 +281,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 ## 视口交互配置
 
-视口交互后端可从插件管理启用，提供独立的拾取与双击聚焦配置、容器覆盖和最近 200 条调试记录。配置保存在独立 SQLite 文件，读写通过受保护的 `/twin/api/viewport-interaction`。浏览器扩展在后续切片接入。[装配方式与 API](docs/reference/plugins.md#视口交互配置)
+默认装配的视口交互插件为全线大屏和作业三屏提供点击高亮与双击聚焦。可按摆放、工程段或单体选中，拖动、滚轮或切换视角可中断聚焦。配置和最近 200 条调试记录经受保护的 `/twin/api/viewport-interaction` 读取。通过插件管理停用后，大屏恢复基础单击选中。 [装配方式与 API](docs/reference/plugins.md#视口交互配置)
 
 ## 工作台导航与窄屏布局
 

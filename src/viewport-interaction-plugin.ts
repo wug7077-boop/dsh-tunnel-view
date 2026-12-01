@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -9,7 +9,7 @@ import { formalContainerDirectoryService } from './formal-scene-contract.js'
 import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
 import {
-  viewportInteractionPath, viewportInteractionService, viewportTelemetryLevels,
+  viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService, viewportTelemetryLevels,
   type ViewportInteractionCandidates, type ViewportInteractionConfig, type ViewportInteractionService,
   type ViewportInteractionSnapshot, type ViewportTelemetryEntry, type ViewportTelemetryLevel,
 } from './viewport-interaction-contract.js'
@@ -18,7 +18,7 @@ import {
   resolveViewportInteractionConfig, viewportPickRuleKey,
 } from './viewport-interaction-rules.js'
 import { openViewportInteractionStore } from './viewport-interaction-store.js'
-import { allowOrigin, readInput, registerProtectedHandler } from './web-resource.js'
+import { allowOrigin, readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
 export const name = 'dsh-tunnel-viewport-interaction'
 export const inject = ['webServer']
@@ -107,6 +107,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   }
   checkDuplicate()
   const fallback = environmentContainers(await loadFormalCatalog(config?.catalogFile))
+  const browserModule = await readFile(new URL('./web/viewport-extension.js', import.meta.url), 'utf8')
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const stateFile = config?.stateFile ?? join(home, 'data', 'viewport-interaction.sqlite')
   if (stateFile !== ':memory:') {
@@ -118,9 +119,13 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
 
   const store = openViewportInteractionStore(stateFile)
   ctx.effect(() => () => store.close())
+  ctx.effect(() => registerProtectedResource(ctx, viewportInteractionModuleUrl, async () => new Response(browserModule, {
+    headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store' },
+  })))
   const telemetry = createTelemetryBuffer()
   const snapshot = (stored: ReturnType<typeof store.read>, containerId?: string): ViewportInteractionSnapshot => ({
-    revision: stored.revision, config: resolveViewportInteractionConfig(stored.config, containerId), extensionModuleUrl: null,
+    revision: stored.revision, config: resolveViewportInteractionConfig(stored.config, containerId),
+    extensionModuleUrl: viewportInteractionModuleUrl,
   })
   const withContainers = (stored: ReturnType<typeof store.read>) => ({
     ...snapshot(stored), containers: (ctx.get(formalContainerDirectoryService)?.containers ?? fallback).map(({ id, name }) => ({ id, name })),

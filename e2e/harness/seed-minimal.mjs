@@ -88,6 +88,37 @@ export async function writeSeed(dataDir, repoRoot) {
   }
 }
 
+export const viewportFixture = {
+  initialCamera: { name: '总览', position: [0, 10, 220], target: [0, 30, 0] },
+  terrain: { modelId: 2, name: 'E2E 视口地形', position: [100, 0, 55], radius: 12000 },
+  pending: { id: 19, modelId: 1, name: 'E2E 待归属摆放', position: [124, 0, -55] },
+}
+
+export async function writeViewportSeed(seed, repoRoot) {
+  const { initialCamera, terrain, pending } = viewportFixture
+  const catalog = JSON.parse(await readFile(join(repoRoot, 'fixtures/formal-scene/catalog.json'), 'utf8'))
+  catalog.legacyAssets = []
+  catalog.cameraRules = catalog.containers.map(container => ({ owner: { templateId: container.id }, enabled: true,
+    params: { presets: [initialCamera, { ...initialCamera, name: '高位', position: [0, 85, 220] }] } }))
+  const overview = catalog.containers.find(row => row.id === 'scene-s0')
+  overview.definition.assetRefs.meshRefs = [{ modelId: terrain.modelId, meshPattern: 'E2E' }]
+  catalog.terrainRules = [{ owner: { templateId: overview.id }, enabled: true, params: {
+    enabled: true, mode: 'altitude', radius: terrain.radius, altitude: { enterHeight: 31.5, exitHeight: 28 }, fadeStart: 500, fadeEnd: 1000,
+  } }]
+  const file = join(dirname(seed.formalSpaces), 'viewport-catalog.json')
+  await writeFile(file, JSON.stringify(catalog) + '\n')
+  // 存量摆放合法可渲染，但旧数据挂在线路而非工程段下。新摆放走公开 API，无法再创建这种归属。
+  await writeFile(join(seed.management, 'catalog.json'), JSON.stringify({
+    schemaVersion: 1, nextId: 1_000_000, templates: [], resources: [], spaces: [],
+    models: [[pending.modelId, modelName], [terrain.modelId, terrain.name]].map(([id, name]) => ({
+      id, name, enabled: true, tagIds: [], createdAt: '2026-01-01T00:00:00.000Z', currentVersionId: null, revision: 1,
+    })),
+    placements: [{ id: pending.id, name: pending.name, modelId: pending.modelId, spaceId: line.tagId, revision: 1,
+      anchor: { kind: 'world', position: pending.position, rotation: [0, 0, 0] } }],
+  }) + '\n')
+  return file
+}
+
 /** 合成一个 30×60×30 米的方柱 GLB：12 个三角形，带位置与法线，缓冲内嵌，约 1 KB。 */
 export function minimalGlb() {
   const w = 15, h = 60
@@ -166,21 +197,27 @@ export function must(result, status, label) {
   return result
 }
 
-/** 经公开接口发布并摆放最小模型；沙箱里已有同一模型与摆放时直接复用。 */
-export async function ensureModel(origin) {
-  must(await call(origin, '/twin/api/spaces/import', { method: 'POST' }), 200, '导入空间')
+/** 经公开接口发布合成 GLB，已有发布版本时直接复用。 */
+export async function ensurePublishedModel(origin, name = modelName) {
   const models = async () => (await call(origin, '/twin/api/models')).body.data
-  let model = (await models()).find(row => row.name === modelName)
+  let model = (await models()).find(row => row.name === name)
   if (!model?.currentVersion) {
     const bytes = minimalGlb()
     // 不带 modelId 会新建同名模型；已有模型只是尚未发布时，接着给它传版本。
     const reserved = must(await call(origin, '/twin/api/models/presign-upload', { method: 'POST',
-      body: { modelId: model?.id, name: modelName, fileName: 'e2e-minimal.glb', fileSize: bytes.length } }), 200, '申请上传').body.data
+      body: { modelId: model?.id, name, fileName: 'e2e-minimal.glb', fileSize: bytes.length } }), 200, '申请上传').body.data
     must(await call(origin, reserved.uploadUrl, { method: 'PUT', body: bytes, type: 'model/gltf-binary' }), 204, '上传模型')
     must(await call(origin, `/twin/api/models/${reserved.versionId}/confirm`, { method: 'PUT' }), 200, '确认版本')
     must(await call(origin, `/twin/api/models/${reserved.versionId}/publish`, { method: 'PUT' }), 200, '发布版本')
-    model = (await models()).find(row => row.name === modelName)
+    model = (await models()).find(row => row.name === name)
   }
+  return model
+}
+
+/** 经公开接口发布并摆放最小模型；沙箱里已有同一模型与摆放时直接复用。 */
+export async function ensureModel(origin) {
+  must(await call(origin, '/twin/api/spaces/import', { method: 'POST' }), 200, '导入空间')
+  const model = await ensurePublishedModel(origin)
   const placements = () => call(origin, '/twin/api/spaces/placements')
   let placement = (await placements()).body.data.find(row => row.modelId === model.id)
   if (!placement) {

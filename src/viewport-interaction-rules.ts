@@ -128,12 +128,17 @@ interface ViewportPickHit {
 /** Hits arrive in front-to-back order from the caller's raycast. */
 export function pickViewportHit<T extends ViewportPickHit>(
   hits: readonly T[], { mode, rules }: Pick<ViewportInteractionConfig, 'mode' | 'rules'>,
+  onFilter?: (reason: 'decorative' | ViewportInteractionConfig['mode']) => void,
 ): T | null {
   const excluded = new Set(rules.map(viewportPickRuleKey))
   for (const hit of hits) {
-    if (hit.isDecorative === true) continue
+    if (hit.isDecorative === true) {
+      onFilter?.('decorative')
+      continue
+    }
     if (!excluded.has(`placement:${hit.placementId}`) && !excluded.has(`model:${hit.modelId}`) &&
         !excluded.has(`meta-model:${hit.metaModelId}`)) return hit
+    onFilter?.(mode)
     if (mode === 'block') return null
   }
   return null

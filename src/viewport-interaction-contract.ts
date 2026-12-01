@@ -2,6 +2,7 @@ import type {} from '@deepseek-ai/cordis'
 
 export const viewportInteractionService = 'tunnelViewportInteraction'
 export const viewportInteractionPath = '/twin/api/viewport-interaction'
+export const viewportInteractionModuleUrl = '/twin/viewport-interaction/assets/viewport-extension.js'
 
 export type ViewportSelectionGranularity = 'placement' | 'segment' | 'tunnel'
 
@@ -38,7 +39,7 @@ export interface ViewportInteractionConfig {
 export interface ViewportInteractionSnapshot {
   revision: number
   config: ViewportInteractionConfig
-  /** Null until the plugin publishes a browser extension. */
+  /** Protected module URL when the service provides a browser extension. */
   extensionModuleUrl: string | null
 }
 

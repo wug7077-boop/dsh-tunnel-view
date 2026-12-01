@@ -21,6 +21,7 @@ function publishedPrimitives(inspected: Meshes, rows: Meshes) {
 async function resolveQuery(state: State, query: SceneAssetQuery, lines?: TunnelLineSnapshots) {
   const sources = new Set(query.spaceIds)
   const models = new Map(state.models.map(row => [row.id, row]))
+  const metaModels = new Map(state.templates.map(row => [row.id, row]))
   const versions = new Map(state.resources.map(row => [row.id, row]))
   const result: Awaited<ReturnType<SceneAssets['resolve']>>[number] = { assets: [], issues: [] }
   if (query.reportMissingSpaces) {
@@ -43,8 +44,11 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
     if (terrainPattern && !version.meshes?.some(mesh => mesh.name.startsWith(terrainPattern))) {
       result.issues.push({ ...diagnostic, message: '地形资源中缺少网格前缀 ' + terrainPattern + '。' })
     }
+    const metaModelId = place?.metaModelId ?? undefined
     result.assets.push({
-      ...input, ...diagnostic, versionId: version.id, assetKey: version.sha256,
+      ...input, ...diagnostic, metaModelId, spaceId: place?.spaceId ?? undefined,
+      isDecorative: metaModelId === undefined ? undefined : metaModels.get(metaModelId)?.isDecorative,
+      versionId: version.id, assetKey: version.sha256,
       url: resourceBase + version.id, bytes: version.fileSize, name: model.name, transform: version.transform, terrainPattern,
     })
   }
