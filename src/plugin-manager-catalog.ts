@@ -1,3 +1,5 @@
+import { pluginDetailRegistryService } from './plugin-detail-contract.js'
+
 interface PluginPage {
   title: string
   path: string
@@ -140,7 +142,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     id: 'plugin-manager', name: '插件管理', entry: 'dsh-tunnel-view/plugin-manager',
     runtimeName: 'dsh-tunnel-plugin-manager', layer: '核心',
     summary: '查看本仓插件的 Cordis 运行状态、服务和页面，对当前 DSH 实例执行启停。',
-    services: [], required: ['webServer'], optional: [], pages: [{ title: '插件管理', path: '/twin/plugins' }],
+    services: [pluginDetailRegistryService], required: ['webServer'], optional: [], pages: [{ title: '插件管理', path: '/twin/plugins' }],
     api: ['/twin/api/plugins'], configuration: '随主包默认装配，无需额外配置。',
     bootstrap: '请在 Profile 中装配插件管理。',
   },

@@ -262,7 +262,7 @@
       <span class="badge">dsh-tunnel-view · 架构全景（非插件模块）</span>
       <h1>非插件模块全景图：服务端共享底座 + 前端与 3D 视口模块</h1>
       <p class="subtitle">
-        回答「除 12 个 DSH 插件入口外，本仓的服务端共享层、前端双栈、3D 视口三层内核、跨包同步源码与数据夹具如何分层协作，并由哪些机检门禁守住边界」。点击架构图区块或切换标签页可逐项查看文件清单与依赖红线。
+        回答「除 13 个 DSH 插件入口外，本仓的服务端共享层、前端双栈、3D 视口三层内核、跨包同步源码与数据夹具如何分层协作，并由哪些机检门禁守住边界」。点击架构图区块或切换标签页可逐项查看文件清单与依赖红线。
       </p>
       <div class="kpis" id="kpi-strip"></div>
     </header>
@@ -291,7 +291,7 @@
             </g>
             <g class="node-btn" data-layer="L3">
               <rect class="node-frame" x="262" y="44" width="348" height="52" rx="7" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5" />
-              <text x="274" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L3 独立业务插件私有实现（10 个隔离域）</text>
+              <text x="274" y="65" font-size="12.5" font-weight="700" fill="#4c1d95">L3 独立业务插件私有实现（11 个隔离域）</text>
               <text x="274" y="83" font-size="11" fill="#6b7280">严禁 L3 横向互引 · 跨插件只经 L1 契约 + Cordis 服务</text>
             </g>
 
@@ -301,8 +301,8 @@
             <!-- L2 -->
             <g class="node-btn active" data-layer="L2">
               <rect class="node-frame" x="16" y="136" width="608" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8" />
-              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（11 个非插件模块）</text>
-              <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航壳层 · 页面静态托管 · 鉴权路由 · 按文件分桶写锁 · 只读目录解析 · 渲染/能力登记</text>
+              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（12 个非插件模块）</text>
+              <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航 · 静态托管 · 鉴权路由 · 分桶写锁 · 只读目录 · 会话能力与插件详情登记</text>
               <text x="32" y="198" font-size="10.5" fill="#b45309">允许导入：L0、L1、L2 ｜ 禁止导入：L3、L4</text>
             </g>
 
@@ -311,8 +311,8 @@
             <!-- L1 -->
             <g class="node-btn" data-layer="L1">
               <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
-              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（14 个非插件模块）</text>
-              <text x="32" y="282" font-size="11.5" fill="#134e4a">9 个对外 package.json 导出契约 · Cordis Context 强类型 · HttpDomainError · 对话工作台纯规则</text>
+              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（17 个非插件模块）</text>
+              <text x="32" y="282" font-size="11.5" fill="#134e4a">11 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话工作台与视口交互纯规则</text>
               <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
             </g>
 
@@ -493,6 +493,7 @@
         { "path": "src/vegetation-contract.ts", "note": "公开包导出 ./vegetation-contract：植被只读服务与绑定类型契约" },
         { "path": "src/workspace-shell-contract.ts", "note": "公开包导出 ./workspace-shell-contract：微内核工作台导航与菜单分组契约" },
         { "path": "src/dialogue-workbench-contract.ts", "note": "公开包导出 ./dialogue-workbench-contract：会话能力登记表与工作台运行契约" },
+        { "path": "src/plugin-detail-contract.ts", "note": "公开包导出 ./plugin-detail-contract：插件详情提供方与四 Tab 数据契约" },
         { "path": "src/dialogue-workbench-rules.ts", "note": "会话用例版本、回归判定与比较纯规则（零 Node I/O）" }
       ],
       "L2": [
@@ -506,7 +507,8 @@
         { "path": "src/scene-stage-catalog.ts", "note": "验证大屏目录加载与只读/可写副本解析" },
         { "path": "src/formal-scene-directory.ts", "note": "正式容器外置 catalogFile 目录加载与默认夹具兜底" },
         { "path": "src/vegetation-renderer.ts", "note": "森林渲染器服务发现（seedThreeRenderer.describe）与旧入口兼容转发" },
-        { "path": "src/dialogue-capability-registry.ts", "note": "根作用域共享的会话能力登记服务 tunnelDialogueCapabilities" }
+        { "path": "src/dialogue-capability-registry.ts", "note": "根作用域共享的会话能力登记服务 tunnelDialogueCapabilities" },
+        { "path": "src/plugin-detail-registry.ts", "note": "根作用域共享的插件详情登记服务 tunnelPluginDetails，按目录短 ID 注册与注销" }
       ]
     },
     "viewport": {
@@ -554,8 +556,8 @@
     // 1. KPI 概览
     const kpis = [
       { cls: '', title: '服务端 L0 纯领域', num: manifest.serverBase.L0.length + ' 模块', desc: '零 Node I/O、零 Cordis、纯算法' },
-      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 9 个对外 *-contract 导出' },
-      { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁' },
+      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 11 个对外 *-contract 导出' },
+      { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁、详情登记' },
       { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: '5 基础环境栈 + 7 正式扩展' },
       { cls: 'k-fe', title: '前端隔离域 & 同步源码', num: manifest.frontendDomains.length + ' 域 / ' + manifest.sharedSyncFiles.length + ' 同步', desc: '禁止跨领域互引 + SHA-256 强同步' },
     ]
@@ -582,21 +584,21 @@
         files: manifest.serverBase.L0,
       },
       L1: {
-        title: 'L1 公开契约、领域错误与纯规则（14 个模块）',
+        title: 'L1 公开契约、领域错误与纯规则（17 个模块）',
         allow: 'L0、L1',
         deny: '禁止 node:*、L2、L3、L4',
         gate: 'check:architecture（L1 零 Node 内置模块拦截）',
         files: manifest.serverBase.L1,
       },
       L2: {
-        title: 'L2 壳层与宿主基础设施（11 个模块）',
+        title: 'L2 壳层与宿主基础设施（12 个模块）',
         allow: 'L0、L1、L2',
         deny: '禁止导入任何 L3 插件或 L4 组合入口',
-        gate: 'check:architecture + test/workspace-shell.test.js',
+        gate: 'check:architecture + test/workspace-shell.test.js + test/plugin-manager.test.js',
         files: manifest.serverBase.L2,
       },
       L3: {
-        title: 'L3 独立业务插件私有实现（10 个隔离域，边界参照）',
+        title: 'L3 独立业务插件私有实现（11 个隔离域，边界参照）',
         allow: 'L0、L1、L2 与本域私有模块',
         deny: '严禁横向导入其它 L3 域或 L4',
         gate: 'check:architecture + pluginDirectory 单一事实源',
