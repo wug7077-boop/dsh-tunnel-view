@@ -126,16 +126,17 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
 
   await panel.getByLabel('模型名称').fill('实包验收地形')
   await panel.getByRole('button', { name: '新建模型' }).click()
-  await expect(panel.getByRole('heading', { name: '实包验收地形' })).toBeVisible()
+  const modelCard = panel.locator('article').filter({ has: page.getByRole('heading', { name: '实包验收地形', exact: true }) })
+  await expect(modelCard).toBeVisible()
   const file = { name: 'terrain.glb', mimeType: 'model/gltf-binary',
     buffer: minimalGlb({ name: '地形见证', emissiveFactor: [0, 1, 0],
       pbrMetallicRoughness: { baseColorFactor: [0, 1, 0, 1], metallicFactor: 0 }, doubleSided: true }) }
   for (const version of ['v1', 'v2']) {
-    await panel.getByLabel('版本号').fill(version)
-    await panel.getByLabel('GLB 文件').setInputFiles(file)
-    await panel.getByRole('button', { name: '上传版本' }).click()
+    await modelCard.getByLabel('版本号').fill(version)
+    await modelCard.getByLabel('GLB 文件').setInputFiles(file)
+    await modelCard.getByRole('button', { name: '上传版本' }).click()
     await expect.poll(async () => (await read(page)).versions.some(row => row.version === version && row.sha256 !== null)).toBe(true)
-    await expect(panel.locator('.terrain-version').filter({ hasText: version })).toBeVisible()
+    await expect(modelCard.locator('.terrain-version').filter({ hasText: version })).toBeVisible()
   }
   let snapshot = await read(page)
   const model = snapshot.models.find(row => row.name === '实包验收地形')
@@ -147,9 +148,9 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(download.headers()['cache-control']).toContain('no-store')
   expect(download.headers()['content-type']).toContain('model/gltf-binary')
   expect(await download.body()).toEqual(file.buffer)
-  await panel.getByRole('button', { name: '设为当前版本' }).click()
+  await modelCard.getByRole('button', { name: '设为当前版本' }).click()
   await expect.poll(async () => (await read(page)).models.find(row => row.id === model.id).currentVersionId).toBe(first.id)
-  await expect(panel.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' })).toBeVisible()
+  await expect(modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' })).toBeVisible()
 
   const form = panel.locator('form[data-container="scene-s0"]')
   const containerId = await form.getAttribute('data-container')
@@ -225,7 +226,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
 
   // 两个版本的 GLB 字节相同，只切换发布版本也应替换视口。
   const oldInstance = await viewport.getAttribute('data-instance-id')
-  await panel.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' }).click()
+  await modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' }).click()
   await expect(viewport).not.toHaveAttribute('data-instance-id', oldInstance)
   await expect(board).toHaveAttribute('data-state', 'ready')
   await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
@@ -234,7 +235,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(switched.vegetationInputs[terrainKey]).toBeUndefined()
   expect(switched.vegetationInputs[assetKey]).toBeDefined()
   const secondInstance = await viewport.getAttribute('data-instance-id')
-  await panel.locator('.terrain-version').filter({ hasText: 'v1' }).getByRole('button', { name: '设为当前版本' }).click()
+  await modelCard.locator('.terrain-version').filter({ hasText: 'v1' }).getByRole('button', { name: '设为当前版本' }).click()
   await expect.poll(async () => (await readLayout(page)).vegetationInputs[terrainKey]?.versionId).toBe(first.id)
   await expect(viewport).not.toHaveAttribute('data-instance-id', secondInstance)
   await expect(board).toHaveAttribute('data-state', 'ready')
@@ -319,7 +320,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await record(info, '地形面板同尺寸布局', metrics)
 
   monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
-  await panel.getByRole('button', { name: '删除模型' }).click()
+  await modelCard.getByRole('button', { name: '删除模型' }).click()
   await expect(panel.locator('[data-status]')).toContainText('绑定')
   expect((await read(page)).models.some(row => row.id === model.id)).toBe(true)
   await panel.getByRole('button', { name: '刷新配置' }).click()
@@ -335,7 +336,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
   const [guard] = await Promise.all([
     page.waitForResponse(res => res.request().method() === 'DELETE' && new URL(res.url()).pathname === `${api}/models/${model.id}`),
-    panel.getByRole('button', { name: '删除模型' }).click(),
+    modelCard.getByRole('button', { name: '删除模型' }).click(),
   ])
   expect(guard.status()).toBe(409)
   await expect(panel.locator('[data-status]')).toContainText('植被绑定')
@@ -347,7 +348,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await selectPrimitive(editor, engineering, engineering.currentVersion, 'assets')
   await bindPrimitive(editor, assetTarget, null)
   await editor.close()
-  await panel.getByRole('button', { name: '删除模型' }).click()
+  await modelCard.getByRole('button', { name: '删除模型' }).click()
   await expect.poll(async () => (await read(page)).models.some(row => row.id === model.id)).toBe(false)
 
   const messageCount = await observer.evaluate(() => window.terrainMessages.length)
