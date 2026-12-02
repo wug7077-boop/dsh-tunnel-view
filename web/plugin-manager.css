@@ -168,16 +168,29 @@
 .plugin-diagram-page .plugin-graph-canvas svg { min-width: 968px; }
 .plugin-diagram-page .plugin-graph-large { display: none; }
 
-
-  fill: color-mix(in srgb, var(--color-primary-soft) 28%, var(--color-surface-panel));
-  stroke: var(--color-border);
+.plugin-detail-diagram .diagram-group rect {
+  fill: color-mix(in srgb, var(--color-primary-soft) 10%, var(--color-surface-panel));
+  stroke: color-mix(in srgb, var(--color-info) 18%, var(--color-border));
+}
+.plugin-detail-diagram .diagram-group-head {
+  fill: color-mix(in srgb, var(--color-info) 12%, var(--color-surface-panel));
+  stroke: color-mix(in srgb, var(--color-info) 18%, var(--color-border));
 }
 .plugin-detail-diagram .diagram-group text {
   fill: var(--color-info);
   font-size: 14px;
   font-weight: 650;
 }
-.plugin-detail-diagram [data-node-id] > rect { stroke-width: 1.25; }
+.plugin-detail-diagram [data-node-id] > rect {
+  stroke-width: 1;
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--color-text) 16%, transparent));
+}
+.plugin-detail-diagram [data-node-id]:is(:hover, :focus-visible) > rect { stroke: var(--color-primary); stroke-width: 2; }
+.plugin-detail-diagram [data-node-id][aria-pressed="true"] > rect {
+  stroke: var(--color-primary);
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--color-primary-soft) 55%, var(--node-fill));
+}
 .plugin-detail-diagram [data-node-id]:focus-visible { outline: none; }
 .plugin-detail-diagram .diagram-name {
   fill: var(--color-text-strong);
@@ -190,12 +203,16 @@
 }
 .plugin-detail-diagram .diagram-state { font-weight: 650; }
 .plugin-detail-diagram :is([data-status="online"], [data-status="running"]) .diagram-state { fill: var(--color-success); }
+.plugin-detail-diagram :is([data-status="disabled"], [data-status="pending"]) .diagram-state { fill: var(--color-warning); }
+.plugin-detail-diagram :is([data-status="failed"], [data-status="exclusive"]) .diagram-state { fill: var(--color-danger); }
+.plugin-detail-diagram :is([data-status="starting"], [data-status="stopping"]) .diagram-state { fill: var(--color-info); }
 .plugin-detail-diagram [data-from][data-to] {
   stroke: color-mix(in srgb, var(--color-primary) 42%, var(--color-text-muted));
   stroke-width: 1.5;
   opacity: .72;
 }
-.plugin-detail-diagram :is([data-node-id] > rect, .diagram-group rect, [data-from][data-to]) {
+.plugin-detail-diagram [data-from][data-to][data-connected] { stroke: var(--color-primary); stroke-width: 2.5; opacity: 1; }
+.plugin-detail-diagram :is([data-node-id] > rect, .diagram-group rect, .diagram-group-head, [data-from][data-to]) {
   vector-effect: non-scaling-stroke;
 }
 .plugin-detail-diagram marker path {

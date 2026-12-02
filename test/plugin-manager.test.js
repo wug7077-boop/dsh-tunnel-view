@@ -517,6 +517,9 @@ test('专属功能架构图的结构与代码锚点可核对，停用后恢复�
     for (const [, from, to] of edges) {
       assert.ok(idsInGraph.has(from) && idsInGraph.has(to), `${id} 连线端点不存在：${from} → ${to}`)
     }
+    const groups = (markup.match(/<g class="diagram-group"/g) ?? []).length
+    const heads = (markup.match(/class="diagram-group-head"/g) ?? []).length
+    assert.ok(groups > 0 && heads === groups, `${id} 分组标题条数量不符：${heads}/${groups}`)
   }
   assert.equal(architectureOf('seedthree-renderer'), undefined)
   const { change, detail } = await open(t)
@@ -527,6 +530,13 @@ test('专属功能架构图的结构与代码锚点可核对，停用后恢复�
   const { data: stopped } = await detail('dictionaries')
   assert.match(stopped.architecture, /data-node-id="dependency:webServer"/)
   assert.match(stopped.architecture, /data-node-id="api:\/twin\/api\/dictionaries"/)
+})
+
+test('详情图样式保留分组框与标题条规则，没有无主声明块', async () => {
+  const css = await readFile(new URL('../web/plugin-manager.css', import.meta.url), 'utf8')
+  assert.match(css, /\.plugin-detail-diagram \.diagram-group rect \{/)
+  assert.match(css, /\.plugin-detail-diagram \.diagram-group-head \{/)
+  assert.doesNotMatch(css, /\n\n\n\s+[a-z-]+: /, '存在无主声明块')
 })
 
 test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后释放全部资源', async t => {
