@@ -80,17 +80,18 @@ export async function resolvePluginStorage(config: PluginStorageConfig): Promise
 
 // 跨插件提交由外层持有正式目录锁。显式参加的同库操作复用事务；分库时按目录、环境库的顺序持锁。
 const identities = new WeakMap<PluginStorage, string | PluginStorage>()
-const transactionScope = new AsyncLocalStorage<{ identity: string | PluginStorage; query?: Query }>()
+const transactionScope = new AsyncLocalStorage<ReadonlyArray<{ identity: string | PluginStorage; query?: Query }>>()
 
 export async function sharePluginTransaction<T>(db: PluginStorage, query: Query, operation: () => Promise<T>) {
   const scope = { identity: identities.get(db) ?? db, query: query as Query | undefined }
-  try { return await transactionScope.run(scope, operation) }
+  try { return await transactionScope.run([scope, ...(transactionScope.getStore() ?? [])], operation) }
   finally { scope.query = undefined }
 }
 
 export function joinPluginTransaction<T>(db: PluginStorage, operation: (query: Query) => Promise<T>, readOnly = false) {
-  const scope = transactionScope.getStore()
-  return scope?.query && scope.identity === identities.get(db) ? operation(scope.query) : db.transaction(operation, readOnly)
+  const identity = identities.get(db) ?? db
+  const scope = transactionScope.getStore()?.find(scope => scope.query && scope.identity === identity)
+  return scope?.query ? operation(scope.query) : db.transaction(operation, readOnly)
 }
 
 export async function openPluginStorage(target: StorageTarget): Promise<PluginStorage> {
@@ -141,19 +142,28 @@ function postgresStorage(connectionString: string): PluginStorage {
     remote: true,
     async transaction(operation, readOnly) {
       const connection = await pool.connect()
-      const query: Query = async (sql, params = []) =>
-        (await connection.query(postgresPlaceholders(sql), params)).rows
+      const runSql = (sql: string, params: Param[] = []) => connection.query(postgresPlaceholders(sql), params)
+      let active = true
+      const callbackQuery: Query = async (sql, params) => {
+        if (!active) throw new Error('PostgreSQL 事务已结束。')
+        return (await runSql(sql, params)).rows
+      }
+      let rolledBack = false
       let discard = false
       const onError = () => { discard = true }
       connection.on('error', onError)
       try {
-        await query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
-        const result = await operation(query)
-        const commit = await connection.query('COMMIT')
+        await runSql(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
+        let result
+        try { result = await operation(callbackQuery) } finally { active = false }
+        const commit = await runSql('COMMIT')
+        rolledBack = commit.command === 'ROLLBACK'
         if (commit.command !== 'COMMIT') throw new Error('PostgreSQL 事务未提交：' + commit.command)
         return result
       } catch (error) {
-        try { await query('ROLLBACK') } catch { discard = true }
+        if (!rolledBack) {
+          try { await runSql('ROLLBACK') } catch { discard = true }
+        }
         throw error
       } finally {
         connection.off('error', onError)

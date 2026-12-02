@@ -284,6 +284,10 @@ test('容器预览使用请求的布局与槽位主题', async t => {
   assert.equal((await api('/twin/api/formal-scene/layouts', 'POST',
     { id: 'extra', name: '额外布局', slots: [{ containerId: 'scene-s2' }] })).status, 200)
   const draft = { id: 'scene-s2', spaceIds: null }
+  const row = (await api(route)).containers.find(row => row.id === draft.id)
+  assert.deepEqual(row.sourceSpaceIds, [21])
+  const fallback = await api(route + '/preview', 'POST', draft)
+  assert.deepEqual(ids(fallback.models), [501, 503])
   for (const [layout, expected] of [['layout-work', []], ['extra', [501, 503]]]) {
     const slot = (await board(layout)).slots.find(row => row.baseline.container.id === draft.id)
     assert.deepEqual(drawn(slot)[0], expected)

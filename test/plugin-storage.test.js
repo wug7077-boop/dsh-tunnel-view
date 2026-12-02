@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import pg from 'pg'
 import { HttpDomainError } from '../dist/domain-error.js'
-import { connectPluginStorage } from '../dist/plugin-storage.js'
+import { connectPluginStorage, openPluginStorage, sharePluginTransaction, joinPluginTransaction } from '../dist/plugin-storage.js'
 
 /** 一份可用的存储配置：基座只用到 databaseUrl，对象库参数照格式填占位值。 */
 const settings = databaseUrl => JSON.stringify({
@@ -273,6 +273,22 @@ test('PostgreSQL 独立表经基座完成事务，跨连接并发写同一修订
     assert.deepEqual(await first.transaction(q => q('SELECT id FROM rollback_probe')), [])
   })
 
+  await t.test('嵌套 SQLite 共享事务内仍可加入外层 PostgreSQL 事务', () => checkNestedRollback(first))
+  await t.test('回调结束后池内空闲和再次借出的连接都拒绝旧 query', async () => {
+    let retained
+    const pid = await first.transaction(async q => {
+      retained = q
+      return (await q('SELECT pg_backend_pid() AS pid'))[0].pid
+    })
+    const lateWrite = () => retained('INSERT INTO rollback_probe VALUES (9)')
+    await assert.rejects(lateWrite(), /事务已结束/)
+    await first.transaction(async q => {
+      assert.equal((await q('SELECT pg_backend_pid() AS pid'))[0].pid, pid)
+      await assert.rejects(lateWrite(), /事务已结束/)
+      assert.deepEqual(await q('SELECT * FROM rollback_probe'), [])
+    })
+  })
+
   // 第二个宿主是另一组连接：读到同一份数据，只读事务里的写入被数据库拒绝。
   const second = await open()
   const names = await second.transaction(q => q(`SELECT name FROM ${table} ORDER BY id`), true)
@@ -406,4 +422,43 @@ test('SQLite 只读事务拒绝写入，结束后恢复可写', async t => {
   await assert.rejects(storage.transaction(q => q('INSERT INTO items VALUES (1)'), true), /readonly/i)
   await storage.transaction(q => q('INSERT INTO items VALUES (1)'))
   assert.equal((await storage.transaction(q => q('SELECT id FROM items'), true))[0].id, 1)
+})
+
+const openMemory = () => openPluginStorage({ stateFile: ':memory:' })
+
+async function checkNestedRollback(outer) {
+  const inner = await openMemory()
+  try {
+    await outer.transaction(q => q('CREATE TABLE nested_probe (id INTEGER)'))
+    await assert.rejects(outer.transaction(q => sharePluginTransaction(outer, q, async () => {
+      await inner.transaction(innerQuery => sharePluginTransaction(inner, innerQuery, () =>
+        joinPluginTransaction(outer, joined => joined('INSERT INTO nested_probe VALUES (42)'))))
+      throw new Error('取消外层事务')
+    })), /取消外层事务/)
+    assert.deepEqual(await outer.transaction(q => q('SELECT * FROM nested_probe')), [])
+  } finally { await inner.close() }
+}
+
+test('嵌套不同 SQLite 共享事务内仍可加入外层事务', async t => {
+  const outer = await openMemory()
+  t.after(outer.close)
+  await checkNestedRollback(outer)
+})
+
+test('相反顺序嵌套 SQLite 事务时拒绝死锁，随后两个队列均可读取和关闭', { timeout: 3000 }, async () => {
+  const a = await openMemory()
+  const b = await openMemory()
+  const readyA = Promise.withResolvers()
+  const readyB = Promise.withResolvers()
+  const acquire = (outer, inner, ready, peer) => outer.transaction(q => sharePluginTransaction(outer, q, async () => {
+    ready.resolve()
+    await peer.promise
+    return joinPluginTransaction(inner, query => query('SELECT 1 AS n'))
+  }))
+  try {
+    const results = await Promise.allSettled([acquire(a, b, readyA, readyB), acquire(b, a, readyB, readyA)])
+    assert.deepEqual(results.filter(r => r.status === 'fulfilled').map(r => r.value[0].n), [1])
+    assert.match(results.find(r => r.status === 'rejected').reason.message, /死锁/)
+    for (const db of [a, b]) assert.equal((await db.transaction(q => q('SELECT 1 AS n')))[0].n, 1)
+  } finally { await Promise.all([a.close(), b.close()]) }
 })

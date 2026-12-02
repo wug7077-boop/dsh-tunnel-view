@@ -233,12 +233,11 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     const containers = environment.containers.map(row => {
       const definition = catalog.containers.find(container => container.id === row.id)!.definition
       const subject = firstSlot(catalog, row.id)?.initial.subject
-      const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
-        definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
-      const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
+      const sourceSpaceIds = definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds).filter(id => availableIds.has(id))
+      const defaultSpaceIds = subject?.kind === 'segment' ? [Number(subject.id)].filter(id => availableIds.has(id)) : sourceSpaceIds
       const selection = spaceSettings.byContainer[row.id]
       const usesOriginal = !selection || selection.usesOriginal
-      return { ...spaceSettings.containers.find(c => c.id === row.id), ...row, ...noRules, ...selection, defaultSpaceIds, usesOriginal,
+      return { ...spaceSettings.containers.find(c => c.id === row.id), ...row, ...noRules, ...selection, sourceSpaceIds, defaultSpaceIds, usesOriginal,
         spaceIds: usesOriginal ? defaultSpaceIds : selection!.spaceIds }
     })
     return { revision: spaceSettings.revision, editable: true, containers, spaces: directory,

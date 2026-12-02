@@ -173,6 +173,51 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
   expect(Number(bound.metrics.mountedCount)).toBe(1)
 })
 
+test('复用容器按选中的布局槽位显示原场景范围和模型 @packed', async ({ page }) => {
+  const { model } = await ensureModel(base)
+  const layoutsPath = '/twin/api/formal-scene/layouts'
+  const extra = must(await call(base, layoutsPath, { method: 'POST', body: {
+    name: '复用分段容器', slots: [{ containerId: 'scene-s2', name: '全线资产' }],
+  } }), 200, '新建复用布局').body
+  try {
+    await page.goto('/twin/scene-containers?container=scene-s2')
+    const choice = page.getByLabel('预览槽位')
+    const scope = page.locator('#container-space-current')
+    const rows = page.locator('#container-hit-list tr')
+    for (const [layout, slot, label, scopeText, modelIds] of [
+      ['layout-work', 'screen-b', '作业三格 · 分段 · 分段 #5117', '#5117', []],
+      [extra.id, 'screen-a', '复用分段容器 · 全线资产 · 无主题限定', '田东隧道右线', [model.id]],
+    ]) {
+      const board = must(await call(base, '/twin/api/formal-scene?layout=' + layout), 200, '读取布局').body
+      const geometries = board.slots.find(row => row.baseline.slot.id === slot).geometries
+      expect([...new Set(geometries.map(item => item.modelId))]).toEqual(modelIds)
+      const response = page.waitForResponse(response => {
+        if (!response.url().endsWith(bindingPath + '/preview')) return false
+        const body = response.request().postDataJSON()
+        return body.layout === layout && body.slot === slot && body.spaceIds === null
+      })
+      await choice.selectOption({ label })
+      expect((await response).status()).toBe(200)
+      await expect(choice.locator('option:checked')).toHaveText(label)
+      await expect(scope).toContainText(scopeText)
+      await expect(rows).toHaveCount(modelIds.length)
+      if (modelIds.length) await expect(rows.first()).toContainText(model.name + ' #' + model.id)
+      else await expect(page.locator('#container-hit-summary')).toHaveText('当前选择没有命中任何模型。')
+    }
+    for (const [width, height] of [[1440, 1000], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      const bounds = await page.evaluate(() => {
+        const sidebar = document.querySelector('.admin-sidebar').getBoundingClientRect()
+        const main = document.querySelector('main').getBoundingClientRect()
+        return { width: document.documentElement.scrollWidth, overlap: sidebar.right > main.left && sidebar.bottom > main.top }
+      })
+      expect(bounds).toEqual({ width, overlap: false })
+    }
+  } finally {
+    must(await call(base, layoutsPath, { method: 'DELETE', body: { id: extra.id, expectRevision: extra.revision } }), 200, '清理复用布局')
+  }
+})
+
 const placementPath = '/twin/api/spaces/placements'
 const ref = (kind, id) => ({ kind, id })
 const canvasFor = (page, slotId) => page.locator(`.formal-part[data-slot="${slotId}"] canvas`)
@@ -241,7 +286,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     settings.on('response', response => finish(response.request()))
     settings.on('requestfailed', finish)
     const settle = async draft => {
-      await expect.poll(() => previews.draft).toEqual(draft)
+      await expect.poll(() => previews.draft).toEqual({ ...draft, layout: 'layout-overview', slot: 'screen-a' })
       await expect.poll(() => previews.done).toBe(true)
     }
     const previewOf = async draft => (await must(await call(base, bindingPath + '/preview', { method: 'POST', body: draft }), 200, '预览命中清单')).body
