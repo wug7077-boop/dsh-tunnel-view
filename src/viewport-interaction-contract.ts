@@ -40,6 +40,7 @@ export interface ViewportInteractionConfig {
 export interface ViewportInteractionSnapshot {
   revision: number
   config: ViewportInteractionConfig
+  containerConfigs?: Record<string, ViewportInteractionConfig | null>
   /** Protected module URL when the service provides a browser extension. */
   extensionModuleUrl: string | null
 }

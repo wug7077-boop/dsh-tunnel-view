@@ -149,13 +149,13 @@ function entries(scenario, host, port) {
   const stage = { sceneVerification: { baselineFile: seed.baseline, runsDir: seed.runs },
     sceneStage: { catalogFile: seed.stage, editableCatalogFile: seed.stageEditable } }
   if (legacy) return [...web, { id: 'tunnel-legacy-bundle', name: 'dsh-tunnel-view/legacy-bundle',
-    config: { management: { dataDir: seed.management, spaceSeed }, ...stage } }]
+    config: { management: { dataDir: seed.management, spaceSeed }, formalScene: { stateFile: seed.formalState }, ...stage } }]
   const core = { id: 'tunnel-core', name: 'dsh-tunnel-view', config: {
     modules: mode === 'guard-fail' ? { formal: false } : { assets: false, formal: false },
-    lineSnapshotFiles: seed.lines, formalScene: { environmentBindingsFile: seed.formalEnvironment } } }
+    lineSnapshotFiles: seed.lines, formalScene: { stateFile: seed.formalState, environmentBindingsFile: seed.formalEnvironment } } }
   const assets = { id: 'tunnel-assets', name: 'dsh-tunnel-view/assets', config: { dataDir: seed.management, spaceSeed } }
   const formal = { id: 'tunnel-formal-scene', name: 'dsh-tunnel-view/formal-scene', config: {
-    environmentBindingsFile: seed.formalEnvironment, spaceBindingsFile: seed.formalSpaces } }
+    stateFile: seed.formalState, environmentBindingsFile: seed.formalEnvironment, spaceBindingsFile: seed.formalSpaces } }
   const renderer = { id: 'seedthree-renderer', name: 'dsh-seedthree-renderer' }
   const business = [...web, ...(assetsFirst ? [assets, core] : [core, assets]), formal]
   if (minimal) return [...business, renderer, ...(workbench ? [workbenchEntry] : []),
@@ -285,7 +285,7 @@ async function startOnce(run, scenario) {
     patches.push({ id: 'dsh-tunnel-view', config: {
       lineSnapshotFiles: seed.lines,
       management: { dataDir: seed.management, spaceSeed: { id: tunnel.id, name: tunnel.name, lineIds: [line.tagId, leftLine.tagId] } },
-      formalScene: { catalogFile: host.viewportCatalog, spaceBindingsFile: seed.formalSpaces },
+      formalScene: { stateFile: seed.formalState, catalogFile: host.viewportCatalog, spaceBindingsFile: seed.formalSpaces },
     } })
   }
   if (chat) patches.push(

@@ -99,11 +99,11 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   },
   {
     id: 'image-adjustments', name: '图像调整', entry: 'dsh-tunnel-view/image-adjustments',
-    runtimeName: 'dsh-tunnel-image-adjustments', layer: '可选',
+    runtimeName: 'dsh-tunnel-image-adjustments', multiInstance: true, layer: '可选',
     summary: '按正式场景容器保存 SMAA 抗锯齿和 Bloom 辉光设置，向视口供给只读快照。',
     services: ['tunnelImageAdjustments'], required: ['webServer'], optional: ['tunnelFormalContainerDirectory'],
-    pages: [{ title: '图像调整', path: '/twin/image-adjustments' }], api: ['/twin/api/image-adjustments'],
-    configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
+    pages: [], api: ['/twin/api/image-adjustments', '/twin/api/image-adjustments/instances', '/twin/api/image-adjustments/bindings/:containerId'],
+    configuration: 'storageConfigFile 指定 PostgreSQL，stateFile 指定本地 SQLite。', bootstrap: true,
   },
   {
     id: 'terrain', name: '地形', entry: 'dsh-tunnel-view/terrain', runtimeName: 'dsh-tunnel-terrain', layer: '可选',
@@ -114,13 +114,13 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   },
   {
     id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',
-    runtimeName: 'dsh-tunnel-viewport-interaction', layer: '可选',
+    runtimeName: 'dsh-tunnel-viewport-interaction', multiInstance: true, layer: '可选',
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',
     services: ['tunnelViewportInteraction'], required: ['webServer'],
     optional: ['tunnelFormalContainerDirectory', 'tunnelEngineeringObjects', 'tunnelSceneAssets'],
-    pages: [], api: ['/twin/api/viewport-interaction', '/twin/viewport-interaction/assets/viewport-extension.js',
+    pages: [], api: ['/twin/api/viewport-interaction', '/twin/api/viewport-interaction/instances', '/twin/api/viewport-interaction/bindings/:containerId', '/twin/viewport-interaction/assets/viewport-extension.js',
       '/twin/viewport-interaction/assets/config-panel.js'],
-    configuration: 'stateFile 指定 SQLite 文件。catalogFile 提供未装配正式场景时的备用目录。', bootstrap: true,
+    configuration: 'storageConfigFile 指定 PostgreSQL，stateFile 指定本地 SQLite。', bootstrap: true,
   },
   {
     id: 'vegetation', name: '植被配置', entry: 'dsh-tunnel-view/vegetation', runtimeName: 'dsh-tunnel-vegetation', layer: '可选',

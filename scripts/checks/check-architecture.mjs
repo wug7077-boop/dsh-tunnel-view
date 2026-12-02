@@ -31,7 +31,7 @@ const srcLayers = new Map([
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
-    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'plugin-storage', 'glb-inspect', 'storage-settings']
+    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
@@ -42,6 +42,7 @@ const srcLayers = new Map([
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
+  ['src/image-adjustments-store.ts', 'L3:imageAdjustments'],
   ...viewportInteractionPrivate.map(m => [m, 'L3:viewportInteraction']),
   ...terrainPrivate.map(m => [m, 'L3:terrain']),
   ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']

@@ -1,13 +1,13 @@
 import './config-panel.css'
+import { mountInstances } from '../plugin-instance-panels.js'
 import { viewportInteractionPath } from '../../src/viewport-interaction-contract.js'
-import { parseViewportInteractionConfig, viewportPickRuleKey } from '../../src/viewport-interaction-rules.js'
+import { defaultViewportInteractionConfig, parseViewportInteractionConfig, viewportPickRuleKey } from '../../src/viewport-interaction-rules.js'
 
 const ruleTypes = {
   'meta-model': { label: '元模型', list: 'metaModels' },
   model: { label: '模型', list: 'models' },
   placement: { label: '摆放实例', list: 'placements' },
 }
-const granularities = [['placement', '摆放实例'], ['segment', '工程段'], ['tunnel', '单体']]
 const focusFields = [
   ['doubleClickMs', '双击间隔', 'ms', 1, 1],
   ['sizeFactor', '尺寸系数', '×', 0, 'any'],
@@ -23,13 +23,13 @@ const markup = `
     <header class="config-heading">
       <div>
         <h2 id="viewport-config-title">视口交互配置</h2>
-        <p>全局设置为默认值，正式容器可逐项覆盖。</p>
+        <p>配置所选实例的拾取和聚焦行为。</p>
       </div>
       <span class="viewport-config-revision">修订 —</span>
     </header>
     <fieldset class="config-editor" hidden aria-label="视口交互设置">
       <section class="form-section global-section" aria-labelledby="viewport-global-title">
-        <h3 id="viewport-global-title">全局策略</h3>
+        <h3 id="viewport-global-title">实例策略</h3>
         <div class="global-fields">
           <fieldset>
             <legend>拾取模式</legend>
@@ -75,16 +75,6 @@ const markup = `
           <div class="focus-fields"></div>
         </section>
       </div>
-      <section class="form-section container-section" aria-labelledby="viewport-containers-title">
-        <div class="section-heading">
-          <h3 id="viewport-containers-title">正式容器覆盖</h3>
-          <span class="config-note">继承项随全局设置更新</span>
-        </div>
-        <table class="data-table container-table" role="table" aria-labelledby="viewport-containers-title">
-          <thead><tr><th scope="col">容器</th><th scope="col">选中颗粒度</th><th scope="col">双击聚焦</th><th scope="col">最大距离</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </section>
     </fieldset>
     <footer class="form-footer">
       <p role="status" class="config-note" data-config-feedback>正在读取配置…</p>
@@ -122,31 +112,6 @@ function emptyRow(colSpan, message) {
   return element('tr', { className: 'config-empty-row' }, element('td', { colSpan }, message))
 }
 
-function makeSelect(name, label, options) {
-  const select = element('select', { name }, ...options.map(([value, title]) => new Option(title, value)))
-  select.setAttribute('aria-label', label)
-  return select
-}
-
-function containerRow(id, name, override) {
-  const row = element('tr')
-  row.dataset.containerId = id
-  row.setAttribute('role', 'row')
-  const header = element('th', { scope: 'row' }, element('span', { className: 'row-name' }, name),
-    element('code', { className: 'row-code' }, id))
-  header.setAttribute('role', 'rowheader')
-  const granularity = makeSelect('containerGranularity', `${name} 选中颗粒度`, [['', '继承全局'], ...granularities])
-  const focus = makeSelect('containerFocus', `${name} 双击聚焦`, [['', '继承全局'], ['true', '开启'], ['false', '关闭']])
-  const distance = numberField('containerMaxDistance', 'm', { min: 0, step: 'any', required: false })
-  distance.input.setAttribute('aria-label', `${name} 最大距离（米），留空继承全局`)
-  distance.input.placeholder = '继承全局'
-  granularity.value = override.selectionGranularity ?? ''
-  focus.value = override.focusEnabled === undefined ? '' : String(override.focusEnabled)
-  distance.input.value = override.maxDistance ?? ''
-  row.append(header, tableCell('选中颗粒度', granularity), tableCell('双击聚焦', focus), tableCell('最大距离', distance.control))
-  return { row, id, granularity, focus, distance: distance.input }
-}
-
 async function request(path, signal, method = 'GET', body) {
   const response = await fetch(viewportInteractionPath + path, {
     method, signal, cache: 'no-store',
@@ -168,10 +133,13 @@ function announceRevision(revision) {
   finally { channel.close() }
 }
 
-export function mountPluginConfigPanel(container, { signal }) {
-  if (signal.aborted) return
-  const lifetime = new AbortController()
-  const active = AbortSignal.any([signal, lifetime.signal])
+export function mountPluginConfigPanel(host, options) {
+  return mountInstances(host, options, 'viewport-interaction', mountEditor)
+}
+
+function mountEditor(container, instance, active, updated) {
+  const path = '/instances/' + encodeURIComponent(instance.id)
+  if (active.aborted) return
   const template = element('template', { innerHTML: markup })
   const form = template.content.firstElementChild
   const get = selector => form.querySelector(selector)
@@ -189,7 +157,6 @@ export function mountPluginConfigPanel(container, { signal }) {
   const refreshCandidates = get('[data-refresh-candidates]')
   const candidateStatus = get('[data-candidate-status]')
   const rulesTable = get('.rules-table tbody')
-  const containersTable = get('.container-table tbody')
   const focusGrid = get('.focus-fields')
   const fields = focusFields.map(([name, label, unit, min, step]) => {
     const { input, control: field } = numberField(name, unit, { min, step, required: true })
@@ -199,7 +166,6 @@ export function mountPluginConfigPanel(container, { signal }) {
   })
   let revision
   let rules = []
-  let containers = []
   let candidates
   let readingCandidates = false
   let busy = false
@@ -288,26 +254,14 @@ export function mountPluginConfigPanel(container, { signal }) {
     rules = config.rules
     renderRules()
     renderChoices()
-    const directory = new Map(snapshot.containers.map(({ id, name }) => [id, name]))
-    for (const id of Object.keys(config.containerOverrides)) {
-      if (!directory.has(id)) directory.set(id, '目录未列出')
-    }
-    containers = [...directory].map(([id, name]) => containerRow(id, name, config.containerOverrides[id] ?? {}))
-    containersTable.replaceChildren(...(containers.length ? containers.map(item => item.row) : [emptyRow(4, '暂无正式容器。')]))
+
   }
 
   function readDraft() {
     const focus = { enabled: control('focusEnabled').checked }
     for (const input of fields) focus[input.name] = input.valueAsNumber
-    const containerOverrides = Object.fromEntries(containers.flatMap(({ id, granularity, focus, distance }) => {
-      const override = {}
-      if (granularity.value) override.selectionGranularity = granularity.value
-      if (focus.value) override.focusEnabled = focus.value === 'true'
-      if (distance.value) override.maxDistance = distance.valueAsNumber
-      return Object.keys(override).length ? [[id, override]] : []
-    }))
     return parseViewportInteractionConfig({
-      mode: control('mode').value, selectionGranularity: control('selectionGranularity').value, rules, focus, containerOverrides,
+      mode: control('mode').value, selectionGranularity: control('selectionGranularity').value, rules, focus, containerOverrides: {},
     })
   }
 
@@ -316,7 +270,7 @@ export function mountPluginConfigPanel(container, { signal }) {
     updateActions()
     show('正在读取配置…')
     try {
-      const snapshot = await request('', active)
+      const snapshot = await request(path, active)
       if (active.aborted) return
       if (keepDraft) {
         setRevision(snapshot.revision)
@@ -334,17 +288,18 @@ export function mountPluginConfigPanel(container, { signal }) {
     }
   }
 
-  async function writeConfig(path, method, config) {
+  async function writeConfig(config, reset = false) {
     if (busy || conflict) return
     busy = true
     updateActions()
     show('正在保存配置…')
     try {
-      const snapshot = await request(path, active, method, { expectRevision: revision, config })
+      const snapshot = await request(path, active, 'PUT', { expectRevision: revision, config })
       if (active.aborted) return
+      updated(snapshot)
       announceRevision(snapshot.revision)
       showSnapshot(snapshot)
-      show(config ? '配置已保存。' : '已恢复默认配置。', 'success')
+      show(reset ? '已恢复默认配置。' : '配置已保存。', 'success')
     } catch (error) {
       if (active.aborted) return
       conflict = error.status === 409
@@ -377,22 +332,20 @@ export function mountPluginConfigPanel(container, { signal }) {
   on(retry, 'click', () => loadConfig())
   on(resolveConflict, 'click', () => loadConfig({ keepDraft: true }))
   on(reset, 'click', () => {
-    if (confirm('恢复并保存默认配置？已设置的规则与容器覆盖将清除。')) return writeConfig('/reset', 'POST')
+    if (confirm('恢复并保存此实例的默认配置？')) return writeConfig(defaultViewportInteractionConfig(), true)
   })
   on(form, 'submit', event => {
     event.preventDefault()
     if (revision === undefined || busy || conflict) return
-    try { void writeConfig('', 'PUT', readDraft()) }
+    try { void writeConfig(readDraft()) }
     catch (error) { show(error.message, 'error') }
   })
 
   const style = element('link', { rel: 'stylesheet', href: new URL('./config-panel.css', import.meta.url).href })
   container.replaceChildren(style, form)
-  void loadConfig()
+  showSnapshot(instance)
+  updateActions()
+  show('')
   void loadCandidates()
-  return () => {
-    lifetime.abort()
-    style.remove()
-    form.remove()
-  }
+  return setRevision
 }
