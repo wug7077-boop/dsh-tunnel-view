@@ -10,6 +10,8 @@ export type Container = {
   id: string
   name: string
   revision: number
+  generation?: string
+  legacyEnvironment?: boolean
   enabled?: boolean
   definition: {
     templateKind: string

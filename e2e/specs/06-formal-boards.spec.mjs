@@ -512,9 +512,27 @@ test('在线槽位已换绑时拒绝操作旧容器并刷新页面内布局 @pac
     name: '在线换绑', slots: [{ containerId: 'scene-s0' }],
   } }), 200, '新建单格布局').body
   try {
+    const boardApi = '/twin/api/formal-scene?layout=' + layout.id
+    const current = must(await call(base, boardApi), 200, '读取容器代号').body.slots[0].baseline.container.generation
+    // 首次响应模拟仍显示同编号前一代的页面，刷新时返回服务器当前数据。
+    await page.route('**' + boardApi, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[0].baseline.container.generation = 'retired'
+      await route.fulfill({ response, json: data })
+    }, { times: 1 })
     await openBoard(page, '/twin/scene?layout=' + layout.id)
     const part = page.locator('.formal-part')
     await expect(part).toHaveAttribute('data-container', 'scene-s0')
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    await expect(part).toHaveAttribute('data-container-generation', 'retired')
+    const stale = await page.evaluate(async ({ path, layoutId, current }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s0', containerGeneration: current, object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id, current })
+    expect(stale.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container-generation', current)
     await expect(part).toHaveAttribute('data-state', 'ready')
     layout = must(await call(base, path, { method: 'PATCH', body: {
       id: layout.id, expectRevision: layout.revision, slots: [{ containerId: 'scene-s1' }],

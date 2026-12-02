@@ -6,7 +6,7 @@ import { environmentService, type SceneEnvironmentService } from './scene-enviro
 import { imageAdjustmentsService } from './image-adjustments-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { checkedSelection, noRules, type AssetDirectory } from './scene-space-bindings.js'
-import { formalEnvironmentBindings } from './scene-environment-bindings.js'
+import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 import type { FormalSceneStore } from './formal-scene-store.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
@@ -80,7 +80,7 @@ async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnTyp
     terrain: terrain?.bend ?? null, terrainModuleUrl: terrain?.extensionModuleUrl,
     autoFrame: !terrain || !cameras.length,
     baseline: {
-      container: { id: container.id, name: modelName, revision: container.revision }, slot: { id: slot.id, containerId: container.id },
+      container: { id: container.id, generation: container.generation, name: modelName, revision: container.revision }, slot: { id: slot.id, containerId: container.id },
       model: { id: container.id, name: modelName, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
       camera: cameras.find(preset => preset.name === '总览') ?? cameras[0] ?? defaultCamera,
       ...selected, environmentPreset: selected?.identity, environmentView: selected?.view,
@@ -88,31 +88,44 @@ async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnTyp
   }
 }
 
-// 旧环境文件可以保留已删除容器的条目。仍用原绑定服务校验文件和串行保存，
-// 只把现存容器交给调用方，并拒绝向已删除的容器写环境绑定。
+// 旧文件中的无代号覆盖只适用于迁移时已经存在的容器。新写入显式绑定到一代容器。
 export async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string) {
   const active = environmentContainers(catalog)
-  const ids = new Set(active.map(c => c.id))
-  const defaults = [...active]
-  if (file) {
-    try {
+  async function readFileSettings() {
+    if (file) try {
       const saved = asRecord(JSON.parse(await readFile(file, 'utf8')))
-      for (const id of Object.keys(asRecord(saved.overrides))) {
-        if (!ids.has(id)) defaults.push({ id, name: id, presetId: null, enabled: false })
-      }
+      const overrides = asRecord(saved.overrides)
+      const generations = asRecord(saved.generations)
+      if (!Number.isSafeInteger(saved.revision) || Number(saved.revision) < 1 || saved.overrides !== overrides ||
+        Object.values(overrides).some(v => v !== null && (typeof v !== 'string' || !v)) ||
+        (saved.generations !== undefined && saved.generations !== generations) ||
+        Object.values(generations).some(v => typeof v !== 'string' || !v)) throw Error()
+      return { revision: Number(saved.revision), overrides: overrides as Record<string, string | null>,
+        generations: generations as Record<string, string> }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new HttpDomainError(503, '无法读取正式场景的环境绑定。')
     }
+    return { revision: 1, overrides: {} as Record<string, string | null>, generations: {} as Record<string, string> }
   }
-  const source = formalEnvironmentBindings(defaults, file)
   return {
     async read() {
-      const saved = await source.read()
-      return { ...saved, containers: saved.containers.filter(c => ids.has(c.id)) }
+      const saved = await readFileSettings()
+      const overrides = Object.fromEntries(catalog.containers.flatMap(c => {
+        if (!Object.hasOwn(saved.overrides, c.id)) return []
+        const matches = Object.hasOwn(saved.generations, c.id) ? saved.generations[c.id] === c.generation : c.legacyEnvironment
+        return matches ? [[c.id, saved.overrides[c.id]]] : []
+      })) as Record<string, string | null>
+      const containers = active.map(c => ({ ...c, presetId: Object.hasOwn(overrides, c.id) ? overrides[c.id] : c.presetId }))
+      return { revision: saved.revision, editable: Boolean(file), overrides, containers }
     },
-    async save(id: string, preset: string | null, expected: unknown) {
-      if (!ids.has(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
-      return source.save(id, preset, expected)
+    async save(id: string, preset: string | null, expected: unknown, generation: string) {
+      if (!file) throw new HttpDomainError(503, '正式场景的环境绑定为只读。')
+      await serializeFileWrite(file, async () => {
+        const saved = await readFileSettings()
+        if (saved.revision !== expected) throw new HttpDomainError(409, '容器绑定已更新，请刷新后重试。')
+        await replaceSceneJson(file, { revision: saved.revision + 1, overrides: { ...saved.overrides, [id]: preset },
+          generations: { ...saved.generations, [id]: generation } })
+      })
     },
   }
 }
@@ -131,7 +144,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     read: async () => (await environmentOf((await store.snapshot()).catalog)).read(),
     save: async (id: string, preset: string | null, expected: unknown) => {
       const source = await environmentOf((await store.snapshot()).catalog)
-      return store.withActiveContainer(id, () => source.save(id, preset, expected))
+      return store.withActiveContainer(id, generation => source.save(id, preset, expected, generation))
     },
   }
   const firstSlot = (catalog: FormalCatalog, containerId: string) =>

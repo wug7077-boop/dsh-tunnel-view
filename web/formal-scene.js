@@ -29,7 +29,8 @@ export async function operateFormalViewport(command, signal) {
   const address = { layoutId: viewport.layoutId, slotId: viewport.slotId }
   const target = action === 'clear' ? null : { kind: object.kind, id: object.id }
   const matches = address.layoutId === layout ? [...slots.values()].filter(slot => slot.id === address.slotId) : []
-  if (matches.length === 1 && 'expectedContainerId' in command && command.expectedContainerId !== matches[0].containerId) {
+  if (matches.length === 1 && (('expectedContainerId' in command && command.expectedContainerId !== matches[0].containerId) ||
+      ('containerGeneration' in command && command.containerGeneration !== matches[0].containerGeneration))) {
     requestScene()
     return { status: 'unavailable', viewport: address, action, object: target, message: '槽位已换绑，正在刷新大屏。' }
   }
@@ -160,6 +161,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   }
   part.dataset.slot = slot.id
   part.dataset.container = container.id
+  if (container.generation) part.dataset.containerGeneration = container.generation
   part.dataset.state = 'loading'
   part.dataset.phase = 'loading'
   if (spec.subject) part.dataset.subject = spec.subject.id
@@ -199,7 +201,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   let queued = Promise.resolve()
   function submit(action, object, pick, callerSignal) {
     if (!pick && !signal.aborted && !callerSignal?.aborted) instance.interruptInteraction('viewport-operation')
-    const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, instanceId: spec.id, action, object }
+    const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, containerGeneration: container.generation, instanceId: spec.id, action, object }
     const execute = async () => {
       const phase = part.dataset.phase
       if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pick && phase === 'interactive'))) {
@@ -294,7 +296,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, submit,
+    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', onCameraChange)

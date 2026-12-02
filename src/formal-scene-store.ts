@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { realpath, rm, readFile } from 'node:fs/promises'
+import { readlink, readdir, rm, readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import pg from 'pg'
+import { join, basename, dirname } from 'node:path'
 import type { ContainerConfigRegistry } from './container-config-contract.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import { loadFormalCatalog, type Camera, type Container, type FormalCatalog, type Slot } from './formal-scene-directory.js'
-import { connectPluginStorage, type Query, type Row } from './plugin-storage.js'
+import { openPluginStorage, resolvePluginStorage, type Query, type Row } from './plugin-storage.js'
 import type { ContainerAssetSelection } from './scene-assets-contract.js'
 import { noRules, sceneSpaceBindings } from './scene-space-bindings.js'
 
@@ -58,12 +59,49 @@ async function removeEnvironmentOverride(file: string | undefined, id: string) {
     }
     if (!Object.hasOwn(saved.overrides, id)) return
     delete saved.overrides[id]
+    if (saved.generations) delete saved.generations[id]
     await replaceSceneJson(file, { ...saved, revision: saved.revision + 1 })
   })
 }
 
+// 丢失数据库会话不代表宿主已退出。只有同一内核启动、同一 PID 命名空间中
+// 已消失的 PID 才是可验证的退出证据。无法证明时保留持久占用，等待原回调结算。
+async function processNamespace() {
+  try {
+    const boot = await readFile('/proc/sys/kernel/random/boot_id', 'utf8')
+    return boot.trim() + '/' + await readlink('/proc/self/ns/pid')
+  } catch { return null }
+}
+function ownerExited(owner: string, namespace: string | null) {
+  const [origin, pid] = owner.split('|')
+  if (!namespace || origin !== namespace || !/^[1-9]\d*$/.test(pid)) return false
+  try { process.kill(Number(pid), 0); return false }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
+}
+
+function trySidecarLock(lock: DatabaseSync) {
+  try { lock.exec('BEGIN IMMEDIATE'); return true }
+  catch (error) {
+    if ((error as { errcode?: number }).errcode === 5) return false
+    throw error
+  }
+}
+async function sweepSidecars(file: string, live: Set<unknown>) {
+  const prefix = basename(file) + '.cleanup-'
+  for (const entry of await readdir(dirname(file), { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix)) continue
+    const generation = entry.name.slice(prefix.length)
+    if (!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(generation) || live.has(generation)) continue
+    const path = join(dirname(file), entry.name)
+    const lock = new DatabaseSync(path)
+    try { if (trySidecarLock(lock)) await rm(path, { force: true }) }
+    finally { lock.close() }
+  }
+}
+
 function container(row: Row) {
-  return { id: String(row.id), name: String(row.name), templateKind: String(row.template_kind), enabled: Boolean(row.enabled),
+  return { id: String(row.id), name: String(row.name), generation: String(row.cleanup_generation), legacyEnvironment: Boolean(row.legacy_environment),
+    templateKind: String(row.template_kind), enabled: Boolean(row.enabled),
     revision: Number(row.revision), cameras: parse<Camera[]>(row.cameras), assetSelection: parse<ContainerAssetSelection>(row.asset_selection),
     definition: parse<Container['definition']>(row.definition) }
 }
@@ -76,7 +114,11 @@ export async function openFormalSceneStore(config: {
   stateFile?: string; storageConfigFile?: string; catalogFile?: string; spaceBindingsFile?: string; environmentBindingsFile?: string
 }, registry: () => ContainerConfigRegistry | undefined) {
   const stateFile = config.stateFile ?? join(process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view'), 'data', 'formal-scene.sqlite')
-  const db = await connectPluginStorage({ stateFile, storageConfigFile: config.storageConfigFile })
+  const target = await resolvePluginStorage({ stateFile, storageConfigFile: config.storageConfigFile })
+  const db = await openPluginStorage(target)
+  const localFile = db.localFile
+  let lockPool: pg.Pool | undefined
+  const namespace = db.remote ? await processNamespace() : null
   const prefix = db.remote ? 'tunnel_view.' : ''
   const containersTable = prefix + 'scene_containers'
   const layoutsTable = prefix + 'scene_layouts'
@@ -88,6 +130,11 @@ export async function openFormalSceneStore(config: {
     return op(q)
   })
   try {
+    if ('databaseUrl' in target) {
+      lockPool = new pg.Pool({ connectionString: target.databaseUrl, max: 6, connectionTimeoutMillis: 5000,
+        application_name: 'formal-scene-cleanup' })
+      lockPool.on('error', () => {})
+    }
     await db.transaction(async q => {
       if (db.remote) {
         await q("SELECT pg_advisory_xact_lock(hashtext('dsh-tunnel-view.formal-scene.init'))")
@@ -112,20 +159,42 @@ export async function openFormalSceneStore(config: {
       for (const row of await q(`SELECT id FROM ${containersTable} WHERE cleanup_generation IS NULL`)) {
         await q(`UPDATE ${containersTable} SET cleanup_generation=? WHERE id=? AND cleanup_generation IS NULL`, [randomUUID(), String(row.id)])
       }
-      if ((await q(`SELECT id FROM ${directoryTable} WHERE id=1`)).length) return
+      if (!columns.some(c => c.name === 'legacy_environment')) {
+        await q(`ALTER TABLE ${containersTable} ADD COLUMN legacy_environment BOOLEAN NOT NULL DEFAULT FALSE`)
+        await q(`UPDATE ${containersTable} SET legacy_environment=TRUE`)
+      }
+      const metaColumns = db.remote
+        ? await q("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='tunnel_view' AND table_name='scene_directory_state'")
+        : await q(`PRAGMA table_info(${directoryTable})`)
+      if (!metaColumns.some(c => c.name === 'schema_version')) {
+        await q(`ALTER TABLE ${directoryTable} ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0`)
+      }
+      const [meta] = await q(`SELECT schema_version FROM ${directoryTable} WHERE id=1`)
+      if (!meta || Number(meta.schema_version) < 1) {
+        for (const row of await q(`SELECT id, slots, grid_template FROM ${layoutsTable}`)) {
+          const grid = importedGrid(parse<Slot[]>(row.slots))
+          if (grid !== row.grid_template) await q(`UPDATE ${layoutsTable} SET grid_template=? WHERE id=?`, [grid, String(row.id)])
+        }
+        if (meta) await q(`UPDATE ${directoryTable} SET schema_version=1 WHERE id=1`)
+      }
+      if (localFile) {
+        const live = await q(`SELECT cleanup_generation FROM ${containersTable}`)
+        await sweepSidecars(localFile, new Set(live.map(row => row.cleanup_generation)))
+      }
+      if (meta) return
       const [counts] = await q(`SELECT (SELECT COUNT(*) FROM ${containersTable}) AS containers,
         (SELECT COUNT(*) FROM ${layoutsTable}) AS layouts`)
       if (Number(counts.containers) || Number(counts.layouts)) {
-        await q(`INSERT INTO ${directoryTable} SELECT 1, COALESCE(MAX(revision), 0) + 1, '[]' FROM ${containersTable}`)
+        await q(`INSERT INTO ${directoryTable} SELECT 1, COALESCE(MAX(revision), 0) + 1, '[]', 1 FROM ${containersTable}`)
         return
       }
       const seed = await loadFormalCatalog(config.catalogFile)
       const spaces = await sceneSpaceBindings(seed.containers.map(c => c.id), config.spaceBindingsFile).read()
-      await q(`INSERT INTO ${directoryTable} VALUES (1, ?, ?)`, [spaces.revision, JSON.stringify(seed.legacyAssets)])
+      await q(`INSERT INTO ${directoryTable} VALUES (1, ?, ?, 1)`, [spaces.revision, JSON.stringify(seed.legacyAssets)])
       for (const [index, c] of seed.containers.entries()) {
         const camera = seed.cameraRules.find(r => r.enabled && r.owner.templateId === c.id)
-        await q(`INSERT INTO ${containersTable} (id,name,template_kind,enabled,cameras,asset_selection,definition,revision,sort_order,cleanup_generation)
-          VALUES (?,?,?,?,?,?,?,?,?,?)`, [c.id, c.name, c.definition.templateKind, c.enabled ?? true, JSON.stringify(camera?.params.presets ?? []),
+        await q(`INSERT INTO ${containersTable} (id,name,template_kind,enabled,cameras,asset_selection,definition,revision,sort_order,cleanup_generation,legacy_environment)
+          VALUES (?,?,?,?,?,?,?,?,?,?,TRUE)`, [c.id, c.name, c.definition.templateKind, c.enabled ?? true, JSON.stringify(camera?.params.presets ?? []),
           JSON.stringify(spaces.byContainer[c.id] ?? original), JSON.stringify(c.definition), c.revision, index, randomUUID()])
       }
       for (const l of seed.layouts) {
@@ -135,7 +204,7 @@ export async function openFormalSceneStore(config: {
           [l.id, l.name, builtin, grid, JSON.stringify(l.config.slots), l.revision])
       }
     })
-  } catch (error) { await db.close(); throw error }
+  } catch (error) { await Promise.all([db.close(), lockPool?.end()]); throw error }
 
   const rows = (q: Query) => q(`SELECT * FROM ${containersTable} WHERE deleting = FALSE ORDER BY sort_order, id`)
   const layouts = (q: Query) => q(`SELECT * FROM ${layoutsTable} ORDER BY id`)
@@ -148,74 +217,100 @@ export async function openFormalSceneStore(config: {
   const bump = (q: Query) => q(`UPDATE ${directoryTable} SET revision = revision + 1 WHERE id = 1 RETURNING revision`)
   // 钩子没有取消或世代参数。时间到期不能证明旧钩子已停止，因此用连接寿命锁，
   // 独立于业务事务，直到钩子真正结束或进程退出。挂起的钩子只占用该墓碑的锁。
-  const lockDb = db.remote ? await connectPluginStorage({ stateFile, storageConfigFile: config.storageConfigFile }) : null
-  const localFile = !db.remote && stateFile !== ':memory:' ? await realpath(stateFile) : undefined
   const running = new Set<string>()
   let closed = false
+  let closing: Promise<void> | undefined
+  const closeHandles = () => closing ??= Promise.all([db.close(), lockPool?.end()]).then(() => {})
   type Job = { id: string; revision: number; generation: string; required: string[] }
   async function cleanup(job: Job) {
     if (closed || running.has(job.generation)) return false
     running.add(job.generation)
-    const owner = randomUUID()
+    const owner = [namespace ?? 'unknown', process.pid, randomUUID()].join('|')
+    let lost = false
     const fence = 'id=? AND revision=? AND cleanup_generation=? AND deleting=TRUE'
     const key = [job.id, job.revision, job.generation]
-    async function cleanOwned() {
-      if (closed) return false
-      const claimed = await write(q => q(`UPDATE ${containersTable} SET cleanup_owner=? WHERE ${fence} RETURNING id`, [owner, ...key]))
-      if (!claimed.length) return true // 过期的恢复快照
+    const deleteRow = () => write(q => q(`DELETE FROM ${containersTable} WHERE ${fence} AND cleanup_owner=?`, [...key, owner]))
+    async function cleanOwned(finish: () => Promise<unknown> = deleteRow) {
+      if (closed || lost) return false
+      const claimed = await write(async q => {
+        const [current] = await q(`SELECT cleanup_owner FROM ${containersTable} WHERE ${fence}`, key)
+        if (!current) return 'gone'
+        if (lockPool && current.cleanup_owner && !ownerExited(String(current.cleanup_owner), namespace)) return 'busy'
+        await q(`UPDATE ${containersTable} SET cleanup_owner=? WHERE ${fence}`, [owner, ...key])
+        return 'claimed'
+      })
+      if (claimed !== 'claimed') return claimed === 'gone'
       try {
-        if (closed) return false
+        if (closed || lost) return false
         const plugins = registry()
         const online = new Set(plugins?.list().map(slot => slot.id))
         const offline = job.required.filter(id => !online.has(id))
         if (offline.length) fail(503, '等待恢复容器配置插槽：' + offline.join('、'))
         await plugins?.cleanupBindings(job.id)
-        if (closed) return false
-        await write(async q => {
-          const deleted = await q(`DELETE FROM ${containersTable} WHERE ${fence} AND cleanup_owner=? RETURNING id`, [...key, owner])
-          if (deleted.length) await removeEnvironmentOverride(config.environmentBindingsFile, job.id)
-        })
+        if (closed || lost) return false
+        if (config.environmentBindingsFile) {
+          // 与其它宿主对环境文件的读改写按目录行互斥。
+          await write(async () => { if (!lost && !closed) await removeEnvironmentOverride(config.environmentBindingsFile, job.id) })
+        }
+        if (closed || lost) return false
+        await finish()
         return true
       } catch (error) {
-        if (!closed) await write(q => q(`UPDATE ${containersTable} SET cleanup_owner=NULL WHERE ${fence} AND cleanup_owner=?`, [...key, owner]))
         fail(503, error instanceof Error ? error.message : '容器绑定清理失败。')
+      } finally {
+        // 进入此处时所有已经开始的回调均已结算，此时才能解除持久隔离。
+        await write(q => q(`UPDATE ${containersTable} SET cleanup_owner=NULL WHERE ${fence} AND cleanup_owner=?`, [...key, owner]))
       }
     }
     try {
-      if (lockDb) return await lockDb.transaction(async q => {
-        const [row] = await q('SELECT pg_try_advisory_xact_lock(hashtextextended(?, 84)) AS acquired', [job.generation])
-        return row.acquired ? cleanOwned() : false
-      })
+      if (lockPool) {
+        const client = await lockPool.connect()
+        const onLoss = () => { lost = true }
+        client.on('error', onLoss)
+        client.on('end', onLoss)
+        let acquired = false
+        try {
+          const { rows: [row] } = await client.query('SELECT pg_try_advisory_lock(hashtextextended($1, 84)) AS acquired', [job.generation])
+          acquired = row.acquired
+          // 物理删除由持有会话锁的同一连接提交；掉线时即使尚未收到 error 也无法删除。
+          return acquired && await cleanOwned(() => client.query(`DELETE FROM ${containersTable}
+            WHERE id=$1 AND revision=$2 AND cleanup_generation=$3 AND cleanup_owner=$4 AND deleting=TRUE`, [...key, owner]))
+        } finally {
+          try {
+            if (acquired && !lost) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 84))', [job.generation])
+          } catch { lost = true }
+          client.off('error', onLoss)
+          client.off('end', onLoss)
+          client.release(lost)
+        }
+      }
       if (!localFile) return await cleanOwned()
       // 单独的 SQLite 文件只用于持有该代墓碑的 OS 文件锁，不阻塞场景库读写。
       const path = localFile + '.cleanup-' + job.generation
       const lock = new DatabaseSync(path)
       let finished = false
       try {
-        try { lock.exec('BEGIN IMMEDIATE') }
-        catch (error) {
-          if ((error as { errcode?: number }).errcode === 5) return false
-          throw error
-        }
+        if (!trySidecarLock(lock)) return false
         finished = await cleanOwned() === true
         return finished
       } finally {
         lock.close()
         if (finished) await rm(path, { force: true })
       }
-    } finally { running.delete(job.generation) }
+    } finally {
+      running.delete(job.generation)
+      if (closed && !running.size) await closeHandles()
+    }
   }
   return {
     async close() {
       closed = true
       // 已在运行的清理钩子结算后归还独立连接，插件卸载无需等待外部钩子。
-      const releaseLocks = lockDb?.close()
-      if (!running.size) await releaseLocks
-      await db.close()
+      if (!running.size) await closeHandles()
     },
-    withActiveContainer: <T>(id: string, operation: () => Promise<T>) => write(async q => {
-      await requireContainer(q, id)
-      return operation()
+    withActiveContainer: <T>(id: string, operation: (generation: string) => Promise<T>) => write(async q => {
+      const row = await requireContainer(q, id)
+      return operation(String(row.cleanup_generation))
     }),
     async snapshot() {
       return db.transaction(async q => {
@@ -230,6 +325,12 @@ export async function openFormalSceneStore(config: {
     listContainers: () => db.transaction(async q => (await rows(q)).map(container), true),
     hasContainer: (id: string) => db.transaction(async q => !!(await q(`SELECT id FROM ${containersTable} WHERE id = ? AND deleting = FALSE`, [id])).length, true),
     getContainer: (id: string) => db.transaction(async q => container(await requireContainer(q, id)), true),
+    viewportLayouts: () => db.transaction(async q => {
+      const active = await q(`SELECT id,cleanup_generation FROM ${containersTable} WHERE enabled=TRUE AND deleting=FALSE`)
+      const generations = new Map(active.map(row => [row.id, String(row.cleanup_generation)]))
+      return (await layouts(q)).map(layout).map(l => ({ ...l, slots: l.slots.map(slot =>
+        ({ ...slot, containerGeneration: generations.get(slot.containerId) ?? null })) }))
+    }, true),
     listLayouts: () => db.transaction(async q => (await layouts(q)).map(layout), true),
     getLayout: (id: string) => db.transaction(async q => layout(await requireLayout(q, id)), true),
     saveSelection: (id: string, expected: unknown, selection: ContainerAssetSelection) => write(async q => {
@@ -283,11 +384,14 @@ export async function openFormalSceneStore(config: {
       if (!await cleanup(job)) fail(503, '容器绑定正在清理。')
       return { deleted: true }
     },
-    async recover() {
+    async recover(background = false) {
       const pending = await db.transaction(q => q(`SELECT id,revision,cleanup_generation,cleanup_plugins FROM ${containersTable} WHERE deleting=TRUE`), true)
-      const results = await Promise.allSettled(pending.map(row => cleanup({ id: String(row.id), revision: Number(row.revision),
-        generation: String(row.cleanup_generation), required: parse(row.cleanup_plugins) })))
-      return results.every(result => result.status === 'fulfilled' && result.value === true)
+      const jobs = pending.filter(row => !running.has(String(row.cleanup_generation))).map(row => cleanup({ id: String(row.id), revision: Number(row.revision),
+        generation: String(row.cleanup_generation), required: parse(row.cleanup_plugins) }))
+      const completion = Promise.allSettled(jobs)
+      if (background) return pending.length === 0
+      const results = await completion
+      return pending.length === jobs.length && results.every(result => result.status === 'fulfilled' && result.value === true)
     },
     saveLayout: (id: string | null, input: Input) => write(async q => {
       const key = id ?? identifier(input.id ?? randomUUID())

@@ -125,3 +125,41 @@ test('确认期间退出的贡献者保留在墓碑的必需清理清单，挂�
   await t.waitFor(async () => assert.equal(await store.recover(), true))
   assert.equal(calls, 2)
 })
+
+test('一个挂起的墓碑不会阻塞另一个失败后恢复的墓碑', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'formal-independent-recovery-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = { stateFile: join(dir, 'scene.sqlite') }
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('webServer', { register() { return () => {} } })
+  ctx.provide('tunnelSceneAssets', {})
+  const plugins = ensureContainerConfigRegistry(ctx)
+  const release = Promise.withResolvers(), completed = Promise.withResolvers()
+  let startup = false, attempts = 0, hungCalls = 0
+  plugins.register({ id: 'cleanup', title: '测试', order: 1, describeContainerBinding: async () => null,
+    async cleanupContainerBinding(id) {
+      if (!startup) throw Error('offline')
+      if (id === 'hung') { hungCalls++; await release.promise }
+      else if (++attempts === 1) throw Error('retry')
+      else completed.resolve()
+    },
+  })
+  const store = await openFormalSceneStore(config, () => plugins)
+  t.after(store.close)
+  for (const id of ['hung', 'healthy']) {
+    await store.saveContainer(null, { id, name: id })
+    await assert.rejects(store.deleteContainer(id, { expectRevision: 1 }), { status: 503 })
+  }
+  startup = true
+  await ctx.plugin(formal, config).await()
+  const raw = new DatabaseSync(config.stateFile)
+  t.after(() => raw.close())
+  try {
+    await t.waitFor(() => assert.equal(attempts, 2), { timeout: 12000 })
+    await completed.promise
+    await t.waitFor(() => assert.deepEqual(raw.prepare('SELECT id FROM scene_containers WHERE deleting=TRUE').all().map(r => r.id), ['hung']))
+    assert.equal(hungCalls, 1)
+  } finally { release.resolve() }
+  await t.waitFor(() => assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM scene_containers WHERE deleting=TRUE').get().n, 0))
+})

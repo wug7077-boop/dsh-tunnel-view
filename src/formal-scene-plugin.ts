@@ -40,7 +40,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   await registerAdminPages(ctx, 'formal')
   // 会话能力登记不依赖 DSH 工具服务是否在线：缺依赖时工作台显示未装配原因。
   registerFormalDialogueCapabilities(ctx)
-  const viewportClients = registerViewportClients(ctx, store.listLayouts)
+  const viewportClients = registerViewportClients(ctx, store.viewportLayouts)
   await ctx.inject(['tools'], scope => registerAssemblyTool(scope, viewportClients)).await()
   registerSceneEnvironmentAudio(ctx, '/twin/api/formal-scene/ambient-audio')
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene/environment-presets', async () => {
@@ -67,7 +67,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => {
     let stopped = false
     const retry = async () => {
-      const finished = await store.recover().catch(() => false)
+      const finished = await store.recover(true).catch(() => false)
       if (!finished && !stopped) timer = setTimeout(retry, 5000)
     }
     let timer = setTimeout(retry, 0)

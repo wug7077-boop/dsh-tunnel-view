@@ -91,7 +91,7 @@ test('实时目录与客户端发现在线创建的布局；历史无效槽位�
   assert.equal(missing.status, 404)
   assert.equal(missing.headers.get('cache-control'), 'no-store')
   const directory = ctx.get('tunnelFormalContainerDirectory')
-  const store = await openFormalSceneStore(config, () => undefined)
+  const store = await openFormalSceneStore({ stateFile: config.stateFile }, () => undefined)
   t.after(store.close)
   const c = await store.saveContainer(null, { name: '实时容器' })
   assert.equal(await directory.hasContainer(c.id), true)
@@ -110,13 +110,26 @@ test('实时目录与客户端发现在线创建的布局；历史无效槽位�
   const survivors = await ctx.get('tunnelFormalEnvironmentBindings').read()
   assert.deepEqual(survivors.containers.map(row => row.id), seed.containers.map(row => row.id))
   assert.equal(Object.hasOwn(survivors.overrides, c.id), false)
+  const file = JSON.parse(await readFile(config.environmentBindingsFile))
+  assert.equal(file.overrides[c.id], 'private-to-first-container')
+  assert.equal(file.generations[c.id], c.generation)
   await store.saveContainer(null, { id: c.id, name: '新容器' })
   const restored = await ctx.get('tunnelFormalEnvironmentBindings').read()
   assert.equal(restored.containers.find(row => row.id === c.id).presetId, null)
+  // 同文件的宿主删除时，旧覆盖和代号同时从文件移除。
+  const local = await openFormalSceneStore(config, () => undefined)
+  try {
+    const fresh = await local.getContainer(c.id)
+    await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, 'new-preset', restored.revision)
+    await local.deleteContainer(c.id, { expectRevision: fresh.revision })
+    const cleaned = JSON.parse(await readFile(config.environmentBindingsFile))
+    assert.equal(Object.hasOwn(cleaned.overrides, c.id), false)
+    assert.equal(Object.hasOwn(cleaned.generations, c.id), false)
+  } finally { await local.close() }
 })
 
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
-test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提交一方', { skip: !databaseUrl }, async t => {
+async function postgresFixture(t) {
   const { Pool } = await import('pg')
   const admin = new Pool({ connectionString: databaseUrl })
   const name = 'dsh_formal_test_' + process.pid
@@ -133,6 +146,11 @@ test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提
   })
   await writeFile(config.storageConfigFile, JSON.stringify({ databaseUrl: url.href,
     objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
+  return { admin, name, stores, config }
+}
+
+test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提交一方', { skip: !databaseUrl }, async t => {
+  const { stores, config } = await postgresFixture(t)
   const entered = Promise.withResolvers(), release = Promise.withResolvers()
   let cleans = 0
   const plugins = { list: () => [], describeBindings: async () => [], async cleanupBindings() {
@@ -163,6 +181,72 @@ test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提
   await deleting
   assert.equal(cleans, 1)
   assert.equal(await b.hasContainer(c.id), false)
+})
+
+test('PostgreSQL 清理会话超时与连接丢失分别保护正在运行的钩子', { skip: !databaseUrl }, async t => {
+  const { admin, name, stores, config } = await postgresFixture(t)
+  await admin.query(`ALTER DATABASE ${name} SET idle_in_transaction_session_timeout TO '800ms'`)
+  let binding, entered, release
+  let peerCalls = 0
+  function registry(cleanupBindings) {
+    return { list: () => [], describeBindings: async () => [], cleanupBindings }
+  }
+  const owner = await openFormalSceneStore(config, () => registry(async () => {
+    entered.resolve()
+    await release.promise
+    binding = undefined
+  }))
+  stores.push(owner)
+  const peer = await openFormalSceneStore(config, () => registry(async () => { peerCalls++; binding = undefined }))
+  stores.push(peer)
+  async function backend() {
+    const { rows } = await admin.query(`SELECT pid,state,xact_start FROM pg_stat_activity a
+      WHERE datname=$1 AND application_name='formal-scene-cleanup'
+      AND EXISTS (SELECT FROM pg_locks WHERE pid=a.pid AND locktype='advisory' AND granted)`, [name])
+    return rows[0]
+  }
+  async function pending() {
+    binding = 'original'
+    entered = Promise.withResolvers()
+    release = Promise.withResolvers()
+    const c = await owner.saveContainer(null, { name: '清理中' })
+    const result = owner.deleteContainer(c.id, { expectRevision: c.revision }).then(value => value, error => ({ error }))
+    await entered.promise
+    return { c, result }
+  }
+  await t.test('钩子超过空闲事务时限仍持有非事务会话锁', async () => {
+    const { result } = await pending()
+    try {
+      const pid = (await backend()).pid
+      await new Promise(resolve => setTimeout(resolve, 1100))
+      assert.deepEqual(await backend(), { pid, state: 'idle', xact_start: null })
+      assert.equal(await peer.recover(), false)
+      assert.equal(peerCalls, 0)
+    } finally { release.resolve() }
+    assert.deepEqual(await result, { deleted: true })
+  })
+  await t.test('锁连接终止后保留墓碑至旧回调结算，新一代绑定保持完好', async () => {
+    const { c, result } = await pending()
+    try {
+      const { pid } = await backend()
+      const { rows: [terminated] } = await admin.query('SELECT pg_terminate_backend($1, 3000) AS ok', [pid])
+      assert.equal(terminated.ok, true)
+      assert.equal(await backend(), undefined)
+      assert.equal(await peer.recover(), false)
+      await assert.rejects(peer.saveContainer(null, { id: c.id, name: '复用' }), { status: 409 })
+      assert.equal(peerCalls, 0)
+      assert.equal(binding, 'original')
+    } finally { release.resolve() }
+    assert.equal((await result).error?.status, 503)
+    assert.equal(binding, undefined)
+    assert.equal(await peer.recover(), true)
+    assert.equal(peerCalls, 1)
+    const fresh = await peer.saveContainer(null, { id: c.id, name: '新一代' })
+    assert.notEqual(fresh.generation, c.generation)
+    binding = 'replacement'
+    assert.equal(await owner.recover(), true)
+    assert.equal(binding, 'replacement')
+  })
 })
 
 test('仅有业务行时补齐目录元数据，旧五格保留原始顺序与非均匀矩形', async t => {
@@ -200,14 +284,18 @@ test('仅有业务行时补齐目录元数据，旧五格保留原始顺序与�
   }
 })
 
-test('待处理的布局读取在卸载后结束请求，新绑定拒绝旧容器的成功回执', async t => {
+test('待处理的布局读取在卸载后结束请求，编号不同或同编号前一代的成功回执均被拒绝', async t => {
   const { Readable } = await import('node:stream')
   const { registerViewportClients } = await import('../dist/formal-viewport-clients.js')
   const lookup = Promise.withResolvers(), command = Promise.withResolvers()
-  const layout = { id: 'layout-overview', name: '总览', slots: [{ id: 's', name: '单格', initial: { templateId: 'old' } }] }
+  const store = await openFormalSceneStore({ stateFile: ':memory:' }, () => undefined)
+  t.after(store.close)
+  const layout = await store.getLayout('layout-overview')
+  const slotId = layout.slots[0].id
+  const original = await store.getContainer(layout.slots[0].containerId)
   let handler, dispose, paused = false, pageId
   const ctx = { effect(register) { dispose = register() }, get() { return { register(route) { handler = route.handler; return () => {} } } } }
-  const clients = registerViewportClients(ctx, () => paused ? lookup.promise : Promise.resolve([layout]))
+  const clients = registerViewportClients(ctx, () => paused ? lookup.promise : store.viewportLayouts())
   t.after(dispose)
   const req = { method: 'GET', headers: {}, url: '/?layout=layout-overview' }
   const response = Object.assign(new EventEmitter(), { writeHead() {}, end() {}, write(event) {
@@ -217,18 +305,31 @@ test('待处理的布局读取在卸载后结束请求，新绑定拒绝旧容�
     return true
   } })
   await handler(req, response)
-  layout.slots[0].initial.templateId = 'replacement'
+  const alternate = await store.saveLayout(layout.id, { expectRevision: layout.revision, slots: [{ containerId: 'scene-s1' }] })
+  await store.deleteContainer(original.id, { expectRevision: original.revision })
+  const replacement = await store.saveContainer(null, { id: original.id, name: '新一代容器' })
+  const rebound = await store.saveLayout(layout.id, { expectRevision: alternate.revision, slots: [{ containerId: original.id }] })
   const abort = new AbortController()
   const outcome = clients.operate({ page: 'overview' }, { action: 'focus', object: { id: 1, kind: 'placement' } }, abort.signal)
   const sent = await command.promise
-  assert.equal(sent.command.expectedContainerId, 'replacement')
+  assert.equal(sent.command.viewport.slotId, slotId)
+  assert.equal(sent.command.expectedContainerId, original.id)
+  assert.equal(sent.command.containerGeneration, replacement.generation)
+  assert.notEqual(replacement.generation, original.generation)
   const invalid = { ...sent.command, status: 'applied', containerId: 'old', instanceId: 'old', placementIds: [1], drawnPlacementIds: [1],
     camera: { position: [0,0,1], target: [0,0,0] } }
-  const post = Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: sent.id, pageId, result: invalid }))]),
-    { method: 'POST', headers: { 'content-type': 'application/json' } })
-  const rejected = { setHeader() {}, end() {} }
-  await handler(post, rejected)
-  assert.equal(rejected.statusCode, 400)
+  async function rejectedReceipt(result) {
+    const post = Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: sent.id, pageId, result }))]),
+      { method: 'POST', headers: { 'content-type': 'application/json' } })
+    const rejected = { setHeader() {}, end() {} }
+    await handler(post, rejected)
+    assert.equal(rejected.statusCode, 400)
+  }
+  await rejectedReceipt(invalid)
+  await rejectedReceipt({ ...invalid, containerId: original.id, containerGeneration: original.generation })
+  // 回执匹配发出的命令，但发送到接收之间槽位再次换绑。
+  await store.saveLayout(layout.id, { expectRevision: rebound.revision, slots: [{ containerId: 'scene-s1' }] })
+  await rejectedReceipt({ ...invalid, containerId: replacement.id, containerGeneration: replacement.generation })
   abort.abort()
   assert.equal((await outcome).status, 'receipt-unavailable')
   paused = true
@@ -238,4 +339,66 @@ test('待处理的布局读取在卸载后结束请求，新绑定拒绝旧容�
   lookup.resolve([layout])
   await pending
   assert.equal(ended, true)
+})
+
+test('旧数据库中标为双格的 80/20 布局在打开时按持久矩形重新分类', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = await mkdtemp(join(tmpdir(), 'formal-upgrade-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = { stateFile: join(dir, 'state.sqlite') }
+  const original = await openFormalSceneStore(config, () => undefined)
+  const row = await original.saveLayout(null, { name: '旧布局', gridTemplate: 'dual-h',
+    slots: [{ containerId: 'scene-s0' }, { containerId: 'scene-s1' }] })
+  await original.close()
+  row.slots[0].rect.w = .8
+  row.slots[1].rect = { x: .8, y: 0, w: .2, h: 1 }
+  const raw = new DatabaseSync(config.stateFile)
+  raw.prepare('UPDATE scene_layouts SET slots=? WHERE id=?').run(JSON.stringify(row.slots), row.id)
+  raw.exec('ALTER TABLE scene_directory_state DROP COLUMN schema_version')
+  raw.close()
+  const upgraded = await openFormalSceneStore(config, () => undefined)
+  t.after(upgraded.close)
+  const result = await upgraded.getLayout(row.id)
+  assert.equal(result.gridTemplate, 'custom')
+  assert.deepEqual(result.slots.map(s => s.rect), row.slots.map(s => s.rect))
+})
+
+test('清扫已删除代号的孤立文件，同时保留仍有持锁者的文件', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const { randomUUID } = await import('node:crypto')
+  const dir = await mkdtemp(join(tmpdir(), 'formal-sidecars-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const config = { stateFile: join(dir, 'formal.sqlite') }
+  const orphan = config.stateFile + '.cleanup-' + randomUUID()
+  const held = config.stateFile + '.cleanup-' + randomUUID()
+  new DatabaseSync(orphan).close()
+  const lock = new DatabaseSync(held)
+  t.after(() => lock.close())
+  lock.exec('BEGIN IMMEDIATE')
+  const store = await openFormalSceneStore(config, () => undefined)
+  t.after(store.close)
+  await assert.rejects(readFile(orphan), { code: 'ENOENT' })
+  await readFile(held)
+})
+
+test('清理池初始化失败时关闭已经构造的两个 PostgreSQL 池', async t => {
+  const { default: pg } = await import('pg')
+  const dir = await mkdtemp(join(tmpdir(), 'formal-open-failure-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storageConfigFile = join(dir, 'pg.json')
+  await writeFile(storageConfigFile, JSON.stringify({ databaseUrl: 'postgres://localhost/mock',
+    objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
+  const opened = [], ended = []
+  const on = pg.Pool.prototype.on, end = pg.Pool.prototype.end
+  t.mock.method(pg.Pool.prototype, 'on', function(event, ...args) {
+    if (event === 'error') {
+      opened.push(this)
+      if (this.options.application_name === 'formal-scene-cleanup') throw Error('lock pool setup failed')
+    }
+    return on.call(this, event, ...args)
+  })
+  t.mock.method(pg.Pool.prototype, 'end', function(...args) { ended.push(this); return end.apply(this, args) })
+  await assert.rejects(openFormalSceneStore({ storageConfigFile }, () => undefined), /lock pool setup failed/)
+  assert.equal(opened.length, 2)
+  assert.deepEqual(new Set(ended), new Set(opened))
 })
