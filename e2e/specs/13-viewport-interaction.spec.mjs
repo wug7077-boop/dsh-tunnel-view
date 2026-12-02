@@ -363,12 +363,14 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
   await checkPlacement('总览', peer.position, shifted)
 
   const settings = await context.newPage()
-  await settings.goto(base + '/twin/plugins')
-  const card = settings.locator('[data-plugin="terrain"]')
-  await card.getByRole('button', { name: '启用 地形', exact: true }).click()
-  await expect(card.locator('.plugin-badge')).toHaveText('运行中')
   let modelId = null
+  let terrainEnabled = false
+  const card = settings.locator('[data-plugin="terrain"]')
   try {
+    await settings.goto(base + '/twin/plugins')
+    await card.getByRole('button', { name: '启用 地形', exact: true }).click()
+    terrainEnabled = true
+    await expect(card.locator('.plugin-badge')).toHaveText('运行中')
     const model = await data(terrainApiPath + '/models', 'POST', { name: '视口拾取地形' })
     modelId = model.id
     const bytes = minimalGlb()
@@ -394,24 +396,36 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
     await expectPick(board, null, [])
     await record(info, '无地形及启用地形时的拾取与聚焦', { bend, ground, groundPoint, extensionRequests, observations })
   } finally {
-    if (modelId !== null) {
-      const latest = await data(terrainApiPath, 'GET')
-      const binding = latest.bindings.find(row => row.containerId === 'scene-s0')
-      if (binding && (binding.enabled || binding.modelId === modelId)) {
-        await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
-          enabled: false, modelId: null, position: binding.position, rotation: binding.rotation, bend: binding.bend,
-          expectRevision: binding.revision,
-        })
-      }
-      const latestModel = (await data(terrainApiPath, 'GET')).models.find(row => row.id === modelId)
-      if (latestModel) {
-        await data(`${terrainApiPath}/models/${modelId}`, 'DELETE', { expectRevision: latestModel.revision })
-      }
+    const cleanupErrors = []
+    const runCleanup = async fn => { try { await fn() } catch (error) { cleanupErrors.push(error) } }
+    if (terrainEnabled) {
+      await runCleanup(async () => {
+        const latest = await data(terrainApiPath, 'GET')
+        const targetModelId = modelId ?? latest.models.find(row => row.name === '视口拾取地形')?.id ?? null
+        const binding = latest.bindings.find(row => row.containerId === 'scene-s0')
+        if (binding && (binding.enabled || (targetModelId !== null && binding.modelId === targetModelId))) {
+          await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
+            enabled: false, modelId: null, position: binding.position, rotation: binding.rotation, bend: binding.bend,
+            expectRevision: binding.revision,
+          })
+        }
+        if (targetModelId !== null) {
+          const latestModel = (await data(terrainApiPath, 'GET')).models.find(row => row.id === targetModelId)
+          if (latestModel) {
+            await data(`${terrainApiPath}/models/${targetModelId}`, 'DELETE', { expectRevision: latestModel.revision })
+          }
+        }
+      })
+      await runCleanup(async () => {
+        if (await card.getByRole('button', { name: '停用 地形', exact: true }).isVisible()) {
+          settings.once('dialog', dialog => dialog.accept())
+          await card.getByRole('button', { name: '停用 地形', exact: true }).click()
+          await expect(card.locator('.plugin-badge')).toHaveText('已停用')
+        }
+      })
     }
-    settings.once('dialog', dialog => dialog.accept())
-    await card.getByRole('button', { name: '停用 地形', exact: true }).click()
-    await expect(card.locator('.plugin-badge')).toHaveText('已停用')
-    await settings.close()
+    await runCleanup(() => settings.close())
+    if (cleanupErrors.length) throw cleanupErrors[0]
   }
 })
 

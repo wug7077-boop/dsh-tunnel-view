@@ -530,6 +530,73 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   assert.ok(ctx.get('tunnelSceneVegetation').hasBindings(1, 1, 'assets'))
 })
 
+test('地形在线时可解绑已切换版本或植被离线期间被删地形的悬空绑定，并暴露 terrainOnline 状态', async t => {
+  const { ctx, api, origin } = await terrainHttpHost(t)
+  let veg = ctx.plugin(vegetation)
+  await veg.await()
+  const url = origin + '/twin/api/vegetation/admin'
+  const read = () => fetch(url).then(res => res.json())
+  assert.equal((await read()).terrainOnline, false)
+
+  const ground = ctx.plugin(terrain)
+  await ground.await()
+  assert.equal((await read()).terrainOnline, true)
+
+  let model = (await api('/models', 'POST', { name: '可切可删地形' })).data
+  const path = '/models/' + model.id
+  const bytes = minimalGlb()
+  async function upload(version) {
+    const slot = (await api(path + '/versions', 'POST', versionInput(bytes, version, model.revision))).data
+    model = (await api(slot.uploadUrl.slice(terrainApiPath.length), 'PUT', bytes)).data.model
+    return slot.versionId
+  }
+  const v1 = await upload('v1')
+  const [published] = await ctx.get(terrainService).listPublishedModels()
+  const { gltfNodeIndex, gltfMeshIndex, primitiveIndex } = published.meshes[0]
+  const target = { assetSource: 'terrain', modelId: model.id, versionId: v1, sha256: published.sha256, gltfNodeIndex, gltfMeshIndex, primitiveIndex }
+
+  let state = await read()
+  let revision = state.revision
+  const post = async (payload, status = 200) => {
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...payload, expectRevision: revision }) })
+    const body = await res.json()
+    assert.equal(res.status, status, JSON.stringify(body))
+    if (status === 200) revision = body.revision
+    return body
+  }
+  const created = await post({ operation: 'create', name: '悬空清理预设', config: state.presets[0].config })
+  await post({ operation: 'bind', target, presetId: created.presetId })
+
+  // 切到 v2 后，地形仍在线，v1 glbUrl 为 null；不能对 v1 新建绑定，但可以解绑。
+  await upload('v2')
+  state = await read()
+  assert.equal(state.terrainOnline, true)
+  const staleV1 = state.models.find(row => row.assetSource === 'terrain' && row.modelId === model.id && row.versionId === v1)
+  assert.equal(staleV1.glbUrl, null)
+  await post({ operation: 'bind', target, presetId: created.presetId }, 409)
+  await post({ operation: 'bind', target, presetId: null })
+  await api(path + '/current-version', 'PUT', { versionId: v1, expectRevision: model.revision })
+  model = (await api()).data.models.find(row => row.id === model.id)
+  await post({ operation: 'bind', target, presetId: created.presetId })
+
+  // 植被插件停用期间删除地形，恢复植被插件后可解绑悬空绑定并删除原预设。
+  await veg.dispose()
+  await api(path, 'DELETE', { expectRevision: model.revision })
+  veg = ctx.plugin(vegetation)
+  await veg.await()
+  state = await read()
+  revision = state.revision
+  assert.equal(state.terrainOnline, true)
+  const orphan = state.models.find(row => row.assetSource === 'terrain' && row.modelId === model.id && row.versionId === v1)
+  assert.equal(orphan.glbUrl, null)
+  assert.equal(orphan.meshes[0].presetId, created.presetId)
+  await post({ operation: 'bind', target, presetId: created.presetId }, 409)
+  await post({ operation: 'delete', presetId: created.presetId }, 409)
+  await post({ operation: 'bind', target, presetId: null })
+  await post({ operation: 'delete', presetId: created.presetId })
+})
+
 test('protected terrain HTTP endpoints enforce origin, row revisions, online guards, live/fallback directories and a 200-entry ring', async t => {
   const { home, ctx, api, origin, routes } = await terrainHttpHost(t)
   const catalogFile = join(home, 'catalog.json')

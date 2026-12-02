@@ -46,7 +46,7 @@ const rt = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 )
 const manifest = JSON.parse(await readFile(values.layout, 'utf8'))
-const input = manifest.vegetationInputs['1/9779']
+const input = manifest.vegetationInputs['assets:1/9779'] ?? manifest.vegetationInputs['1/9779']
 const glb = await readFile(values.glb)
 assert.equal(createHash('sha256').update(glb).digest('hex'), input.sha256)
 const header = 20 + glb.readUInt32LE(12)

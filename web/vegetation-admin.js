@@ -28,7 +28,10 @@ function editDraft(value) {
 }
 const source = x => x.model.assetSource ?? 'assets'
 const unavailable = x => source(x) === 'terrain' && x.model.glbUrl === null
-const unavailableMessage = '地形插件未启用，暂不可预览或新建地形绑定'
+const offlineTerrain = x => unavailable(x) && catalog?.terrainOnline !== true
+const unavailableMessage = x => !unavailable(x) ? '' : offlineTerrain(x)
+  ? '地形插件未启用，暂不可预览或新建地形绑定'
+  : '该地形版本当前未发布（已切换版本或模型已删除），暂不可预览或新建绑定，可解绑清理历史绑定'
 const target = x => ({ assetSource: source(x), modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
 const label = x => `${source(x) === 'terrain' ? '地形 · ' : ''}${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
 const targetKey = x => JSON.stringify(target(x))
@@ -42,9 +45,9 @@ const bindingLabel = x => {
 }
 function updateBindingControls() {
   const selection = selectedBindingTarget()
-  $('bindingAvailability').textContent = selection && unavailable(selection) ? unavailableMessage : ''
+  $('bindingAvailability').textContent = selection ? unavailableMessage(selection) : ''
   $('bind').disabled = !selection || unavailable(selection) || !rows().some(row => row.id === active)
-  $('unbind').disabled = !selection || unavailable(selection) || selection.mesh.presetId == null
+  $('unbind').disabled = !selection || offlineTerrain(selection) || selection.mesh.presetId == null
   for (const button of $('refs').querySelectorAll('[data-target-key]')) button.disabled = button.dataset.unavailable === 'true' || (restrictBindingActions && (!selection || button.dataset.targetKey !== targetKey(selection)))
 }
 function select(id) {
@@ -122,7 +125,7 @@ function render() {
       const name = prompt('新预设名称', current().name + ' 副本')
       if (name && validDraft({ name, config: current().config })) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
     }
-    box.append(button); if (unavailable(x)) box.append(element('p', unavailableMessage, 'hint')); $('refs').append(box)
+    box.append(button); if (unavailable(x)) box.append(element('p', unavailableMessage(x), 'hint')); $('refs').append(box)
     const option = element('option', label(x)); option.value = String(targets.indexOf(x)); $('targets').append(option)
   })
   $('allTargets').replaceChildren()
@@ -144,7 +147,7 @@ function updatePreviewControls() {
   const x = $('targets').selectedIndex < 0 ? undefined : targets[Number($('targets').value)]
   const blocked = !x || unavailable(x)
   $('openPreview').disabled = blocked
-  $('previewAvailability').textContent = x && unavailable(x) ? unavailableMessage : ''
+  $('previewAvailability').textContent = x ? unavailableMessage(x) : ''
 }
 function notice(title, lines, action, actionLabel = '确认') {
   $('noticeTitle').textContent = title

@@ -161,6 +161,11 @@ test('同号植被模型按来源选择绑定并保留离线地形只读状态 @
   await page.locator('#bind').click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].target).toMatchObject({ assetSource: 'assets', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
+  mock.terrainOnline = true
+  await page.reload()
+  await expect(page.locator('#bindingAvailability')).toHaveText('该地形版本当前未发布（已切换版本或模型已删除），暂不可预览或新建绑定，可解绑清理历史绑定')
+  await expect(page.locator('#bind')).toBeDisabled()
+  await expect(page.locator('#unbind')).toBeEnabled()
   mock.models[1].glbUrl = '/terrain.glb'
   await page.reload()
   await page.locator('#bind').click()
