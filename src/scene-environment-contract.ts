@@ -20,6 +20,7 @@ interface OriginalPreset extends ScenePreset {
 
 /** 一个场景容器当前引用的环境预设，以及它所在目录的修订和可写状态。 */
 export interface PresetBinding {
+  zone?: SceneEnvironmentView['zone']
   generation?: string
   id: string
   name: string
@@ -36,7 +37,10 @@ export interface PresetReference extends PresetBinding {
 }
 
 /** 一份场景容器目录。在线目录可以保存绑定，停用插件留下的离线目录只读。 */
+export interface StageReferenceSource { catalogFile: string; editableCatalogFile?: string }
+
 export interface PresetReferenceProvider {
+  catalogSource?: StageReferenceSource
   id: string
   /** 同 `id` 的在线目录在线时以在线的为准，离线目录只参与引用检查。 */
   offline?: boolean
@@ -57,12 +61,13 @@ export interface SceneEnvironmentService {
   listOriginals(): Promise<EnvironmentPresetDirectory & { editable: boolean }>
   readOriginal(id: string, zone?: string, theme?: string): Promise<OriginalPreset>
   saveOriginal(input: Record<string, unknown>): Promise<ScenePreset>
+  formalImportComplete(): Promise<boolean>
   importFormalBindings(seed: (preferredFile?: string, defaultCatalogFile?: string) => Promise<FormalBindingSeed>): Promise<void>
   formalBindings(): Promise<{ id: string; presetId: string; revision: number; enabled: boolean }[]>
   readFormalSnapshot(): Promise<{ revision: number; bindings: { id: string; generation?: string; presetId: string; enabled: boolean }[] }>
   saveFormalBinding(id: string, presetId: string | null, expected: unknown): Promise<void>
-  registerStageSource(source: { catalogFile: string; editableCatalogFile?: string }): Promise<void>
-  withStageWrite<T>(presetId: unknown, operation: () => Promise<T>): Promise<T>
+  registerStageSource(source: StageReferenceSource, offline?: boolean): Promise<void>
+  withStageWrite<T>(source: StageReferenceSource, presetId: unknown, operation: () => Promise<T>): Promise<T>
   cleanupOrphanBindings(): Promise<void>
   orphanBindings(): Promise<PresetReference[]>
   cleanupContainerBinding(containerId: string): Promise<void>

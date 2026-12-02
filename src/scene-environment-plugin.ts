@@ -13,7 +13,7 @@ import { serializeSceneWrite } from './scene-config-write.js'
 
 import { openEnvironmentStore } from './environment-store.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
-import { formalContainerDirectoryService } from './formal-scene-contract.js'
+import { formalContainerDirectoryService, formalLightingZone } from './formal-scene-contract.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
@@ -200,7 +200,7 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentStore>>, { environmentBindingsFile, formalCatalogFile, shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
+function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentStore>>, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
   ambienceComparison, cloudComparison, sunTintComparison }: EnvironmentConfig): SceneEnvironmentService {
   const originals = store.originals
   const directory = () => ctx.get(formalContainerDirectoryService, false)
@@ -215,8 +215,8 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
       active.has(row.id) && active.get(row.id)?.generation === row.generation
     const bindings = snapshot.bindings.filter(matches)
     const byId = new Map(bindings.map(row => [row.id, row]))
-    const rows: PresetReference[] = live.map(({ id, name }) => ({
-      id, name, presetId: null, enabled: true, ...byId.get(id),
+    const rows: PresetReference[] = live.map(({ id, name, templateKind }) => ({
+      id, name, zone: formalLightingZone(templateKind), presetId: null, enabled: true, ...byId.get(id),
       revision: Number(snapshot.versions.get(id)?.revision ?? 1), kind: 'formal', editable: true,
     }))
     const orphans = snapshot.bindings.filter(row => !matches(row))
@@ -229,7 +229,12 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
     const { active } = await formalState()
     const owner = active.get(id)
     if (!owner || directory() !== online) throw new HttpDomainError(404, '找不到正式场景容器。')
-    return store.bind(id, owner.generation, preset, enabled, expected, catalogRevision)
+    const save = () => store.bind(id, owner.generation, preset, enabled, expected, catalogRevision, async () => {
+      const live = (await online.listContainers()).find(row => row.id === id)
+      if (!live || directory() !== online) throw new HttpDomainError(404, '找不到正式场景容器。')
+      if (live.generation !== owner.generation) throw new HttpDomainError(409, '容器已重建，请刷新后重试。')
+    })
+    return online.withBindingWrite ? online.withBindingWrite(save) : save()
   }
   // 各插件登记的容器目录。在线与离线目录分开汇总，同一 id 有在线目录时只认在线的。
   const providers: PresetReferenceProvider[] = []
@@ -245,11 +250,11 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
     const live = new Set(online.map(row => row.id))
     const active = [...online, ...providers.filter(row => row.offline && !live.has(row.id))]
     const formal = await formalState()
-    const savedStage = await store.stageReferences()
-    const provided = await readProviders(active)
+    const savedStage = await store.stageReferences(online.find(p => p.id === 'stage' && p.catalogSource)?.catalogSource)
+    const provided = await readProviders(active.filter(p => !p.catalogSource))
     const durable = savedStage.filter(row => !provided.some(p =>
       p.kind === row.kind && p.id === row.id && p.presetId === row.presetId))
-    return [...formal.rows, ...formal.orphans, ...provided, ...durable]
+    return [...formal.rows, ...formal.orphans, ...await store.pendingReferences(), ...provided, ...durable]
       .filter(row => presetId === undefined || row.presetId === presetId)
   }
 
@@ -384,7 +389,8 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
     },
     saveOriginal: save,
-    importFormalBindings: read => store.importBindings(() => read(environmentBindingsFile, formalCatalogFile)),
+    formalImportComplete: store.importComplete,
+    importFormalBindings: store.importBindings,
     readFormalSnapshot: formalState,
     async formalBindings() {
       return (await formalState()).bindings.map(({ generation: _, ...row }) => row)
@@ -490,7 +496,7 @@ export async function apply(ctx: Context, config: EnvironmentConfig = {}) {
   const seed = config.catalogFile ?? fileURLToPath(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url))
   const stateFile = config.stateFile ?? (config.editableCatalogFile ? config.editableCatalogFile + '.sqlite'
     : join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'environment.sqlite'))
-  const store = await openEnvironmentStore({ stateFile, storageConfigFile: config.storageConfigFile }, () => loadCatalog(seed, config.editableCatalogFile))
+  const store = await openEnvironmentStore({ ...config, stateFile }, () => loadCatalog(seed, config.editableCatalogFile))
   try {
     ctx.effect(() => store.close)
   } catch (error) {

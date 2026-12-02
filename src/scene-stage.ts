@@ -30,8 +30,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
       finally { await lock.close() }
     }
     if (!provider) return update()
-    await provider.registerStageSource(config)
-    return provider.withStageWrite(preset, update)
+    return provider.withStageWrite(config, preset, update)
   }
   const stage: SceneStageCatalogReader = Object.assign(readStage, {
     baselineFile, configured: Boolean(config?.catalogFile), editable: Boolean(config?.editableCatalogFile),
@@ -52,7 +51,7 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
   const references = config?.catalogFile ? ctx.inject([environmentService], async scope => {
     await scope.tunnelSceneEnvironment.registerStageSource(config)
     scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider({
-      id: 'stage',
+      id: 'stage', catalogSource: config,
       async listBindings() {
         const catalog = await stage()
         return catalog.containers.map(({ id, name, enabled, presetId }) =>

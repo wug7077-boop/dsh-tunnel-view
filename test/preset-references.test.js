@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import * as verification from 'dsh-tunnel-view/scene-verification'
 import { openFormalSceneStore } from '../dist/formal-scene-store.js'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -390,4 +390,117 @@ test('另一进程在删除的引用快照后保存验证绑定，事务复核�
   await assert.rejects(deletion, { status: 409 })
   assert.equal(JSON.parse(await readFile(editableCatalogFile)).containers[0].presetId, copy.id)
   assert.equal((await service.readOriginal(copy.id)).id, copy.id)
+})
+
+test('只装配正式目录的宿主删除容器后，在途环境写入回滚', { timeout: 15000 }, async t => {
+  const dir = await temp(t, 'environment-peer-delete-')
+  // Use one SQLite file for both domains as well as two independent formal-store handles.
+  const config = { stateFile: join(dir, 'shared.sqlite') }
+  const { ctx } = host(t)
+  ctx.provide('tunnelSceneAssets', {})
+  await ctx.plugin(formalPlugin, config).await()
+  await ctx.plugin(environment, config).await()
+  const peer = await openFormalSceneStore(config, () => undefined)
+  t.after(peer.close)
+  const container = await peer.saveContainer(null, { name: '跨宿主删除' })
+  const service = ctx.tunnelSceneEnvironment
+  const preset = await disposable(ctx, '待绑定')
+  const revision = (await service.listBindings()).find(c => c.id === container.id).revision
+  const directory = ctx.tunnelFormalContainerDirectory, list = directory.listContainers
+  const paused = Promise.withResolvers(), resume = Promise.withResolvers()
+  let reads = 0
+  directory.listContainers = async () => {
+    const rows = await list()
+    if (++reads === 1) { paused.resolve(); await resume.promise }
+    return rows
+  }
+  const binding = service.saveBinding('formal', container.id, preset.id, revision)
+  try {
+    await paused.promise
+    await peer.deleteContainer(container.id, { expectRevision: container.revision })
+  } finally { resume.resolve() }
+  await assert.rejects(binding, { status: 404 })
+  assert.equal(reads, 2)
+  assert.deepEqual(await service.orphanBindings(), [])
+  assert.deepEqual(await service.deleteOriginal(preset.id, 1), { id: preset.id })
+})
+
+test('组合宿主登记的离线验证目录阻止另一宿主删除引用', async t => {
+  const dir = await temp(t, 'environment-peer-offline-')
+  const a = host(t), b = host(t)
+  const config = { stateFile: join(dir, 'environment.sqlite') }
+  await a.ctx.plugin(environment, config).await()
+  await b.ctx.plugin(environment, config).await()
+  const p = await disposable(a.ctx, '离线目录引用')
+  const catalogFile = join(dir, 'stage.json')
+  const catalog = JSON.parse(await readFile(stageCatalog))
+  catalog.containers[0].presetId = p.id
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  await a.ctx.plugin(legacyBundle, { modules: { assets: false, formal: false },
+    formalScene: { verificationPresetReferences: { catalogFile } } }).await()
+  assert.deepEqual((await b.ctx.tunnelSceneEnvironment.listReferences(p.id)).map(r => [r.kind,r.id,r.editable]),
+    [['stage',catalog.containers[0].id,false]])
+  const save = await poster(t, b.routes)
+  assert.equal((await save({ action: 'delete', id: p.id, expectRevision: p.revision })).status, 409)
+})
+
+test('正式插件上线前保护历史引用，失败的迁移保留原归属并可重试', { timeout: 15000 }, async t => {
+  const dir = await temp(t, 'environment-handover-')
+  const first = host(t), peer = host(t)
+  const stateFile = join(dir, 'shared.sqlite'), environmentBindingsFile = join(dir, 'legacy.json')
+  const catalog = JSON.parse(await readFile(presetCatalog))
+  const p = catalog.presets.find(p => p.id !== catalog.defaultId)
+  const seed = { revision: 6, overrides: { 'scene-s0': p.id, 'scene-s1': 'missing-id' } }
+  await writeFile(environmentBindingsFile, JSON.stringify(seed))
+  await first.ctx.plugin(environment, { stateFile, environmentBindingsFile }).await()
+  await peer.ctx.plugin(environment, { stateFile }).await()
+  const remove = async h => (await poster(t, h.routes))({ action: 'delete', id: p.id, expectRevision: p.revision })
+  assert.equal((await remove(first)).status, 409)
+  assert.equal((await remove(peer)).status, 409)
+  const formal = await openFormalSceneStore({ stateFile }, () => undefined)
+  t.after(formal.close)
+  peer.ctx.provide('tunnelSceneAssets', {})
+  const mount = peer.ctx.plugin(formalPlugin, { stateFile })
+  await assert.rejects(mount.await(), /FOREIGN KEY/i)
+  await mount.dispose()
+  const { DatabaseSync } = await import('node:sqlite')
+  const audit = new DatabaseSync(stateFile, { readOnly: true })
+  t.after(() => audit.close())
+  const owner = () => audit.prepare('SELECT environment_migrated FROM scene_directory_state WHERE id=1').get().environment_migrated
+  assert.equal(owner(), 0)
+  assert.equal(await formal.legacyEnvironmentWritable(), true)
+  assert.equal((await remove(peer)).status, 409)
+  seed.overrides['scene-s1'] = null
+  await writeFile(environmentBindingsFile, JSON.stringify(seed))
+  await peer.ctx.plugin(formalPlugin, { stateFile }).await()
+  assert.equal(owner(), 1)
+  assert.equal(await formal.legacyEnvironmentWritable(), false)
+  assert.equal((await peer.ctx.tunnelSceneEnvironment.formalBindings()).find(row => row.id === 'scene-s0').presetId, p.id)
+  assert.equal((await remove(first)).status, 409)
+})
+
+test('验证目录切换可编辑文件或迁址时替换权威来源', async t => {
+  const dir = await temp(t, 'environment-stage-reconfigure-')
+  const { ctx, routes } = host(t)
+  await ctx.plugin(environment, { stateFile: join(dir, 'env.sqlite') }).await()
+  const preset = await disposable(ctx, '切换后解绑')
+  const catalogFile = join(dir, 'seed.json'), editableCatalogFile = join(dir, 'edit.json')
+  const catalog = JSON.parse(await readFile(stageCatalog))
+  catalog.containers[0].presetId = preset.id
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  const first = ctx.plugin(verification, { sceneStage: { catalogFile } })
+  await first.await()
+  await first.dispose()
+  const second = ctx.plugin(verification, { sceneStage: { catalogFile, editableCatalogFile } })
+  await second.await()
+  await ctx.tunnelSceneStageCatalog.saveEnvironment(catalog.containers[0].id, null, catalog.revision)
+  const save = await poster(t, routes)
+  assert.equal((await save({ action: 'delete', id: preset.id, expectRevision: 1 })).status, 200)
+  await second.dispose()
+  const moved = join(dir, 'relocated.json')
+  await rename(editableCatalogFile, moved)
+  await rm(catalogFile)
+  await ctx.plugin(verification, { sceneStage: { catalogFile: moved } }).await()
+  const next = await disposable(ctx, '迁址后删除')
+  assert.equal((await save({ action: 'delete', id: next.id, expectRevision: 1 })).status, 200)
 })

@@ -12,6 +12,23 @@ export interface EnvironmentContainer {
   href?: string
 }
 
+export async function readHistoricalEnvironmentBindings(file?: string) {
+  if (file) try {
+    const saved = asRecord(JSON.parse(await readFile(file, 'utf8')))
+    const overrides = asRecord(saved.overrides)
+    const generations = asRecord(saved.generations)
+    if (!Number.isSafeInteger(saved.revision) || Number(saved.revision) < 1 || saved.overrides !== overrides ||
+      Object.values(overrides).some(v => v !== null && (typeof v !== 'string' || !v)) ||
+      (saved.generations !== undefined && saved.generations !== generations) ||
+      Object.values(generations).some(v => typeof v !== 'string' || !v)) throw Error()
+    return { revision: Number(saved.revision), overrides: overrides as Record<string, string | null>,
+      generations: generations as Record<string, string> }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new HttpDomainError(503, '无法读取正式场景的环境绑定。')
+  }
+  return { revision: 1, overrides: {} as Record<string, string | null>, generations: {} as Record<string, string> }
+}
+
 export function formalEnvironmentBindings(defaults: readonly EnvironmentContainer[], file?: string) {
   const ids = new Set(defaults.map(row => row.id))
   async function read() {

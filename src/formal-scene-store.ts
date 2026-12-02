@@ -8,7 +8,7 @@ import { join, basename, dirname } from 'node:path'
 import type { ContainerConfigRegistry } from './container-config-contract.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import { loadFormalCatalog, type Camera, type Container, type FormalCatalog, type Slot } from './formal-scene-directory.js'
-import { openPluginStorage, resolvePluginStorage, type Query, type Row } from './plugin-storage.js'
+import { initializePluginTables, joinPluginTransaction, sharePluginTransaction, openPluginStorage, resolvePluginStorage, type Query, type Row } from './plugin-storage.js'
 import type { ContainerAssetSelection } from './scene-assets-contract.js'
 import { noRules, sceneSpaceBindings } from './scene-space-bindings.js'
 
@@ -139,11 +139,7 @@ export async function openFormalSceneStore(config: {
         application_name: 'formal-scene-cleanup' })
       lockPool.on('error', () => {})
     }
-    await db.transaction(async q => {
-      if (db.remote) {
-        await q("SELECT pg_advisory_xact_lock(hashtext('dsh-tunnel-view.formal-scene.init'))")
-        await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
-      }
+    await initializePluginTables(db, 'dsh-tunnel-view.formal-scene.init', async q => {
       await q(`CREATE TABLE IF NOT EXISTS ${containersTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, template_kind TEXT NOT NULL,
         enabled BOOLEAN NOT NULL DEFAULT TRUE, deleting BOOLEAN NOT NULL DEFAULT FALSE, cleanup_plugins ${json} NOT NULL DEFAULT '[]',
         cameras ${json} NOT NULL, asset_selection ${json} NOT NULL, definition ${json} NOT NULL, revision INTEGER NOT NULL,
@@ -175,6 +171,8 @@ export async function openFormalSceneStore(config: {
       }
       if (!metaColumns.some(c => c.name === 'environment_migrated'))
         await q(`ALTER TABLE ${directoryTable} ADD COLUMN environment_migrated BOOLEAN NOT NULL DEFAULT FALSE`)
+      if (!metaColumns.some(c => c.name === 'environment_handover'))
+        await q(`ALTER TABLE ${directoryTable} ADD COLUMN environment_handover TEXT`)
       const [meta] = await q(`SELECT schema_version FROM ${directoryTable} WHERE id=1`)
       if (!meta || Number(meta.schema_version) < 1) {
         for (const row of await q(`SELECT id, slots, grid_template FROM ${layoutsTable}`)) {
@@ -217,7 +215,7 @@ export async function openFormalSceneStore(config: {
   const requireContainer = async (q: Query, id: string) => (await q(`SELECT * FROM ${containersTable} WHERE id = ? AND deleting = FALSE`, [id]))[0]
     ?? fail(404, '找不到正式场景容器。')
   const requireLayout = async (q: Query, id: string) => (await q(`SELECT * FROM ${layoutsTable} WHERE id = ?`, [id]))[0] ?? fail(404, '找不到布局。')
-  const environmentMigrated = async (q: Query) => Boolean((await q(`SELECT environment_migrated FROM ${directoryTable} WHERE id=1`))[0].environment_migrated)
+  const legacyEnvironmentWritable = async (q: Query) => Boolean((await q(`SELECT (NOT environment_migrated AND environment_handover IS NULL) AS writable FROM ${directoryTable} WHERE id=1`))[0].writable)
   async function unreferenced(q: Query, id: string) {
     if ((await layouts(q)).some(row => layout(row).slots.some(s => s.containerId === id))) fail(409, '请先更换布局中引用此容器的槽位。')
   }
@@ -268,7 +266,7 @@ export async function openFormalSceneStore(config: {
         if (config.environmentBindingsFile) {
           // 与其它宿主对环境文件的读改写按目录行互斥。
           await write(async q => {
-            if (!lost && !closed && !await environmentMigrated(q)) await removeEnvironmentOverride(config.environmentBindingsFile, job.id)
+            if (!lost && !closed && await legacyEnvironmentWritable(q)) await removeEnvironmentOverride(config.environmentBindingsFile, job.id)
           })
         }
         if (closed || lost) return false
@@ -337,15 +335,31 @@ export async function openFormalSceneStore(config: {
       // 已在运行的清理钩子结算后归还独立连接，插件卸载无需等待外部钩子。
       if (!running.size) await closeHandles()
     },
-    environmentMigrated: () => db.transaction(environmentMigrated, true),
-    claimEnvironment: () => write(async q => { await q(`UPDATE ${directoryTable} SET environment_migrated=TRUE WHERE id=1`) }),
+    legacyEnvironmentWritable: () => db.transaction(legacyEnvironmentWritable, true),
+    withBindingWrite: (save: () => Promise<void>) => write(q => sharePluginTransaction(db, q, save)),
+    async claimEnvironment(importBindings: () => Promise<void>, importComplete: () => Promise<boolean>) {
+      // 两库分开部署时，进程可能在环境库提交后、正式库确认前退出。持久令牌在重试确认前封住历史文件。
+      const token = randomUUID()
+      await write(q => q(`UPDATE ${directoryTable} SET environment_handover=? WHERE id=1 AND NOT environment_migrated`, [token]))
+      try {
+        await write(async q => {
+          await sharePluginTransaction(db, q, importBindings)
+          await q(`UPDATE ${directoryTable} SET environment_migrated=TRUE,environment_handover=NULL WHERE id=1`)
+        })
+      } catch (error) {
+        // 只有环境库确认未提交时才能恢复历史写入。并发的新交接有自己的令牌。
+        if (!await importComplete().catch(() => true))
+          await write(q => q(`UPDATE ${directoryTable} SET environment_handover=NULL WHERE id=1 AND environment_handover=?`, [token]))
+        throw error
+      }
+    },
     withLegacyEnvironment: <T>(id: string, operation: (generation: string) => Promise<T>) => write(async q => {
-      if (await environmentMigrated(q)) fail(503, '环境插件未上线，无法保存容器绑定。')
+      if (!await legacyEnvironmentWritable(q)) fail(503, '环境插件未上线，无法保存容器绑定。')
       const row = await requireContainer(q, id)
       return operation(String(row.cleanup_generation))
     }),
     async snapshot() {
-      return db.transaction(async q => {
+      return joinPluginTransaction(db, async q => {
         const containers = (await rows(q)).map(container)
         const [meta] = await q(`SELECT revision, legacy_assets FROM ${directoryTable} WHERE id = 1`)
         const catalog: FormalCatalog = { containers, layouts: (await layouts(q)).map(layout).map(l => ({ ...l, config: { slots: l.slots } })),
@@ -354,7 +368,7 @@ export async function openFormalSceneStore(config: {
         return { catalog, containers, revision: Number(meta.revision), byContainer: Object.fromEntries(containers.map(c => [c.id, c.assetSelection])) }
       }, true)
     },
-    listContainers: () => db.transaction(async q => (await rows(q)).map(container), true),
+    listContainers: () => joinPluginTransaction(db, async q => (await rows(q)).map(container), true),
     hasContainer: (id: string) => db.transaction(async q => !!(await q(`SELECT id FROM ${containersTable} WHERE id = ? AND deleting = FALSE`, [id])).length, true),
     getContainer: (id: string) => db.transaction(async q => container(await requireContainer(q, id)), true),
     viewportLayouts: () => db.transaction(async q => {

@@ -4,7 +4,7 @@ import { registerFormalDialogueCapabilities } from './formal-dialogue-capabiliti
 import { openFormalSceneStore } from './formal-scene-store.js'
 import { containerConfigRegistryService } from './container-config-contract.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
-import { liveEnvironmentBindings, registerFormalScene } from './formal-scene.js'
+import { transferEnvironmentBindings, registerFormalScene } from './formal-scene.js'
 import { registerAssemblyTool } from './formal-scene-tools.js'
 import { registerViewportClients } from './formal-viewport-clients.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
@@ -33,7 +33,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))
   ctx.provide(formalContainerDirectoryService, {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
-    listContainers, hasContainer: store.hasContainer,
+    listContainers, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
   })
   const bindings = registerFormalScene(ctx, store, config?.environmentBindingsFile)
   ctx.provide(formalEnvironmentBindingsService, bindings)
@@ -53,9 +53,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     }
   }))
   await ctx.inject([environmentService], async scope => {
-    await store.claimEnvironment()
-    await scope.tunnelSceneEnvironment.importFormalBindings(async (preferredFile, defaultCatalogFile) =>
-      (await liveEnvironmentBindings((await store.snapshot()).catalog, preferredFile ?? config?.environmentBindingsFile, defaultCatalogFile)).read(true))
+    await transferEnvironmentBindings(store, scope.tunnelSceneEnvironment, config?.environmentBindingsFile)
   }).await()
   // 所有服务上线后在后台补清。卸载只停止调度，已进入外部插件的清理由仓储持锁收尾。
   ctx.effect(() => {

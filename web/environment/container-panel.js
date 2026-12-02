@@ -29,7 +29,7 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
     pending = new AbortController()
     const selection = AbortSignal.any([signal, pending.signal])
     try {
-      const { resolved } = await request(api + '?' + new URLSearchParams({ id }), { signal: selection })
+      const { resolved } = await request(api + '?' + new URLSearchParams({ id, zone: row.zone }), { signal: selection })
       if (selection.aborted) return
       const { lighting, background, fog, sky, cloud, ambience } = resolved
       const backgroundLabel = background?.mode === 'gradient' ? (background.gradientType === 'linear' ? '线性渐变' : '径向渐变')

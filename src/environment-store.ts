@@ -1,8 +1,10 @@
 import { resolve } from 'node:path'
-import { connectPluginStorage, type PluginStorageConfig, type Query, type Row } from './plugin-storage.js'
+import { initializePluginTables, joinPluginTransaction, connectPluginStorage, type PluginStorageConfig, type Query, type Row } from './plugin-storage.js'
 import { HttpDomainError } from './domain-error.js'
-import { loadStageCatalog, type SceneStageConfig } from './scene-stage-catalog.js'
-import type { FormalBindingSeed } from './scene-environment-contract.js'
+import { loadStageCatalog } from './scene-stage-catalog.js'
+import { readHistoricalEnvironmentBindings } from './scene-environment-bindings.js'
+import { loadFormalCatalog, environmentContainers } from './formal-scene-directory.js'
+import type { FormalBindingSeed, StageReferenceSource } from './scene-environment-contract.js'
 import type { ScenePreset } from './scene-types.js'
 
 type Instance = { identity: ScenePreset; config: Record<string, unknown>; updatedAt?: string }
@@ -13,7 +15,7 @@ function bindingRevision(row: Row | undefined, generation?: string) {
   return Number(row?.revision ?? 1) + Number(Boolean(row && (row.container_generation ?? undefined) !== generation))
 }
 
-export async function openEnvironmentStore(config: PluginStorageConfig, seed: () => Promise<Seed>) {
+export async function openEnvironmentStore(config: PluginStorageConfig & { environmentBindingsFile?: string; formalCatalogFile?: string }, seed: () => Promise<Seed>) {
   const db = await connectPluginStorage(config)
   const prefix = db.remote ? 'tunnel_view.' : ''
   const instances = prefix + 'environment_instances'
@@ -22,22 +24,39 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
   const migrations = prefix + 'environment_migrations'
   const directory = prefix + 'environment_binding_directory'
   const sources = prefix + 'environment_stage_sources'
-  const write = <T>(operation: (q: Query) => Promise<T>) => db.transaction(async q => {
+  const pending = prefix + 'environment_pending_formal'
+  const write = <T>(operation: (q: Query) => Promise<T>) => joinPluginTransaction(db, async q => {
     if (db.remote) await q('SELECT pg_advisory_xact_lock(20261202, 88)')
     return operation(q)
   })
   const bumpDirectory = (q: Query) => q(`UPDATE ${directory} SET revision=revision+1 WHERE id=1`)
-  async function stageReferences(q: Query) {
-    const catalogs = await q(`SELECT * FROM ${sources} ORDER BY source`)
+  const matchesSource = (row: Row, source: StageReferenceSource) => row.catalog === resolve(source.catalogFile) &&
+    row.editable === (source.editableCatalogFile ? resolve(source.editableCatalogFile) : null)
+  async function stageReferences(q: Query, online?: StageReferenceSource) {
+    const saved = await q(`SELECT * FROM ${sources} ORDER BY source`)
+    const primary = saved.find(row => row.source === 'stage')
+    // 升级前按路径登记的验证源继续受保护，直到验证插件明确提供新的权威目录。
+    const old = saved.filter(row => row.source !== 'stage-fallback')
+    const catalogs = primary ? [primary] : old.length ? old : saved
     const rows = await Promise.all(catalogs.map(async source => {
       const { containers, revision } = await loadStageCatalog(String(source.catalog), source.editable ? String(source.editable) : undefined)
-      return containers.map(({ id, name, enabled, presetId }) => ({ id, name, enabled, presetId, revision, kind: 'stage', editable: false }))
+      const editable = Boolean(online && source.editable && matchesSource(source, online))
+      return containers.map(({ id, name, enabled, presetId }) => ({ id, name, enabled, presetId, revision, kind: 'stage', editable }))
     }))
     return rows.flat()
   }
+  async function pendingReferences(q: Query) {
+    const [source] = await q(`SELECT * FROM ${pending} WHERE id=1`)
+    if (!source) return []
+    const { revision, overrides } = await readHistoricalEnvironmentBindings(source.bindings_file ? String(source.bindings_file) : undefined)
+    const defaults = source.catalog_file ? environmentContainers(await loadFormalCatalog(String(source.catalog_file))) : []
+    // 世代由正式目录上线后判定。在此之前保留默认值和历史覆盖引用的实例。
+    const candidates = [...Object.entries(overrides), ...defaults.map(c => [c.id, c.presetId] as const)]
+    return candidates.flatMap(([id, presetId]) => presetId ? [{ id, name: id, presetId, revision, kind: 'formal', enabled: true, editable: false }] : [])
+  }
+  const migrated = (q: Query) => q(`SELECT id FROM ${migrations} WHERE id='formal-2'`)
   async function initialize(q: Query) {
-    if (db.remote && !(await q("SELECT 1 FROM pg_namespace WHERE nspname = 'tunnel_view'")).length)
-      await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+    if (db.remote) await q('SELECT pg_advisory_xact_lock(20261202, 88)')
     await q(`CREATE TABLE IF NOT EXISTS ${migrations} (id TEXT PRIMARY KEY)`)
     if (!(await q(`SELECT id FROM ${migrations} WHERE id='schema-2'`)).length) {
       // Rebuild both sides of the FK in one transaction, including when upgrading a populated SQLite database.
@@ -74,6 +93,12 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
       await q(`CREATE TABLE ${sources} (source TEXT PRIMARY KEY, catalog TEXT NOT NULL, editable TEXT)`)
       await q(`INSERT INTO ${migrations} VALUES ('schema-2')`)
     }
+    await q(`CREATE TABLE IF NOT EXISTS ${pending} (id INTEGER PRIMARY KEY, bindings_file TEXT, catalog_file TEXT)`)
+    if ((config.environmentBindingsFile || config.formalCatalogFile) && !(await migrated(q)).length)
+      await q(`INSERT INTO ${pending} VALUES (1,?,?) ON CONFLICT (id) DO UPDATE SET
+        bindings_file=COALESCE(excluded.bindings_file,environment_pending_formal.bindings_file),
+        catalog_file=COALESCE(excluded.catalog_file,environment_pending_formal.catalog_file)`,
+      [config.environmentBindingsFile ? resolve(config.environmentBindingsFile) : null, config.formalCatalogFile ? resolve(config.formalCatalogFile) : null])
     if ((await q(`SELECT id FROM ${instances} LIMIT 1`)).length) return
     const { entries, defaultId } = await seed()
     for (const { identity: { id, name, revision }, config, updatedAt } of entries.values()) {
@@ -81,11 +106,7 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
     }
   }
   try {
-    try { await write(initialize) }
-    catch (error) {
-      if (!db.remote || (error as NodeJS.ErrnoException).code !== '23505') throw error
-      await write(initialize) // Another plugin can create the shared schema under a different advisory lock.
-    }
+    await initializePluginTables(db, 'dsh-tunnel-view.environment.init', initialize)
   } catch (error) { await db.close(); throw error }
   return {
     close: db.close,
@@ -109,17 +130,21 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
         return identity
       })
     },
-    registerStageSource({ catalogFile, editableCatalogFile }: SceneStageConfig) {
+    registerStageSource({ catalogFile, editableCatalogFile }: StageReferenceSource, offline = false) {
       const catalog = resolve(catalogFile)
       const editable = editableCatalogFile ? resolve(editableCatalogFile) : null
       return write(async q => {
+        if (!offline) await q(`DELETE FROM ${sources} WHERE source NOT IN ('stage','stage-fallback')`)
         await q(`INSERT INTO ${sources} VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET catalog=excluded.catalog,editable=excluded.editable`,
-          [editable ?? catalog, catalog, editable])
+          [offline ? 'stage-fallback' : 'stage', catalog, editable])
       })
     },
-    stageReferences: () => db.transaction(stageReferences, true),
-    withStageWrite<T>(presetId: unknown, operation: () => Promise<T>) {
+    stageReferences: (online?: StageReferenceSource) => db.transaction(q => stageReferences(q, online), true),
+    pendingReferences: () => db.transaction(pendingReferences, true),
+    withStageWrite<T>(source: StageReferenceSource, presetId: unknown, operation: () => Promise<T>) {
       return write(async q => {
+        const [current] = await q(`SELECT * FROM ${sources} WHERE source='stage'`)
+        if (!current || !matchesSource(current, source)) throw new HttpDomainError(409, '验证场景目录已更换，请刷新后重试。')
         if (presetId !== null && (typeof presetId !== 'string' || !(await q(`SELECT id FROM ${instances} WHERE id=?`, [presetId])).length))
           throw new HttpDomainError(400, '所选环境预设不存在。')
         return operation()
@@ -128,18 +153,19 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
     remove(id: string, revision: number) {
       return write(async q => {
         if ((await q(`SELECT container_id FROM ${bindings} WHERE instance_id=?`, [id])).length ||
-            (await stageReferences(q)).some(row => row.presetId === id)) throw new HttpDomainError(409, '预设仍被场景容器引用。')
+            (await pendingReferences(q)).some(row => row.presetId === id) || (await stageReferences(q)).some(row => row.presetId === id)) throw new HttpDomainError(409, '预设仍被场景容器引用。')
         if (!(await q(`DELETE FROM ${instances} WHERE id=? AND revision=? AND NOT is_default RETURNING id`, [id, revision])).length)
           throw new HttpDomainError(409, '预设修订已更新或为默认预设。')
         return { id }
       })
     },
-    async importBindings(readSeed: () => Promise<FormalBindingSeed>) {
-      const done = (q: Query) => q(`SELECT id FROM ${migrations} WHERE id='formal-2'`)
-      if ((await db.transaction(done, true)).length) return
-      const { containers, revision } = await readSeed()
+    importComplete: async () => Boolean((await db.transaction(migrated, true)).length),
+    async importBindings(readSeed: (file?: string, catalog?: string) => Promise<FormalBindingSeed>) {
       await write(async q => {
-        if ((await done(q)).length) return
+        if ((await migrated(q)).length) return
+        const [source] = await q(`SELECT * FROM ${pending} WHERE id=1`)
+        const { containers, revision } = await readSeed(source?.bindings_file ? String(source.bindings_file) : undefined,
+          source?.catalog_file ? String(source.catalog_file) : undefined)
         const upgrading = (await q(`SELECT id FROM ${migrations} WHERE id='formal'`)).length > 0
         for (const row of containers) {
           const generation = row.generation ?? null
@@ -171,6 +197,7 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
         }
         await q(`UPDATE ${directory} SET revision=? WHERE revision<?`, [revision, revision])
         await q(`INSERT INTO ${migrations} VALUES ('formal-2')`)
+        await q(`DELETE FROM ${pending} WHERE id=1`)
       })
     },
     async observe(live: readonly { id: string; generation?: string }[], observed: Map<string, Row>) {
@@ -203,7 +230,7 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
         })),
       }), true)
     },
-    bind(id: string, generation: string | undefined, preset: string | null, enabled: boolean, expected: unknown, catalogRevision: boolean) {
+    bind(id: string, generation: string | undefined, preset: string | null, enabled: boolean, expected: unknown, catalogRevision: boolean, validate: () => Promise<void>) {
       return write(async q => {
         const [current] = await q(`SELECT * FROM ${versions} WHERE container_id=?`, [id])
         if (!current || current.cleaned || (current.container_generation ?? undefined) !== generation)
@@ -220,6 +247,7 @@ export async function openEnvironmentStore(config: PluginStorageConfig, seed: ()
           [id, preset, enabled, revision + 1, new Date().toISOString(), generation ?? null])
         }
         await bumpDirectory(q)
+        await validate()
       })
     },
     cleanup: (id: string, expected?: number) => write(async q => {

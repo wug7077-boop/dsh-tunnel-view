@@ -160,7 +160,13 @@ test('另一页先保存时，旧修订返回 409 并保留浏览器草稿 @pack
 })
 
 test('正式与验证容器读取绑定预设，有引用时拒删，解绑后可删除 @packed @cross-page @webgl', async ({ page, baseURL }, testInfo) => {
-  const preset = await createPreset(page, 'E2E 容器绑定预设', gradient)
+  const created = await createPreset(page, 'E2E 容器绑定预设', gradient)
+  const { original } = await readPreset(baseURL, created.id)
+  original.lighting.zones.overview.directional.intensity = 1
+  original.lighting.zones.detail.directional.intensity = 7
+  const preset = must(await call(baseURL, savePath, { method: 'POST', body: {
+    action: 'update', id: created.id, name: created.name, expectRevision: created.revision, config: original,
+  } }), 200, '为总览与详情配置不同的光强').body
   const { placement } = await ensureModel(baseURL)
   const formalId = 'scene-s3'
   const stageId = 'tunnel-overview'
@@ -187,6 +193,7 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
     await page.getByRole('combobox', { name: '环境实例', exact: true }).selectOption(presetId ?? '')
     if (presetId) {
       await expect(page.getByLabel('环境参数')).toContainText('背景 线性渐变')
+      await expect(page.getByLabel('环境参数')).toContainText('太阳光强度 7')
       await writeInPage(page, '保存绑定')
       return
     }
@@ -231,6 +238,7 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
     expect(formal.status()).toBe(200)
     const originalLayout = await formal.json()
     expect(formalBaseline(originalLayout)?.environmentPreset).toMatchObject(preset)
+    expect(formalBaseline(originalLayout)?.lighting.directional.intensity).toBe(7)
     const slot = board.locator(`.formal-part[data-container="${formalId}"]`)
     await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^linear-gradient/)

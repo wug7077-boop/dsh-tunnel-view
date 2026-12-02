@@ -329,3 +329,63 @@ test('升级已有 SQLite 环境库，保留实例配置、修订、停用绑定
   ])
   await assert.rejects(service.saveBinding('formal', 'recreated', preset.id, 8), { status: 409 })
 })
+
+test('PG 正式与环境插件并发创建 schema，受限角色可在已有 schema 装配', { skip: !postgres, timeout: 30000 }, async t => {
+  const { Pool } = await import('pg')
+  const { openEnvironmentStore } = await import('../dist/environment-store.js')
+  const { openFormalSceneStore } = await import('../dist/formal-scene-store.js')
+  const admin = new Pool({ connectionString: postgres })
+  const database = 'environment_schema_' + process.pid
+  const role = 'environment_scoped_' + process.pid
+  const dir = await mkdtemp(join(tmpdir(), 'environment-pg-schema-'))
+  const storageConfigFile = join(dir, 'config.json')
+  const config = { stateFile: ':memory:', storageConfigFile }
+  const url = new URL(postgres)
+  url.pathname = '/' + database
+  const audit = new Pool({ connectionString: url.href })
+  const stores = []
+  t.after(async () => {
+    for (const store of stores) await store.close()
+    await audit.end()
+    try {
+      await admin.query('DROP DATABASE IF EXISTS ' + database)
+      await admin.query('DROP ROLE IF EXISTS ' + role)
+    } finally { await admin.end(); await rm(dir, { recursive: true, force: true }) }
+  })
+  await admin.query('CREATE DATABASE ' + database)
+  const configure = () => writeFile(storageConfigFile, JSON.stringify({ databaseUrl: url.href,
+    objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
+  await configure()
+  const seed = { defaultId: 'demo', entries: new Map([['demo', { identity: { id: 'demo', name: '演示', revision: 1 }, config: {} }]]) }
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const first = openEnvironmentStore(config, async () => { started.resolve(); await release.promise; return seed })
+  await started.promise
+  const formal = openFormalSceneStore(config, () => undefined)
+  const deadline = Date.now() + 5000
+  let blocked
+  try {
+    do {
+      const result = await audit.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+        AND wait_event_type='Lock' AND query LIKE 'CREATE SCHEMA IF NOT EXISTS tunnel_view%'`)
+      blocked = result.rowCount > 0
+      if (!blocked) await new Promise(resolve => setTimeout(resolve, 20))
+    } while (!blocked && Date.now() < deadline)
+  } finally { release.resolve() }
+  stores.push(...await Promise.all([first, formal]))
+  assert.ok(blocked, '正式仓储应实际遇到未提交的 schema')
+  for (const store of stores.splice(0)) await store.close()
+
+  // Reprovision the isolated test namespace under a login with schema CREATE only.
+  const password = (await import('node:crypto')).randomBytes(24).toString('hex')
+  await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'")
+  await audit.query('DROP SCHEMA tunnel_view CASCADE')
+  await audit.query('CREATE SCHEMA tunnel_view AUTHORIZATION ' + role)
+  const rights = (await audit.query("SELECT has_database_privilege($1,current_database(),'CREATE') db_create, has_schema_privilege($1,'tunnel_view','CREATE') schema_create", [role])).rows[0]
+  assert.deepEqual(rights, { db_create: false, schema_create: true })
+  url.username = role
+  url.password = password
+  await configure()
+  stores.push(...await Promise.all([openEnvironmentStore(config, async () => seed), openFormalSceneStore(config, () => undefined)]))
+  assert.equal((await stores[0].originals()).defaultId, seed.defaultId)
+  assert.ok((await stores[1].listContainers()).length)
+})

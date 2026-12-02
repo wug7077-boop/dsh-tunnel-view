@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import * as legacyFormal from './formal-scene-plugin.js'
 import { openFormalSceneStore } from './formal-scene-store.js'
-import { liveEnvironmentBindings } from './formal-scene.js'
+import { transferEnvironmentBindings } from './formal-scene.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
 import * as legacyVerification from './scene-verification-plugin.js'
 import { environmentService, type PresetReferenceProvider } from './scene-environment-contract.js'
@@ -46,19 +46,18 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
   const offline: PresetReferenceProvider[] = []
   const stage = config?.formalScene?.verificationPresetReferences ?? config?.sceneStage
   if (stage) offline.push({
-    id: 'stage', offline: true,
+    id: 'stage', offline: true, catalogSource: stage,
     async listBindings() {
       const { containers, revision } = await loadStageCatalog(stage.catalogFile, stage.editableCatalogFile)
       return containers.map(({ id, name, enabled, presetId }) => ({ id, name, enabled, presetId, revision, editable: false }))
     },
   })
   await ctx.inject([environmentService], async scope => {
+    if (stage) await scope.tunnelSceneEnvironment.registerStageSource(stage, true)
     if (config?.modules?.formal === false && (formal.environmentBindingsFile || formal.catalogFile || config.formalScene?.stateFile)) {
       const store = await openFormalSceneStore(formal, () => undefined)
       try {
-        await store.claimEnvironment()
-        await scope.tunnelSceneEnvironment.importFormalBindings(async (preferredFile, defaultCatalogFile) =>
-          (await liveEnvironmentBindings((await store.snapshot()).catalog, preferredFile ?? formal.environmentBindingsFile, defaultCatalogFile)).read(true))
+        await transferEnvironmentBindings(store, scope.tunnelSceneEnvironment, formal.environmentBindingsFile)
       } finally { await store.close() }
     }
     for (const provider of offline) scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider(provider))

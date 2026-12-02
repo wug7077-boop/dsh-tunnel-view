@@ -3,6 +3,10 @@ import type { EngineeringObjectRef } from './engineering-objects-contract.js'
 export const formalContainerDirectoryService = 'tunnelFormalContainerDirectory'
 export const formalViewportModuleUrl = '/twin/formal-scene/formal-scene.js'
 
+export function formalLightingZone(templateKind: string) {
+  return templateKind === 'full-line' || templateKind === 'single' ? 'overview' : 'detail'
+}
+
 /** 正式场景目录里对外可见的一个容器。 */
 export interface FormalContainer {
   generation?: string
@@ -16,6 +20,8 @@ export interface FormalContainer {
 
 /** 正式场景插件发布的只读容器目录；依赖它的插件经此取容器，不读取正式场景的目录文件。 */
 export interface FormalContainerDirectoryService {
+  /** 写入正式绑定期间，与所有宿主的容器删除和重建互斥。 */
+  withBindingWrite?(save: () => Promise<void>): Promise<void>
   /** 装配时的快照，只保证 id 与 name；消费方迁到 listContainers 与 hasContainer 后移除。 */
   containers: readonly Pick<FormalContainer, 'id' | 'name'>[]
   /** 实时读取全部容器，含停用的；调用方不得修改返回的数组。 */
