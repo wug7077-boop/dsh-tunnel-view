@@ -264,7 +264,7 @@ test('已停用的验证容器仍保护所引用的预设，解除引用后可�
 
   let deleted = false
   try {
-    await page.goto(`/twin/scene-containers?container=${sectionId}`)
+    await page.goto(`/twin/scene-verification?container=${sectionId}`)
     await page.locator('#container-preset').selectOption(preset.id)
     await page.getByLabel('启用容器').uncheck()
     const saving = responseFor(page, `${stageApi}/save`, 'POST')
@@ -300,5 +300,43 @@ test('已停用的验证容器仍保护所引用的预设，解除引用后可�
       const result = await savePreset(remove)
       if (result.status !== 404) must(result, 200, '清理测试预设')
     }
+  }
+})
+
+test('在验证页换绑双格布局，重新读取后可打开对应大屏 @packed', async ({ page, baseURL }) => {
+  const read = async () => must(await call(baseURL, stageApi), 200, '读取验证布局').body
+  const catalog = await read()
+  const original = catalog.layouts.find(layout => layout.id === 'dual')
+  const replacement = catalog.containers.find(row => row.enabled && row.id !== original.slots[0].containerId)
+  await page.goto(verificationPage)
+  const choice = page.locator('#stage-layout')
+  const firstSlot = page.locator('#container-layout-slots select').first()
+  try {
+    await choice.selectOption(original.id)
+    await firstSlot.selectOption(replacement.id)
+    await page.locator('#stage-container').selectOption(sectionId)
+    await expect(firstSlot).toHaveValue(replacement.id)
+    const saveContainer = responseFor(page, stageApi + '/save', 'POST')
+    await page.locator('#container-save').click()
+    expect((await saveContainer).status()).toBe(200)
+    await expect(firstSlot).toHaveValue(replacement.id)
+    await page.locator('#container-name').fill('未保存的验证容器名')
+    const saving = responseFor(page, stageApi + '/save', 'POST')
+    await page.locator('#container-layout-save').click()
+    expect((await saving).status()).toBe(200)
+    await expect(page.locator('#container-name')).toHaveValue('未保存的验证容器名')
+    await page.reload()
+    await choice.selectOption(original.id)
+    await expect(firstSlot).toHaveValue(replacement.id)
+    const opening = page.waitForEvent('popup')
+    await page.getByRole('link', { name: '查看验证大屏' }).click()
+    const board = await opening
+    await expect(board).toHaveURL(baseURL + stagePage + '?layout=dual')
+    await board.close()
+  } finally {
+    const { revision } = await read()
+    must(await call(baseURL, stageApi + '/save', { method: 'POST', body: {
+      kind: 'layout', value: original, expectRevision: revision,
+    } }), 200, '还原验证布局')
   }
 })

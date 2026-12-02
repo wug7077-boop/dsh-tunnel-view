@@ -360,6 +360,9 @@ test('验证插件先挂载时独立提供页面，主插件挂载和卸载后�
   try {
     let validation = ctx.plugin(verificationPlugin)
     await validation.await()
+    const editor = await (await routes.get('/twin/scene-verification')()).text()
+    assert.match(editor, /id="container-form"/)
+    assert.match(editor, /id="stage-layout"/)
     const page = () => routes.get('/twin/scene-stage')()
     assert.match(await (await page()).text(), /href="\/twin\/scene-verification"[^>]+>返回管理/)
     assert.equal(routes.has('/twin/api/formal-scene'), false)

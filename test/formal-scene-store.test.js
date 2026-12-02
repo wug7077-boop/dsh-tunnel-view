@@ -468,3 +468,33 @@ test('清理池初始化失败时关闭已经构造的两个 PostgreSQL 池', as
   assert.equal(opened.length, 2)
   assert.deepEqual(new Set(ended), new Set(opened))
 })
+
+test('正式容器台按序发布在线插槽，注销立即生效', async t => {
+  const { ensureContainerConfigRegistry } = await import('../dist/container-config-registry.js')
+  const ctx = new Context()
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
+  ctx.provide('tunnelSceneAssets', {})
+  ensureContainerConfigRegistry(ctx)
+  await ctx.plugin(formal, { stateFile: ':memory:' }).await()
+  t.after(() => ctx.fiber.dispose())
+  const slot = (id, order) => ({ id, title: id, order, panelModuleUrl: '/twin/panels/' + id + '.js' })
+  const late = slot('late', 20), early = slot('early', 10)
+  const registry = ctx.get('tunnelContainerConfig')
+  const register = contribution => registry.register({ ...contribution, describeContainerBinding: async () => null,
+    cleanupContainerBinding: async () => {} })
+  const remove = register(late)
+  register(early)
+  const route = routes.get('/twin/api/formal-scene/container-slots')
+  assert.equal(route.auth, 'required')
+  const read = async () => {
+    const response = await route.resource(new Request('http://localhost' + route.path))
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return (await response.json()).slots
+  }
+  assert.deepEqual(await read(), [early, late].map(entry => ({ ...entry, pluginId: entry.id })))
+  remove()
+  assert.deepEqual(await read(), [{ ...early, pluginId: early.id }])
+  const html = await (await routes.get('/twin/scene-containers').resource(new Request('http://localhost/twin/scene-containers'))).text()
+  assert.doesNotMatch(html, /data-verification-enabled|\/twin\/api\/scene-stage|id="container-form"/)
+})
