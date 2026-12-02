@@ -89,7 +89,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   checkDuplicate()
 
-  let fallback: FormalContainer[] | undefined
+  let fallback: Pick<FormalContainer, 'id' | 'name'>[] | undefined
   async function containers() {
     const online = ctx.get(formalContainerDirectoryService)
     if (online) return online.containers.map(({ id, name }) => ({ id, name }))

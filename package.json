@@ -19,6 +19,10 @@
       "types": "./dist/formal-scene-contract.d.ts",
       "default": "./dist/formal-scene-contract.js"
     },
+    "./container-config-contract": {
+      "types": "./dist/container-config-contract.d.ts",
+      "default": "./dist/container-config-contract.js"
+    },
     "./workspace-shell-contract": {
       "types": "./dist/workspace-shell-contract.d.ts",
       "default": "./dist/workspace-shell-contract.js"

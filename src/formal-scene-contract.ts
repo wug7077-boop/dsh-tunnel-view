@@ -7,11 +7,20 @@ export const formalViewportModuleUrl = '/twin/formal-scene/formal-scene.js'
 export interface FormalContainer {
   id: string
   name: string
+  /** 停用的容器仍在目录里，是否参与装配由使用方决定。 */
+  enabled: boolean
+  templateKind: string
+  revision: number
 }
 
 /** 正式场景插件发布的只读容器目录；依赖它的插件经此取容器，不读取正式场景的目录文件。 */
 export interface FormalContainerDirectoryService {
-  containers: readonly FormalContainer[]
+  /** 装配时的快照，只保证 id 与 name；消费方迁到 listContainers 与 hasContainer 后移除。 */
+  containers: readonly Pick<FormalContainer, 'id' | 'name'>[]
+  /** 实时读取全部容器，含停用的；调用方不得修改返回的数组。 */
+  listContainers(): Promise<readonly FormalContainer[]>
+  /** 实时判断容器是否在目录里，含停用的。 */
+  hasContainer(id: string): Promise<boolean>
 }
 
 /** 页面内唯一的布局及槽位组合。同名槽位可以出现在另一个布局里。 */

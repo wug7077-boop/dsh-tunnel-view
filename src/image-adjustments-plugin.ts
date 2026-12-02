@@ -23,7 +23,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(imageAdjustmentsService, false)) throw new Error('图像调整插件已在当前作用域装配，请勿重复挂载。')
   // 容器以正式场景插件发布的目录为准，它装卸后即时生效；未装配时退回到这里配置的目录。
   const fallback = environmentContainers(await loadFormalCatalog(config?.catalogFile))
-  const containers = (): readonly FormalContainer[] => ctx.get(formalContainerDirectoryService)?.containers ?? fallback
+  const containers = (): readonly Pick<FormalContainer, 'id' | 'name'>[] => ctx.get(formalContainerDirectoryService)?.containers ?? fallback
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const file = config?.stateFile ?? join(home, 'data', 'image-adjustments.sqlite')
   if (file !== ':memory:') {
