@@ -133,9 +133,10 @@ function targetMesh(
     m.primitiveIndex === target.primitiveIndex
   let stored = catalog.models.find(matches)
   const published = models?.find(matches)
+  const unbindingTerrain = assetSource === 'terrain' && input.operation === 'bind' && input.presetId === null
   if (!models && assetSource === 'terrain') changed('地形插件未启用，暂不可预览或新建地形绑定。')
   if (
-    (models && !published) ||
+    (models && !published && !(unbindingTerrain && stored)) ||
     (published && published.sha256 !== target.sha256) ||
     (stored && stored.sha256 !== target.sha256)
   )
@@ -219,6 +220,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
       revision,
       presets: catalog.presets,
       models: adminModels(catalog, [...(assets ?? []), ...(terrain ?? [])]),
+      terrainOnline: terrain !== undefined,
       ...referencedSurfaces(catalog.presets),
       renderer: vegetationRenderer(ctx),
     }

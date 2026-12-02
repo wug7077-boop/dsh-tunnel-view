@@ -204,9 +204,10 @@ for (const { label, name } of entries) {
               input.provenance.catalogEffectiveSha256 = provenance.catalogSourceSha256
             models[key] = { before, after, changed }
           }
-          if (!models['1/9779']) throw Error('Missing terrain input')
+          const terrainInput = models['assets:1/9779'] ?? models['1/9779']
+          if (!terrainInput) throw Error('Missing terrain input')
           report.inputOverride = {
-            ...models['1/9779'],
+            ...terrainInput,
             models,
             expectedGeometries: spec.slots[0].geometries.length,
           }
