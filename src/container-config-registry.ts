@@ -38,7 +38,7 @@ export function ensureContainerConfigRegistry(ctx: Context): ContainerConfigRegi
     list: sorted,
     async describeBindings(containerId) {
       const entries = sorted()
-      const results = await Promise.allSettled(entries.map(entry => entry.describeContainerBinding(containerId)))
+      const results = await Promise.allSettled(entries.map(async entry => entry.describeContainerBinding(containerId)))
       assertSettled(entries, results, containerId, '绑定摘要读取')
       return entries.flatMap((entry, index) => {
         const result = results[index]
@@ -48,7 +48,7 @@ export function ensureContainerConfigRegistry(ctx: Context): ContainerConfigRegi
     },
     async cleanupBindings(containerId) {
       const entries = sorted()
-      const results = await Promise.allSettled(entries.map(entry => entry.cleanupContainerBinding(containerId)))
+      const results = await Promise.allSettled(entries.map(async entry => entry.cleanupContainerBinding(containerId)))
       assertSettled(entries, results, containerId, '绑定清理')
     },
   }

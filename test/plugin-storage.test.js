@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -273,4 +273,73 @@ test('PostgreSQL 独立表经基座完成事务，跨连接并发写同一修订
     q(`UPDATE ${table} SET name = '并发改名', revision = revision + 1 WHERE id = 'night' AND revision = 2 RETURNING revision`))))
   assert.equal(raced.filter(changed => changed.length === 1).length, 1)
   assert.equal(Number((await second.transaction(q => q(`SELECT revision FROM ${table} WHERE id = 'night'`), true))[0].revision), 3)
+})
+
+test('SQLite 自动回滚后仍抛出原约束错误', async t => {
+  await isolateHome(t)
+  const storage = await connectPluginStorage({ stateFile: ':memory:' })
+  t.after(() => storage.close())
+  await storage.transaction(q => q('CREATE TABLE items (id INTEGER PRIMARY KEY)'))
+  await assert.rejects(storage.transaction(async q => {
+    await q('INSERT INTO items VALUES (1)')
+    await q('INSERT OR ROLLBACK INTO items VALUES (1)')
+  }), /UNIQUE constraint failed: items.id/)
+  assert.deepEqual(await storage.transaction(q => q('SELECT * FROM items')), [])
+})
+
+test('SQLite 经文件符号链接打开的连接与原文件串行写入', async t => {
+  const home = await isolateHome(t)
+  const file = join(home, 'state.sqlite')
+  const alias = join(home, 'alias.sqlite')
+  const first = await connectPluginStorage({ stateFile: file })
+  t.after(() => first.close())
+  await symlink(file, alias)
+  const second = await connectPluginStorage({ stateFile: alias })
+  t.after(() => second.close())
+
+  await first.transaction(q => q('CREATE TABLE items (id INTEGER PRIMARY KEY)'))
+  const order = []
+  await Promise.all([first, second].map((storage, id) => storage.transaction(async q => {
+    order.push(`start ${id}`)
+    await q('INSERT INTO items VALUES (?)', [id])
+    await delay(10)
+    order.push(`end ${id}`)
+  })))
+  assert.deepEqual(order, ['start 0', 'end 0', 'start 1', 'end 1'])
+})
+
+async function mockPostgresStorage(t, connection) {
+  const home = await isolateHome(t)
+  await writeFile(join(home, 'storage-config.json'), settings('postgresql://localhost/mock'))
+  t.mock.method(pg.Pool.prototype, 'connect', async () => connection)
+  const storage = await connectPluginStorage({ stateFile: ':memory:' })
+  t.after(() => storage.close())
+  return storage
+}
+
+test('PostgreSQL 仅改写注释、字符串与标识符之外的占位符', async t => {
+  const query = t.mock.fn(async () => ({ rows: [] }))
+  const storage = await mockPostgresStorage(t, { query, release() {} })
+  const expressions = String.raw`E'escaped\'?', 'literal?', 'a''?b', "ident?", "a""?b", $$?$$, $tag$'?'$$?$tag$, $场景🚇$?$场景🚇$`
+  const comment = '/* optional? /* nested? */ still? */'
+  const sql = `SELECT ?, ${expressions}, ${comment} ? -- ?\n, ? AS col$tag$`
+  await storage.transaction(q => q(sql, [1, 2, 3]))
+  assert.deepEqual(query.mock.calls[1].arguments, [
+    `SELECT $1, ${expressions}, ${comment} $2 -- ?\n, $3 AS col$tag$`, [1, 2, 3],
+  ])
+})
+
+test('PostgreSQL 回滚失败时丢弃连接并抛出最初的事务错误', async t => {
+  const release = t.mock.fn()
+  const storage = await mockPostgresStorage(t, {
+    release,
+    async query(sql) {
+      if (sql === 'ROLLBACK') throw new Error('回滚失败')
+      return { rows: [] }
+    },
+  })
+  const original = new Error('事务失败')
+  await assert.rejects(storage.transaction(async () => { throw original }), error => error === original)
+  assert.equal(release.mock.callCount(), 1)
+  assert.ok(release.mock.calls[0].arguments[0])
 })

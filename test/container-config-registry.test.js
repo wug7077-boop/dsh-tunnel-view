@@ -199,3 +199,30 @@ test('正式场景入口发布的目录服务带异步接口：listContainers �
   for (const { id } of expected) assert.equal(await directory.hasContainer(id), true)
   assert.equal(await directory.hasContainer('missing'), false)
 })
+
+for (const action of ['describeBindings', 'cleanupBindings']) {
+  test(`${action} 在插槽同步抛错后继续调用其它插槽并汇总错误`, async t => {
+    const ctx = new Context()
+    t.after(() => ctx.fiber.dispose())
+    const registry = ensureContainerConfigRegistry(ctx)
+    const syncError = new Error('同步失败')
+    const asyncError = new Error('异步失败')
+    const failSync = () => { throw syncError }
+    const failAsync = async () => { throw asyncError }
+    registry.register({
+      ...slot('sync').contribution,
+      describeContainerBinding: failSync,
+      cleanupContainerBinding: failSync,
+    })
+    registry.register(slot('async', { describe: failAsync, cleanup: failAsync }).contribution)
+    const last = slot('last')
+    registry.register(last.contribution)
+
+    await assert.rejects(registry[action]('scene-s0'), error => {
+      assert.match(error.message, /scene-s0.*sync、async/)
+      assert.deepEqual(error.cause, [{ id: 'sync', error: syncError }, { id: 'async', error: asyncError }])
+      return true
+    })
+    assert.equal(last.calls[action === 'describeBindings' ? 'describe' : 'cleanup'], 1)
+  })
+}

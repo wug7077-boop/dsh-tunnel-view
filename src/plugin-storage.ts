@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,7 +16,7 @@ export interface PluginStorageConfig {
 
 type Param = string | number | boolean | null
 export type Row = Record<string, unknown>
-/** SQL 统一用 `?` 作占位符，PostgreSQL 下改写为 $1、$2……，所以字面量里不能出现问号。 */
+/** SQL 统一用 `?` 作占位符，PostgreSQL 下改写为 $1、$2……。 */
 export type Query = (sql: string, params?: Param[]) => Promise<Row[]>
 
 /** 插件独立表的存储基座：表结构与 404/409 语义归各插件仓储，这里只管连接与事务。 */
@@ -55,6 +55,36 @@ export async function connectPluginStorage(config: PluginStorageConfig): Promise
   return sqliteStorage(config.stateFile)
 }
 
+/** 只替换 SQL 代码里的问号；带引号的文本、标识符和注释都按原样传给驱动。 */
+function postgresPlaceholders(sql: string): string {
+  // 普通标识符可以含 $。整词跳过，避免把词中的 $tag$ 当作字符串开头。
+  const tokens = /e'(?:\\[\s\S]|''|[^'\\])*'|'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\r\n]*|\/\*|\$(?:[a-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$|[a-z_\u0080-\uffff][\w$\u0080-\uffff]*|\?/gi
+  let result = ''
+  let start = 0
+  let parameter = 0
+  for (let match; (match = tokens.exec(sql)) !== null;) {
+    const token = match[0]
+    if (token === '?') {
+      result += sql.slice(start, match.index) + '$' + ++parameter
+      start = tokens.lastIndex
+    } else if (token === '/*') {
+      const delimiters = /\/\*|\*\//g
+      delimiters.lastIndex = tokens.lastIndex
+      let depth = 1
+      while (depth > 0) {
+        const delimiter = delimiters.exec(sql)
+        if (!delimiter) break
+        depth += delimiter[0] === '/*' ? 1 : -1
+      }
+      tokens.lastIndex = depth === 0 ? delimiters.lastIndex : sql.length
+    } else if (token.startsWith('$')) {
+      const end = sql.indexOf(token, tokens.lastIndex)
+      tokens.lastIndex = end < 0 ? sql.length : end + token.length
+    }
+  }
+  return result + sql.slice(start)
+}
+
 function postgresStorage(connectionString: string): PluginStorage {
   const pool = new pg.Pool({ connectionString, max: 6, connectionTimeoutMillis: 5000 })
   // pg 会丢弃断开的空闲连接。
@@ -63,19 +93,18 @@ function postgresStorage(connectionString: string): PluginStorage {
     remote: true,
     async transaction(operation, readOnly) {
       const connection = await pool.connect()
-      const query: Query = async (sql, params = []) => {
-        let i = 0
-        return (await connection.query(sql.replace(/\?/g, () => '$' + ++i), params)).rows
-      }
+      const query: Query = async (sql, params = []) =>
+        (await connection.query(postgresPlaceholders(sql), params)).rows
+      let discard = false
       try {
         await query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
         const result = await operation(query)
         await query('COMMIT')
         return result
       } catch (error) {
-        await query('ROLLBACK').catch(() => {})
+        try { await query('ROLLBACK') } catch { discard = true }
         throw error
-      } finally { connection.release() }
+      } finally { connection.release(discard) }
     },
     close: () => pool.end(),
   }
@@ -86,9 +115,15 @@ async function sqliteStorage(stateFile: string): Promise<PluginStorage> {
   const ephemeral = stateFile === ':memory:'
   if (!ephemeral) await mkdir(dirname(stateFile), { recursive: true })
   // 同一文件的读改写串行执行；内存库每个连接各成一队。
-  const queueKey = ephemeral ? ':memory:#' + randomUUID() : stateFile
   const db = new DatabaseSync(stateFile)
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+  let queueKey: string
+  try {
+    queueKey = ephemeral ? ':memory:#' + randomUUID() : await realpath(stateFile)
+    db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000')
+  } catch (error) {
+    db.close()
+    throw error
+  }
   const query: Query = async (sql, params = []) =>
     db.prepare(sql).all(...params.map(p => typeof p === 'boolean' ? Number(p) : p))
   return {
@@ -100,7 +135,9 @@ async function sqliteStorage(stateFile: string): Promise<PluginStorage> {
         db.exec('COMMIT')
         return result
       } catch (error) {
-        db.exec('ROLLBACK')
+        if (db.isTransaction) {
+          try { db.exec('ROLLBACK') } catch { /* 保留最初的事务错误。 */ }
+        }
         throw error
       }
     }),
