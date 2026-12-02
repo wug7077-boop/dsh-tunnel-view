@@ -478,7 +478,7 @@ test('正式容器台按序发布在线插槽，注销立即生效', async t => 
   ensureContainerConfigRegistry(ctx)
   await ctx.plugin(formal, { stateFile: ':memory:' }).await()
   t.after(() => ctx.fiber.dispose())
-  const slot = (id, order) => ({ id, title: id, order, panelModuleUrl: '/panels/' + id + '.js' })
+  const slot = (id, order) => ({ id, title: id, order, panelModuleUrl: '/twin/panels/' + id + '.js' })
   const late = slot('late', 20), early = slot('early', 10)
   const registry = ctx.get('tunnelContainerConfig')
   const register = contribution => registry.register({ ...contribution, describeContainerBinding: async () => null,

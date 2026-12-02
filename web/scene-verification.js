@@ -353,6 +353,12 @@ async function initStageEditor() {
     for (const input of containerForm.querySelectorAll('input, select, button')) input.disabled = !catalog.editable
   }
 
+  function fillContainerOptions(select, id) {
+    fillOptions(select, catalog.containers.map(row => ({
+      ...row, name: row.name + (row.enabled ? '' : '（已停用）'),
+    })), id)
+  }
+
   function layoutFields() {
     const layout = catalog.layouts.find(item => item.id === layoutChoice.value)
     const children = layout.slots.map((slot, index) => {
@@ -363,9 +369,7 @@ async function initStageEditor() {
       select.className = 'select'
       select.dataset.controlKind = 'input'
       select.dataset.slotId = slot.id
-      fillOptions(select, catalog.containers.map(row => ({
-        ...row, name: row.name + (row.enabled ? '' : '（已停用）'),
-      })), slot.containerId)
+      fillContainerOptions(select, slot.containerId)
       select.disabled = !catalog.editable
       label.append(select)
       return label
@@ -382,11 +386,14 @@ async function initStageEditor() {
     return coordinates.map(Number)
   }
 
-  function render() {
+  function renderContainer() {
     selectedId = catalog.containers.find(row => row.id === selectedId)?.id ?? catalog.containers[0]?.id
     fillOptions(choice, catalog.containers, selectedId)
     containerForm.hidden = !selectedId
     if (selectedId) containerFields(catalog.containers.find(row => row.id === selectedId))
+  }
+
+  function renderLayout() {
     const layoutId = catalog.layouts.find(row => row.id === layoutChoice.value)?.id
     fillOptions(layoutChoice, catalog.layouts, layoutId)
     layoutChoice.disabled = layoutForm.hidden = !catalog.layouts.length
@@ -403,7 +410,10 @@ async function initStageEditor() {
       const result = await response.json()
       if (!response.ok) throw Error(result.error)
       catalog = result
-      render()
+      if (kind === 'container') {
+        renderContainer()
+        for (const select of get('container-layout-slots').querySelectorAll('select')) fillContainerOptions(select, select.value)
+      } else renderLayout()
       feedback('已保存场景配置。')
     } catch (error) { feedback(error.message) }
     finally { containerForm.inert = layoutForm.inert = choice.disabled = layoutChoice.disabled = false }
@@ -414,7 +424,7 @@ async function initStageEditor() {
     const url = new URL(location.href)
     url.searchParams.set('container', selectedId)
     history.replaceState(null, '', url)
-    render()
+    renderContainer()
   })
   layoutChoice.addEventListener('change', layoutFields)
   containerForm.addEventListener('submit', event => {
@@ -447,5 +457,6 @@ async function initStageEditor() {
       presets = (await response.json()).presets
     } catch (error) { feedback(error.message) }
   }
-  render()
+  renderContainer()
+  renderLayout()
 }

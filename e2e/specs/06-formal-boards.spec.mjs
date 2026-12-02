@@ -565,12 +565,15 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await dialog.getByLabel('新名称').fill('试装工区 A')
   await dialog.getByText('确认', { exact: true }).click()
   await expect(page.locator('#formal-container-name')).toHaveText('试装工区 A')
+  const originalScope = page.locator('#container-space-original')
+  await expect(originalScope).toBeChecked()
+  const spaces = page.locator('#container-space')
+  const draftSpace = await spaces.locator('option').first().getAttribute('value')
+  await originalScope.uncheck()
+  await spaces.selectOption(draftSpace)
   await page.getByRole('button', { name: '基础与镜头' }).click()
   await page.locator('#add-camera').click()
   await page.getByLabel('镜头名称').fill('工区入口')
-  await page.locator('#save-cameras').click()
-  await expect(status).toHaveText('已保存镜头预设。')
-  await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
   await page.locator('#formal-layout').selectOption('')
   await page.locator('#layout-name').fill('临时双屏')
   await page.locator('#grid').selectOption('dual-h')
@@ -578,6 +581,17 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await page.locator('#save-layout').click()
   await expect(status).toHaveText('已保存布局。')
   await expect(page.locator('#open-layout')).toHaveAttribute('href', /\/twin\/scene\?layout=.+/)
+  await expect(originalScope).not.toBeChecked()
+  await expect(spaces).toHaveValues([draftSpace])
+  await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
+  await page.locator('#layout-name').fill('未保存的布局名称')
+  await page.locator('#grid').selectOption('quad')
+  await page.locator('#layout-slots select').last().selectOption({ label: '试装工区 A' })
+  await page.locator('#save-cameras').click()
+  await expect(status).toHaveText('已保存镜头预设。')
+  await expect(page.locator('#layout-name')).toHaveValue('未保存的布局名称')
+  await expect(page.locator('#grid')).toHaveValue('quad')
+  await expect(page.locator('#layout-slots select').last().locator('option:checked')).toHaveText('试装工区 A')
   const id = new URL(page.url()).searchParams.get('container')
   monitor.expectStatus('PATCH', bindingPath + '?id=' + id, 409)
   await page.locator('#toggle').click()
@@ -605,7 +619,7 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
 })
 
 test('可卸载的容器插槽在切换和注销后中止并清理 @packed', async ({ page }) => {
-  const panelModuleUrl = '/test-container-slot.js'
+  const panelModuleUrl = '/twin/test-container-slot.js'
   const contribution = { id: 'test', pluginId: 'test', title: '测试面板', order: 10, panelModuleUrl }
   const registered = new Map()
   // 服务端登记和序列化由路由集成测试覆盖；浏览器从实包目录读取在线描述。
@@ -629,6 +643,9 @@ test('可卸载的容器插槽在切换和注销后中止并清理 @packed', asy
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await tab.click()
   await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
+  await page.locator('#save-layout').click()
+  await expect(page.locator('#container-status')).toHaveText('已保存布局。')
+  expect(await page.evaluate(() => window.releases)).toEqual([])
   await page.getByRole('button', { name: '基础与镜头' }).click()
   await tab.click()
   await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
@@ -640,4 +657,35 @@ test('可卸载的容器插槽在切换和注销后中止并清理 @packed', asy
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(tab).toHaveCount(0)
   expect(await page.evaluate(() => window.releases)).toEqual([['scene-s0', true], ['scene-s0', true], ['scene-s1', true]])
+})
+
+
+test('模块地址不在同源 /twin/ 下时在页内提示 @packed', async ({ page }) => {
+  const paths = ['/demo-panel.js', '/twin/../evil.js', 'https://example.invalid/twin/panel.js',
+    'data:text/javascript,export default 1', 'javascript:void(0)', 'blob:' + base + '/twin/test']
+  const slots = paths.map((panelModuleUrl, order) => ({ id: 'invalid-' + order, title: '地址样例 ' + order, panelModuleUrl, order }))
+  await page.route('**/twin/api/formal-scene/container-slots', route => route.fulfill({ json: { slots } }))
+  await page.goto('/twin/scene-containers')
+  for (const slot of slots) {
+    await page.getByRole('button', { name: slot.title }).click()
+    await expect(page.locator('#plugin-panel')).toHaveText('无法打开配置面板：模块须位于同源 /twin/ 路径下。')
+  }
+})
+
+test('目录载入前与 503 失败后保持编辑控件隐藏 @packed', async ({ page, monitor }) => {
+  const path = '/twin/api/formal-scene/layouts'
+  monitor.expectStatus('GET', path, 503)
+  const pending = Promise.withResolvers()
+  await page.route('**' + path, async route => {
+    await pending.promise
+    await route.fulfill({ status: 503, json: { error: '目录暂不可用。' } })
+  })
+  await page.goto('/twin/scene-containers', { waitUntil: 'domcontentloaded' })
+  try {
+    await expect(page.locator('.settings')).toBeHidden()
+  } finally { pending.resolve() }
+  await expect(page.locator('#container-status')).toHaveText('目录暂不可用。')
+  for (const id of ['rename', 'toggle', 'remove', 'create-save', 'save-layout', 'container-filter', 'tabs']) {
+    await expect(page.locator('#' + id)).toBeHidden()
+  }
 })

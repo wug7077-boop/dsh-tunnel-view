@@ -10,11 +10,12 @@ const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_C
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const reference = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = []
-page.on('pageerror', error => errors.push(error.message))
+for (const target of [page, reference]) target.on('pageerror', error => errors.push(error.message))
 const navigation = page.getByRole('navigation', { name: '管理菜单' })
 const route = path => new URL('/twin/' + path, address).href
 // 可单独传入容器原型，或在整套工作台对照中使用仓库内的容器原型。
 async function compareContainers(source) {
+  for (const target of [page, reference]) await target.setViewportSize({ width: 1440, height: 900 })
   await reference.goto(source)
   await page.goto(route('scene-containers'))
   await page.locator('#container-list button[aria-pressed="true"]').waitFor()
@@ -50,7 +51,10 @@ try {
         getComputedStyle(document.body).backgroundColor, getComputedStyle(button).backgroundColor]
     })
     assert.deepEqual(await layout(page, '.admin-sidebar'), await layout(reference, '.shell aside'))
-    assert.equal(await navigation.getByRole('link').count(), await reference.locator('#nav a').count())
+    const destinations = await navigation.getByRole('link').evaluateAll(links => links.map(link => link.pathname + link.hash.split('?')[0]))
+    const original = await reference.locator('#nav a').evaluateAll(links => links.map(link => link.hash.slice(1)))
+    const migrated = { '/twin/admin': '/twin/line-query', '/twin/mesh-manager': '/twin/models#/mesh-manager' }
+    for (const path of original) assert.ok(destinations.includes(migrated[path] ?? path), path)
     await page.locator('#line').selectOption('6035')
     await page.locator('#chainage').fill('K8+005')
     await page.locator('#search').click()
@@ -98,9 +102,9 @@ try {
     assert.equal(await menu.getAttribute('aria-expanded'), 'true')
     await page.keyboard.press('Escape')
     assert.equal(await navigation.isVisible(), false)
+    await compareContainers(new URL('../../docs/explanation/design/scene-containers-prototype/index.html', import.meta.url).href)
     assert.deepEqual(errors, [])
     console.log('原型与正式页面的导航尺寸和配色、真实桩号查询、管理页面和大屏新标签页通过。')
-    await compareContainers(new URL('../../docs/explanation/design/scene-containers-prototype/index.html', import.meta.url).href)
   }
 } finally {
   await browser.close()

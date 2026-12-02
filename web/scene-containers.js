@@ -101,13 +101,6 @@ function formalFields(row) {
   })
   fillMulti(rules.excludePlacementIds, placements, row.excludePlacementIds)
   fillMulti(rules.includePlacementIds, placements, row.includePlacementIds)
-  get('formal-container-name').textContent = row.name
-  get('formal-container-open').hidden = !row.href
-  if (row.href) get('formal-container-open').href = row.href
-  get('formal-container-preset').textContent = presets.find(preset => preset.id === row.presetId)?.name
-    ?? (row.presetId ? '已绑定预设' : '无预设')
-  get('container-space-current').textContent = row.defaultSpaceIds.length
-    ? '原场景范围：' + row.defaultSpaceIds.map(spacePath).join('；') : '原场景未配置可选空间节点。'
   for (const input of formalForm.querySelectorAll('input, select, button')) input.disabled = !formal.editable
   syncSpaceField()
 }
@@ -251,7 +244,9 @@ async function mountSlot(slot, row) {
   get('plugin-panel').replaceChildren(host)
   try {
     const url = new URL(slot.panelModuleUrl, location.origin)
-    if (url.origin !== location.origin) throw Error('模块必须同源。')
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== location.origin || !url.pathname.startsWith('/twin/')) {
+      throw Error('模块须位于同源 /twin/ 路径下。')
+    }
     const module = await import(url.href)
     if (controller.signal.aborted) return
     const cleanup = await (module.mountContainerConfigPanel ?? module.mount)(host, {
@@ -357,54 +352,89 @@ function renderLayout() {
   layoutSlots()
 }
 
+function renderHeader(row) {
+  get('container-space-current').textContent = row.defaultSpaceIds.length
+    ? '原场景范围：' + row.defaultSpaceIds.map(spacePath).join('；') : '原场景未配置可选空间节点。'
+  get('formal-container-name').textContent = row.name
+  get('formal-container-open').hidden = !row.href
+  if (row.href) get('formal-container-open').href = row.href
+  get('formal-container-preset').textContent = presets.find(preset => preset.id === row.presetId)?.name
+    ?? (row.presetId ? '已绑定预设' : '无预设')
+  get('template-kind').textContent = row.templateKind
+  get('base-status').textContent = row.enabled ? '启用' : '停用'
+  get('toggle').textContent = row.enabled ? '停用' : '启用'
+}
+
+function renderCameras(row) {
+  get('cameras').replaceChildren()
+  row.cameras.forEach(cameraRow)
+}
+
 function render() {
   const row = selected()
   get('details').hidden = !row
   renderList()
   if (row) {
+    renderHeader(row)
     formalFields(row)
-    get('template-kind').textContent = row.templateKind
-    get('base-status').textContent = row.enabled ? '启用' : '停用'
-    get('toggle').textContent = row.enabled ? '停用' : '启用'
-    get('cameras').replaceChildren()
-    row.cameras.forEach(cameraRow)
+    renderCameras(row)
   }
   showTab()
   void refreshPreview()
 }
 
-async function loadCatalog(layoutId = layoutChoice.value) {
+async function loadCatalog(section, savedId) {
+  const previous = formal && selected()
+  const layoutId = section === 'layout' ? savedId : layoutChoice.value
   const [containers, directory] = await Promise.all([request(formalRoute), request(layoutRoute)])
   formal = containers
   layouts = directory.layouts
   spaceNodes = new Map(formal.spaces.map(row => [row.id, row]))
-  if (!selected()) { selectedId = formal.containers[0]?.id; tab = 'spaces' }
-  fillOptions(layoutChoice, [...layouts, { id: '', name: '＋ 新建布局' }], layouts.some(row => row.id === layoutId) ? layoutId : undefined)
+  if (section === 'create') selectedId = savedId
+  if (!selected()) selectedId = formal.containers[0]?.id
+  const row = selected()
+  // 空字符串是“新建布局”草稿；初始化或删除布局后才回落到第一个条目。
+  const keepChoice = (section && layoutId === '') || layouts.some(layout => layout.id === layoutId)
+  fillOptions(layoutChoice, [...layouts, { id: '', name: '＋ 新建布局' }], keepChoice ? layoutId : undefined)
+  if (section !== 'layout' && keepChoice) {
+    const enabled = formal.containers.filter(item => item.enabled)
+    for (const select of get('layout-slots').querySelectorAll('select')) fillOptions(select, enabled, select.value)
+  } else renderLayout()
   updateLocation()
-  renderLayout()
-  render()
+  if (!previous || !row || previous.id !== row.id || previous.generation !== row.generation) {
+    tab = 'spaces'
+    render()
+    return
+  }
+  renderHeader(row)
+  renderList()
+  if (section === 'camera') renderCameras(row)
+  if (section === 'spaces') formalFields(row)
+  // 布局换绑会改变原场景范围。使用当前表单草稿重算命中清单。
+  if (section === 'spaces' || section === 'layout') void refreshPreview()
+  if (tab.startsWith('plugin/') && (previous.name !== row.name || previous.enabled !== row.enabled)) showTab()
 }
 
 const write = (path, method, value) => request(path, {
   method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(value),
 })
 const byId = (path, id) => path + '?' + new URLSearchParams({ id })
-async function save(action, message) {
+async function save(action, message, section = 'container') {
   if (busy) return
   const workspace = document.querySelector('.settings')
   workspace.inert = busy = true
   try {
-    const layoutId = await action()
-    await loadCatalog(layoutId)
+    const savedId = await action()
+    await loadCatalog(section, savedId)
     feedback(message)
   } catch (error) { feedback(error.message, 'danger') }
   finally { workspace.inert = busy = false }
 }
 
-function submit(id, action, message) {
+function submit(id, action, message, section) {
   get(id).addEventListener('submit', event => {
     event.preventDefault()
-    void save(action, message)
+    void save(action, message, section)
   })
 }
 
@@ -426,11 +456,10 @@ function promptUser(title, message, initial) {
 const updateContainer = value => write(byId(formalRoute, selectedId), 'PATCH', { ...value, expectRevision: selected().revision })
 submit('create-container', async () => {
   const result = await write(formalRoute, 'POST', { name: get('create-name').value.trim() })
-  selectedId = result.id
-  tab = 'spaces'
   get('create-name').value = get('container-filter').value = ''
   get('create-container').closest('details').open = false
-}, '已创建容器。')
+  return result.id
+}, '已创建容器。', 'create')
 get('rename').onclick = async () => {
   const name = await promptUser('容器改名', '', selected().name)
   if (name) void save(async () => { await updateContainer({ name }) }, '已更新容器名称。')
@@ -459,17 +488,17 @@ submit('layout-editor', async () => {
     name: get('layout-name').value.trim(), gridTemplate: get('grid').value, slots, expectRevision: prior?.revision,
   })
   return result.id
-}, '已保存布局。')
+}, '已保存布局。', 'layout')
 get('remove-layout').onclick = async () => {
   const prior = currentLayout()
   if (await promptUser('删除布局', '确认删除「' + prior.name + '」？') !== null) {
-    void save(async () => { await write(byId(layoutRoute, prior.id), 'DELETE', { expectRevision: prior.revision }) }, '已删除布局。')
+    void save(async () => { await write(byId(layoutRoute, prior.id), 'DELETE', { expectRevision: prior.revision }) }, '已删除布局。', 'layout')
   }
 }
 get('add-camera').onclick = () => cameraRow()
 submit('camera-form', async () => {
   await updateContainer({ cameras: [...get('cameras').children].map(row => row.readCamera()) })
-}, '已保存镜头预设。')
+}, '已保存镜头预设。', 'camera')
 formalForm.addEventListener('change', () => {
   clearTimeout(previewTimer)
   preview?.abort()
@@ -485,11 +514,12 @@ submit('formal-container-form', async () => {
     channel.postMessage(selection.id)
     channel.close()
   }
-}, '已保存空间绑定。可打开对应正式场景查看。')
+}, '已保存空间绑定。可打开对应正式场景查看。', 'spaces')
 
 try {
   presets = (await request('formal-scene/environment-presets').catch(() => ({ presets: [] }))).presets
   await loadCatalog()
+  document.querySelector('.settings').hidden = false
   feedback('')
   await refreshSlots()
   window.addEventListener('focus', refreshSlots)
