@@ -160,7 +160,7 @@ function attachPicking(viewport, config, revision) {
 }
 
 // 一个大屏布局只订阅一次。安装或撤下监听器时保留每格的画布、模型和镜头。
-export function watchViewportInteraction(initial, install, signal) {
+export function watchViewportInteraction(initial, install, signal, subscribe = true) {
   const watcher = new AbortController()
   const watching = AbortSignal.any([signal, watcher.signal])
   let revision
@@ -209,13 +209,20 @@ export function watchViewportInteraction(initial, install, signal) {
   }
 
   apply(initial)
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-viewport-interaction') : null
+  const channel = subscribe && typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-viewport-interaction') : null
   channel?.addEventListener('message', refresh, { signal: watching })
   document.addEventListener('visibilitychange', refreshWhenVisible, { signal: watching })
   const timer = setInterval(refreshWhenVisible, 15000)
   watching.addEventListener('abort', () => {
-    clearInterval(timer)
     channel?.close()
+    clearInterval(timer)
   }, { once: true })
   refreshWhenVisible()
+  return {
+    refresh,
+    update(next) {
+      pending?.abort()
+      apply(next)
+    },
+  }
 }

@@ -16,8 +16,12 @@ const slots = new Map()
 let sceneLoad
 let sceneMounted
 let displayedScene
-let terrainSnapshot
-let terrainCheck
+let currentBoard
+let mountedRebuildState
+let imageWatcher
+let interactionWatcher
+let pendingRefresh = Promise.resolve()
+const channels = new Map()
 
 /** @type {import('dsh-tunnel-view/formal-scene-contract').OperateFormalViewport} */
 export async function operateFormalViewport(command, signal) {
@@ -63,28 +67,87 @@ async function readLayout(signal) {
 }
 
 function requestScene(data) {
-  terrainCheck?.abort()
   sceneLoad?.abort()
   sceneLoad = new AbortController()
-  terrainSnapshot = undefined
+  currentBoard = undefined
   sceneMounted = loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]), data)
 }
 
-async function checkTerrain() {
-  // 初次布局或空间变更在途时，重新读取可同时取得最新空间和地形。
-  if (terrainSnapshot === undefined) return requestScene()
-  terrainCheck?.abort()
-  terrainCheck = new AbortController()
-  const signal = AbortSignal.any([terrainCheck.signal, pageLifetime.signal])
-  try {
-    const data = await readLayout(signal)
-    if (!signal.aborted && JSON.stringify(data.terrainState ?? null) !== terrainSnapshot) requestScene(data)
-  } catch (error) {
-    if (!signal.aborted) console.warn('无法核对地形状态。', error)
+function syncChannels(contributors) {
+  if (typeof BroadcastChannel !== 'function') return
+  const names = new Set(contributors.map(row => row.broadcastChannel).filter(Boolean))
+  for (const [name, channel] of channels) {
+    if (names.has(name)) continue
+    channel.close()
+    channels.delete(name)
+  }
+  for (const name of names) {
+    if (channels.has(name)) continue
+    const channel = new BroadcastChannel(name)
+    channels.set(name, channel)
+    channel.addEventListener('message', () => {
+      // 画质、交互有轻量只读接口，沿用其重试与轮询；其他贡献由布局接口刷新。
+      const entries = currentBoard?.contributors?.filter(row => row.broadcastChannel === name) ?? []
+      let needsLayout = !entries.length
+      for (const entry of entries) {
+        const watcher = entry.key === 'image-adjustments' ? imageWatcher : entry.key === 'viewport-interaction' ? interactionWatcher : undefined
+        if (entry.reloadMode === 'hot-update' && watcher?.adapter) void watcher.adapter.refresh()
+        else needsLayout = true
+      }
+      if (needsLayout) refreshContributors(name)
+    })
   }
 }
 
-function startBoard() {
+function rebuildState(data) {
+  return JSON.stringify((data.contributors ?? []).filter(row => row.reloadMode === 'rebuild-slot')
+    .map(({ key, layoutState }) => [key, layoutState, data.slots.map(slot => slot.contributions?.[key])]))
+}
+
+async function applyHotUpdates(previous, fresh, signal) {
+  const metadata = new Map([...(previous.contributors ?? []), ...(fresh.contributors ?? [])].map(row => [row.key, row]))
+  for (const { key, reloadMode } of metadata.values()) {
+    if (reloadMode !== 'hot-update') continue
+    const nextState = fresh.contributors?.find(row => row.key === key)
+    if (key === 'image-adjustments' || key === 'viewport-interaction') {
+      await updateWatcher(key, nextState, signal)
+    }
+    for (const [instance, slot] of slots) {
+      signal.throwIfAborted()
+      const next = fresh.slots.find(row => row.baseline.slot.id === slot.id)
+      if (next?.baseline.container.id !== slot.containerId || next.baseline.container.generation !== slot.containerGeneration) continue
+      const contribution = next.contributions?.[key]
+      if (JSON.stringify(slot.contributions[key]) === JSON.stringify(contribution)) continue
+      if (key === 'environment') await instance.setEnvironment(next.baseline)
+      if (contribution) slot.contributions[key] = contribution
+      else delete slot.contributions[key]
+      slot.part.dispatchEvent(new CustomEvent('slot-contribution', { detail: { key, contribution } }))
+    }
+  }
+}
+
+function refreshContributors(channelName) {
+  if (pageLifetime.signal.aborted) return
+  if (!currentBoard) return requestScene()
+  const signal = AbortSignal.any([sceneLoad.signal, pageLifetime.signal])
+  pendingRefresh = pendingRefresh.then(async () => {
+    signal.throwIfAborted()
+    const fresh = await readLayout(signal)
+    const checksGeometry = !channelName || [...(currentBoard.contributors ?? []), ...(fresh.contributors ?? [])]
+      .some(row => row.broadcastChannel === channelName && row.reloadMode === 'rebuild-slot')
+    if (checksGeometry && rebuildState(fresh) !== mountedRebuildState) return requestScene(fresh)
+    await sceneMounted
+    signal.throwIfAborted()
+    syncChannels(fresh.contributors ?? [])
+    await applyHotUpdates(currentBoard, fresh, signal)
+    signal.throwIfAborted()
+    currentBoard = fresh
+  }).catch(error => {
+    if (!signal.aborted) console.warn('无法更新场景槽位。', error)
+  })
+}
+
+async function startBoard() {
   shell.dataset.layout = layout
   connectViewportClient(layout, operateFormalViewport, locateObject)
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
@@ -92,28 +155,7 @@ function startBoard() {
     if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
   })
 
-  const environmentChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-environment') : null
-  let pendingEnvironment = Promise.resolve()
-  environmentChannel?.addEventListener('message', () => {
-    pendingEnvironment = pendingEnvironment.then(async () => {
-      const current = sceneLoad
-      const signal = AbortSignal.any([current.signal, pageLifetime.signal])
-      const [fresh] = await Promise.all([readLayout(signal), sceneMounted])
-      if (signal.aborted || current !== sceneLoad) return
-      await Promise.all([...slots].map(async ([instance, slot]) => {
-        const baseline = fresh.slots.find(entry => entry.baseline.slot.id === slot.id)?.baseline
-        if (baseline?.container.id !== slot.containerId || baseline.container.generation !== slot.containerGeneration) return
-        const version = JSON.stringify(baseline.environmentPreset ?? null)
-        if (slot.environmentVersion === version) return
-        await instance.setEnvironment(baseline)
-        if (!signal.aborted && slots.get(instance) === slot) slot.environmentVersion = version
-      }))
-    }).catch(error => { if (!pageLifetime.signal.aborted && error.name !== 'AbortError') console.warn('无法更新场景环境。', error) })
-  })
-
-  const terrainChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-terrain') : null
-  terrainChannel?.addEventListener('message', checkTerrain)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkTerrain() }, { signal: pageLifetime.signal })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && sceneLoad) refreshContributors() }, { signal: pageLifetime.signal })
 
   document.querySelector('nav a[href="' + location.pathname + '"]')?.setAttribute('aria-current', 'page')
   fullscreen.addEventListener('click', async () => {
@@ -138,12 +180,21 @@ function startBoard() {
     if (event.persisted) return
     pageLifetime.abort()
     channel?.close()
-    environmentChannel?.close()
-    terrainChannel?.close()
-    terrainCheck?.abort()
+    for (const channel of channels.values()) channel.close()
+    channels.clear()
     sizing.disconnect()
   })
-  requestScene()
+  try {
+    const response = await fetch('/twin/api/formal-scene/contributors', { signal: pageLifetime.signal })
+    if (response.ok) {
+      const { contributors } = await response.json()
+      pageLifetime.signal.throwIfAborted()
+      syncChannels(contributors)
+    }
+  } catch (error) {
+    if (!pageLifetime.signal.aborted) console.warn('无法预订阅场景槽位。', error)
+  }
+  if (!sceneLoad && !pageLifetime.signal.aborted) requestScene()
 }
 
 function addCameraSelect(spec, slotId) {
@@ -317,7 +368,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, environmentVersion: JSON.stringify(spec.baseline.environmentPreset ?? null), submit,
+    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, part, contributions: { ...spec.contributions }, submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', onCameraChange)
@@ -342,11 +393,44 @@ async function loadViewportInteraction(snapshot, signal) {
     const url = new URL(snapshot.moduleUrl, location.href)
     if (url.origin !== location.origin) return
     const { watchViewportInteraction } = await import(url.href)
-    if (!signal.aborted) watchViewportInteraction(snapshot, install, signal)
+    if (!signal.aborted) return watchViewportInteraction(snapshot, install, signal, false)
   } catch {
     // 插件未装配、已停用或模块不可用时，仍接收基础单击选中。
     install()
   }
+}
+
+async function updateWatcher(key, metadata, signal) {
+  const image = key === 'image-adjustments'
+  let watcher = image ? imageWatcher : interactionWatcher
+  const snapshot = metadata?.layoutState
+  if (!metadata || (!image && !snapshot?.moduleUrl)) {
+    watcher?.controller.abort()
+    if (image) {
+      imageWatcher = undefined
+      if (watcher) for (const instance of slots.keys()) instance.setImageAdjustments(imageSettingsFor(null))
+    } else {
+      interactionWatcher = undefined
+      if (watcher) for (const instance of slots.keys()) instance.setInteraction(undefined)
+    }
+    return
+  }
+  if (watcher && watcher.moduleUrl === snapshot?.moduleUrl) {
+    if (snapshot) watcher.adapter?.update(snapshot)
+    return
+  }
+  watcher?.controller.abort()
+  const controller = new AbortController()
+  const lifetime = AbortSignal.any([displayedScene.signal, controller.signal, pageLifetime.signal])
+  watcher = { controller, moduleUrl: snapshot?.moduleUrl, adapter: undefined }
+  if (image) {
+    imageWatcher = watcher
+    watcher.adapter = watchImageSettings(snapshot, slots, lifetime, false)
+  } else {
+    interactionWatcher = watcher
+    watcher.adapter = await loadViewportInteraction(snapshot, lifetime)
+  }
+  signal.throwIfAborted()
 }
 
 async function loadScene(signal, snapshot) {
@@ -354,7 +438,10 @@ async function loadScene(signal, snapshot) {
   try {
     const data = snapshot ?? await readLayout(signal)
     signal.throwIfAborted()
-    terrainSnapshot = JSON.stringify(data.terrainState ?? null)
+    currentBoard = data
+    mountedRebuildState = rebuildState(data)
+    syncChannels(data.contributors ?? [])
+    imageWatcher = interactionWatcher = undefined
     displayedScene?.abort()
     displayedScene = new AbortController()
     const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
@@ -371,8 +458,9 @@ async function loadScene(signal, snapshot) {
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
       const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data))
-      void loadViewportInteraction(data.viewportInteraction, lifetime)
-      if (data.imageAdjustments !== undefined) watchImageSettings(data.imageAdjustments, slots, lifetime)
+      for (const row of data.contributors ?? []) {
+        if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
+      }
       await Promise.all(mounts)
     } finally { assetBuffer.clear() }
   } catch (error) {

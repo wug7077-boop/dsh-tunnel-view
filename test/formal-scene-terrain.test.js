@@ -9,6 +9,7 @@ import * as formalPlugin from 'dsh-tunnel-view/formal-scene'
 import { loadFormalCatalog } from '../dist/formal-scene-directory.js'
 import { openTerrainStore } from '../dist/terrain-store.js'
 import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
+import { registerTerrainContributor } from '../dist/terrain-plugin.js'
 import { terrainExtensionModuleUrl } from 'dsh-tunnel-view/terrain-contract'
 
 const pose = { position: [1, 2, 3], rotation: [0, 0.2, 0], transform: { upAxis: 'Y', forwardAxis: 'Z', scale: 1 } }
@@ -88,7 +89,7 @@ test('旧 catalogFile 的历史注入和空间摆放两路均排除地形，保�
 test('同号工程与地形来自各自的服务，地形版本、位姿、网格和参数随布局发布', async t => {
   const board = await formalBoard(t, { placements: [{ modelId: 5, placementId: 10 }] })
   let current = ground
-  board.ctx.provide('tunnelTerrain', { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
+  registerTerrainContributor(board.ctx, { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
   const lookups = []
   board.ctx.provide('tunnelSceneVegetation', {
     hasBindings(...ids) { lookups.push(ids); return true },
@@ -124,7 +125,7 @@ test('同号工程与地形来自各自的服务，地形版本、位姿、网�
 
 test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取景并解释空态', async t => {
   const board = await formalBoard(t)
-  board.ctx.provide('tunnelTerrain', { async resolveForContainer() { return null } })
+  registerTerrainContributor(board.ctx, { async resolveForContainer() { return null } })
   const view = await board.read()
   const slot = view.slots[0]
   assert.equal(view.terrainState.online, true)
@@ -139,7 +140,7 @@ async function verifyRecreatedBinding(t, config) {
   // Each run uses its own physical binding key, even on a shared integration database.
   const namespace = randomUUID()
   const key = namespace + '/scene-s0'
-  board.ctx.provide('tunnelTerrain', {
+  registerTerrainContributor(board.ctx, {
     async resolveForContainer(id) {
       const resolved = await store.resolveForContainer(namespace + '/' + id)
       return resolved && { ...resolved, containerId: id }

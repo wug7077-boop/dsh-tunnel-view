@@ -208,9 +208,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从 Admin 菜单点击「场景大屏」，或直接打开 `/twin/scene-stage`。大屏使用独立页面，顶部提供返回管理、全屏和布局选择。单格、双格、三格可用 `?layout=single`、`?layout=dual`、`?layout=triple` 直接打开。每格独立加载容器实例，可以临时切换容器、聚焦模型或重试。点击该格「验证」进入场景验证，为该容器新建验证实例并记录操作回执。用「使用专用验证容器」可切回独立基线。临时切换无需保存目录。
 
-从 Admin 菜单打开「场景容器」，列表区分正式容器与验证容器。选中正式容器后，可选择一个隧道、线路或线段。场景读取所选节点及其下级空间中的摆放实例，管理页只展示空间节点。选择「沿用原场景范围」可恢复原布局的模型范围与固定对象。验证容器使用独立基线，支持编辑名称、启停、环境预设、灯光区域及初始镜头。下方可为验证大屏布局设置各槽位的默认容器。
+从「场景运维 → 场景容器」管理正式容器、镜头和布局。在「空间与模型」选择多个空间并按模型或摆放增删，预览清单核对解析结果。恢复「沿用原场景范围」可使用目录原有的范围和槽位主题。验证容器、验证布局和操作回执由独立验证插件维护。
 
-正式空间绑定保存在正式场景插件 `spaceBindingsFile` 指定的文件中，旧组合配置沿用主插件的 `formalScene.spaceBindingsFile`，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，工程模型随空间摆放加载，地形取自该容器在地形插件中的绑定。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
+在「插件管理 → 插件配置项」创建环境、地形、画质和视口交互实例，在容器的对应插槽选择实例并启用。每个布局槽位引用一个正式容器；保存自定义栅格布局后通过 `/twin/scene?layout=<id>` 打开。正式配置由正式场景仓储保存，旧绑定文件用于迁移。大屏按插件声明更新，环境、画质和交互原地生效，地形变化触发重新装配。[插件装配契约](docs/reference/plugins.md#正式场景装配) · [Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
 
 部署时将 [场景目录](fixtures/scene-stage/catalog.json) 复制到独立 profile 的数据目录，并将 `sceneStage.catalogFile` 配置为该文件的绝对路径。设置 `sceneStage.editableCatalogFile` 开启管理页保存，首次保存生成独立可写副本，此后大屏与管理页共用该副本。模型默认复用 `sceneVerification.baselineFile`，也可单独配置 `sceneStage.baselineFile`。当前目录提供同一个真实拱圈 GLB 的三个容器视角。
 

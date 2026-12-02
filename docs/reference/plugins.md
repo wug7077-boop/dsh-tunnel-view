@@ -21,6 +21,7 @@
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
+| 普通包导出 | `dsh-tunnel-view/slot-contributor-contract` | 正式大屏槽位贡献者、根作用域登记服务 `tunnelSceneSlotContributors` 和解析上下文。 |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
 | 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
@@ -43,10 +44,10 @@
 | Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用基础样式，导航按当前装配显示。两个场景各用一个视口入口，同建于视口内核。[页面注册](../../src/admin-pages.ts) · [视口内核](../../web/viewport-core.js) · [正式视口](../../web/scene-viewport.js) · [验证视口](../../web/verification-viewport.js) |
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
-| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过可选的 `tunnelTerrain` 读取容器地形。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
+| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过 `tunnelSceneSlotContributors` 汇总四类能力的槽位贡献。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 环境插件按需注册管理接口、插件配置面板与正式容器插槽。正式绑定保存在环境插件独立表中；验证绑定经在线或离线提供方检查。[预设管理](../../src/environment-preset-admin.ts) |
 | 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
-| 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过 `tunnelViewportInteraction` 读取可选配置快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
+| 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过槽位贡献取得交互快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
 
 ## 插件管理装配
 
@@ -153,13 +154,19 @@
 
 ## 正式场景装配
 
+在「插件管理 → 插件配置项」维护环境、地形、画质和视口交互逻辑实例，在「场景容器」的对应插槽选择实例并启用。修改共享实例影响所有绑定它的容器。旧独立菜单已撤下，旧地址 `/twin/environment-presets`、`/twin/image-adjustments` 分别以 HTTP 302 转到对应插件的配置页。地形与视口交互也在插件配置项管理。
+
+`/twin/scene?layout=<id>` 展示自定义或内置布局。扩展插件通过公开契约取得 `tunnelSceneSlotContributors`，用 `ctx.effect` 托管注册的释放函数。每个贡献者提供唯一的 `key`、刷新模式、可选广播频道与 `resolveForLayout(ids, context)`。大屏先读取 `GET /twin/api/formal-scene/contributors` 建立订阅，再读取布局。布局响应的 `contributors` 携带布局状态，各槽位的 `contributions[key]` 携带数据和扩展模块地址。贡献者提供的资产按键归并，几何与诊断按槽位追加。
+
+环境、图像调整与视口交互声明 `hot-update`。自定义贡献数据变化时，原槽位元素发出 `slot-contribution` 事件，`detail` 包含 `key` 和 `contribution`。地形声明 `rebuild-slot`；广播和页面恢复可见都会触发核对，状态变化后重建布局。[ADR 0004](../adr/0004-scene-container-composition-and-plugin-instances.md)
+
 正式大屏的工程主体取自资产服务。旧 `catalogFile` 可省略 `terrainRules`，已有数组仅供目录兼容。旧目录中地形网格引用指向的模型会从历史资产和空间摆放两处过滤，资产库继续保留原始记录。显式绑定空间时，工程主体仅取所选空间的摆放。
 
-`GET /twin/api/formal-scene` 按容器调用可选服务 `tunnelTerrain.resolveForContainer`。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
+地形贡献者按容器解析已绑定的地形实例。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
 
 无有效地形时，视角默认「主体自动取景」。后续批次扩大主体包围盒时，镜头随之更新。用户拖动、缩放或切换到预设后保留所选镜头。选回「主体自动取景」可恢复跟随。启用地形时，地形只扩大裁剪范围，远裁剪面下限为 45000。纯地形容器若没有预设，首次按已加载地形设置镜头，主体包围盒保持为空。
 
-图像调整插件在插件配置项管理画质实例，在场景容器提供绑定插槽。正式场景通过可选只读服务获得设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
+图像调整插件在插件配置项管理画质实例，在场景容器提供绑定插槽。正式场景从画质贡献者取得布局快照和每格生效设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
