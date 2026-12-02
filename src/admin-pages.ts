@@ -85,6 +85,7 @@ const assets = {
   line: [
     ['/twin/line-query/line-query.js', 'line-query.js'],
     ['/twin/segment-layout/segment-layout.js', 'segment-layout.js'],
+    ['/twin/mileage-calibration/mileage-calibration.css', 'mileage-calibration.css'],
     ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js'],
     ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js'],
     ['/twin/admin-assets/layout-csv.js', 'layout-csv.js'],

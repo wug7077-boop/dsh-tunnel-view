@@ -40,9 +40,11 @@ npm test
 
 ## Admin 里程标定查看
 
-从「里程标定查看」菜单进入，或打开 `/twin/mileage-calibration`。页面按线路显示标定轴、原点坐标、起算桩号、递增方向、来源、版本和偏差容差。布局冲突时仍可查阅已有标定，缺标定时显示相应提示。
+从「里程标定查看」菜单进入，或打开 `/twin/mileage-calibration`。选择线路，修改标定轴、原点、起算桩号、方向、来源、版本或偏差容差。点击「试算预览」可在保存前比较样本段桩号和诊断变化。保存后，段布局、桩号查询、线路诊断与资产定位即时读取新标定。并发保存遇到版本冲突时页面保留草稿，可重新加载最新配置。
 
-`GET /twin/api/mileage-calibration?lineTagId=6035` 从同一份线路快照读取标定和容差。有效线路没有标定时返回 `calibration: null`。
+`GET /twin/api/mileage-calibration?lineTagId=6035` 返回当前生效的标定和容差（数据库覆写优先于只读快照）。有效线路没有标定时返回 `calibration: null`。
+
+「显式设为无标定」保存后会覆盖快照中的标定。「恢复快照默认」删除该线路的覆写，重新使用启动时加载的快照。配置了线路快照时，主插件默认使用 `${DSH_HOME}/data/mileage-calibration.sqlite`，可用 `mileageStateFile` 指定绝对路径，设为 `null` 则仅允许查看与试算。PostgreSQL 部署可用 `mileageStorageConfigFile` 指定存储配置文件。
 
 ## Admin 线路诊断
 

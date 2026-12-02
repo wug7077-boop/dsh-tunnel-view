@@ -35,8 +35,8 @@ export const pluginDirectory: readonly PluginDefinition[] = [
       { title: '里程标定查看', path: '/twin/mileage-calibration' }, { title: '线路诊断', path: '/twin/line-diagnostics' },
     ],
     api: ['/twin/api/lines', '/twin/api/linear-spans', '/twin/api/chainage', '/twin/api/segment-detail',
-      '/twin/api/mileage-calibration', '/twin/api/reference-point', '/twin/api/linear-bend-config'],
-    configuration: 'lineSnapshotFiles / lineSnapshotFile 指定线路快照。modules.assets、modules.formal 与验证配置决定组合装配。',
+      '/twin/api/mileage-calibration', '/twin/api/mileage-config', '/twin/api/reference-point', '/twin/api/linear-bend-config'],
+    configuration: 'lineSnapshotFiles / lineSnapshotFile 指定线路快照，mileageStateFile / mileageStorageConfigFile 指定里程标定双驱动存储。modules.assets、modules.formal 与验证配置决定组合装配。',
     bootstrap: '请在 Profile 中配置线路快照及组合模块后装配主插件。', exclusiveWith: 'legacy-bundle',
   },
   {

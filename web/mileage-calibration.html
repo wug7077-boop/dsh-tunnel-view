@@ -5,26 +5,65 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>里程标定查看</title>
   <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
-  <link rel="stylesheet" href="/twin/line-query/line-query.css">
+  <link rel="stylesheet" href="/twin/mileage-calibration/mileage-calibration.css">
   <script type="module" src="/twin/mileage-calibration/mileage-calibration.js"></script>
 </head>
 <body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
-  <main class="line-workspace" data-surface="layout">
-    <header class="page-head page-heading">
-      <div class="crumb">{{admin-route}}</div>
-      <h1>里程标定查看</h1>
-      <p>查看线路坐标与工程桩号的对应关系。</p>
-    </header>
-    <section class="panel base-card" data-surface="card" aria-labelledby="calibration-heading">
-      <h2 id="calibration-heading">线路标定</h2>
-      <div class="query-field layout-line">
-        <label for="calibration-line">线路</label>
-        <select id="calibration-line" class="select" data-control-kind="input" disabled></select>
+  <main class="line-workspace calibration-workspace" data-surface="layout">
+    <header class="page-head calibration-head">
+      <div><div class="crumb">{{admin-route}}</div><h1>里程标定查看</h1>
+        <p>调整坐标与工程桩号的对应关系，试算对段布局和诊断的影响。</p></div>
+      <div class="line-context"><span id="config-source" class="source-label">正在加载…</span>
+        <nav aria-label="线路联查" class="related-lines" hidden>
+          <a href="/twin/segment-layout">段布局查看</a><a href="/twin/line-diagnostics">线路诊断</a><a href="/twin/line-query">桩号查询</a>
+        </nav>
       </div>
-      <p id="calibration-status" class="notice" role="status" aria-live="polite">正在加载线路…</p>
-      <dl id="calibration-fields" class="calibration-fields" hidden></dl>
-    </section>
+    </header>
+    <div class="calibration-grid">
+      <section class="panel" data-surface="card" aria-labelledby="calibration-heading">
+        <h2 id="calibration-heading">标定配置</h2>
+        <div class="line-choice"><label for="calibration-line">线路</label>
+          <select id="calibration-line" data-control-kind="input" disabled></select></div>
+        <form id="calibration-form" hidden>
+          <label class="mode-option"><input type="checkbox" id="no-calibration">显式设为无标定</label>
+          <fieldset id="calibration-fields" class="calibration-fields">
+            <legend class="visually-hidden">坐标与桩号</legend>
+            <label>标定轴<select name="axis" data-control-kind="input"><option value="x">X 轴</option><option value="y">Y 轴</option><option value="z" selected>Z 轴</option></select></label>
+            <label>递增方向<select name="increasesToward" data-control-kind="input"><option value="positive">正方向</option><option value="negative" selected>负方向</option></select></label>
+            <label>原点坐标（m）<input name="originAxisValue" data-control-kind="input" type="number" step="any" required></label>
+            <label>起算桩号（m）<input name="originChainage" data-control-kind="input" type="number" step="any" required><output id="station-label"></output></label>
+            <label>标定来源<select name="source" data-control-kind="input"><option value="design">设计</option><option value="as-built">竣工</option><option value="surveyed">实测</option><option value="derived-arc">推导弧长</option></select></label>
+            <label>标定版本<input name="revision" data-control-kind="input" required></label>
+          </fieldset>
+          <label class="threshold-field">偏差容差（m）<input name="mismatchMeters" data-control-kind="input" type="number" min="0" step="any" required></label>
+          <div class="edit-actions">
+            <button class="btn" type="button" id="preview-calibration">试算预览</button>
+            <button class="btn" type="submit" id="save-calibration" data-variant="primary">保存标定</button>
+            <button class="btn" type="button" id="restore-calibration" disabled>恢复快照默认</button>
+          </div>
+        </form>
+        <p id="calibration-status" class="notice" role="status" aria-live="polite"></p>
+        <button class="btn" type="button" id="reload-calibration" hidden>重新加载最新配置</button>
+      </section>
+      <section class="panel impact-panel" data-surface="card" aria-labelledby="impact-heading">
+        <div class="impact-heading"><h2 id="impact-heading">试算与影响预览</h2><span>当前生效 → 草稿</span></div>
+        <p id="preview-status" class="muted" role="status">加载配置后可试算当前草稿。</p>
+        <div id="preview-details" hidden>
+          <table class="comparison" aria-label="里程诊断汇总">
+            <thead><tr><th scope="col">投影指标</th><th scope="col">当前生效</th><th scope="col">草稿</th></tr></thead>
+            <tbody id="preview-summary"></tbody>
+          </table>
+          <h3>样本段桩号</h3>
+          <table class="comparison sample-table" aria-label="样本段桩号对比">
+            <thead><tr><th scope="col">样本段</th><th scope="col">当前区间</th><th scope="col">草稿区间</th><th scope="col">中点偏移</th></tr></thead>
+            <tbody id="sample-spans"></tbody>
+          </table>
+          <h3>诊断变化</h3>
+          <ul id="diagnostic-changes"></ul>
+        </div>
+      </section>
+    </div>
   </main>
 </body>
 </html>

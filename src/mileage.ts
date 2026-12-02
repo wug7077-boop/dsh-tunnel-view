@@ -141,6 +141,53 @@ export function normalizeCalibration(raw: unknown): MileageCalibration | null {
   return { axis, originAxisValue, originChainage, increasesToward, source, revision }
 }
 
+export class MileageValidationError extends Error {}
+
+export interface MileageConfigDraft {
+  calibration: MileageCalibration | null
+  thresholds: MileageThresholds
+}
+
+export interface MileageConfigWrite extends MileageConfigDraft {
+  expectRevision: number
+}
+
+function exactFields(raw: unknown, field: string, keys: readonly string[]): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+      Object.keys(raw).length !== keys.length || keys.some(key => !Object.hasOwn(raw, key))) {
+    throw new MileageValidationError(field + ' 须且仅可包含 ' + keys.join('、') + '。')
+  }
+  return raw as Record<string, unknown>
+}
+
+export function parseMileageExpectRevision(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
+    throw new MileageValidationError('expectRevision 须为非负安全整数。')
+  }
+  return raw
+}
+
+function parseDraftFields({ calibration, thresholds }: Record<string, unknown>): MileageConfigDraft {
+  const { mismatchMeters } = exactFields(thresholds, 'thresholds', ['mismatchMeters'])
+  if (typeof mismatchMeters !== 'number' || !Number.isFinite(mismatchMeters) || mismatchMeters < 0) {
+    throw new MileageValidationError('mismatchMeters 须为非负有限数。')
+  }
+  if (calibration === null) return { calibration, thresholds: { mismatchMeters } }
+  exactFields(calibration, 'calibration', ['axis', 'originAxisValue', 'originChainage', 'increasesToward', 'source', 'revision'])
+  const parsed = normalizeCalibration(calibration)
+  if (!parsed) throw new MileageValidationError('标定轴、方向、来源、原点数值或版本无效。')
+  return { calibration: parsed, thresholds: { mismatchMeters } }
+}
+
+export function validateMileageConfigDraft(raw: unknown): MileageConfigDraft {
+  return parseDraftFields(exactFields(raw, '试算请求', ['calibration', 'thresholds']))
+}
+
+export function validateMileageConfigWrite(raw: unknown): MileageConfigWrite {
+  const value = exactFields(raw, '保存请求', ['calibration', 'thresholds', 'expectRevision'])
+  return { ...parseDraftFields(value), expectRevision: parseMileageExpectRevision(value.expectRevision) }
+}
+
 function axisValueOf(axis: MileageAxis, fact: MileageSegmentFact): number | null {
   const positioning = fact.positioning
   if (!positioning) return null

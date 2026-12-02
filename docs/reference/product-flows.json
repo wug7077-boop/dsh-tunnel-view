@@ -1,0 +1,228 @@
+[
+  {
+    "id": "FLOW-PACK-01",
+    "title": "双包安装、公开资源与重复装配守卫",
+    "L1": [
+      "test/seedthree-packages.test.js",
+      "test/legacy-bundle.test.js"
+    ],
+    "L2": [
+      "e2e/specs/01-packed-assembly.spec.mjs"
+    ],
+    "L3": [
+      "scripts/verify/verify-seedthree-packages.mjs"
+    ]
+  },
+  {
+    "id": "FLOW-SHELL-01",
+    "title": "工作台导航、当前页与窄屏菜单",
+    "L1": [
+      "test/workspace-shell.test.js",
+      "test/vegetation-admin-pages.test.js"
+    ],
+    "L2": [
+      "e2e/specs/02-workspace-shell.spec.mjs"
+    ],
+    "L3": [
+      "scripts/verify/verify-open-design.mjs"
+    ]
+  },
+  {
+    "id": "FLOW-PLUGIN-01",
+    "title": "插件目录、依赖确认、实例启停与菜单同步，以及详情回读、双图、配置和诊断",
+    "L1": [
+      "test/plugin-manager.test.js"
+    ],
+    "L2": [
+      "e2e/specs/02-workspace-shell.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-MILEAGE-01",
+    "title": "分线路试算与保存标定、冲突保留草稿和恢复快照",
+    "L1": [
+      "test/mileage.test.js",
+      "test/mileage-config.test.js",
+      "test/line-snapshot.test.js"
+    ],
+    "L2": [
+      "e2e/specs/15-mileage-calibration.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-ENV-01",
+    "title": "环境预设编辑、引用保护与跨场景预览",
+    "L1": [
+      "test/environment-editor.test.js",
+      "test/preset-references.test.js"
+    ],
+    "L2": [
+      "e2e/specs/03-environment-presets.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-IMG-01",
+    "title": "图像调整保存、修订与大屏就地生效",
+    "L1": [
+      "test/image-adjustments.test.js",
+      "test/scene-image-adjustments.test.js"
+    ],
+    "L2": [
+      "e2e/specs/04-image-adjustments.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-VEG-01",
+    "title": "植被预设编辑、草稿与窄屏管理",
+    "L1": [
+      "test/vegetation-management.test.js",
+      "test/vegetation-editor-draft.test.js",
+      "packages/dsh-seedthree-renderer/test/seedthree-cover.test.js"
+    ],
+    "L2": [
+      "e2e/specs/05-vegetation-admin.spec.mjs"
+    ],
+    "L3": [
+      "scripts/verify/verify-vegetation-admin-http.mjs",
+      "scripts/verify/verify-vegetation-admin-menu.mjs",
+      "scripts/verify/verify-vegetation-admin-packed.mjs",
+      "scripts/verify/verify-vegetation-leaf-tint-pixels.mjs"
+    ]
+  },
+  {
+    "id": "FLOW-FORMAL-01",
+    "title": "正式大屏首帧、视角与空间绑定",
+    "L1": [
+      "test/slot-contributors.test.js",
+      "test/formal-scene-store.test.js",
+      "test/container-asset-selection.test.js",
+      "test/container-config-registry.test.js",
+      "test/formal-scene-models.test.js",
+      "test/viewport-core.test.js"
+    ],
+    "L2": [
+      "e2e/specs/06-formal-boards.spec.mjs"
+    ],
+    "L3": [
+      "scripts/verify/verify-formal-scene.mjs",
+      "scripts/verify/verify-container-spaces.mjs",
+      "scripts/verify/verify-seedthree-performance.mjs"
+    ]
+  },
+  {
+    "id": "FLOW-FORMAL-02",
+    "title": "正式大屏拾取、聚焦与停用回退，视口交互详情、配置保存与调试",
+    "L1": [
+      "test/viewport-interaction-rules.test.js",
+      "test/viewport-interaction.test.js",
+      "test/viewport-core.test.js",
+      "test/plugin-manager.test.js"
+    ],
+    "L2": [
+      "e2e/specs/13-viewport-interaction.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-VERIFY-01",
+    "title": "场景验证运行、环境回执与多格切换",
+    "L1": [
+      "test/scene-verification.test.js",
+      "test/scene-shadows.test.js"
+    ],
+    "L2": [
+      "e2e/specs/07-scene-verification.spec.mjs"
+    ],
+    "L3": [
+      "scripts/verify/verify-scene.mjs",
+      "scripts/verify/verify-scene-stage.mjs"
+    ]
+  },
+  {
+    "id": "FLOW-ASSEMBLY-01",
+    "title": "装配成员、摆放反查、待归属分配及改段",
+    "L1": [
+      "test/engineering-objects.test.js"
+    ],
+    "L2": [
+      "e2e/specs/08-assembly-management.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-ASSEMBLY-02",
+    "title": "DSH 对话定位、重叠续办、指定视口选中及聚焦",
+    "L1": [
+      "test/plugin.test.js"
+    ],
+    "L2": [
+      "e2e/specs/09-assembly-dialogue.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-ASSEMBLY-03",
+    "title": "空间业务绑定、摆放定型、元模型原实例号、状态资料、并发冲突与失效恢复",
+    "L1": [
+      "test/engineering-objects.test.js"
+    ],
+    "L2": [
+      "e2e/specs/10-assembly-business-binding.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-DIALOGUE-01",
+    "title": "会话能力登记、两轮版本化试跑、缺失回执、回归集与历史比较",
+    "L1": [
+      "test/dialogue-workbench.test.js"
+    ],
+    "L2": [
+      "e2e/specs/11-dialogue-workbench.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-DICT-01",
+    "title": "字典类别与条目维护、内置保护、业务类型候选联动与字典离线降级",
+    "L1": [
+      "test/dictionaries.test.js"
+    ],
+    "L2": [
+      "e2e/specs/12-dictionaries.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-TERRAIN-01",
+    "title": "地形启停与自动取景恢复、GLB 版本切换、双源植被绑定与删除守卫、远距位移和拾取",
+    "L1": [
+      "test/terrain.test.js",
+      "test/plugin-manager.test.js"
+    ],
+    "L2": [
+      "e2e/specs/14-terrain.spec.mjs"
+    ],
+    "L3": []
+  },
+  {
+    "id": "FLOW-STORAGE-01",
+    "title": "发布资产、对象校验与存量迁移",
+    "L1": [
+      "test/management-published-assets.test.js",
+      "test/plugin-storage.test.js",
+      "test/storage-isolation.test.js"
+    ],
+    "L2": [
+      "e2e/specs/06-formal-boards.spec.mjs"
+    ],
+    "L3": [
+      "scripts/tools/verify-storage-objects.mjs",
+      "scripts/tools/migrate-legacy-storage.mjs"
+    ]
+  }
+]

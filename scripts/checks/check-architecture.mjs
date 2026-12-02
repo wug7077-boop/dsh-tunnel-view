@@ -33,7 +33,7 @@ const srcLayers = new Map([
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
     'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
-  ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
+  ...['line-snapshot', 'linear-span-query', 'mileage-config-store', 'mileage-config-http'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
   ...[environment, 'src/environment-store.ts', 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
   ...[formal, 'src/formal-scene.ts', 'src/formal-scene-store.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',

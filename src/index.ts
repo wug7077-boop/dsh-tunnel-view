@@ -1,5 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { loadLineSnapshots } from './line-snapshot.js'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { openMileageConfigStore, type MileageConfigStore } from './mileage-config-store.js'
+import { registerMileageConfig } from './mileage-config-http.js'
+import { loadLineSnapshots, type LineBaseline } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
 import { registerAdminPages } from './admin-pages.js'
 import { claimAssembly, mountLegacyBundle, type LegacyConfig } from './legacy-bundle-plugin.js'
@@ -10,6 +14,8 @@ export const inject = ['webServer']
 export interface Config extends LegacyConfig {
   lineSnapshotFile?: string
   lineSnapshotFiles?: string[]
+  mileageStorageConfigFile?: string
+  mileageStateFile?: string | null
 }
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
@@ -22,10 +28,23 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   }
   const first = config?.lineSnapshotFile
   const paths = first === undefined ? files ?? [] : [first, ...(files ?? [])]
+  let mileageStore: MileageConfigStore | undefined
+  let readBaseline: ((id: number) => LineBaseline | null) | undefined
   if (paths.length > 0) {
-    const source = await loadLineSnapshots(paths)
+    if (config?.mileageStateFile !== null) {
+      const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
+      const store = await openMileageConfigStore({
+        stateFile: config?.mileageStateFile ?? join(home, 'data', 'mileage-calibration.sqlite'),
+        storageConfigFile: config?.mileageStorageConfigFile,
+      })
+      ctx.effect(() => () => { void store.close() })
+      mileageStore = store
+    }
+    const source = await loadLineSnapshots(paths, mileageStore)
+    readBaseline = source.readBaseline
     ctx.provide('tunnelLineSnapshots', source)
   }
+  ctx.effect(() => registerMileageConfig(ctx, mileageStore, readBaseline))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'lines'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'spans'))
   ctx.effect(() => registerLinearSpanQuery(ctx, 'chainage'))

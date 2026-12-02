@@ -4,6 +4,10 @@ import {
   buildMileageDiagnostics,
   deriveSegmentMileage,
   parseChainageFromSegmentName,
+  parseMileageExpectRevision,
+  validateMileageConfigDraft,
+  validateMileageConfigWrite,
+  MileageValidationError,
 } from '../dist/mileage.js'
 
 const calibration = {
@@ -93,5 +97,32 @@ test('按配置选择 X、Y、Z 坐标分量', () => {
     const result = assess([fact], { calibration: { ...calibration, axis } })
     assert.equal(result.ranges[0].mid, expected)
     assert.deepEqual(result.diagnostics, [])
+  }
+})
+
+test('标定写入和试算共用字段闭集、有限数和非负容差约束', () => {
+  const draft = { calibration, thresholds: { mismatchMeters: 0 } }
+  assert.deepEqual(validateMileageConfigDraft(draft), draft)
+  assert.deepEqual(validateMileageConfigWrite({ ...draft, expectRevision: 0 }), { ...draft, expectRevision: 0 })
+  assert.deepEqual(validateMileageConfigDraft({ ...draft, calibration: null }), { ...draft, calibration: null })
+  const invalidDrafts = [
+    null, [], {}, { ...draft, extra: 0 }, { ...draft, calibration: {} },
+    { ...draft, calibration: { ...calibration, extra: 0 } }, { ...draft, thresholds: { mismatchMeters: 0, extra: 0 } },
+    ...Object.keys(calibration).map(key => ({
+      ...draft, calibration: Object.fromEntries(Object.entries(calibration).filter(([name]) => name !== key)),
+    })),
+    ...Object.entries({ axis: 'w', source: 'auto', increasesToward: 1, revision: '  ', originAxisValue: Infinity, originChainage: '3' })
+      .map(([key, value]) => ({ ...draft, calibration: { ...calibration, [key]: value } })),
+    ...[-1, Infinity, NaN, '0', null, false].map(mismatchMeters => ({ ...draft, thresholds: { mismatchMeters } })),
+  ]
+  for (const invalid of invalidDrafts) {
+    assert.throws(() => validateMileageConfigDraft(invalid), MileageValidationError)
+    assert.throws(() => validateMileageConfigWrite({ ...invalid, expectRevision: 0 }), MileageValidationError)
+  }
+  assert.throws(() => validateMileageConfigDraft({ ...draft, expectRevision: 0 }), MileageValidationError)
+  assert.throws(() => validateMileageConfigWrite(draft), MileageValidationError)
+  for (const value of [-1, 1.5, '0', false, NaN, Infinity, null, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseMileageExpectRevision(value), MileageValidationError)
+    assert.throws(() => validateMileageConfigWrite({ ...draft, expectRevision: value }), MileageValidationError)
   }
 })
