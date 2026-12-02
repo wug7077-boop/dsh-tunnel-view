@@ -312,7 +312,7 @@
             <g class="node-btn" data-layer="L1">
               <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
               <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（23 个非插件模块）</text>
-              <text x="32" y="282" font-size="11.5" fill="#134e4a">13 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话、视口交互与地形纯规则</text>
+              <text x="32" y="282" font-size="11.5" fill="#134e4a">14 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话、视口交互与地形纯规则</text>
               <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
             </g>
 
@@ -569,7 +569,7 @@
     // 1. KPI 概览
     const kpis = [
       { cls: '', title: '服务端 L0 纯领域', num: manifest.serverBase.L0.length + ' 模块', desc: '零 Node I/O、零 Cordis、纯算法' },
-      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 13 个对外 *-contract 导出' },
+      { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 14 个对外 *-contract 导出' },
       { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁、插槽登记、双驱动存储' },
       { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: '5 基础环境栈 + 7 正式扩展' },
       { cls: 'k-fe', title: '前端隔离域 & 同步源码', num: manifest.frontendDomains.length + ' 域 / ' + manifest.sharedSyncFiles.length + ' 同步', desc: '禁止跨领域互引 + SHA-256 强同步' },

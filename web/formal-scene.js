@@ -76,7 +76,8 @@ function requestScene(data) {
 }
 
 function syncChannels(contributors) {
-  if (typeof BroadcastChannel !== 'function') return
+  if (typeof BroadcastChannel !== 'function') return false
+  let added = false
   const names = new Set(contributors.map(row => row.broadcastChannel).filter(Boolean))
   for (const [name, channel] of channels) {
     if (names.has(name)) continue
@@ -87,6 +88,7 @@ function syncChannels(contributors) {
     if (channels.has(name)) continue
     const channel = new BroadcastChannel(name)
     channels.set(name, channel)
+    added = true
     channel.addEventListener('message', () => {
       // 画质、交互有轻量只读接口，沿用其重试与轮询；其他贡献由布局接口刷新。
       const entries = currentBoard?.contributors?.filter(row => row.broadcastChannel === name) ?? []
@@ -99,6 +101,7 @@ function syncChannels(contributors) {
       if (needsLayout) refreshContributors()
     })
   }
+  return added
 }
 
 function layoutStructure(data) {
@@ -111,7 +114,7 @@ function rebuildState(slot, data) {
   const contributions = (data.contributors ?? []).filter(row => row.reloadMode === 'rebuild-slot' && slot.contributions?.[row.key])
     .map(({ key }) => [key, slot.contributions[key].fingerprint ?? slot.contributions[key]])
   return JSON.stringify([slot.baseline.container.id, slot.baseline.container.generation, slot.name, slot.placeholder,
-    slot.subject, slot.baseline.camera, slot.cameras, geometries, slot.issues, slot.autoFrame, slot.terrain,
+    slot.subject, slot.baseline.camera, slot.cameras, geometries, slot.autoFrame, slot.terrain,
     slot.terrainModuleUrl, data.terrainState?.containers?.[slot.baseline.container.id], contributions, data.vegetationRenderer])
 }
 
@@ -143,9 +146,16 @@ async function reconcileLayout(signal) {
     await requestScene(fresh)
     return
   }
-  syncChannels(fresh.contributors ?? [])
-  const changed = fresh.slots.filter((slot, index) =>
-    rebuildState(slot, fresh) !== rebuildState(currentBoard.slots[index], currentBoard))
+  // 频道不会重放订阅前的消息，安装新监听后须再读一次布局。
+  if (syncChannels(fresh.contributors ?? [])) dirtyGeneration++
+  const changed = []
+  for (const [index, slot] of fresh.slots.entries()) {
+    const previous = currentBoard.slots[index]
+    if (rebuildState(slot, fresh) !== rebuildState(previous, currentBoard)) changed.push(slot)
+    else if (JSON.stringify(slot.issues) !== JSON.stringify(previous.issues)) {
+      mountedSlots.get(slot.baseline.slot.id).setServerIssues(slot.issues)
+    }
+  }
   if (changed.length) {
     const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
     const buffers = createBufferLoader(fresh.assets, lifetime)
@@ -273,7 +283,12 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   const nextField = data.slots.slice(index + 1).map(row => mountedSlots.get(row.baseline.slot.id)?.field).find(Boolean)
   const cameras = addCameraSelect(spec, slot.id, previous?.field ?? nextField ?? null)
   previous?.field?.remove()
-  mountedSlots.set(slot.id, { part, controller, field: cameras?.parentElement })
+  let serverIssues = spec.issues
+  const runtimeIssues = []
+  mountedSlots.set(slot.id, { part, controller, field: cameras?.parentElement, setServerIssues(issues) {
+    serverIssues = issues
+    renderIssues()
+  } })
   cameraControls.hidden = !cameraControls.children.length
   function showError(message) {
     part.dataset.state = 'error'
@@ -296,23 +311,29 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   if (data.gridTemplate === 'custom') {
     for (const [key, value] of Object.entries(spec.rect)) part.style.setProperty('--slot-' + key, value * 100 + '%')
   }
-  if (spec.placeholder) {
-    showError(spec.placeholder)
-    return
-  }
-
-  function report(diagnostics) {
+  function renderIssues() {
     const list = issues.querySelector('ul')
-    for (const diagnostic of diagnostics) {
+    list.replaceChildren()
+    for (const diagnostic of [...serverIssues, ...runtimeIssues]) {
       const item = document.createElement('li')
       item.textContent = [diagnostic.name, diagnostic.placementId ? '实例 ' + diagnostic.placementId : '',
         diagnostic.modelId ? '模型 ' + diagnostic.modelId : '', diagnostic.message].filter(Boolean).join(' · ')
       list.append(item)
     }
     issues.hidden = list.children.length === 0
-    if (!issues.hidden) issues.querySelector('summary').textContent = '资产问题（' + list.children.length + '）'
+    issues.querySelector('summary').textContent = '资产问题（' + list.children.length + '）'
   }
-  report(spec.issues)
+  function report(diagnostics) {
+    if (!diagnostics.length) return
+    runtimeIssues.push(...diagnostics)
+    renderIssues()
+  }
+  renderIssues()
+  if (spec.placeholder) {
+    showError(spec.placeholder)
+    return
+  }
+
   if (!spec.geometries.length && !spec.terrain) {
     showError('当前容器未绑定工程主体且地形未启用。')
     return
@@ -504,7 +525,7 @@ async function loadScene(signal, snapshot) {
     const data = snapshot ?? await readLayout(signal)
     signal.throwIfAborted()
     currentBoard = data
-    syncChannels(data.contributors ?? [])
+    const addedChannels = syncChannels(data.contributors ?? [])
     imageWatcher = interactionWatcher = undefined
     displayedScene?.abort()
     displayedScene = new AbortController()
@@ -527,6 +548,7 @@ async function loadScene(signal, snapshot) {
         if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
       }
       await Promise.all(mounts)
+      if (addedChannels && !signal.aborted) void refreshContributors()
     } finally { assetBuffer.clear() }
   } catch (error) {
     if (signal.aborted) return
