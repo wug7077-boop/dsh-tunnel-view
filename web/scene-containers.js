@@ -19,6 +19,11 @@ const sources = { space: '空间命中', included: '追加', mixed: '空间命�
 const formalRoute = 'formal-scene/containers'
 let selectedId = new URL(location.href).searchParams.get('container')
 let formal
+// 版本跟随编辑器的基线。刷新目录时，仍在编辑的值可能来自较早的服务器状态。
+let headerBase
+let cameraBase
+let layoutBase
+let spaceBase
 let spaceNodes = new Map()
 let presets = []
 let busy = false
@@ -86,6 +91,7 @@ function fillModels(row) {
 }
 
 function formalFields(row) {
+  spaceBase = { revision: formal.revision, selection: row.assetSelection }
   const spaces = formal.spaces.map(space => ({ id: space.id, name: spacePath(space.id) }))
   originalChoice.checked = row.usesOriginal
   fillMulti(spaceChoice, spaces, row.usesOriginal ? [] : row.spaceIds)
@@ -324,7 +330,7 @@ function cameraRow(camera = { name: '', position: [0, 0, 1], target: [0, 0, 0] }
 }
 
 function layoutSlots() {
-  const prior = currentLayout()
+  const prior = layoutBase
   const count = grids.find(([key]) => key === get('grid').value)?.[2] ?? 0
   const choices = formal.containers.filter(row => row.enabled)
   get('layout-slots').replaceChildren(...Array.from({ length: count }, (_, index) => {
@@ -343,6 +349,7 @@ function layoutSlots() {
 
 function renderLayout() {
   const layout = currentLayout()
+  layoutBase = layout
   get('layout-name').value = layout?.name ?? ''
   fillOptions(get('grid'), grids.map(([id, name]) => ({ id, name })), layout?.gridTemplate)
   get('grid').disabled = Boolean(layout?.builtin && layout.gridTemplate !== 'custom')
@@ -353,6 +360,7 @@ function renderLayout() {
 }
 
 function renderHeader(row) {
+  headerBase = row
   get('container-space-current').textContent = row.defaultSpaceIds.length
     ? '原场景范围：' + row.defaultSpaceIds.map(spacePath).join('；') : '原场景未配置可选空间节点。'
   get('formal-container-name').textContent = row.name
@@ -366,6 +374,7 @@ function renderHeader(row) {
 }
 
 function renderCameras(row) {
+  cameraBase = row
   get('cameras').replaceChildren()
   row.cameras.forEach(cameraRow)
 }
@@ -409,7 +418,15 @@ async function loadCatalog(section, savedId) {
   renderHeader(row)
   renderList()
   if (section === 'camera') renderCameras(row)
+  // 容器属性、镜头和空间写入均会推进容器修订。自己的写入后，先核对
+  // 相邻表单所依据的字段；其他操作者改过这些字段时，保留原修订让服务器检测冲突。
   if (section === 'spaces') formalFields(row)
+  if ((section === 'container' || section === 'spaces') && JSON.stringify(cameraBase.cameras) === JSON.stringify(row.cameras)) {
+    cameraBase = row
+  }
+  if ((section === 'container' || section === 'camera') && JSON.stringify(spaceBase.selection) === JSON.stringify(row.assetSelection)) {
+    spaceBase.revision = formal.revision
+  }
   // 布局换绑会改变原场景范围。使用当前表单草稿重算命中清单。
   if (section === 'spaces' || section === 'layout') void refreshPreview()
   if (tab.startsWith('plugin/') && (previous.name !== row.name || previous.enabled !== row.enabled)) showTab()
@@ -453,7 +470,7 @@ function promptUser(title, message, initial) {
   })
 }
 
-const updateContainer = value => write(byId(formalRoute, selectedId), 'PATCH', { ...value, expectRevision: selected().revision })
+const updateContainer = (base, value) => write(byId(formalRoute, base.id), 'PATCH', { ...value, expectRevision: base.revision })
 submit('create-container', async () => {
   const result = await write(formalRoute, 'POST', { name: get('create-name').value.trim() })
   get('create-name').value = get('container-filter').value = ''
@@ -461,12 +478,13 @@ submit('create-container', async () => {
   return result.id
 }, '已创建容器。', 'create')
 get('rename').onclick = async () => {
-  const name = await promptUser('容器改名', '', selected().name)
-  if (name) void save(async () => { await updateContainer({ name }) }, '已更新容器名称。')
+  const base = headerBase
+  const name = await promptUser('容器改名', '', base.name)
+  if (name) void save(async () => { await updateContainer(base, { name }) }, '已更新容器名称。')
 }
-get('toggle').onclick = () => save(async () => { await updateContainer({ enabled: !selected().enabled }) }, '已更新容器状态。')
+get('toggle').onclick = () => save(async () => { await updateContainer(headerBase, { enabled: !headerBase.enabled }) }, '已更新容器状态。')
 get('remove').onclick = async () => {
-  const row = selected()
+  const row = headerBase
   if (await promptUser('删除容器', '确认删除「' + row.name + '」？') === null) return
   const remove = confirm => write(byId(formalRoute, row.id), 'DELETE', { expectRevision: row.revision, confirm })
   await save(async () => {
@@ -482,7 +500,7 @@ get('container-filter').oninput = renderList
 layoutChoice.onchange = renderLayout
 get('grid').onchange = layoutSlots
 submit('layout-editor', async () => {
-  const prior = currentLayout()
+  const prior = layoutBase
   const slots = [...get('layout-slots').querySelectorAll('select')].map(select => ({ containerId: select.value }))
   const result = await write(prior ? byId(layoutRoute, prior.id) : layoutRoute, prior ? 'PUT' : 'POST', {
     name: get('layout-name').value.trim(), gridTemplate: get('grid').value, slots, expectRevision: prior?.revision,
@@ -490,14 +508,14 @@ submit('layout-editor', async () => {
   return result.id
 }, '已保存布局。', 'layout')
 get('remove-layout').onclick = async () => {
-  const prior = currentLayout()
+  const prior = layoutBase
   if (await promptUser('删除布局', '确认删除「' + prior.name + '」？') !== null) {
     void save(async () => { await write(byId(layoutRoute, prior.id), 'DELETE', { expectRevision: prior.revision }) }, '已删除布局。', 'layout')
   }
 }
 get('add-camera').onclick = () => cameraRow()
 submit('camera-form', async () => {
-  await updateContainer({ cameras: [...get('cameras').children].map(row => row.readCamera()) })
+  await updateContainer(cameraBase, { cameras: [...get('cameras').children].map(row => row.readCamera()) })
 }, '已保存镜头预设。', 'camera')
 formalForm.addEventListener('change', () => {
   clearTimeout(previewTimer)
@@ -508,7 +526,7 @@ formalForm.addEventListener('change', () => {
 })
 submit('formal-container-form', async () => {
   const selection = draft()
-  await write(formalRoute, 'POST', { ...selection, expectRevision: formal.revision })
+  await write(formalRoute, 'POST', { ...selection, expectRevision: spaceBase.revision })
   if (typeof BroadcastChannel === 'function') {
     const channel = new BroadcastChannel(formalSpaceChannel)
     channel.postMessage(selection.id)

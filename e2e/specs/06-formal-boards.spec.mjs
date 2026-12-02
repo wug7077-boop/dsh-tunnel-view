@@ -689,3 +689,91 @@ test('目录载入前与 503 失败后保持编辑控件隐藏 @packed', async (
     await expect(page.locator('#' + id)).toBeHidden()
   }
 })
+
+test('两个会话交错保存布局、镜头和空间时保留原表单修订 @packed', async ({ page, request: peer, monitor }) => {
+  const layoutsPath = '/twin/api/formal-scene/layouts'
+  const json = async pending => {
+    const response = await pending
+    expect(response.ok(), await response.text()).toBe(true)
+    return response.json()
+  }
+  const camera = name => ({ name, position: [1, 2, 3], target: [0, 0, 0] })
+  const container = await json(peer.post(bindingPath, { data: { name: '并发编辑容器', cameras: [camera('近景'), camera('远景')] } }))
+  const containerPath = bindingPath + '?id=' + container.id
+  const layout = await json(peer.post(layoutsPath, { data: { name: '并发编辑布局', slots: [{ containerId: container.id }] } }))
+  const layoutPath = layoutsPath + '?id=' + layout.id
+  const status = page.locator('#container-status')
+  const open = async () => {
+    await page.goto('/twin/scene-containers?container=' + container.id)
+    await page.locator('#formal-layout').selectOption(layout.id)
+  }
+  const submitExpectConflict = async (button, method, path, revision) => {
+    monitor.expectStatus(method, path, 409)
+    const pending = page.waitForResponse(response => response.url() === base + path && response.request().method() === method)
+    await page.locator(button).click()
+    const response = await pending
+    expect(response.request().postDataJSON().expectRevision).toBe(revision)
+    expect(response.status()).toBe(409)
+    await expect(status).toHaveText((await response.json()).error)
+  }
+  const rename = async name => {
+    await page.locator('#rename').click()
+    await page.getByRole('dialog').getByLabel('新名称').fill(name)
+    await page.getByRole('dialog').getByText('确认', { exact: true }).click()
+    await expect(status).toHaveText('已更新容器名称。')
+  }
+  try {
+    // A 尚未提交的布局仍引用测试容器；B 先把槽位换成 scene-s1。
+    await open()
+    await page.locator('#layout-name').fill('A 的布局草稿')
+    const rebound = await json(peer.put(layoutPath, { data: { slots: [{ containerId: 'scene-s1' }], expectRevision: layout.revision } }))
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    await page.locator('#save-cameras').click()
+    await expect(status).toHaveText('已保存镜头预设。')
+    await submitExpectConflict('#save-layout', 'PUT', layoutPath, layout.revision)
+    expect(await json(peer.get(layoutPath))).toEqual(rebound)
+
+    // A 和 B 分别改动镜头列表中的不同元素；整表提交必须检测冲突。
+    await open()
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    const cameras = page.getByLabel('镜头名称')
+    await cameras.first().fill('A 的近景')
+    const before = await json(peer.get(containerPath))
+    const changed = await json(peer.patch(containerPath, { data: {
+      cameras: [before.cameras[0], camera('B 的远景')], expectRevision: before.revision,
+    } }))
+    await page.locator('#save-layout').click()
+    await expect(status).toHaveText('已保存布局。')
+    await submitExpectConflict('#save-cameras', 'PATCH', containerPath, before.revision)
+    expect(await json(peer.get(containerPath))).toEqual(changed)
+    await rename('A 已保存名称')
+    await submitExpectConflict('#save-cameras', 'PATCH', containerPath, before.revision)
+    expect((await json(peer.get(containerPath))).cameras).toEqual(changed.cameras)
+
+    // 重新载入后，相邻属性保存只推进共享修订；没有第三方镜头改动，可提交草稿。
+    await open()
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    await cameras.first().fill('A 的新近景')
+    await rename('再次改名')
+    await page.locator('#save-cameras').click()
+    await expect(status).toHaveText('已保存镜头预设。')
+    expect((await json(peer.get(containerPath))).cameras.map(row => row.name)).toEqual(['A 的新近景', 'B 的远景'])
+
+    // 空间表单使用目录修订，两位操作者选不同的空间。
+    await open()
+    const directory = await json(peer.get(bindingPath))
+    const [first, second] = directory.spaces
+    await page.locator('#container-space-original').uncheck()
+    await page.locator('#container-space').selectOption(String(first.id))
+    const bound = await json(peer.post(bindingPath, { data: { id: container.id, spaceIds: [second.id], expectRevision: directory.revision } }))
+    await page.locator('#save-layout').click()
+    await expect(status).toHaveText('已保存布局。')
+    await submitExpectConflict('#container-space-save', 'POST', bindingPath, directory.revision)
+    const after = await json(peer.get(bindingPath))
+    expect(after.revision).toBe(bound.revision)
+    expect(after.containers.find(row => row.id === container.id).spaceIds).toEqual([second.id])
+  } finally {
+    await json(peer.delete(layoutPath, { data: { expectRevision: (await json(peer.get(layoutPath))).revision } }))
+    await json(peer.delete(containerPath, { data: { expectRevision: (await json(peer.get(containerPath))).revision, confirm: true } }))
+  }
+})
