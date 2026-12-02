@@ -56,6 +56,46 @@
       <p id="scene-summary" class="muted">暂无验证记录。</p>
       <ol id="scene-events" aria-label="执行步骤"></ol>
     </section>
+    <section class="panel base-card stage-editor" aria-labelledby="stage-heading">
+      <h2 id="stage-heading">验证容器</h2>
+      <p id="stage-editor-status" role="status"></p>
+      <label class="query-field">选择验证容器<select id="stage-container" class="select" data-control-kind="input"></select></label>
+        <form id="container-form" class="container-form" hidden>
+          <p class="muted">此容器使用独立验证基线。</p>
+          <label class="query-field" for="container-name">容器名称
+            <input id="container-name" class="input" data-control-kind="input" required maxlength="120">
+          </label>
+          <label><input type="checkbox" id="container-enabled"> 启用容器</label>
+          <label class="query-field" for="container-preset">环境预设
+            <select id="container-preset" class="select" data-control-kind="input"></select>
+          </label>
+          <label class="query-field" for="container-zone">灯光区域
+            <select id="container-zone" class="select" data-control-kind="input">
+              <option value="overview">总览</option><option value="detail">详情</option>
+            </select>
+          </label>
+          <label class="query-field" for="container-position">镜头位置 X, Y, Z
+            <input id="container-position" class="input" data-control-kind="input" required>
+          </label>
+          <label class="query-field" for="container-target">镜头目标 X, Y, Z
+            <input id="container-target" class="input" data-control-kind="input" required>
+          </label>
+          <button class="btn" data-control-kind="button" data-variant="primary" id="container-save">保存容器</button>
+        </form>
+    </section>
+    <section class="panel base-card display-layout" aria-labelledby="layout-title">
+      <h2 id="layout-title">验证显示布局</h2>
+      <label class="query-field" for="stage-layout">布局
+        <select id="stage-layout" class="select" data-control-kind="input" disabled></select>
+      </label>
+      <form class="container-form" id="container-layout-form" hidden>
+        <div class="container-form" id="container-layout-slots"></div>
+        <div class="container-actions">
+          <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
+          <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage" target="_blank" rel="noopener">查看验证大屏</a>
+        </div>
+      </form>
+    </section>
   </main>
 </body>
 </html>

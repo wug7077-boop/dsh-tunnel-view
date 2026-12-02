@@ -548,3 +548,96 @@ test('在线槽位已换绑时拒绝操作旧容器并刷新页面内布局 @pac
     must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除换绑布局')
   }
 })
+
+test('正式容器装配台保存容器、镜头与自定义布局 @packed', async ({ page, monitor }) => {
+  const stageRequests = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/twin/api/scene-stage')) stageRequests.push(request.url())
+  })
+  await page.goto('/twin/scene-containers')
+  const status = page.locator('#container-status')
+  const dialog = page.getByRole('dialog')
+  await page.getByText('新建容器', { exact: true }).click()
+  await page.locator('#create-name').fill('工区试装')
+  await page.locator('#create-save').click()
+  await expect(status).toHaveText('已创建容器。')
+  await page.locator('#rename').click()
+  await dialog.getByLabel('新名称').fill('试装工区 A')
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(page.locator('#formal-container-name')).toHaveText('试装工区 A')
+  await page.getByRole('button', { name: '基础与镜头' }).click()
+  await page.locator('#add-camera').click()
+  await page.getByLabel('镜头名称').fill('工区入口')
+  await page.locator('#save-cameras').click()
+  await expect(status).toHaveText('已保存镜头预设。')
+  await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
+  await page.locator('#formal-layout').selectOption('')
+  await page.locator('#layout-name').fill('临时双屏')
+  await page.locator('#grid').selectOption('dual-h')
+  await page.locator('#layout-slots select').last().selectOption({ label: '试装工区 A' })
+  await page.locator('#save-layout').click()
+  await expect(status).toHaveText('已保存布局。')
+  await expect(page.locator('#open-layout')).toHaveAttribute('href', /\/twin\/scene\?layout=.+/)
+  const id = new URL(page.url()).searchParams.get('container')
+  monitor.expectStatus('PATCH', bindingPath + '?id=' + id, 409)
+  await page.locator('#toggle').click()
+  await expect(status).toHaveText('请先更换布局中引用此容器的槽位。')
+  await page.locator('#remove-layout').click()
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(status).toHaveText('已删除布局。')
+  // 模拟外部插件的绑定摘要；最终确认仍交给实包删除端点。
+  const confirmations = []
+  await page.route('**' + bindingPath + '?id=' + id, async route => {
+    if (route.request().method() !== 'DELETE') return route.continue()
+    const { confirm } = route.request().postDataJSON()
+    confirmations.push(confirm)
+    if (confirm) return route.continue()
+    await route.fulfill({ json: { requiresConfirmation: true, bindings: [{ pluginId: 'mock', title: '测试插件', summary: '工区实例' }] } })
+  })
+  await page.locator('#remove').click()
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(dialog).toContainText('测试插件 · 工区实例')
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(status).toHaveText('已删除容器。')
+  await expect(page.locator('#container-list')).not.toContainText('试装工区 A')
+  expect(stageRequests).toEqual([])
+  expect(confirmations).toEqual([false, true])
+})
+
+test('可卸载的容器插槽在切换和注销后中止并清理 @packed', async ({ page }) => {
+  const panelModuleUrl = '/test-container-slot.js'
+  const contribution = { id: 'test', pluginId: 'test', title: '测试面板', order: 10, panelModuleUrl }
+  const registered = new Map()
+  // 服务端登记和序列化由路由集成测试覆盖；浏览器从实包目录读取在线描述。
+  await page.route('**/twin/api/formal-scene/container-slots', async route => {
+    const response = await route.fetch()
+    const { slots } = await response.json()
+    await route.fulfill({ response, json: { slots: [...slots, ...registered.values()] } })
+  })
+  await page.route('**' + panelModuleUrl, route => route.fulfill({ contentType: 'text/javascript', body: `
+    export function mountContainerConfigPanel(host, { containerId, signal }) {
+      host.textContent = containerId
+      window.releases ??= []
+      return () => window.releases.push([containerId, signal instanceof AbortSignal && signal.aborted])
+    }
+  ` }))
+  await page.goto('/twin/scene-containers?container=scene-s0')
+  const tab = page.getByRole('button', { name: '测试面板' })
+  await expect(page.locator('#container-list button').first()).toBeVisible()
+  await expect(tab).toHaveCount(0)
+  registered.set(contribution.id, contribution)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
+  await page.getByRole('button', { name: '基础与镜头' }).click()
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
+  await page.locator('#container-list button').nth(1).click()
+  await expect(page.getByRole('button', { name: '空间与模型' })).toHaveAttribute('aria-pressed', 'true')
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s1')
+  registered.delete(contribution.id)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(tab).toHaveCount(0)
+  expect(await page.evaluate(() => window.releases)).toEqual([['scene-s0', true], ['scene-s0', true], ['scene-s1', true]])
+})

@@ -295,6 +295,7 @@ focusButton.addEventListener('click', focus)
 element('scene-apply-environment').addEventListener('click', () => changeEnvironment(false))
 element('scene-detach-environment').addEventListener('click', () => changeEnvironment(true))
 historySelect.addEventListener('change', showSelected)
+void initStageEditor().catch(error => { element('stage-editor-status').textContent = error.message })
 try {
   const [history, catalog, source] = await Promise.all([read('runs'), read('presets'), read('source?' + sourceParams)])
   const sourceLabel = source.kind === 'dedicated' ? '专用验证容器' : '大屏容器'
@@ -320,3 +321,131 @@ try {
   feedback(explain(error), 'danger')
 }
 updateControls()
+
+async function initStageEditor() {
+  const get = element
+  const choice = get('stage-container')
+  const layoutChoice = get('stage-layout')
+  const layoutForm = get('container-layout-form')
+  const containerForm = get('container-form')
+  const status = get('stage-editor-status')
+  const feedback = message => { status.textContent = message }
+  // 验证运行可使用临时对照预设，持久容器只能引用环境插件的原始预设。
+  let presets = []
+  let catalog
+  let selectedId = viewParams.get('container')
+  function fillOptions(node, items, selected) {
+    node.replaceChildren(...items.map(item => new Option(item.name, item.id)))
+    node.value = selected ?? items[0]?.id ?? ''
+  }
+
+  function containerFields(row) {
+    get('container-name').value = row.name
+    get('container-enabled').checked = row.enabled
+    get('container-zone').value = row.zone
+    get('container-position').value = row.camera.position.join(', ')
+    get('container-target').value = row.camera.target.join(', ')
+    const options = [{ id: '', name: '无预设' }, ...presets]
+    if (row.presetId && !options.some(item => item.id === row.presetId)) {
+      options.push({ id: row.presetId, name: '当前绑定不可读取' })
+    }
+    fillOptions(get('container-preset'), options, row.presetId ?? '')
+    for (const input of containerForm.querySelectorAll('input, select, button')) input.disabled = !catalog.editable
+  }
+
+  function layoutFields() {
+    const layout = catalog.layouts.find(item => item.id === layoutChoice.value)
+    const children = layout.slots.map((slot, index) => {
+      const label = document.createElement('label')
+      label.className = 'query-field'
+      label.textContent = '第 ' + (index + 1) + ' 格'
+      const select = document.createElement('select')
+      select.className = 'select'
+      select.dataset.controlKind = 'input'
+      select.dataset.slotId = slot.id
+      fillOptions(select, catalog.containers.map(row => ({
+        ...row, name: row.name + (row.enabled ? '' : '（已停用）'),
+      })), slot.containerId)
+      select.disabled = !catalog.editable
+      label.append(select)
+      return label
+    })
+    get('container-layout-slots').replaceChildren(...children)
+    get('container-layout-open').href = '/twin/scene-stage?' + new URLSearchParams({ layout: layout.id })
+  }
+
+  function vector(id) {
+    const coordinates = get(id).value.split(/[,，]/).map(value => value.trim())
+    if (coordinates.length !== 3 || coordinates.some(value => !value || !Number.isFinite(Number(value)))) {
+      throw new Error('请用逗号分隔三个有效的镜头坐标。')
+    }
+    return coordinates.map(Number)
+  }
+
+  function render() {
+    selectedId = catalog.containers.find(row => row.id === selectedId)?.id ?? catalog.containers[0]?.id
+    fillOptions(choice, catalog.containers, selectedId)
+    containerForm.hidden = !selectedId
+    if (selectedId) containerFields(catalog.containers.find(row => row.id === selectedId))
+    const layoutId = catalog.layouts.find(row => row.id === layoutChoice.value)?.id
+    fillOptions(layoutChoice, catalog.layouts, layoutId)
+    layoutChoice.disabled = layoutForm.hidden = !catalog.layouts.length
+    if (catalog.layouts.length) layoutFields()
+    get('container-layout-save').disabled = !catalog.editable
+  }
+
+  async function saveStage(kind, value) {
+    if (!catalog.editable || containerForm.inert) return
+    containerForm.inert = layoutForm.inert = choice.disabled = layoutChoice.disabled = true
+    try {
+      const response = await fetch('/twin/api/scene-stage/save', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind, value, expectRevision: catalog.revision }) })
+      const result = await response.json()
+      if (!response.ok) throw Error(result.error)
+      catalog = result
+      render()
+      feedback('已保存场景配置。')
+    } catch (error) { feedback(error.message) }
+    finally { containerForm.inert = layoutForm.inert = choice.disabled = layoutChoice.disabled = false }
+  }
+
+  choice.addEventListener('change', () => {
+    selectedId = choice.value
+    const url = new URL(location.href)
+    url.searchParams.set('container', selectedId)
+    history.replaceState(null, '', url)
+    render()
+  })
+  layoutChoice.addEventListener('change', layoutFields)
+  containerForm.addEventListener('submit', event => {
+    event.preventDefault()
+    try {
+      void saveStage('container', {
+        ...catalog.containers.find(item => item.id === selectedId),
+        id: selectedId, name: get('container-name').value.trim(), enabled: get('container-enabled').checked,
+        presetId: get('container-preset').value || null, zone: get('container-zone').value,
+        camera: { position: vector('container-position'), target: vector('container-target') },
+      })
+    } catch (error) { feedback(error.message, 'danger') }
+  })
+  layoutForm.addEventListener('submit', event => {
+    event.preventDefault()
+    const layout = catalog.layouts.find(item => item.id === layoutChoice.value)
+    const slots = [...get('container-layout-slots').querySelectorAll('select')].map(select => ({
+      id: select.dataset.slotId, containerId: select.value,
+    }))
+    void saveStage('layout', { ...layout, slots })
+  })
+
+  const response = await fetch('/twin/api/scene-stage')
+  if (!response.ok) throw Error('无法读取验证容器与布局。')
+  catalog = await response.json()
+  if (document.querySelector('#admin-menu a[href="/twin/environment-presets"]')) {
+    try {
+      const response = await fetch('/twin/api/environment-presets')
+      if (!response.ok) throw Error('环境预设目录暂不可用。')
+      presets = (await response.json()).presets
+    } catch (error) { feedback(error.message) }
+  }
+  render()
+}

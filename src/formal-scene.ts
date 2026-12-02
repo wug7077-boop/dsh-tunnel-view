@@ -1,3 +1,4 @@
+import { containerConfigRegistryService } from './container-config-contract.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
@@ -169,6 +170,16 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   function requireWriteMethod(method?: string) {
     if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method ?? '')) throw new HttpDomainError(405, '不支持此操作。')
   }
+  ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene/container-slots', async request => {
+    const headers = { 'cache-control': 'no-store' }
+    if (request.method !== 'GET') return Response.json({ error: '仅支持读取插槽。' }, { status: 405, headers })
+    const entries = ctx.get(containerConfigRegistryService, false)?.list() ?? []
+    const slots = [...entries].sort((a, b) => a.order - b.order).map(entry => ({
+      id: entry.id, pluginId: entry.id, title: entry.title, order: entry.order, panelModuleUrl: entry.panelModuleUrl,
+      ...('emptyHint' in entry && typeof entry.emptyHint === 'string' ? { emptyHint: entry.emptyHint } : {}),
+    }))
+    return Response.json({ slots }, { headers })
+  }))
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', respond(async req => {
     const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
     if (req.method !== 'GET') {

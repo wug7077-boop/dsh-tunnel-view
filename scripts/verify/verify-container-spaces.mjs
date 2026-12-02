@@ -25,8 +25,7 @@ try {
   const segment = (await get(route('/twin/api/spaces/6830'))).data
   const placementIds = new Set(segment.placements.map(item => item.id))
   await page.goto(setting)
-  await page.getByRole('table', { name: '容器列表' }).getByRole('row', { name: /正式/ }).first().waitFor()
-  await page.getByRole('row', { name: /验证/ }).first().waitFor()
+  await page.locator('#container-list button[aria-pressed="true"]').waitFor()
   const originalRange = page.getByLabel('沿用原场景范围')
   const nodes = page.getByLabel('空间节点')
   assert.ok(await originalRange.isChecked())
