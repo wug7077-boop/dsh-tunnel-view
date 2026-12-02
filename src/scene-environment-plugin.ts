@@ -1,13 +1,20 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import { readBackground, readLighting, type SceneBaseline, type SceneFog, type SceneShadow,
   type SceneEnvironmentView, type SceneVignette } from './scene-baseline.js'
 import { environmentService, type PresetReference, type PresetReferenceProvider,
   type SceneEnvironmentService } from './scene-environment-contract.js'
-import { replaceSceneJson, serializeFileWrite, serializeSceneWrite } from './scene-config-write.js'
+import { serializeSceneWrite } from './scene-config-write.js'
+
+import { openEnvironmentStore } from './environment-store.js'
+import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
+import { formalContainerDirectoryService, formalLightingZone } from './formal-scene-contract.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
@@ -48,19 +55,19 @@ async function loadCatalog(file: string, editableFile?: string) {
   if (typeof defaultId !== 'string' || !Array.isArray(presets)) {
     throw new HttpDomainError(503, '完整环境预设清单格式无效。')
   }
-  const entries = new Map<string, { identity: { id: string; name: string; revision: number }; config: Record<string, unknown> }>()
+  const entries = new Map<string, { identity: { id: string; name: string; revision: number }; config: Record<string, unknown>; updatedAt?: string }>()
   for (const row of presets) {
-    const { id, name, revision, config: original } = asRecord(row)
+    const { id, name, revision, config: original, updatedAt } = asRecord(row)
     const config = asRecord(original)
     if (typeof id !== 'string' || !id || entries.has(id) || typeof name !== 'string' || !name ||
         typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 ||
         ![1, 2].includes(Number(config.schemaVersion))) {
       throw new HttpDomainError(503, '预设编号、修订或配置版本无效。')
     }
-    entries.set(id, { identity: { id, name, revision }, config })
+    entries.set(id, { identity: { id, name, revision }, config, updatedAt: typeof updatedAt === 'string' ? updatedAt : undefined })
   }
   if (!entries.has(defaultId)) throw new HttpDomainError(503, '缺少默认环境预设。')
-  return { defaultId, entries, raw }
+  return { defaultId, entries }
 }
 
 function readShadow(value: unknown): SceneShadow {
@@ -194,11 +201,45 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(file: string, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
-  ambienceComparison, cloudComparison, sunTintComparison, editableCatalogFile }: EnvironmentConfig): SceneEnvironmentService {
-  const originals = () => loadCatalog(file, editableCatalogFile)
+function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentStore>>, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
+  ambienceComparison, cloudComparison, sunTintComparison }: EnvironmentConfig): SceneEnvironmentService {
+  const originals = store.originals
+  const directory = () => ctx.get(formalContainerDirectoryService, false)
+  async function formalState() {
+    const online = directory()
+    const before = await store.snapshot()
+    const live = await online?.listContainers() ?? []
+    const observed = online && await store.observe(live, before.versions)
+    const snapshot = observed ? await store.snapshot() : before
+    const active = new Map(live.map(row => [row.id, row]))
+    const matches = (row: typeof snapshot.bindings[number]) =>
+      active.has(row.id) && active.get(row.id)?.generation === row.generation
+    const bindings = snapshot.bindings.filter(matches)
+    const byId = new Map(bindings.map(row => [row.id, row]))
+    const rows: PresetReference[] = live.map(({ id, name, templateKind }) => ({
+      id, name, zone: formalLightingZone(templateKind), presetId: null, enabled: true, ...byId.get(id),
+      revision: Number(snapshot.versions.get(id)?.revision ?? 1), kind: 'formal', editable: true,
+    }))
+    const orphans = snapshot.bindings.filter(row => !matches(row))
+      .map(row => ({ ...row, kind: 'formal', name: row.id, editable: false }))
+    return { revision: snapshot.revision, active, bindings, rows, orphans }
+  }
+  async function saveFormal(id: string, preset: string | null, enabled: boolean, expected: unknown, catalogRevision: boolean) {
+    const online = directory()
+    if (!online || !await online.hasContainer(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
+    const { active } = await formalState()
+    const owner = active.get(id)
+    if (!owner || directory() !== online) throw new HttpDomainError(404, '找不到正式场景容器。')
+    const save = () => store.bind(id, owner.generation, preset, enabled, expected, catalogRevision, async () => {
+      const live = (await online.listContainers()).find(row => row.id === id)
+      if (!live || directory() !== online) throw new HttpDomainError(404, '找不到正式场景容器。')
+      if (live.generation !== owner.generation) throw new HttpDomainError(409, '容器已重建，请刷新后重试。')
+    })
+    return online.withBindingWrite ? online.withBindingWrite(save) : save()
+  }
   // 各插件登记的容器目录。在线与离线目录分开汇总，同一 id 有在线目录时只认在线的。
   const providers: PresetReferenceProvider[] = []
+  const onlineStage = () => providers.find(p => p.id === 'stage' && !p.offline)
   async function readProviders(selected: PresetReferenceProvider[]) {
     // 字段顺序沿用预设管理页原先收到的行结构。
     const rows = await Promise.all(selected.map(async provider =>
@@ -210,17 +251,21 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
     const online = providers.filter(row => !row.offline)
     const live = new Set(online.map(row => row.id))
     const active = [...online, ...providers.filter(row => row.offline && !live.has(row.id))]
-    return (await readProviders(active))
+    const formal = await formalState()
+    const savedStage = await store.stageReferences(onlineStage())
+    const provided = await readProviders(active.filter(p => !p.catalogSource))
+    const durable = savedStage.filter(row => !provided.some(p =>
+      p.kind === row.kind && p.id === row.id && p.presetId === row.presetId))
+    return [...formal.rows, ...formal.orphans, ...await store.pendingReferences(), ...provided, ...durable]
       .filter(row => presetId === undefined || row.presetId === presetId)
   }
 
   async function save(input: Record<string, unknown>) {
-    if (!editableCatalogFile) throw new HttpDomainError(503, '当前实例的环境预设目录为只读。')
     const { action, id, expectRevision } = input
     if (action !== 'create' && action !== 'update' && action !== 'copy') {
       throw new HttpDomainError(400, '请选择新建、保存或复制预设。')
     }
-    const { raw, entries } = await originals()
+    const { entries } = await originals()
     const existing = typeof id === 'string' ? entries.get(id) : undefined
     if (action !== 'create') {
       if (!existing) throw new HttpDomainError(404, '找不到该环境预设。')
@@ -245,17 +290,9 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
         }
       }
     }
-    const now = new Date().toISOString()
-    const rows = raw.presets as Record<string, unknown>[]
-    const previous = action === 'update' ? rows.find(row => row.id === id) : undefined
-    const saved = {
-      id: previous ? existing!.identity.id : randomUUID(),
-      name, revision: previous ? existing!.identity.revision + 1 : 1,
-    }
-    const replacement = { ...previous, ...saved, config, createdAt: previous?.createdAt ?? now, updatedAt: now }
-    const presets = previous ? rows.map(row => row === previous ? replacement : row) : [...rows, replacement]
-    await replaceSceneJson(editableCatalogFile, { ...raw, presets })
-    return saved
+    const update = action === 'update'
+    return store.save({ id: update ? existing!.identity.id : randomUUID(), name,
+      revision: update ? existing!.identity.revision + 1 : 1 }, config, existing?.identity)
   }
   async function readCatalog() {
     const catalog = await originals()
@@ -341,7 +378,7 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
   return {
     async listOriginals() {
       const { defaultId, entries } = await originals()
-      return { defaultId, presets: [...entries.values()].map(entry => entry.identity), editable: Boolean(editableCatalogFile) }
+      return { defaultId, presets: [...entries.values()].map(entry => entry.identity), editable: true }
     },
     async readOriginal(id: string, zone?: string, theme?: string) {
       if ((zone && zone !== 'overview' && zone !== 'detail') || (theme && theme !== 'light' && theme !== 'dark')) {
@@ -353,38 +390,54 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
       const view: SceneEnvironmentView = { zone: zone === 'detail' ? zone : 'overview', theme: theme === 'dark' ? theme : 'light' }
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
     },
-    saveOriginal(input: Record<string, unknown>) {
-      // 预设的读改写只与同一预设目录文件的写入互斥。
-      return editableCatalogFile ? serializeFileWrite(editableCatalogFile, () => save(input)) : save(input)
+    saveOriginal: save,
+    formalImportComplete: store.importComplete,
+    importFormalBindings: store.importBindings,
+    readFormalSnapshot: formalState,
+    async formalBindings() {
+      return (await formalState()).bindings.map(({ generation: _, ...row }) => row)
     },
-    async deleteOriginal(id: string, revision: unknown) {
-      if (!editableCatalogFile) throw new HttpDomainError(503, '当前实例的环境预设目录为只读。')
-      // 删除前核对容器引用，须与建立引用的容器绑定同处全局锁；读改写再按文件加锁，次序恒为先全局后文件。
-      return serializeSceneWrite(() => serializeFileWrite(editableCatalogFile, async () => {
-        const { defaultId, raw, entries } = await originals()
+    saveFormalBinding: (id, preset, expected) => saveFormal(id, preset, true, expected, true),
+    registerStageSource: store.registerStageSource,
+    withStageWrite: store.withStageWrite,
+    cleanupContainerBinding: store.cleanup,
+    async cleanupOrphanBindings() {
+      const online = directory()
+      if (!online) throw new HttpDomainError(503, '正式容器目录未上线。')
+      for (const row of await this.orphanBindings()) {
+        if (directory() !== online) throw new HttpDomainError(503, '正式容器目录已下线。')
+        const live = (await online.listContainers()).find(c => c.id === row.id)
+        if (!live || live.generation !== row.generation) await store.cleanup(row.id, row.revision)
+      }
+    },
+    async orphanBindings() {
+      if (!directory()) throw new HttpDomainError(503, '正式容器目录未上线。')
+      return (await formalState()).orphans
+    },
+    async deleteOriginal(id, revision) {
+      return serializeSceneWrite(async () => {
+        const { defaultId, entries } = await originals()
         const selected = entries.get(id)
         if (!selected) throw new HttpDomainError(404, '找不到该环境预设。')
         if (selected.identity.revision !== revision) throw new HttpDomainError(409, '预设修订已更新，请刷新后重试。')
         const refs = await references(id)
         if (refs.length) throw new HttpDomainError(409, '预设仍被场景容器引用：' + refs.map(item => item.name).join('、'))
         if (id === defaultId) throw new HttpDomainError(409, '场景默认预设须保留。')
-        await replaceSceneJson(editableCatalogFile, {
-          ...raw, presets: (raw.presets as Record<string, unknown>[]).filter(row => row.id !== id),
-        })
-        return { id }
-      }))
+        return store.remove(id, selected.identity.revision, onlineStage)
+      })
     },
     registerReferenceProvider(provider) {
       providers.push(provider)
       return () => { const index = providers.indexOf(provider); if (index >= 0) providers.splice(index, 1) }
     },
     async listBindings() {
-      return readProviders(providers.filter(row => !row.offline))
+      return [...(await formalState()).rows, ...await readProviders(providers.filter(row => !row.offline))]
     },
     listReferences(presetId?: string) {
       return references(presetId)
     },
-    async saveBinding(kind, containerId, presetId, expectRevision) {
+    async saveBinding(kind, containerId, presetId, expectRevision, enabled = true) {
+      if (kind === 'formal') return saveFormal(containerId, presetId, enabled, expectRevision, false)
       const provider = providers.find(row => row.id === kind && !row.offline) ?? providers.find(row => row.id === kind)
       if (!provider) throw new HttpDomainError(400, '请选择容器与环境预设。')
       if (!provider.saveBinding) throw new HttpDomainError(503, '该场景容器目录未启用或为只读，无法保存容器绑定。')
@@ -424,7 +477,11 @@ function service(file: string, { shadowComparison, fogComparison, skyComparison,
 }
 
 interface EnvironmentConfig {
-  catalogFile: string
+  catalogFile?: string
+  stateFile?: string
+  storageConfigFile?: string
+  environmentBindingsFile?: string
+  formalCatalogFile?: string
   editableCatalogFile?: string
   shadowComparison?: boolean
   fogComparison?: boolean
@@ -436,11 +493,40 @@ interface EnvironmentConfig {
   sunTintComparison?: boolean
 }
 
-export function apply(ctx: Context, config?: EnvironmentConfig) {
+export async function apply(ctx: Context, config: EnvironmentConfig = {}) {
   if (ctx.get(environmentService, false)) throw new Error('环境预设插件已在当前作用域装配，请勿重复挂载。')
-  if (!config?.catalogFile) throw new Error('请配置完整环境预设清单路径。')
-  if (config.editableCatalogFile && resolve(config.editableCatalogFile) === resolve(config.catalogFile)) {
-    throw new Error('可编辑目录须使用独立文件。')
+  const seed = config.catalogFile ?? fileURLToPath(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url))
+  const stateFile = config.stateFile ?? (config.editableCatalogFile ? config.editableCatalogFile + '.sqlite'
+    : join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'environment.sqlite'))
+  const store = await openEnvironmentStore({ ...config, stateFile }, () => loadCatalog(seed, config.editableCatalogFile))
+  try {
+    ctx.effect(() => store.close)
+  } catch (error) {
+    await store.close()
+    throw error
   }
-  ctx.provide(environmentService, service(config.catalogFile, config))
+  if (ctx.get(environmentService, false)) throw new Error('环境预设插件已在当前作用域装配，请勿重复挂载。')
+  const provider = service(ctx, store, config)
+  ctx.provide(environmentService, provider)
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'environment', reloadMode: 'hot-update', broadcastChannel: 'tunnel-environment',
+    async resolveForLayout(ids, context) {
+      const snapshot = await provider.readFormalSnapshot()
+      const bindings = new Map(snapshot.bindings.map(row => [row.id, row]))
+      const containers = context?.containers ?? new Map((await ctx.get(formalContainerDirectoryService, false)?.listContainers() ?? []).map(row => [row.id, row]))
+      const entries = await Promise.all(ids.map(async id => {
+        const binding = bindings.get(id)
+        const container = containers.get(id)
+        if (!container || !binding?.enabled || binding.generation !== container.generation) return [id, {}]
+        try {
+          const data = await provider.resolve(binding.presetId, undefined, formalLightingZone(container.templateKind))
+          return [id, { data, baseline: { ...data, environmentPreset: data.identity, environmentView: data.view } }]
+        } catch (error) {
+          return [id, { issues: [{ message: error instanceof HttpDomainError ? error.message : '无法应用绑定的环境预设。' }] }]
+        }
+      }))
+      return { byContainer: Object.fromEntries(entries) }
+    },
+  }))
+  await ctx.inject(['webServer'], scope => registerEnvironmentPresetAdmin(scope)).await()
 }

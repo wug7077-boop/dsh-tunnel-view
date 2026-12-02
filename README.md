@@ -118,9 +118,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene -- \
 
 专用实例配置了 `sunTintComparison: true`，可依次应用「验收对照 · 山地雾关闭染色」「验收对照 · 山地雾开启染色」和「验收对照 · 山地雾关闭太阳」。对照使用固定镜头、橙色太阳和近距雾。原始预设的太阳染色开关保留原值。
 
-从 Admin 菜单「环境预设」进入 `/twin/environment-presets`。页面支持搜索预设、查看修订、按灯光区域及主题查看预设的生效参数。点「在场景中预览」携带预设、区域和主题到「场景验证」，开始运行时仍按场景容器自己的配置应用覆盖。验收对照预设只出现在场景验证页。
+从「插件管理 → 环境预设 → 配置」进入环境实例面板。旧地址 `/twin/environment-presets?id=…` 会跳转至相应实例。页面支持搜索预设、查看修订、按灯光区域及主题查看预设的生效参数。点「在场景中预览」携带预设、区域和主题到「场景验证」，开始运行时仍按场景容器自己的配置应用覆盖。验收对照预设只出现在场景验证页。
 
-在环境插件中配置 `editableCatalogFile` 可开启编辑。首次保存从原始目录创建独立可写副本，此后通过该实例读取和更新副本。每个 DSH 实例使用独立的可写文件。编辑页提供新建、复制已保存预设、重命名与参数编辑；参数统一通过分类表单查看和修改。保存要求匹配已读取的修订号，冲突时保留草稿。场景预览带上已保存修订。
+环境实例存储在插件独立的 PostgreSQL 表中，未配置数据库时使用 `stateFile` 指定的 SQLite 文件。首次装配优先从 `editableCatalogFile`、其次从 `catalogFile` 导入，均未指定时使用随包预设。编辑页提供新建、复制已保存预设、重命名与参数编辑；参数统一通过分类表单查看和修改。保存要求匹配已读取的修订号，冲突时保留草稿。场景预览带上已保存修订。
 
 ## 元模型、模型和空间管理
 
@@ -210,9 +210,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从 Admin 菜单点击「场景大屏」，或直接打开 `/twin/scene-stage`。大屏使用独立页面，顶部提供返回管理、全屏和布局选择。单格、双格、三格可用 `?layout=single`、`?layout=dual`、`?layout=triple` 直接打开。每格独立加载容器实例，可以临时切换容器、聚焦模型或重试。点击该格「验证」进入场景验证，为该容器新建验证实例并记录操作回执。用「使用专用验证容器」可切回独立基线。临时切换无需保存目录。
 
-从 Admin 菜单打开「场景容器」，列表区分正式容器与验证容器。选中正式容器后，可选择一个隧道、线路或线段。场景读取所选节点及其下级空间中的摆放实例，管理页只展示空间节点。选择「沿用原场景范围」可恢复原布局的模型范围与固定对象。验证容器使用独立基线，支持编辑名称、启停、环境预设、灯光区域及初始镜头。下方可为验证大屏布局设置各槽位的默认容器。
+从「场景运维 → 场景容器」管理正式容器、镜头和布局。在「空间与模型」选择多个空间并按模型或摆放增删，预览清单核对解析结果。恢复「沿用原场景范围」可使用目录原有的范围和槽位主题。验证容器、验证布局和操作回执由独立验证插件维护。
 
-正式空间绑定保存在正式场景插件 `spaceBindingsFile` 指定的文件中，旧组合配置沿用主插件的 `formalScene.spaceBindingsFile`，点击「查看正式场景」可以直接打开对应大屏，同一浏览器中已打开的对应大屏会重新装配。显式绑定空间时，工程模型随空间摆放加载，地形取自该容器在地形插件中的绑定。「环境预设」显示引用该预设的容器，包括已停用容器。有引用时须先解除绑定才能删除预设，默认预设始终保留。[Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
+在「插件管理 → 插件配置项」创建环境、地形、画质和视口交互实例，在容器的对应插槽选择实例并启用。每个布局槽位引用一个正式容器；保存自定义栅格布局后通过 `/twin/scene?layout=<id>` 打开。正式配置由正式场景仓储保存，旧绑定文件用于迁移。大屏按插件声明更新，环境、画质和交互原地生效，地形变化触发重新装配。[插件装配契约](docs/reference/plugins.md#正式场景装配) · [Open Design 容器页底稿](http://127.0.0.1:7456/api/projects/dsh-tunnel-view-frontend-redesign/raw/output/scene-container-space/index.html)
 
 部署时将 [场景目录](fixtures/scene-stage/catalog.json) 复制到独立 profile 的数据目录，并将 `sceneStage.catalogFile` 配置为该文件的绝对路径。设置 `sceneStage.editableCatalogFile` 开启管理页保存，首次保存生成独立可写副本，此后大屏与管理页共用该副本。模型默认复用 `sceneVerification.baselineFile`，也可单独配置 `sceneStage.baselineFile`。当前目录提供同一个真实拱圈 GLB 的三个容器视角。
 
@@ -225,9 +225,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 ### 环境预设设置与容器绑定
 
-打开管理菜单中的「环境预设」。编辑页复用旧页面的参数面板，按天空与灯光、阴影与山影、雾与云、风与音效、渲染效果分组，灯光和阴影分总览、详情两档。使用「场景明暗外观 → 深浅主题参数」分别维护两个主题的背景、暗角、雾效及总览／详情灯光覆盖，每项可恢复继承基础配置。详情会列出当前档位的阴影开关、贴图尺寸、强度、视锥、偏移及柔和半径。正式大屏的植被从各自视口读取风场配置。远卡山影和 AO／MSAA／SPOM 当前保存参数，场景运行支持情况在编辑页注明。
+打开「插件管理 → 环境预设 → 配置」。编辑页复用旧页面的参数面板，按天空与灯光、阴影与山影、雾与云、风与音效、渲染效果分组，灯光和阴影分总览、详情两档。使用「场景明暗外观 → 深浅主题参数」分别维护两个主题的背景、暗角、雾效及总览／详情灯光覆盖，每项可恢复继承基础配置。详情会列出当前档位的阴影开关、贴图尺寸、强度、视锥、偏移及柔和半径。正式大屏的植被从各自视口读取风场配置。远卡山影和 AO／MSAA／SPOM 当前保存参数，场景运行支持情况在编辑页注明。
 
-选中已保存的预设后，在详情的「绑定场景容器」选择正式或验证容器。替换现有预设时会显示原绑定供确认。解绑后该容器改用基础环境。容器引用会阻止删除预设。正式场景绑定持久化在正式场景插件 `environmentBindingsFile` 指定的文件，验证容器沿用场景目录。正式和验证入口重新打开时读取最新绑定。
+在「场景容器」选中正式容器，打开「环境」保存实例引用及启用状态。解绑后该容器改用基础环境，同源大屏原地更新。实例详情显示引用它的容器；正式或验证容器仍有引用时，删除返回 409。首次取得正式容器目录时，按存活的容器代号导入历史 `environmentBindingsFile`，后续绑定写入环境库。环境插件下线期间，正式场景拒绝保存绑定。重新创建同编号容器后，旧实例引用可在环境配置页按孤儿绑定清理。验证容器沿用验证场景目录，验证插件卸载后该目录仍参与删除检查。
 
 ### 植被配置与按面绑定
 
@@ -243,7 +243,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 `/twin/scene-overview` 打开原 `layout-overview`，使用 `scene-s0`。无地形时默认「主体自动取景」，加载后续模型时会补全取景范围。拖动、缩放或选用「总览」「恩上大桥」预设后，镜头由操作者控制。启用容器地形后，地形插件按配置的世界距离下弯与淡出。
 
-`/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。有已配置取景的容器在页面顶部显示视角选择。环境配置从管理菜单的「环境预设」进入。
+`/twin/scene-triple` 打开原 `layout-work`。左侧三分之二为田东隧道双线 `scene-s1`，右上为左线 `5117` 分段 `scene-s2`，右下为车道指示器 `8034` 的 `scene-s3`。各格使用相应环境预设，未保存固定镜头的槽位按当前模型范围取景。有已配置取景的容器在页面顶部显示视角选择。环境配置从「插件管理 → 环境预设 → 配置」进入。
 
 点击可拾取的摆放查看该次摆放的青色边线，点击空白清除。选中和换选保留当前镜头。集成方可按工程对象选中单体、线路、段或具体摆放，也可同时选中并聚焦该格内的成员范围。各格的描边和镜头独立生效。[正式视口操作契约](docs/reference/plugins.md#正式视口操作)
 
@@ -268,7 +268,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 ## 图像调整
 
-在管理菜单的「场景运维 → 图像调整」选择正式容器，分别设置 SMAA 抗锯齿和 Bloom 辉光，然后点「保存设置」。SMAA 平滑桥栏、管线等斜边，Bloom 使整幅画面中超过亮度阈值的区域向周围泛光。四个容器分别保存，初始均关闭。同源大屏收到设置页的通知后会原地更新。其他终端上的可见大屏约每 15 秒读取一次设置。切换效果保留模型和镜头。
+在「插件管理 → 图像调整 → 插件配置项」新建画质实例，设置 SMAA 抗锯齿和 Bloom 辉光。在「场景容器 → 图像调整」选择实例并启用绑定。SMAA 平滑桥栏、管线等斜边，Bloom 使整幅画面中超过亮度阈值的区域向周围泛光。多个容器可共用实例。未绑定或停用绑定时两个效果均关闭。同源大屏收到设置页的通知后会原地更新。其他终端上的可见大屏约每 15 秒读取一次设置。切换效果保留模型和镜头。
 
 默认 bundle 包含该插件。自行编排 profile 时，可在 `insert` 中添加以下条目。各实例使用独立的数据库路径。
 
@@ -279,7 +279,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
     stateFile: /path/to/image-adjustments.sqlite
 ```
 
-受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。同源 `POST` 提交 `{containerId, revision, smaa, bloom}`，其他人已保存时返回 HTTP 409。停用插件会移除菜单和设置接口，大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
+受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。实例与绑定分别校验修订。旧地址 `/twin/image-adjustments` 重定向至插件配置项。停用插件后大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
 
 ## 地形模型与容器绑定
 
@@ -295,7 +295,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
-隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在九个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
 
 ## 插件管理
 
@@ -303,7 +303,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 点击任意状态的插件名称进入详情。架构拓扑和功能架构图均可选择节点查看上下游，也可在新标签页放大。插件配置项展示部署级 Profile 脱敏值，并在运行中的插件提供配置模块时加载业务配置。调试与故障诊断可筛选、刷新事件，支持清空的插件还可清空事件。插件和当前 Tab 保存在 URL 中，刷新及前进、后退后可继续查看。 [详情契约](docs/reference/plugins.md#插件详情契约) · [四 Tab Open Design 原型与对照](docs/explanation/design/plugin-detail-prototype/README.md)
 
-在「视口交互 → 插件配置项」编辑拾取模式、策略规则、默认颗粒度、双击聚焦和正式容器覆盖。保存后，已打开的全线大屏和作业三屏就地应用新修订，保留当前镜头。遇到修订冲突时，先保留草稿并刷新修订，再核对内容后保存。资产插件离线时仍可查看和删除已有规则。进入「调试与故障诊断」按级别查看或清空最近 200 条交互事件。停用时可在配置 Tab 一键启用。 [视口交互配置](docs/reference/plugins.md#视口交互配置) · [Open Design 原型与实包对照](docs/explanation/design/viewport-interaction-config-prototype/README.md)
+在「视口交互 → 插件配置项」选择交互实例，编辑拾取模式、策略规则、颗粒度和双击聚焦。在「场景容器 → 视口交互」绑定实例。保存后，已打开的全线大屏和作业三屏就地应用新修订，保留当前镜头。遇到修订冲突时，先保留草稿并刷新修订，再核对内容后保存。资产插件离线时仍可查看和删除已有规则。进入「调试与故障诊断」按级别查看或清空最近 200 条交互事件。停用时可在配置 Tab 一键启用。 [视口交互配置](docs/reference/plugins.md#视口交互配置) · [Open Design 原型与实包对照](docs/explanation/design/viewport-interaction-config-prototype/README.md)
 
 ## 数据字典
 

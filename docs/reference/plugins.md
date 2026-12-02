@@ -8,7 +8,7 @@
 | 主插件 | `dsh-tunnel-view` | 管理线路查询与线路页，通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
 | 旧组合兼容插件 | `dsh-tunnel-view/legacy-bundle` | 承接旧组合 profile 的资产、正式场景、预设管理与验证装配（不含线路域），与主插件互斥。[兼容入口](../../src/legacy-bundle-plugin.ts) |
 | 地形插件 | `dsh-tunnel-view/terrain` | 在插件详情管理独立的 GLB 版本与容器绑定，提供 `tunnelTerrain` 及远距弯曲扩展。依赖 `webServer`，支持从插件管理启用。[入口](../../src/terrain-plugin.ts) |
-| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
+| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 管理画质实例和容器绑定，通过实时正式容器目录及 `tunnelImageAdjustments` 提供生效快照。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
 | 可选业务插件（默认 bundle 装配） | `dsh-tunnel-view/viewport-interaction` | 保存拾取、颗粒度与双击聚焦配置，提供正式大屏按需加载的浏览器模块和受保护的配置、候选、调试接口。[视口交互装配与 API](#视口交互配置) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
@@ -21,6 +21,7 @@
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
+| 普通包导出 | `dsh-tunnel-view/slot-contributor-contract` | 正式大屏槽位贡献者、根作用域登记服务 `tunnelSceneSlotContributors` 和解析上下文。 |
 | 普通包导出 | `dsh-tunnel-view/formal-scene-contract` | 提供正式容器只读目录 `tunnelFormalContainerDirectory` 和[正式视口操作契约](#正式视口操作)。 |
 | 普通包导出 | `dsh-tunnel-view/workspace-shell-contract` | 提供微内核工作台导航与壳层服务 `tunnelWorkspaceShell` 契约。 |
 | 普通包导出 | `dsh-tunnel-view/vegetation-contract` | 提供植被服务名、只读 HTTP 路径及 Mesh、预设和输入来源类型。 |
@@ -43,10 +44,10 @@
 | Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用基础样式，导航按当前装配显示。两个场景各用一个视口入口，同建于视口内核。[页面注册](../../src/admin-pages.ts) · [视口内核](../../web/viewport-core.js) · [正式视口](../../web/scene-viewport.js) · [验证视口](../../web/verification-viewport.js) |
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。`L3:line` 在读取时按线路叠加里程标定。主插件拥有受保护的 `/twin/api/mileage-config`，GET 返回生效配置和快照基线，PUT、DELETE 以 `expectRevision` 比较修订，POST 到 `/preview` 只试算。仓储复用 `plugin-storage`，SQLite 与 PostgreSQL 各用独立表 `mileage_calibrations`，后者位于 `tunnel_view` schema。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
-| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过可选的 `tunnelTerrain` 读取容器地形。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
-| 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |
+| 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过 `tunnelSceneSlotContributors` 汇总四类能力的槽位贡献。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
+| 环境预设管理 | 环境插件按需注册管理接口、插件配置面板与正式容器插槽。正式绑定保存在环境插件独立表中；验证绑定经在线或离线提供方检查。[预设管理](../../src/environment-preset-admin.ts) |
 | 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
-| 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过 `tunnelViewportInteraction` 读取可选配置快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
+| 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过槽位贡献取得交互快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
 
 ## 插件管理装配
 
@@ -60,7 +61,7 @@
 
 「系统管理 → 插件管理」位于 `/twin/plugins`。目录覆盖主包入口和独立的 `dsh-seedthree-renderer`。状态取自当前 Cordis 根注册表。组合装配的资产与正式场景仍各有自己的 Fiber，可以单独管理。停用组合会一起卸载它拥有的子插件，重新启用组合会按原配置装配子插件。
 
-运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用图像调整、视口交互、植被配置、会话能力工作台和数据字典可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境预设管理页由主插件或旧组合登记，独立环境插件提供该页使用的预设服务。
+运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用环境预设、图像调整、视口交互、植被配置、会话能力工作台和数据字典可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境插件可无 webServer 装配；在线时旧页面地址跳转至插件配置面板。
 
 管理入口和承载它的上层插件受自停保护。主插件与旧组合互斥。存在多个同名 Fiber 时请先在 Profile 处理重复装配。启停操作串行执行。需要在重启后保持装配状态时，请修改对应 Profile 的 `cordis.patch.yml`。
 
@@ -153,13 +154,19 @@
 
 ## 正式场景装配
 
+在「插件管理 → 插件配置项」维护环境、地形、画质和视口交互逻辑实例，在「场景容器」的对应插槽选择实例并启用。修改共享实例影响所有绑定它的容器。旧独立菜单已撤下，旧地址 `/twin/environment-presets`、`/twin/image-adjustments` 分别以 HTTP 302 转到对应插件的配置页。地形与视口交互也在插件配置项管理。
+
+`/twin/scene?layout=<id>` 展示自定义或内置布局。扩展插件通过公开契约取得 `tunnelSceneSlotContributors`，用 `ctx.effect` 托管注册的释放函数。每个贡献者提供唯一的 `key`、刷新模式、可选广播频道与 `resolveForLayout(ids, context)`。大屏先读取 `GET /twin/api/formal-scene/contributors` 建立订阅，再读取布局。布局响应的 `contributors` 携带布局状态，各槽位的 `contributions[key]` 携带数据、扩展模块地址和完整槽位贡献的指纹。贡献者提供的资产按键归并，几何与诊断按槽位追加。
+
+环境、图像调整与视口交互声明 `hot-update`。自定义贡献数据变化时，原槽位元素发出 `slot-contribution` 事件，`detail` 包含 `key` 和 `contribution`。地形声明 `rebuild-slot`；大屏在数据广播或恢复可见时核对布局快照。布局结构相同时，只重建输入变化的槽位，保留其余视口的模型缓冲和镜头。插件管理页启停插件后通过常驻的 `tunnel-scene-contributors` 频道通知打开的大屏重新核对布局及数据频道订阅。[ADR 0004](../adr/0004-scene-container-composition-and-plugin-instances.md)
+
 正式大屏的工程主体取自资产服务。旧 `catalogFile` 可省略 `terrainRules`，已有数组仅供目录兼容。旧目录中地形网格引用指向的模型会从历史资产和空间摆放两处过滤，资产库继续保留原始记录。显式绑定空间时，工程主体仅取所选空间的摆放。
 
-`GET /twin/api/formal-scene` 按容器调用可选服务 `tunnelTerrain.resolveForContainer`。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
+地形贡献者按容器解析已绑定的地形实例。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
 
 无有效地形时，视角默认「主体自动取景」。后续批次扩大主体包围盒时，镜头随之更新。用户拖动、缩放或切换到预设后保留所选镜头。选回「主体自动取景」可恢复跟随。启用地形时，地形只扩大裁剪范围，远裁剪面下限为 45000。纯地形容器若没有预设，首次按已加载地形设置镜头，主体包围盒保持为空。
 
-图像调整菜单、页面与写入接口共用一个插件。三者管理同一组容器设置，共用修订和卸载周期。正式场景通过可选只读服务获得设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
+图像调整插件在插件配置项管理画质实例，在场景容器提供绑定插槽。正式场景从画质贡献者取得布局快照和每格生效设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
@@ -173,7 +180,7 @@
 
 `stats().farBytes` 是该 renderer 已保留和在途的旧远卡纹理字节，`outerBytes` 记录更远环。兼容卡、近中树桶、元素、材质和帧缓冲另占显存。节能、均衡预算分别为 16、64 MiB，更远环预算为 128 MiB；同一纹理在两个独立 WebGL 上下文会分别上传。多格使用同一个 renderer 时共享其预算和该 renderer 最近登记的调色配置。种植、流送和资源来源见[视口适配器](../../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/viewport.ts)及 [渲染包](../../packages/dsh-seedthree-renderer/package.json)。
 
-正式场景可与资产插件一起部署。需要线路查询或解析按桩号锚定的摆放时，同时装配主插件的线路快照。需要运维预设时，装配环境插件和主插件的预设管理入口。以下配置片段假设 WebServer 已在当前 profile 装配。
+正式场景可与资产插件一起部署。需要线路查询或解析按桩号锚定的摆放时，同时装配主插件的线路快照。需要维护环境实例时，装配环境插件，在插件管理的「配置」页编辑。以下配置片段假设 WebServer 已在当前 profile 装配。
 
 ```yaml
 - insert:
@@ -198,7 +205,7 @@
         spaceBindingsFile: /path/to/formal/spaces.json
 ```
 
-把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。停用正式场景时，主插件内配置同一环境绑定文件供只读引用检查。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
+把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。正式场景停用时，组合插件可从同一正式仓储及历史绑定文件完成首次导入。验证场景目录的源文件与可编辑文件须对共享环境库的各宿主可读，验证插件下线后仍按该目录保护预设引用。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
 
 ## 正式视口操作
 
@@ -278,33 +285,35 @@
 
 ## 独立地形插件
 
-在「系统管理 → 插件管理 → 地形」启用后，进入「插件配置项」维护模型、版本和容器绑定。宿主提供鉴权，所有地形路由均禁用响应缓存。浏览器在配置保存和启停成功后通过 `tunnel-terrain` 广播变更。架构拓扑显示实际存储模式及正式容器目录的在线状态，运行诊断保留最近 200 条事件。
+在「系统管理 → 插件管理 → 地形」启用后，进入「插件配置项」维护共享模型、版本和具名地形实例，也可清理孤儿绑定。在「场景容器 → 地形」选择实例、启用或解绑。宿主提供鉴权，所有地形路由均禁用响应缓存。浏览器在配置保存和启停成功后通过 `tunnel-terrain` 广播变更。架构拓扑显示实际存储模式及正式容器目录的在线状态，运行诊断保留最近 200 条事件。
 
 | 操作 | 受保护接口 |
 | --- | --- |
-| 读取模型、已上传版本、容器、绑定及目录修订 | `GET /twin/api/terrain` |
+| 读取模型、已上传版本、实例、在线容器、绑定、孤儿及目录修订 | `GET /twin/api/terrain` |
 | 创建或删除模型 | `POST /models`、`DELETE /models/:id` |
 | 预留上传位 | `POST /models/:id/versions`，提交 `fileName`、`fileSize`、`version` 和模型的 `expectRevision` |
 | 上传或下载 GLB | 对返回的 `uploadUrl` 使用一次 `PUT`，发布成功后从 `GET /assets/:versionId` 流式下载 |
 | 切换已上传的历史版本 | `PUT /models/:id/current-version` |
-| 保存地形绑定 | `PUT /containers/:containerId`，含模型、位姿、可选网格名前缀与弯曲配置 |
+| 新建、复制、修改或删除实例 | `POST /instances`、`POST /instances/:id/copy`、`PUT /instances/:id`、`DELETE /instances/:id`；实例保存模型、网格前缀、位姿和弯曲参数 |
+| 查询、保存或解除容器绑定 | `GET /containers/:containerId`、`PUT /containers/:containerId`（提交 `instanceId`、`enabled` 和 `expectRevision`）、`DELETE /containers/:containerId`（提交 `expectRevision`） |
+| 清理孤儿绑定 | `POST /orphans/cleanup` |
 | 读取、追加、清空诊断 | `GET /telemetry`、`POST /telemetry`、`DELETE /telemetry` |
 
-表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建绑定使用 0。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。绑定（含停用的绑定）或在线引用守卫命中时，删除返回 409。绑定目录优先取自 `tunnelFormalContainerDirectory`，离线时读取 `catalogFile` 或随包目录。
+表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
 
-地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形三表的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
+地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形四表（`terrain_models`、`terrain_versions`、`terrain_instances`、`terrain_container_bindings`）的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
 
 视口扩展模块导出 `createTerrainViewportExtension({ bend, meshPattern })`。用 `attach(root)` 挂到地形模型，`bendObject(group)` 或 `bendInstanced(mesh)` 对普通摆放执行刚性位移，卸载时调用 `dispose()`。弯曲始终使用世界 XZ 平面到原点的距离，位移沿世界 Y 轴。服务调用方经 `tunnelTerrain.resolveForContainer` 取得当前版本、位姿和扩展 URL，经 `listPublishedModels` 取得模型及其 primitive 索引。
 
 ## 视口交互配置
 
-主包默认 bundle 以 `tunnel-viewport-interaction` 装配 `dsh-tunnel-view/viewport-interaction`，可从插件管理启停。自定义 Profile 可以显式装配该入口。它只要求 `webServer`。`stateFile` 默认使用 `${DSH_HOME}/data/viewport-interaction.sqlite`，可指定绝对路径或 `:memory:`。未装配正式场景时从 `catalogFile` 或随包目录提供容器摘要。资产服务停用时返回相应的空候选。
+主包默认 bundle 以 `tunnel-viewport-interaction` 装配 `dsh-tunnel-view/viewport-interaction`，可从插件管理启停。自定义 Profile 可以显式装配该入口。它只要求 `webServer`。`stateFile` 默认使用 `${DSH_HOME}/data/viewport-interaction.sqlite`，可指定绝对路径或 `:memory:`。图像调整和视口交互均可通过 `storageConfigFile` 配置 PostgreSQL。正式容器目录离线时仍可管理实例，绑定与孤儿清理需要在线目录。资产服务停用时返回相应的空候选。
 
-`tunnelViewportInteraction.read()` 返回全局配置快照。`read(containerId)` 将该容器的 `selectionGranularity`、`focusEnabled`、`maxDistance` 合并到快照。拾取规则使用 `{ kind, id }`，`kind` 为 `meta-model`、`model` 或 `placement`，ID 为正整数。装饰摆放始终穿透，策略排除项按 `skip` 穿透或 `block` 阻断。工程对象接口解析段和单体成员，待归属摆放回退到单次摆放。
+`tunnelViewportInteraction.read()` 返回全局配置快照。`read(containerId)` 返回绑定实例的完整策略，未绑定时沿用默认策略。拾取规则使用 `{ kind, id }`，`kind` 为 `meta-model`、`model` 或 `placement`，ID 为正整数。装饰摆放始终穿透，策略排除项按 `skip` 穿透或 `block` 阻断。工程对象接口解析段和单体成员，待归属摆放回退到单次摆放。
 
-插件通过 `tunnelPluginDetails` 注册架构拓扑、功能图、业务配置面板和调试读取与清空回调。配置唯一编辑入口为「插件管理 → 视口交互 → 插件配置项」。受保护的 `/twin/viewport-interaction/assets/config-panel.js` 提供具名 ESM 挂载函数，保存用一次全量修订写入同时提交全局设置、拾取规则和容器覆盖。停用插件会注销面板资源和专属详情，详情页恢复目录内容并提供启用入口。
+插件通过 `tunnelPluginDetails` 注册架构拓扑、功能图、业务配置面板和调试读取与清空回调。配置唯一编辑入口为「插件管理 → 视口交互 → 插件配置项」。受保护的 `/twin/viewport-interaction/assets/config-panel.js` 提供具名 ESM 挂载函数，实例保存按实例修订提交完整策略；正式容器通过场景容器页单独管理绑定。停用插件会注销面板资源和专属详情，详情页恢复目录内容并提供启用入口。
 
-正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
+正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, containerConfigs, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
 
 点击后的业务对象写入 `canvas.dataset.selectedObject`，已描边的摆放写入 `selectedPlacementIds`，回退时附 `selectionFallback`。默认 500ms 内两次有效点击命中同一业务对象时触发聚焦。相机距离按半径、`sizeFactor`、`minDistance` 和 `maxDistance` 计算，异常半径使用 `fallbackDistance`，落位以刚性位移后的世界包围盒为准，再应用近侧抬升。默认过渡 200ms，后台页即时落位。按下、滚轮、视角切换或程序指令可中断过渡。`operateFormalViewport('focus')` 仍按即时取景提交，核对实际入镜和描边后才返回回执。
 
@@ -312,12 +321,13 @@
 
 | 方法与路径 | 输入与结果 |
 | --- | --- |
-| `GET /` | 返回 `{ revision, config, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。 |
-| `PUT /` | 提交 `{ expectRevision, config }` 替换全量配置，返回更新后的摘要。 |
-| `PUT /containers` | 提交 `{ expectRevision, containerId, override }` 替换指定容器的覆盖。`override: null` 清除覆盖，目录切换后已保存的容器 ID 仍可编辑。 |
+| `GET /` | 返回 `{ revision, config, containerConfigs, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。`containerConfigs` 提供完整的容器策略；旧版大屏通过 `config.containerOverrides` 读取选择粒度、聚焦开关和最大聚焦距离，拾取模式从全局 `config.mode` 读取。 |
+| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
+| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用。 |
+| `POST /instances/:id/copy` | 提交源实例修订和新名称，产生独立实例。 |
+| `GET /bindings/:id`、`PUT /bindings/:id`、`DELETE /bindings/:id` | 读取、保存或解除容器绑定。保存提交 instanceId、enabled 和 expectRevision，首次绑定的修订为 0。 |
+| `GET /orphans`、`POST /orphans/cleanup` | 目录在线时列出或清理已失去容器的绑定。 |
 | `GET /candidates` | 返回 `metaModels`、`models`、`placements` 三组策略候选，过滤装饰元模型及其摆放。`assetsAvailable` 区分候选来源离线与在线空目录。 |
-| `POST /rules`、`DELETE /rules` | 提交 `{ expectRevision, rule }` 新增或删除拾取规则，返回更新后的摘要。 |
-| `POST /reset` | 提交 `{ expectRevision }` 恢复配置默认值并递增修订。 |
 | `POST /telemetry` | 提交 `{ level, message, event?, containerId?, slotId? }`。级别为 `debug`、`info`、`warn` 或 `error`，消息保留前 1024 个 Unicode 码点，时间戳由服务端生成。 |
 | `GET /telemetry`、`DELETE /telemetry` | 读取或清空最近 200 条调试记录。读取可用 `?level=warn` 等级别过滤。记录只存于内存，随插件重启清空。 |
 

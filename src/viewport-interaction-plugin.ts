@@ -1,39 +1,35 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { mkdir, readFile } from 'node:fs/promises'
+import { registerInstanceAssets, registerInstanceManagement } from './plugin-instance-management.js'
 import type { IncomingMessage } from 'node:http'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { join } from 'node:path'
 import { HttpDomainError } from './domain-error.js'
 import { engineeringObjectsService } from './engineering-objects-contract.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
-import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
 import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
 import {
   viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService,
   viewportTelemetryLevels,
-  type ViewportInteractionCandidates, type ViewportInteractionConfig, type ViewportInteractionService,
+  type ViewportInteractionCandidates, type ViewportInteractionConfig, type ViewportInteractionOverride,
   type ViewportInteractionSnapshot, type ViewportTelemetryEntry, type ViewportTelemetryLevel,
 } from './viewport-interaction-contract.js'
 import { viewportInteractionArchitecture, viewportInteractionTopology } from './viewport-interaction-detail-diagrams.js'
-import {
-  defaultViewportInteractionConfig, parseViewportContainerId, parseViewportInteractionRevision, parseViewportPickRule,
-  resolveViewportInteractionConfig, viewportPickRuleKey,
-} from './viewport-interaction-rules.js'
+import { defaultViewportInteractionConfig, isViewportContainerId } from './viewport-interaction-rules.js'
 import { openViewportInteractionStore } from './viewport-interaction-store.js'
-import { allowOrigin, readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { allowOrigin, readInput, registerProtectedHandler } from './web-resource.js'
 
 export const name = 'dsh-tunnel-viewport-interaction'
 export const inject = ['webServer']
 
 const telemetryCapacity = 200
-const configStylesheetUrl = '/twin/viewport-interaction/assets/config-panel.css'
+
 
 export interface Config {
   /** Defaults to the data directory under DSH_HOME. Tests may use :memory:. */
   stateFile?: string
-  /** Formal container directory used when the directory service is unavailable. */
-  catalogFile?: string
+  storageConfigFile?: string
 }
 
 async function readCandidates(ctx: Context): Promise<ViewportInteractionCandidates> {
@@ -111,6 +107,22 @@ function createTelemetryBuffer() {
   }
 }
 
+// Earlier boards resolve these three per-container fields from the root config.
+function legacyOverrides(base: ViewportInteractionConfig, policies: Record<string, ViewportInteractionConfig | null>) {
+  const entries: [string, ViewportInteractionOverride][] = []
+  for (const [id, policy] of Object.entries(policies)) {
+    if (!policy || !isViewportContainerId(id)) continue
+    const override: ViewportInteractionOverride = {}
+    if (policy.selectionGranularity !== base.selectionGranularity) override.selectionGranularity = policy.selectionGranularity
+    if (policy.focus.enabled !== base.focus.enabled) override.focusEnabled = policy.focus.enabled
+    if (policy.focus.maxDistance !== base.focus.maxDistance && policy.focus.maxDistance >= base.focus.minDistance) {
+      override.maxDistance = policy.focus.maxDistance
+    }
+    if (Object.keys(override).length) entries.push([id, override])
+  }
+  return Object.fromEntries(entries)
+}
+
 type Handler = (req: IncomingMessage, url: URL) => unknown
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
@@ -118,67 +130,38 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     if (ctx.get(viewportInteractionService, false)) throw new Error('视口交互插件已在当前作用域装配，请勿重复挂载。')
   }
   checkDuplicate()
-  const [catalog, ...resources] = await Promise.all([
-    loadFormalCatalog(config?.catalogFile),
-    ...[viewportInteractionModuleUrl, viewportInteractionConfigModuleUrl, configStylesheetUrl].map(async path => {
-      const filename = path.split('/').at(-1)!
-      const body = await readFile(new URL('./web/' + filename, import.meta.url), 'utf8')
-      const type = filename.endsWith('.css') ? 'text/css' : 'application/javascript'
-      return { path, body, type }
-    }),
-  ] as const)
-  const fallback = environmentContainers(catalog)
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const stateFile = config?.stateFile ?? join(home, 'data', 'viewport-interaction.sqlite')
-  if (stateFile !== ':memory:') {
-    if (!isAbsolute(stateFile)) throw new Error('viewport-interaction.stateFile 需要绝对路径。')
-    await mkdir(dirname(stateFile), { recursive: true })
-  }
-  // Another fiber may have finished loading its directory while we awaited I/O.
-  checkDuplicate()
-
-  const store = openViewportInteractionStore(stateFile)
+  const store = await openViewportInteractionStore({ ...config, stateFile })
   ctx.effect(() => () => store.close())
-  for (const { path, body, type } of resources) {
-    ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
-      headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' },
-    })))
-  }
+  checkDuplicate()
   const telemetry = createTelemetryBuffer()
-  const snapshot = (stored: ReturnType<typeof store.read>, containerId?: string): ViewportInteractionSnapshot => ({
-    revision: stored.revision, config: resolveViewportInteractionConfig(stored.config, containerId),
-    extensionModuleUrl: viewportInteractionModuleUrl,
-  })
-  const withContainers = (stored: ReturnType<typeof store.read>) => ({
-    ...snapshot(stored), containers: (ctx.get(formalContainerDirectoryService)?.containers ?? fallback).map(({ id, name }) => ({ id, name })),
-  })
-  const service: ViewportInteractionService = { read: async containerId => snapshot(store.read(), containerId) }
-  ctx.provide(viewportInteractionService, service)
-
-  const update = (change: (input: Record<string, unknown>, current: ViewportInteractionConfig) => unknown): Handler => async req => {
-    const input = await readInput(req, 64 * 1024)
-    const expectRevision = parseViewportInteractionRevision(input.expectRevision)
-    return withContainers(store.update(expectRevision, current => change(input, current)))
+  const read = async (containerId?: string): Promise<ViewportInteractionSnapshot> => {
+    const { revision, instances, bindings } = await store.snapshot()
+    const policies = new Map(instances.map(row => [row.id, row.config]))
+    const fallback = policies.get('default') ?? defaultViewportInteractionConfig()
+    const containerConfigs = Object.fromEntries(bindings.map(row => [row.containerId, row.enabled ? policies.get(row.instanceId)! : null]))
+    const config = containerId && Object.hasOwn(containerConfigs, containerId)
+      ? containerConfigs[containerId] : { ...fallback, containerOverrides: legacyOverrides(fallback, containerConfigs) }
+    return { revision, config: config ?? defaultViewportInteractionConfig(), containerConfigs, extensionModuleUrl: config ? viewportInteractionModuleUrl : null }
   }
+  ctx.provide(viewportInteractionService, { read })
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'viewport-interaction', reloadMode: 'hot-update', broadcastChannel: 'tunnel-viewport-interaction',
+    async resolveForLayout(ids) {
+      const { revision, config, containerConfigs = {}, extensionModuleUrl } = await read()
+      return { layoutState: { revision, config, containerConfigs, moduleUrl: extensionModuleUrl },
+        byContainer: Object.fromEntries(ids.map(id => {
+          const policy = Object.hasOwn(containerConfigs, id) ? containerConfigs[id] : config
+          return [id, { data: policy, extensionModuleUrl: policy ? extensionModuleUrl : null }]
+        })) }
+    },
+  }))
+  const manage = registerInstanceManagement(ctx, 'viewport-interaction', '视口交互', 40, store)
+  await registerInstanceAssets(ctx, 'viewport-interaction', ['viewport-extension.js', 'config-panel.js', 'config-panel.css', 'container-panel.js'])
   const routes = new Map<string, Record<string, Handler>>([
-    ['', { GET: () => withContainers(store.read()), PUT: update(({ config }) => config) }],
+    ['', { GET: async () => ({ ...await read(), containers: (await ctx.get(formalContainerDirectoryService)?.listContainers() ?? []).map(({ id, name }) => ({ id, name })) }) }],
     ['/candidates', { GET: () => readCandidates(ctx) }],
-    ['/containers', { PUT: update(({ containerId, override }, current) => {
-      const id = parseViewportContainerId(containerId)
-      const containerOverrides = { ...current.containerOverrides, [id]: override }
-      if (override === null) delete containerOverrides[id]
-      return { ...current, containerOverrides }
-    }) }],
-    ['/rules', {
-      POST: update(({ rule }, current) => ({ ...current, rules: [...current.rules, parseViewportPickRule(rule)] })),
-      DELETE: update(({ rule }, current) => {
-        const key = viewportPickRuleKey(parseViewportPickRule(rule))
-        const rules = current.rules.filter(item => viewportPickRuleKey(item) !== key)
-        if (rules.length === current.rules.length) throw new HttpDomainError(404, '找不到该拾取策略规则。')
-        return { ...current, rules }
-      }),
-    }],
-    ['/reset', { POST: update(defaultViewportInteractionConfig) }],
     ['/telemetry', {
       GET: (_req, url) => telemetry.read(url.searchParams.get('level')),
       POST: async req => telemetry.append(telemetryEntry(await readInput(req))),
@@ -200,7 +183,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       const path = url.pathname.replace(/\/$/, '')
       const methods = (path === viewportInteractionPath || path.startsWith(viewportInteractionPath + '/'))
         && routes.get(path.slice(viewportInteractionPath.length))
-      if (!methods) throw new HttpDomainError(404, '找不到该视口交互接口。')
+      if (!methods) return json(200, await manage(req, res, path.slice(viewportInteractionPath.length)), 'ok')
       const method = req.method ?? 'GET'
       if (!Object.hasOwn(methods, method)) {
         res.setHeader('allow', Object.keys(methods).join(', '))
@@ -224,10 +207,10 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     }),
     architecture: viewportInteractionArchitecture,
     profileConfigSpecs: () => ({
-      description: '部署时指定配置存储与正式容器备用目录。',
+      description: '实例和容器绑定使用插件独立表。',
       fields: [
         { key: 'stateFile', description: '视口交互专用 SQLite 文件。' },
-        { key: 'catalogFile', description: '正式容器目录服务不可用时使用的目录文件。' },
+        { key: 'storageConfigFile', description: 'PostgreSQL 存储配置文件。' },
       ],
     }),
     runtimeConfig: () => ({ panelModuleUrl: viewportInteractionConfigModuleUrl }),

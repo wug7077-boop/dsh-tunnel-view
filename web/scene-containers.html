@@ -1,131 +1,182 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>场景容器</title>
-  <link rel="stylesheet" href="/twin/formal-scene/assets/open-design.css">
-  <link rel="stylesheet" href="/twin/formal-scene/assets/line-query.css">
-  <link rel="stylesheet" href="/twin/scene-containers/scene-containers.css">
-  <script type="module" src="/twin/scene-containers/scene-containers.js"></script>
-</head>
-<body data-verification-enabled="{{verification-enabled}}" class="dsh tunnel-admin" data-surface="layout">
-  {{admin-menu}}
-  <main class="line-workspace container-space" data-surface="layout">
-    <header class="page-head page-heading">
-      <div class="crumb">{{admin-route}}</div>
-      <h1>场景容器</h1>
-    </header>
-    <p id="container-status" class="notice" role="status">正在读取场景配置…</p>
-    <div class="split settings">
-      <section class="panel base-card" aria-labelledby="directory-title">
-        <h2 id="directory-title">容器列表</h2>
-        <div class="table-scroll">
-          <table class="table" aria-label="容器列表">
-            <thead><tr><th scope="col">容器名称</th><th scope="col">类型</th><th scope="col">状态</th><th scope="col">选择</th></tr></thead>
-            <tbody id="container-list"></tbody>
-          </table>
-        </div>
-      </section>
-      <section class="panel base-card config" aria-labelledby="config-title">
-        <h2 id="config-title">容器配置</h2>
-        <p id="container-empty">请从列表选择容器。</p>
-        <form id="formal-container-form" class="container-form" hidden>
-          <dl class="kv" id="formal-container-info">
-            <dt>容器名称</dt><dd id="formal-container-name"></dd>
-            <dt>环境预设</dt><dd id="formal-container-preset"></dd>
-          </dl>
-          <fieldset class="space-field">
-            <legend>空间绑定</legend>
-            <label class="check-field"><input type="checkbox" id="container-space-original"> 沿用原场景范围</label>
-            <p id="container-space-current" class="muted"></p>
-            <label class="query-field" for="container-space">空间节点
-              <select id="container-space" class="select" data-control-kind="input" multiple size="6" aria-describedby="space-help"></select>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>场景容器</title>
+    <link rel="stylesheet" href="/twin/formal-scene/assets/open-design.css">
+    <link rel="stylesheet" href="/twin/formal-scene/assets/line-query.css">
+    <link rel="stylesheet" href="/twin/scene-containers/scene-containers.css">
+    <script type="module" src="/twin/scene-containers/scene-containers.js"></script>
+  </head>
+  <body class="dsh tunnel-admin" data-surface="layout">
+    {{admin-menu}}
+    <main class="line-workspace container-space" data-surface="layout">
+      <header class="page-head page-heading">
+        <div class="crumb">{{admin-route}}</div>
+        <h1>场景容器</h1>
+      </header>
+      <p id="container-status" class="notice" role="status">正在读取场景配置…</p>
+      <div class="split settings" hidden>
+        <div class="stack">
+          <section class="panel base-card">
+            <h2>正式容器</h2>
+            <label class="query-field">
+              筛选容器
+              <input id="container-filter" class="input" data-control-kind="input" type="search" placeholder="名称或编号">
             </label>
-            <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。</small>
-            <fieldset class="tuning-field">
-              <legend>微调规则</legend>
-              <label class="query-field" for="container-exclude-spaces">排除子空间
-                <select id="container-exclude-spaces" class="select" data-control-kind="input" multiple size="4"
-                  data-missing-label="空间"></select>
+            <div id="container-list" class="directory"></div>
+            <details>
+              <summary>新建容器</summary>
+              <form id="create-container" class="container-form">
+                <label class="query-field">
+                  容器名称
+                  <input id="create-name" class="input" data-control-kind="input" required maxlength="120">
+                </label>
+                <button id="create-save" type="submit" class="btn" data-control-kind="button" data-variant="primary">创建容器</button>
+              </form>
+            </details>
+          </section>
+          <section class="panel base-card layout-directory">
+            <h2>正式显示布局</h2>
+            <label class="query-field">
+              选择布局
+              <select id="formal-layout" class="select" data-control-kind="input"></select>
+            </label>
+            <form id="layout-editor" class="container-form">
+              <label class="query-field">
+                布局名称
+                <input id="layout-name" class="input" data-control-kind="input" required>
               </label>
-              <label class="query-field" for="container-exclude-models">排除模型
-                <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4"
-                  data-missing-label="模型"></select>
+              <label class="query-field">
+                栅格模板
+                <select id="grid" class="select" data-control-kind="input"></select>
               </label>
-              <label class="query-field placement-field" for="container-exclude-placements">排除摆放
-                <select id="container-exclude-placements" class="select" data-control-kind="input" multiple size="4"
-                  data-missing-label="摆放"></select>
-              </label>
-              <label class="query-field" for="container-include-models">追加模型
-                <select id="container-include-models" class="select" data-control-kind="input" multiple size="4"
-                  data-missing-label="模型"></select>
-              </label>
-              <label class="query-field placement-field" for="container-include-placements">追加摆放
-                <select id="container-include-placements" class="select" data-control-kind="input" multiple size="4"
-                  data-missing-label="摆放"></select>
-              </label>
-              <small id="tuning-help">先从空间命中的摆放里扣除排除项，再并入追加项；未摆放或无法定位的摆放不进入场景，只列入下方诊断。</small>
-            </fieldset>
-          </fieldset>
+              <div id="layout-slots" class="container-form"></div>
+              <div class="container-actions">
+                <button id="save-layout" type="submit" class="btn" data-control-kind="button" data-variant="primary">保存布局</button>
+                <button id="remove-layout" type="button" class="btn" data-control-kind="button" data-variant="secondary">删除布局</button>
+                <a id="open-layout" class="btn" data-control-kind="button" data-variant="secondary" target="_blank" rel="noopener">查看大屏</a>
+              </div>
+            </form>
+          </section>
+        </div>
+        <div class="stack">
+          <section id="details" class="panel base-card">
+            <h2 id="formal-container-name"></h2>
+            <div class="container-actions">
+              <button id="rename" type="button" class="btn" data-control-kind="button" data-variant="secondary">改名</button>
+              <button id="toggle" type="button" class="btn" data-control-kind="button" data-variant="secondary">停用</button>
+              <a id="formal-container-open" class="btn" data-control-kind="button" data-variant="secondary" target="_blank" rel="noopener">查看正式场景</a>
+              <button id="remove" type="button" class="btn" data-control-kind="button" data-variant="secondary">删除容器</button>
+            </div>
+            <div id="tabs" class="container-actions" aria-label="配置面板"></div>
+            <form id="formal-container-form" class="container-form" hidden>
+              <fieldset class="space-field">
+                <legend>空间绑定</legend>
+                <label class="check-field">
+                  <input type="checkbox" id="container-space-original">
+                  沿用原场景范围
+                </label>
+                <label class="query-field" id="preview-slot-field" hidden>
+                  预览槽位
+                  <select id="preview-slot" class="select" data-control-kind="input"></select>
+                </label>
+                <p id="container-space-current" class="muted"></p>
+                <label class="query-field" for="container-space">
+                  空间节点
+                  <select id="container-space" class="select" data-control-kind="input" multiple size="6" aria-describedby="space-help"></select>
+                </label>
+                <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。</small>
+                <fieldset class="tuning-field">
+                  <legend>微调规则</legend>
+                  <label class="query-field" for="container-exclude-spaces">
+                    排除子空间
+                    <select id="container-exclude-spaces" class="select" data-control-kind="input" multiple size="4" data-missing-label="空间"></select>
+                  </label>
+                  <label class="query-field" for="container-exclude-models">
+                    排除模型
+                    <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>
+                  </label>
+                  <div class="query-field placement-field">
+                    <label for="container-exclude-placements">排除摆放</label>
+                    <select id="container-exclude-placements" aria-describedby="container-exclude-placements-caption" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
+                    <small id="container-exclude-placements-caption" class="placement-caption" hidden></small>
+                  </div>
+                  <label class="query-field" for="container-include-models">
+                    追加模型
+                    <select id="container-include-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>
+                  </label>
+                  <div class="query-field placement-field">
+                    <label for="container-include-placements">追加摆放</label>
+                    <select id="container-include-placements" aria-describedby="container-include-placements-caption" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
+                    <small id="container-include-placements-caption" class="placement-caption" hidden></small>
+                  </div>
+                  <small id="tuning-help">先从空间命中的摆放里扣除排除项，再并入追加项；未摆放或无法定位的摆放不进入场景，只列入下方诊断。</small>
+                </fieldset>
+              </fieldset>
+              <div class="container-actions">
+                <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
+                <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/tags" target="_blank" rel="noopener">空间与对象</a>
+                <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/assembly-management" target="_blank" rel="noopener">装配管理</a>
+              </div>
+            </form>
+            <div id="base-panel" hidden>
+              <dl class="kv">
+                <dt>容器类型</dt>
+                <dd id="template-kind"></dd>
+                <dt>状态</dt>
+                <dd id="base-status"></dd>
+                <dt>环境预设</dt>
+                <dd id="formal-container-preset"></dd>
+              </dl>
+              <h3>镜头预设</h3>
+              <form class="container-form" id="camera-form">
+                <div id="cameras"></div>
+                <div class="container-actions">
+                  <button id="add-camera" type="button" class="btn" data-control-kind="button" data-variant="secondary">添加镜头</button>
+                  <button id="save-cameras" type="submit" class="btn" data-control-kind="button" data-variant="primary">保存镜头</button>
+                </div>
+              </form>
+            </div>
+            <div id="plugin-panel" hidden></div>
+          </section>
+          <section id="container-hit" class="panel base-card" aria-labelledby="hit-title" hidden>
+            <h2 id="hit-title">命中的模型清单</h2>
+            <p id="container-hit-summary" class="muted"></p>
+            <div class="table-scroll">
+              <table class="table" aria-label="命中的模型清单">
+                <thead>
+                  <tr>
+                    <th scope="col">模型</th>
+                    <th scope="col">版本</th>
+                    <th scope="col">摆放数</th>
+                    <th scope="col">来源</th>
+                    <th scope="col">来源空间</th>
+                    <th scope="col">标记</th>
+                  </tr>
+                </thead>
+                <tbody id="container-hit-list"></tbody>
+              </table>
+            </div>
+            <ul id="container-hit-issues" class="hit-issues" aria-label="诊断告警" hidden></ul>
+          </section>
+        </div>
+      </div>
+      <dialog id="confirm-dialog">
+        <form method="dialog" class="container-form">
+          <h2 id="prompt-title"></h2>
+          <p id="prompt-body"></p>
+          <label class="query-field">
+            新名称
+            <input id="prompt-name" class="input" data-control-kind="input" maxlength="120">
+          </label>
           <div class="container-actions">
-            <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
-            <a id="formal-container-open" class="btn" data-control-kind="button" data-variant="secondary"
-              target="_blank" rel="noopener">查看正式场景</a>
-            <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/tags"
-              target="_blank" rel="noopener">空间与对象</a>
-            <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/assembly-management"
-              target="_blank" rel="noopener">装配管理</a>
+            <button class="btn" value="cancel" formnovalidate>取消</button>
+            <button class="btn" data-variant="primary" value="confirm">确认</button>
           </div>
         </form>
-        <form id="container-form" class="container-form" hidden>
-          <p class="muted">此容器使用独立验证基线。</p>
-          <label class="query-field" for="container-name">容器名称
-            <input id="container-name" class="input" data-control-kind="input" required maxlength="120">
-          </label>
-          <label><input type="checkbox" id="container-enabled"> 启用容器</label>
-          <label class="query-field" for="container-preset">环境预设
-            <select id="container-preset" class="select" data-control-kind="input"></select>
-          </label>
-          <label class="query-field" for="container-zone">灯光区域
-            <select id="container-zone" class="select" data-control-kind="input">
-              <option value="overview">总览</option><option value="detail">详情</option>
-            </select>
-          </label>
-          <label class="query-field" for="container-position">镜头位置 X, Y, Z
-            <input id="container-position" class="input" data-control-kind="input" required>
-          </label>
-          <label class="query-field" for="container-target">镜头目标 X, Y, Z
-            <input id="container-target" class="input" data-control-kind="input" required>
-          </label>
-          <button class="btn" data-control-kind="button" data-variant="primary" id="container-save">保存容器</button>
-        </form>
-      </section>
-    </div>
-    <section id="container-hit" class="panel base-card" aria-labelledby="hit-title" hidden>
-      <h2 id="hit-title">命中的模型清单</h2>
-      <p id="container-hit-summary" class="muted"></p>
-      <div class="table-scroll">
-        <table class="table" aria-label="命中的模型清单">
-          <thead><tr><th scope="col">模型</th><th scope="col">版本</th><th scope="col">摆放数</th><th scope="col">来源</th><th scope="col">来源空间</th><th scope="col">标记</th></tr></thead>
-          <tbody id="container-hit-list"></tbody>
-        </table>
-      </div>
-      <ul id="container-hit-issues" class="hit-issues" aria-label="诊断告警" hidden></ul>
-    </section>
-    <section class="panel base-card display-layout" aria-labelledby="layout-title">
-      <h2 id="layout-title">显示布局</h2>
-      <label class="query-field" for="container-layout">布局
-        <select id="container-layout" class="select" data-control-kind="input" disabled></select>
-      </label>
-      <form class="container-form" id="container-layout-form" hidden>
-        <div class="container-form" id="container-layout-slots"></div>
-        <div class="container-actions">
-          <button class="btn" data-control-kind="button" data-variant="primary" id="container-layout-save">保存布局</button>
-          <a id="container-layout-open" class="btn" data-control-kind="button" data-variant="secondary" href="/twin/scene-stage" target="_blank" rel="noopener">查看验证大屏</a>
-        </div>
-      </form>
-    </section>
-  </main>
-</body>
+      </dialog>
+    </main>
+  </body>
 </html>

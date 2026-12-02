@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,9 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as formalPlugin from 'dsh-tunnel-view/formal-scene'
 import { loadFormalCatalog } from '../dist/formal-scene-directory.js'
+import { openTerrainStore } from '../dist/terrain-store.js'
+import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
+import { registerTerrainContributor } from '../dist/terrain-plugin.js'
 import { terrainExtensionModuleUrl } from 'dsh-tunnel-view/terrain-contract'
 
 const pose = { position: [1, 2, 3], rotation: [0, 0.2, 0], transform: { upAxis: 'Y', forwardAxis: 'Z', scale: 1 } }
@@ -43,7 +47,7 @@ async function formalBoard(t, { legacy = false, placements = [], override = fals
       bytes: 42, name: '工程模型', ...row,
     })) }))
   } })
-  await ctx.plugin(formalPlugin, { catalogFile, spaceBindingsFile }).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile, spaceBindingsFile }).await()
   return { ctx, queries, async read(layout = 'layout-overview') {
     const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://local/twin/api/formal-scene?layout=' + layout))
     assert.equal(response.status, 200)
@@ -85,7 +89,7 @@ test('旧 catalogFile 的历史注入和空间摆放两路均排除地形，保�
 test('同号工程与地形来自各自的服务，地形版本、位姿、网格和参数随布局发布', async t => {
   const board = await formalBoard(t, { placements: [{ modelId: 5, placementId: 10 }] })
   let current = ground
-  board.ctx.provide('tunnelTerrain', { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
+  registerTerrainContributor(board.ctx, { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
   const lookups = []
   board.ctx.provide('tunnelSceneVegetation', {
     hasBindings(...ids) { lookups.push(ids); return true },
@@ -121,7 +125,7 @@ test('同号工程与地形来自各自的服务，地形版本、位姿、网�
 
 test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取景并解释空态', async t => {
   const board = await formalBoard(t)
-  board.ctx.provide('tunnelTerrain', { async resolveForContainer() { return null } })
+  registerTerrainContributor(board.ctx, { async resolveForContainer() { return null } })
   const view = await board.read()
   const slot = view.slots[0]
   assert.equal(view.terrainState.online, true)
@@ -129,3 +133,50 @@ test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取
   assert.equal(slot.autoFrame, true)
   assert.ok(slot.issues.some(row => row.message.includes('未绑定工程主体且地形未启用')))
 })
+
+async function verifyRecreatedBinding(t, config) {
+  const board = await formalBoard(t)
+  const store = await openTerrainStore(config)
+  // Each run uses its own physical binding key, even on a shared integration database.
+  const namespace = randomUUID()
+  const key = namespace + '/scene-s0'
+  registerTerrainContributor(board.ctx, {
+    async resolveForContainer(id) {
+      const resolved = await store.resolveForContainer(namespace + '/' + id)
+      return resolved && { ...resolved, containerId: id }
+    },
+  })
+  const model = await store.createModel('共享山体 ' + namespace)
+  t.after(async () => {
+    try {
+      await store.unbind(key)
+      const { instances, models } = await store.snapshot()
+      for (const item of instances.filter(row => row.modelId === model.id)) await store.deleteInstance(item.id, item.revision)
+      await store.deleteModel(model.id, models.find(row => row.id === model.id).revision)
+    } finally { await store.close() }
+  })
+  const bytes = minimalGlb()
+  const upload = await store.reserve(model.id, { expectRevision: 1, fileName: 'mountain.glb', fileSize: bytes.length })
+  await store.upload(upload.versionId, upload.uploadToken, [bytes])
+  const near = await store.createInstance({ name: '近景 ' + namespace, modelId: model.id, bend })
+  const far = await store.createInstance({ name: '远景 ' + namespace, modelId: model.id, position: [10, 20, 30], bend })
+  await store.bind(key, { instanceId: near.id, enabled: true, expectRevision: 0 })
+  const first = await board.read()
+  await store.unbind(key, 1)
+  await store.bind(key, { instanceId: far.id, enabled: true, expectRevision: 0 })
+  const second = await board.read()
+  assert.notDeepEqual(first.terrainState, second.terrainState)
+  assert.deepEqual(second.slots[0].geometries[0].position, far.position)
+  assert.deepEqual(second.slots[0].terrain, far.bend)
+  await store.updateInstance(far.id, { expectRevision: far.revision, position: [1, 1, 1] })
+  const edited = await board.read()
+  assert.notDeepEqual(edited.terrainState, second.terrainState)
+  assert.deepEqual(edited.slots[0].geometries[0].position, [1, 1, 1])
+}
+
+test('SQLite 重建绑定或修改位姿时，同一布局发布新的绑定修订及对应几何', t =>
+  verifyRecreatedBinding(t, { stateFile: ':memory:' }))
+
+test('PostgreSQL 重建绑定或修改位姿时，同一布局发布新的绑定修订及对应几何', {
+  skip: !process.env.TERRAIN_TEST_STORAGE_CONFIG,
+}, t => verifyRecreatedBinding(t, { storageConfigFile: process.env.TERRAIN_TEST_STORAGE_CONFIG }))

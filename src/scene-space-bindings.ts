@@ -30,6 +30,11 @@ function readRules(record: Record<string, unknown>): Rules | null {
   return rules
 }
 
+function ruleConflict(rules: Rules) {
+  if (rules.excludeModelIds.some(id => rules.includeModelIds.includes(id))) return '同一模型不能既排除又追加。'
+  if (rules.excludePlacementIds.some(id => rules.includePlacementIds.includes(id))) return '同一摆放不能既排除又追加。'
+}
+
 const hasRules = (selection: ContainerAssetSelection) => ruleKeys.some(key => selection[key].length > 0)
 
 /** 校验提交的选择并补全省略的规则：`spaceIds` 为 null 表示沿用原场景范围；不合法时给出 400。 */
@@ -38,12 +43,8 @@ export function checkedSelection(input: Record<string, unknown>, directory: Asse
   const rules = readRules(input)
   if (!rules) throw new HttpDomainError(400, '微调规则须为不重复的编号列表。')
   const selection: ContainerAssetSelection = { usesOriginal: input.spaceIds === null, spaceIds: input.spaceIds ?? [], ...rules }
-  if (selection.excludeModelIds.some(id => selection.includeModelIds.includes(id))) {
-    throw new HttpDomainError(400, '同一模型不能既排除又追加。')
-  }
-  if (selection.excludePlacementIds.some(id => selection.includePlacementIds.includes(id))) {
-    throw new HttpDomainError(400, '同一摆放不能既排除又追加。')
-  }
+  const conflict = ruleConflict(rules)
+  if (conflict) throw new HttpDomainError(400, conflict)
   if (selection.spaceIds.some(id => !directory.spaces.has(id))) throw new HttpDomainError(400, '所选空间节点已不存在。')
   if (selection.excludeSpaceIds.some(id => !directory.spaces.has(id))) throw new HttpDomainError(400, '排除的空间节点已不存在。')
   if ([...selection.excludeModelIds, ...selection.includeModelIds].some(id => !directory.models.has(id))) {
@@ -62,7 +63,7 @@ function readSelection(value: unknown): ContainerAssetSelection | null {
   if (validSpaceIds(value)) return { usesOriginal: false, spaceIds: value, ...noRules }
   const row = asRecord(value)
   const rules = row === value ? readRules(row) : null
-  if (!rules || typeof row.usesOriginal !== 'boolean' || !validIds(row.spaceIds) || (!row.usesOriginal && !row.spaceIds.length)) {
+  if (!rules || ruleConflict(rules) || typeof row.usesOriginal !== 'boolean' || !validIds(row.spaceIds) || (!row.usesOriginal && !row.spaceIds.length)) {
     return null
   }
   return { usesOriginal: row.usesOriginal, spaceIds: row.spaceIds, ...rules }

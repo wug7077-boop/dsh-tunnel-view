@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
+import { environmentService } from './scene-environment-contract.js'
 import { dialogueWorkbenchPage } from './dialogue-workbench-contract.js'
 import { dictionariesPage } from './dictionaries-contract.js'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
@@ -26,7 +27,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'environment' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries'
+type Scope = 'line' | 'verification' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -40,21 +41,12 @@ const scopes: Record<Scope, ScopePages> = {
       { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断', group: 'line-engineering', order: 40 },
     ],
   },
-  // 环境预设页的模板写的是线路域那组共享资源的地址，所以沿用同一个前缀。
-  environment: {
-    home: '/twin/environment-presets', shared: '/twin/admin-assets/',
-    pages: [{ path: '/twin/environment-presets', file: 'environment-presets.html', title: '环境预设', group: 'scene-ops', order: 20 }],
-  },
   verification: {
     home: '/twin/scene-verification', shared: '/twin/scene-verification/assets/',
     pages: [
       { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证', group: 'scene-ops', order: 10 },
       { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', group: 'stage-screen', order: 10 },
     ],
-  },
-  imageAdjustments: {
-    home: '/twin/image-adjustments', shared: '/twin/image-adjustments/assets/',
-    pages: [{ path: '/twin/image-adjustments', file: 'image-adjustments.html', title: '图像调整', group: 'scene-ops', order: 30 }],
   },
   formal: {
     home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/',
@@ -99,11 +91,6 @@ const assets = {
     ['/twin/admin-assets/layout-csv.js', 'layout-csv.js'],
     ['/twin/admin-assets/query.js', 'admin-query.js'],
   ],
-  environment: [
-    ['/twin/environment-presets/environment-presets.js', 'environment-presets.js'],
-    ['/twin/environment-presets/environment-presets.css', 'environment-presets.css'],
-    ['/twin/admin-assets/environment-editor.js', 'environment-editor.js'],
-  ],
   verification: [
     ['/twin/scene-verification/scene-verification.js', 'scene-verification.js'],
     ['/twin/scene-verification/scene-verification.css', 'scene-verification.css'],
@@ -112,10 +99,6 @@ const assets = {
     ['/twin/scene-verification/assets/scene-viewport.js', 'verification-viewport.js'],
     ['/twin/scene-verification/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/scene-verification/assets/three.core.min.js', 'three.core.min.js'],
-  ],
-  imageAdjustments: [
-    ['/twin/image-adjustments/assets/image-adjustments.js', 'image-adjustments.js'],
-    ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css'],
   ],
   formal: [
     [formalViewportModuleUrl, 'formal-scene.js'],
@@ -149,7 +132,7 @@ const assets = {
   ],
 } satisfies Record<Scope, readonly (readonly [string, string])[]>
 
-// 所有管理页共用的菜单脚本与基础样式。线路域和环境预设页沿用模板里写死的原地址，其它作用域各在自己的前缀下提供一份。
+// 所有管理页共用的菜单脚本与基础样式。线路域沿用模板中的原地址，其它作用域使用自己的前缀。
 const sharedFiles = [
   ['/twin/admin-assets/workspace-menu.js', 'workspace-menu.js'],
   ['/twin/admin-assets/open-design.css', 'open-design.css'],
@@ -157,11 +140,11 @@ const sharedFiles = [
 ] as const
 function sharedRoute(scope: Scope, file: string): string {
   const original = sharedFiles.find(([path, name]) => name === file)?.[0]
-  return scope === 'line' || scope === 'environment' ? original! : scopes[scope].shared + file
+  return scope === 'line' ? original! : scopes[scope].shared + file
 }
 
 // 这些是构建产物，其余静态资源取自 web/ 目录。
-const built = new Set(['environment-editor.js', 'management.js', 'management.css', 'scene-viewport.js',
+const built = new Set(['management.js', 'management.css', 'scene-viewport.js',
   'verification-viewport.js', 'three.module.min.js', 'three.core.min.js'])
 const read = (file: string) => readFile(built.has(file) ? new URL('./web/' + file, import.meta.url)
   : new URL(`../web/${file}`, import.meta.url), 'utf8')
@@ -173,7 +156,6 @@ function textRoute(ctx: Context, path: string, contentType: string, body: () => 
   }))
 }
 
-// 线路域和环境预设页各自登记同一组共享资源，会在宿主上重复注册；
 // 同一根作用域下同一路径只登记一次，最后一个使用方卸载时才移除。
 const sharedUsers = new WeakMap<Context, Map<string, { users: number; remove: () => void }>>()
 
@@ -207,12 +189,16 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
     }
   }
   if (scope === 'formal') registerLegacyVegetationRoutes(ctx, prefix)
-  for (const page of pages) {
+  const pageRoutes = scope === 'formal'
+    ? [...pages, { ...pages.find(page => page.file === 'formal-scene.html')!, path: '/twin/scene', title: '场景大屏' }]
+    : pages
+  for (const page of pageRoutes) {
     const template = files.get(page.file)!.replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.route ?? page.path)
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
       .replace('{{admin-menu}}', shell.renderChrome(page.path, sharedRoute(scope, 'workspace-menu.js')))
       .replaceAll('{{admin-home}}', shell.homePath(page.path))
+      .replaceAll('{{environment-enabled}}', String(Boolean(ctx.get(environmentService, false))))
       .replaceAll('{{verification-enabled}}', String(shell.has('verification')))))
   }
   for (const [, file] of sharedFiles) sharedAsset(ctx, sharedRoute(scope, file), typeOf(file), files.get(file)!)

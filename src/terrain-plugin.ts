@@ -1,15 +1,16 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import { HttpDomainError } from './domain-error.js'
-import { formalContainerDirectoryService, type FormalContainer } from './formal-scene-contract.js'
-import { loadFormalCatalog } from './formal-scene-directory.js'
+import { formalContainerDirectoryService, type FormalContainerDirectoryService } from './formal-scene-contract.js'
+import { ensureContainerConfigRegistry } from './container-config-registry.js'
 import { architectureOf } from './plugin-detail-diagram-specs.js'
 import type { PluginDiagnosticEvent } from './plugin-detail-contract.js'
 import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
 import {
-  terrainApiPath, terrainConfigPanelModuleUrl, terrainExtensionModuleUrl, terrainService,
+  terrainApiPath, terrainConfigPanelModuleUrl, terrainContainerPanelModuleUrl, terrainExtensionModuleUrl, terrainService,
   type SceneTerrainService, type TerrainReferenceGuard,
 } from './terrain-contract.js'
 import { terrainTopology } from './terrain-detail-diagrams.js'
@@ -19,9 +20,7 @@ import { allowOrigin, readInput, registerProtectedHandler, registerProtectedReso
 
 export const name = 'dsh-tunnel-terrain'
 export const inject = ['webServer']
-export interface Config extends TerrainStorageConfig {
-  catalogFile?: string
-}
+export type Config = TerrainStorageConfig
 
 const capacity = 200
 function terrainTelemetry() {
@@ -57,15 +56,50 @@ function positiveId(value: unknown) {
   return id
 }
 
+function containerId(param: string) {
+  try { return decodeURIComponent(param) } catch { throw new HttpDomainError(400, '容器标识无效。') }
+}
+
+function keyedFence<K>() {
+  const tails = new Map<K, Promise<void>>()
+  return async function run<T>(key: K, operation: () => Promise<T>) {
+    const current = (tails.get(key) ?? Promise.resolve()).then(operation)
+    const settled = current.then(() => {}, () => {})
+    tails.set(key, settled)
+    try { return await current }
+    finally { if (tails.get(key) === settled) tails.delete(key) }
+  }
+}
+
 type Endpoint = (req: IncomingMessage, param: string, url: URL, res: ServerResponse) => unknown
 type Route = [path: RegExp, methods: Record<string, Endpoint>]
+
+export function registerTerrainContributor(ctx: Context, service: Pick<SceneTerrainService, 'resolveForContainer'>) {
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'terrain', reloadMode: 'rebuild-slot', broadcastChannel: 'tunnel-terrain',
+    async resolveForLayout(ids) {
+      const resolved = await Promise.all(ids.map(id => service.resolveForContainer(id)))
+      const rows = resolved.filter(row => row !== null)
+      const containers = Object.fromEntries(rows.map(row => [row.containerId, {
+        revision: row.revision, versionId: row.asset.terrainVersionId, assetKey: row.asset.assetKey, bend: row.bend,
+      }]))
+      return { layoutState: { online: true, containers }, byContainer: Object.fromEntries(rows.map(row => {
+        const { terrainModelId, terrainVersionId, url, bytes, ...geometry } = row.asset
+        const { bend, extensionModuleUrl } = row
+        return [row.containerId, { data: { bend, extensionModuleUrl }, extensionModuleUrl,
+          assets: { [geometry.assetKey]: { url, bytes } },
+          geometries: [{ ...geometry, assetSource: 'terrain', modelId: terrainModelId, versionId: terrainVersionId }] }]
+      })) }
+    },
+  }))
+}
 
 export async function apply(ctx: Context, config: Config = {}) {
   const checkDuplicate = () => {
     if (ctx.get(terrainService, false)) throw new Error('地形插件已在当前作用域装配，请勿重复挂载。')
   }
   checkDuplicate()
-  const resources = await Promise.all([terrainConfigPanelModuleUrl, terrainExtensionModuleUrl, '/twin/terrain/assets/config-panel.css'].map(async path => {
+  const resources = await Promise.all([terrainConfigPanelModuleUrl, terrainContainerPanelModuleUrl, terrainExtensionModuleUrl, '/twin/terrain/assets/config-panel.css'].map(async path => {
     const filename = path.split('/').at(-1)!
     const body = await readFile(new URL('./web/terrain/' + filename, import.meta.url), 'utf8')
     const type = filename.endsWith('.css') ? 'text/css' : 'application/javascript'
@@ -74,12 +108,13 @@ export async function apply(ctx: Context, config: Config = {}) {
   const store = await openTerrainStore(config)
   const stopping = new AbortController()
   const requests = new Map<IncomingMessage, Promise<void>>()
+  const referenceWrites = new Set<Promise<unknown>>()
   try {
     ctx.effect(() => async () => {
       stopping.abort()
       // Wake stalled request-body iterators before waiting for their upload compensation and temporary-file cleanup.
       for (const req of requests.keys()) req.destroy()
-      await Promise.allSettled(requests.values())
+      await Promise.allSettled([...requests.values(), ...referenceWrites])
       await store.close()
     })
   } catch (error) {
@@ -89,16 +124,63 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   checkDuplicate()
 
-  let fallback: Pick<FormalContainer, 'id' | 'name'>[] | undefined
-  async function containers() {
-    const online = ctx.get(formalContainerDirectoryService)
-    if (online) return online.containers.map(({ id, name }) => ({ id, name }))
-    return fallback ??= (await loadFormalCatalog(config.catalogFile)).containers.map(({ id, name }) => ({ id, name: name.replace('|', '与') }))
+  function directory() {
+    const online = ctx.get(formalContainerDirectoryService, false)
+    if (!online) throw new HttpDomainError(503, '正式容器目录离线。')
+    return online
   }
+  function checkDirectory(captured: FormalContainerDirectoryService | undefined) {
+    if (ctx.get(formalContainerDirectoryService, false) !== captured) {
+      throw new HttpDomainError(409, '正式容器目录已变更，请刷新后重试。')
+    }
+  }
+  async function snapshot(online = ctx.get(formalContainerDirectoryService, false)) {
+    const state = await store.snapshot()
+    const containers = online ? (await online.listContainers()).map(({ id, name }) => ({ id, name })) : []
+    checkDirectory(online)
+    const ids = new Set(containers.map(row => row.id))
+    const orphans = online ? state.bindings.filter(row => !ids.has(row.containerId)) : []
+    return { ...state, containers, directoryOnline: Boolean(online), orphans }
+  }
+  const containerFence = keyedFence<string>()
+  async function saveBinding(req: IncomingMessage, param: string) {
+    const id = containerId(param)
+    const input = await readInput(req)
+    const live = directory()
+    const observed = await store.bindingRevision(id)
+    const exists = await live.hasContainer(id)
+    checkDirectory(live)
+    if (!exists) throw new HttpDomainError(404, '找不到正式场景容器。')
+    return containerFence(id, async () => {
+      const present = await live.hasContainer(id)
+      checkDirectory(live)
+      if (!present) throw new HttpDomainError(409, '容器已删除，请刷新后重试。')
+      return store.bind(id, input, observed, () => checkDirectory(live))
+    })
+  }
+  const registry = ensureContainerConfigRegistry(ctx)
+  ctx.effect(() => registry.register({
+    id: 'terrain', title: '地形', order: 20, panelModuleUrl: terrainContainerPanelModuleUrl,
+    async describeContainerBinding(id) {
+      const binding = await store.readBinding(id)
+      return binding ? binding.name + (binding.enabled ? '' : '（已停用）') : null
+    },
+    cleanupContainerBinding(id) {
+      const online = ctx.get(formalContainerDirectoryService, false)
+      return store.cleanupBinding(id, () => checkDirectory(online))
+    },
+  }))
   const guards = new Map<string, TerrainReferenceGuard>()
   const service: SceneTerrainService = {
     resolveForContainer: id => store.resolveForContainer(id),
     listPublishedModels: () => store.listPublishedModels(),
+    async withModelReferenceFence(id, operation) {
+      if (stopping.signal.aborted) throw new HttpDomainError(503, '地形插件正在停用。')
+      const writing = store.withModelReferenceFence(id, operation)
+      referenceWrites.add(writing)
+      try { return await writing }
+      finally { referenceWrites.delete(writing) }
+    },
     registerReferenceGuard(guard) {
       if (guards.has(guard.id)) throw new Error('地形引用守卫已登记：' + guard.id)
       guards.set(guard.id, guard)
@@ -106,6 +188,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   }
   ctx.provide(terrainService, service)
+  registerTerrainContributor(ctx, service)
   for (const { path, body, type } of resources) {
     ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
       headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' },
@@ -113,15 +196,16 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   const telemetry = terrainTelemetry()
   const routes: Route[] = [
-    [/^$/, { GET: async () => ({ ...await store.snapshot(), containers: await containers() }) }],
+    [/^$/, { GET: () => snapshot() }],
     [/^\/models$/, { POST: async req => store.createModel((await readInput(req)).name) }],
     [/^\/models\/([^/]+)$/, { DELETE: async (req, param) => {
       const id = positiveId(param)
       const { expectRevision } = await readInput(req)
-      const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
-      const blocked = reasons.filter(reason => reason !== null)
-      if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
-      await store.deleteModel(id, expectRevision)
+      await store.deleteModel(id, expectRevision, async () => {
+        const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
+        const blocked = reasons.filter(reason => reason !== null)
+        if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
+      })
       telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
       return { id }
     } }],
@@ -145,11 +229,37 @@ export async function apply(ctx: Context, config: Config = {}) {
         await pipeline(file.stream, res, { signal: stopping.signal })
       },
     }],
-    [/^\/containers\/([^/]+)$/, { PUT: async (req, param) => {
-      let id: string
-      try { id = decodeURIComponent(param) } catch { throw new HttpDomainError(400, '容器标识无效。') }
-      if (!(await containers()).some(row => row.id === id)) throw new HttpDomainError(404, '找不到正式场景容器。')
-      return store.bind(id, await readInput(req))
+    [/^\/instances$/, { POST: async req => store.createInstance(await readInput(req)) }],
+    [/^\/instances\/([^/]+)\/copy$/, { POST: async (req, id) => store.createInstance(await readInput(req), id) }],
+    [/^\/instances\/([^/]+)$/, {
+      PUT: async (req, id) => store.updateInstance(id, await readInput(req)),
+      DELETE: async (req, id) => store.deleteInstance(id, (await readInput(req)).expectRevision),
+    }],
+    [/^\/containers\/([^/]+)$/, {
+      GET: (_req, param) => store.readBinding(containerId(param)),
+      PUT: saveBinding,
+      DELETE: async (req, param) => {
+        const { expectRevision } = await readInput(req)
+        const id = containerId(param)
+        await containerFence(id, () => store.unbind(id, positiveId(expectRevision)))
+        return {}
+      },
+    }],
+    [/^\/orphans\/cleanup$/, { POST: async req => {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0) await readInput(req)
+      const online = directory()
+      const { orphans } = await snapshot(online)
+      const removed: string[] = []
+      for (const row of orphans) {
+        await containerFence(row.containerId, async () => {
+          const exists = await online.hasContainer(row.containerId)
+          checkDirectory(online)
+          if (exists) return
+          await store.unbind(row.containerId, row.revision, () => checkDirectory(online))
+          removed.push(row.containerId)
+        })
+      }
+      return { removed }
     } }],
     [/^\/telemetry$/, {
       GET: () => telemetry.read(),
@@ -201,11 +311,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     topology: () => terrainTopology(store.mode, Boolean(ctx.get(formalContainerDirectoryService))),
     architecture: () => architectureOf('terrain'),
     profileConfigSpecs: () => ({
-      description: '设置独立仓储、上传上限和备用容器目录。',
+      description: '设置独立仓储和上传上限。',
       fields: [
         { key: 'storageConfigFile', description: '含数据库和对象库连接配置的文件路径。' },
         { key: 'stateFile', description: '本地回退使用的 SQLite 文件。' },
-        { key: 'catalogFile', description: '正式容器目录服务离线时使用的目录。' },
         { key: 'maxUploadBytes', description: '单个 GLB 的最大字节数，默认 1 GiB。' },
       ],
     }),

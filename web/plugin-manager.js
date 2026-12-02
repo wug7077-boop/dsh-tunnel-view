@@ -203,12 +203,16 @@ async function change(plugin, button) {
     const data = await request(`${api}/${plugin.id}/${plugin.action}?${params}`, { method: 'POST' })
     accept(data)
     const next = data.plugins.find(row => row.id === plugin.id)
-    if (plugin.id === 'terrain' && typeof BroadcastChannel !== 'undefined' &&
+    if (typeof BroadcastChannel !== 'undefined' &&
         ((plugin.action === 'enable' && next?.status === 'running') ||
          (plugin.action === 'disable' && next?.status === 'disabled'))) {
-      const channel = new BroadcastChannel('tunnel-terrain')
-      channel.postMessage({ type: 'plugin-state-changed' })
-      channel.close()
+      const names = ['tunnel-scene-contributors']
+      if (plugin.id === 'terrain') names.push('tunnel-terrain')
+      for (const name of names) {
+        const channel = new BroadcastChannel(name)
+        channel.postMessage({ type: 'plugin-state-changed', pluginId: plugin.id })
+        channel.close()
+      }
     }
     announceChange(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。`)
   } catch (error) {

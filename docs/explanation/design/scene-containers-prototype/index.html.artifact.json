@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "正式场景容器装配总控台",
+  "entry": "docs/explanation/design/scene-containers-prototype/index.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "console.css",
+    "open-design.css",
+    "line-query.css",
+    "workspace-menu.js"
+  ],
+  "createdAt": "2026-12-02T09:35:49.987Z",
+  "updatedAt": "2026-12-02T09:35:49.987Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "metadata": {
+    "brief": {
+      "text": "沿用工作台导航与设计令牌，容器目录与布局双栏装配，空间与模型为默认页签。"
+    }
+  }
+}

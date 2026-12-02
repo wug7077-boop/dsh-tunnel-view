@@ -19,6 +19,10 @@
       "types": "./dist/formal-scene-contract.d.ts",
       "default": "./dist/formal-scene-contract.js"
     },
+    "./slot-contributor-contract": {
+      "types": "./dist/slot-contributor-contract.d.ts",
+      "default": "./dist/slot-contributor-contract.js"
+    },
     "./container-config-contract": {
       "types": "./dist/container-config-contract.d.ts",
       "default": "./dist/container-config-contract.js"
@@ -115,13 +119,19 @@
   "files": [
     "dist",
     "!dist/web/seedthree-viewport.js",
+    "!dist/web/config-panel.*",
+    "!dist/web/viewport-extension.js",
     "web",
     "!web/scene-viewport.js",
     "!web/verification-viewport.js",
     "!web/viewport-core.js",
     "!web/viewport-extension.js",
     "!web/viewport-interaction",
+    "!web/image-adjustments",
+    "!web/plugin-instance-panels.js",
     "!web/terrain",
+    "!web/environment",
+    "fixtures/scene-verification/environment-presets.json",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",

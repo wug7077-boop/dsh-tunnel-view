@@ -33,12 +33,21 @@ test('地形消息和前台核对处理首次加载竞争及后续修订 @packed
   let requests = 0
   let revision = 0
   const releaseFirst = Promise.withResolvers()
+  // 此装配可以没有地形插件；模拟其声明，并让新旧响应字段共享同一修订。
+  const terrain = { key: 'terrain', reloadMode: 'rebuild-slot', broadcastChannel: 'tunnel-terrain' }
+  const withTerrain = (rows, entry) => [...rows.filter(row => row.key !== terrain.key), entry]
+  await page.route('**/twin/api/formal-scene/contributors', async route => {
+    const response = await route.fetch()
+    const { contributors } = await response.json()
+    await route.fulfill({ response, json: { contributors: withTerrain(contributors, terrain) } })
+  })
   await page.route('**/twin/api/formal-scene?layout=*', async route => {
     const number = ++requests
     const response = await route.fetch()
     const data = await response.json()
     // 每次响应有新的槽位 id，只有采纳这份布局时 DOM 才会被替换。
     data.terrainState = { online: true, containers: { 'scene-s0': { revision } } }
+    data.contributors = withTerrain(data.contributors, { ...terrain, layoutState: data.terrainState })
     if (number === 1) await releaseFirst.promise
     await route.fulfill({ response, json: data }).catch(error => {
       if (number !== 1) throw error
@@ -151,6 +160,8 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
     if (value === null) await original.check()
     else {
       await original.uncheck()
+      await expect(settings.locator('#container-hit-summary')).toHaveText('请选择空间节点。')
+      await expect(settings.getByRole('button', { name: '保存空间绑定' })).toBeDisabled()
       await nodes.selectOption(value)
     }
     await settings.getByRole('button', { name: '保存空间绑定' }).click()
@@ -169,6 +180,51 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
   expect(bound.context).toBe('webgl2')
   expect(Number(bound.metrics.triangles)).toBeGreaterThan(0)
   expect(Number(bound.metrics.mountedCount)).toBe(1)
+})
+
+test('复用容器按选中的布局槽位显示原场景范围和模型 @packed', async ({ page }) => {
+  const { model } = await ensureModel(base)
+  const layoutsPath = '/twin/api/formal-scene/layouts'
+  const extra = must(await call(base, layoutsPath, { method: 'POST', body: {
+    name: '复用分段容器', slots: [{ containerId: 'scene-s2', name: '全线资产' }],
+  } }), 200, '新建复用布局').body
+  try {
+    await page.goto('/twin/scene-containers?container=scene-s2')
+    const choice = page.getByLabel('预览槽位')
+    const scope = page.locator('#container-space-current')
+    const rows = page.locator('#container-hit-list tr')
+    for (const [layout, slot, label, scopeText, modelIds] of [
+      ['layout-work', 'screen-b', '作业三格 · 分段 · 分段 #5117', '#5117', []],
+      [extra.id, 'screen-a', '复用分段容器 · 全线资产 · 无主题限定', '田东隧道右线', [model.id]],
+    ]) {
+      const board = must(await call(base, '/twin/api/formal-scene?layout=' + layout), 200, '读取布局').body
+      const geometries = board.slots.find(row => row.baseline.slot.id === slot).geometries
+      expect([...new Set(geometries.map(item => item.modelId))]).toEqual(modelIds)
+      const response = page.waitForResponse(response => {
+        if (!response.url().endsWith(bindingPath + '/preview')) return false
+        const body = response.request().postDataJSON()
+        return body.layout === layout && body.slot === slot && body.spaceIds === null
+      })
+      await choice.selectOption({ label })
+      expect((await response).status()).toBe(200)
+      await expect(choice.locator('option:checked')).toHaveText(label)
+      await expect(scope).toContainText(scopeText)
+      await expect(rows).toHaveCount(modelIds.length)
+      if (modelIds.length) await expect(rows.first()).toContainText(model.name + ' #' + model.id)
+      else await expect(page.locator('#container-hit-summary')).toHaveText('当前选择没有命中任何模型。')
+    }
+    for (const [width, height] of [[1440, 1000], [390, 844]]) {
+      await page.setViewportSize({ width, height })
+      const bounds = await page.evaluate(() => {
+        const sidebar = document.querySelector('.admin-sidebar').getBoundingClientRect()
+        const main = document.querySelector('main').getBoundingClientRect()
+        return { width: document.documentElement.scrollWidth, overlap: sidebar.right > main.left && sidebar.bottom > main.top }
+      })
+      expect(bounds).toEqual({ width, overlap: false })
+    }
+  } finally {
+    must(await call(base, layoutsPath, { method: 'DELETE', body: { id: extra.id, expectRevision: extra.revision } }), 200, '清理复用布局')
+  }
 })
 
 const placementPath = '/twin/api/spaces/placements'
@@ -213,7 +269,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
   let settings
   try {
     const [right, next] = segments.map(row => row.tagId)
-    const appended = await place(next, '二段摆放', { kind: 'world', position: [214, 70, 270], rotation: [0, 0, 0] })
+    const appended = await place(next, '二段摆放' + '通风设备检修通道'.repeat(5), { kind: 'world', position: [214, 70, 270], rotation: [0, 0, 0] })
     const excluded = await place(leftSegments[0].tagId, '左线摆放', { kind: 'world', position: [-36, 70, 338], rotation: [0, 0, 0] })
     const pending = await place(next, '尚未定位的摆放', null)
     await openBoard(page, '/twin/scene-overview')
@@ -239,7 +295,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     settings.on('response', response => finish(response.request()))
     settings.on('requestfailed', finish)
     const settle = async draft => {
-      await expect.poll(() => previews.draft).toEqual(draft)
+      await expect.poll(() => previews.draft).toEqual({ ...draft, layout: 'layout-overview', slot: 'screen-a' })
       await expect.poll(() => previews.done).toBe(true)
     }
     const previewOf = async draft => (await must(await call(base, bindingPath + '/preview', { method: 'POST', body: draft }), 200, '预览命中清单')).body
@@ -276,6 +332,14 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
       '#' + hitModel.versionId, '2', '空间命中与追加', [right, next].map(pathOf).join('；'), '—'])
     // 手机宽度下，已选了长名称摆放的多选列表和清单都不把页面撑出横向滚动。
     await settings.setViewportSize({ width: 390, height: 844 })
+    for (const [kind, placement] of [['exclude', excluded], ['include', appended]]) {
+      const selector = '#container-' + kind + '-placements'
+      await expect(settings.locator(selector + ' option:checked')).toHaveAttribute('title', new RegExp(placement.name))
+      const caption = settings.locator(selector + '-caption')
+      await expect(caption).toBeVisible()
+      await expect(caption).toContainText(placement.name)
+      expect(await caption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
     expect(await settings.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
     await recordShot(testInfo, 'container-hit-list-390', await settings.screenshot({ fullPage: true }))
     await settings.setViewportSize({ width: 1440, height: 900 })
@@ -474,5 +538,306 @@ test('AC3：全线与作业三屏按摆放描边、换选、清除并在指定�
     for (const row of created) {
       must(await call(base, `${placementPath}/${row.id}`, { method: 'DELETE', body: { expectRevision: row.revision } }), 200, '清理测试摆放')
     }
+  }
+})
+
+test('自定义左右双格在窄屏纵向排列，停用容器在自己的格内提示 @packed', async ({ page }) => {
+  const path = '/twin/api/formal-scene/layouts'
+  const { body: layout } = must(await call(base, path, { method: 'POST', body: { name: '双格检查', gridTemplate: 'dual-h',
+    slots: ['scene-s0', 'scene-s1'].map(containerId => ({ containerId })) } }), 200, '新建布局')
+  try {
+    // 正常保存会拒绝停用已被引用的容器。模拟历史布局里失效的一个槽位。
+    await page.route('**/twin/api/formal-scene?layout=' + layout.id, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[1].placeholder = '槽位引用的容器已停用或不存在。'
+      await route.fulfill({ response, json: data })
+    })
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const board = page.locator('#formal-board')
+    await expect(board).toHaveAttribute('data-grid-template', 'dual-h')
+    const parts = board.locator('.formal-part')
+    await expect(parts.nth(1).locator('.formal-error')).toHaveText('槽位引用的容器已停用或不存在。')
+    const [left, right] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(right.x).toBeGreaterThan(left.x)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const [top, bottom] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(bottom.x).toBe(top.x)
+    expect(bottom.y).toBeGreaterThan(top.y)
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除布局')
+  }
+})
+
+test('在线槽位已换绑时拒绝操作旧容器并刷新页面内布局 @packed', async ({ page }) => {
+  await ensureModel(base)
+  const path = '/twin/api/formal-scene/layouts'
+  let layout = must(await call(base, path, { method: 'POST', body: {
+    name: '在线换绑', slots: [{ containerId: 'scene-s0' }],
+  } }), 200, '新建单格布局').body
+  try {
+    const boardApi = '/twin/api/formal-scene?layout=' + layout.id
+    const current = must(await call(base, boardApi), 200, '读取容器代号').body.slots[0].baseline.container.generation
+    // 首次响应模拟仍显示同编号前一代的页面，刷新时返回服务器当前数据。
+    await page.route('**' + boardApi, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[0].baseline.container.generation = 'retired'
+      await route.fulfill({ response, json: data })
+    }, { times: 1 })
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const part = page.locator('.formal-part')
+    await expect(part).toHaveAttribute('data-container', 'scene-s0')
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    await expect(part).toHaveAttribute('data-container-generation', 'retired')
+    const stale = await page.evaluate(async ({ path, layoutId, current }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s0', containerGeneration: current, object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id, current })
+    expect(stale.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container-generation', current)
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    layout = must(await call(base, path, { method: 'PATCH', body: {
+      id: layout.id, expectRevision: layout.revision, slots: [{ containerId: 'scene-s1' }],
+    } }), 200, '换绑槽位').body
+    const result = await page.evaluate(async ({ path, layoutId }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s1', object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id })
+    expect(result.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container', 'scene-s1')
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除换绑布局')
+  }
+})
+
+test('正式容器装配台保存容器、镜头与自定义布局 @packed', async ({ page, monitor }) => {
+  const stageRequests = []
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/twin/api/scene-stage')) stageRequests.push(request.url())
+  })
+  await page.goto('/twin/scene-containers')
+  const status = page.locator('#container-status')
+  const dialog = page.getByRole('dialog')
+  await page.getByText('新建容器', { exact: true }).click()
+  await page.locator('#create-name').fill('工区试装')
+  await page.locator('#create-save').click()
+  await expect(status).toHaveText('已创建容器。')
+  await page.locator('#rename').click()
+  await dialog.getByLabel('新名称').fill('试装工区 A')
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(page.locator('#formal-container-name')).toHaveText('试装工区 A')
+  const originalScope = page.locator('#container-space-original')
+  await expect(originalScope).toBeChecked()
+  const spaces = page.locator('#container-space')
+  const draftSpace = await spaces.locator('option').first().getAttribute('value')
+  await originalScope.uncheck()
+  await spaces.selectOption(draftSpace)
+  await page.getByRole('button', { name: '基础与镜头' }).click()
+  await page.locator('#add-camera').click()
+  await page.getByLabel('镜头名称').fill('工区入口')
+  await page.locator('#formal-layout').selectOption('')
+  await page.locator('#layout-name').fill('临时双屏')
+  await page.locator('#grid').selectOption('dual-h')
+  await page.locator('#layout-slots select').last().selectOption({ label: '试装工区 A' })
+  await page.locator('#save-layout').click()
+  await expect(status).toHaveText('已保存布局。')
+  await expect(page.locator('#open-layout')).toHaveAttribute('href', /\/twin\/scene\?layout=.+/)
+  await expect(originalScope).not.toBeChecked()
+  await expect(spaces).toHaveValues([draftSpace])
+  await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
+  await page.locator('#layout-name').fill('未保存的布局名称')
+  await page.locator('#grid').selectOption('quad')
+  await page.locator('#layout-slots select').last().selectOption({ label: '试装工区 A' })
+  await page.locator('#save-cameras').click()
+  await expect(status).toHaveText('已保存镜头预设。')
+  await expect(page.locator('#layout-name')).toHaveValue('未保存的布局名称')
+  await expect(page.locator('#grid')).toHaveValue('quad')
+  await expect(page.locator('#layout-slots select').last().locator('option:checked')).toHaveText('试装工区 A')
+  const id = new URL(page.url()).searchParams.get('container')
+  monitor.expectStatus('PATCH', bindingPath + '?id=' + id, 409)
+  await page.locator('#toggle').click()
+  await expect(status).toHaveText('请先更换布局中引用此容器的槽位。')
+  await page.locator('#remove-layout').click()
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(status).toHaveText('已删除布局。')
+  // 模拟外部插件的绑定摘要；最终确认仍交给实包删除端点。
+  const confirmations = []
+  await page.route('**' + bindingPath + '?id=' + id, async route => {
+    if (route.request().method() !== 'DELETE') return route.continue()
+    const { confirm } = route.request().postDataJSON()
+    confirmations.push(confirm)
+    if (confirm) return route.continue()
+    await route.fulfill({ json: { requiresConfirmation: true, bindings: [{ pluginId: 'mock', title: '测试插件', summary: '工区实例' }] } })
+  })
+  await page.locator('#remove').click()
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(dialog).toContainText('测试插件 · 工区实例')
+  await dialog.getByText('确认', { exact: true }).click()
+  await expect(status).toHaveText('已删除容器。')
+  await expect(page.locator('#container-list')).not.toContainText('试装工区 A')
+  expect(stageRequests).toEqual([])
+  expect(confirmations).toEqual([false, true])
+})
+
+test('可卸载的容器插槽在切换和注销后中止并清理 @packed', async ({ page }) => {
+  const panelModuleUrl = '/twin/test-container-slot.js'
+  const contribution = { id: 'test', pluginId: 'test', title: '测试面板', order: 10, panelModuleUrl }
+  const registered = new Map()
+  // 服务端登记和序列化由路由集成测试覆盖；浏览器从实包目录读取在线描述。
+  await page.route('**/twin/api/formal-scene/container-slots', async route => {
+    const response = await route.fetch()
+    const { slots } = await response.json()
+    await route.fulfill({ response, json: { slots: [...slots, ...registered.values()] } })
+  })
+  await page.route('**' + panelModuleUrl, route => route.fulfill({ contentType: 'text/javascript', body: `
+    export function mountContainerConfigPanel(host, { containerId, signal }) {
+      host.textContent = containerId
+      window.releases ??= []
+      return () => window.releases.push([containerId, signal instanceof AbortSignal && signal.aborted])
+    }
+  ` }))
+  await page.goto('/twin/scene-containers?container=scene-s0')
+  const tab = page.getByRole('button', { name: '测试面板' })
+  await expect(page.locator('#container-list button').first()).toBeVisible()
+  await expect(tab).toHaveCount(0)
+  registered.set(contribution.id, contribution)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
+  await page.locator('#save-layout').click()
+  await expect(page.locator('#container-status')).toHaveText('已保存布局。')
+  expect(await page.evaluate(() => window.releases)).toEqual([])
+  await page.getByRole('button', { name: '基础与镜头' }).click()
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s0')
+  await page.locator('#container-list button').nth(1).click()
+  await expect(page.getByRole('button', { name: '空间与模型' })).toHaveAttribute('aria-pressed', 'true')
+  await tab.click()
+  await expect(page.locator('#plugin-panel')).toHaveText('scene-s1')
+  registered.delete(contribution.id)
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(tab).toHaveCount(0)
+  expect(await page.evaluate(() => window.releases)).toEqual([['scene-s0', true], ['scene-s0', true], ['scene-s1', true]])
+})
+
+
+test('模块地址不在同源 /twin/ 下时在页内提示 @packed', async ({ page }) => {
+  const paths = ['/demo-panel.js', '/twin/../evil.js', 'https://example.invalid/twin/panel.js',
+    'data:text/javascript,export default 1', 'javascript:void(0)', 'blob:' + base + '/twin/test']
+  const slots = paths.map((panelModuleUrl, order) => ({ id: 'invalid-' + order, title: '地址样例 ' + order, panelModuleUrl, order }))
+  await page.route('**/twin/api/formal-scene/container-slots', route => route.fulfill({ json: { slots } }))
+  await page.goto('/twin/scene-containers')
+  for (const slot of slots) {
+    await page.getByRole('button', { name: slot.title }).click()
+    await expect(page.locator('#plugin-panel')).toHaveText('无法打开配置面板：模块须位于同源 /twin/ 路径下。')
+  }
+})
+
+test('目录载入前与 503 失败后保持编辑控件隐藏 @packed', async ({ page, monitor }) => {
+  const path = '/twin/api/formal-scene/layouts'
+  monitor.expectStatus('GET', path, 503)
+  const pending = Promise.withResolvers()
+  await page.route('**' + path, async route => {
+    await pending.promise
+    await route.fulfill({ status: 503, json: { error: '目录暂不可用。' } })
+  })
+  await page.goto('/twin/scene-containers', { waitUntil: 'domcontentloaded' })
+  try {
+    await expect(page.locator('.settings')).toBeHidden()
+  } finally { pending.resolve() }
+  await expect(page.locator('#container-status')).toHaveText('目录暂不可用。')
+  for (const id of ['rename', 'toggle', 'remove', 'create-save', 'save-layout', 'container-filter', 'tabs']) {
+    await expect(page.locator('#' + id)).toBeHidden()
+  }
+})
+
+test('两个会话交错保存布局、镜头和空间时保留原表单修订 @packed', async ({ page, request: peer, monitor }) => {
+  const layoutsPath = '/twin/api/formal-scene/layouts'
+  const json = async pending => {
+    const response = await pending
+    expect(response.ok(), await response.text()).toBe(true)
+    return response.json()
+  }
+  const camera = name => ({ name, position: [1, 2, 3], target: [0, 0, 0] })
+  const container = await json(peer.post(bindingPath, { data: { name: '并发编辑容器', cameras: [camera('近景'), camera('远景')] } }))
+  const containerPath = bindingPath + '?id=' + container.id
+  const layout = await json(peer.post(layoutsPath, { data: { name: '并发编辑布局', slots: [{ containerId: container.id }] } }))
+  const layoutPath = layoutsPath + '?id=' + layout.id
+  const status = page.locator('#container-status')
+  const open = async () => {
+    await page.goto('/twin/scene-containers?container=' + container.id)
+    await page.locator('#formal-layout').selectOption(layout.id)
+  }
+  const submitExpectConflict = async (button, method, path, revision) => {
+    monitor.expectStatus(method, path, 409)
+    const pending = page.waitForResponse(response => response.url() === base + path && response.request().method() === method)
+    await page.locator(button).click()
+    const response = await pending
+    expect(response.request().postDataJSON().expectRevision).toBe(revision)
+    expect(response.status()).toBe(409)
+    await expect(status).toHaveText((await response.json()).error)
+  }
+  const rename = async name => {
+    await page.locator('#rename').click()
+    await page.getByRole('dialog').getByLabel('新名称').fill(name)
+    await page.getByRole('dialog').getByText('确认', { exact: true }).click()
+    await expect(status).toHaveText('已更新容器名称。')
+  }
+  try {
+    // A 尚未提交的布局仍引用测试容器；B 先把槽位换成 scene-s1。
+    await open()
+    await page.locator('#layout-name').fill('A 的布局草稿')
+    const rebound = await json(peer.put(layoutPath, { data: { slots: [{ containerId: 'scene-s1' }], expectRevision: layout.revision } }))
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    await page.locator('#save-cameras').click()
+    await expect(status).toHaveText('已保存镜头预设。')
+    await submitExpectConflict('#save-layout', 'PUT', layoutPath, layout.revision)
+    expect(await json(peer.get(layoutPath))).toEqual(rebound)
+
+    // A 和 B 分别改动镜头列表中的不同元素；整表提交必须检测冲突。
+    await open()
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    const cameras = page.getByLabel('镜头名称')
+    await cameras.first().fill('A 的近景')
+    const before = await json(peer.get(containerPath))
+    const changed = await json(peer.patch(containerPath, { data: {
+      cameras: [before.cameras[0], camera('B 的远景')], expectRevision: before.revision,
+    } }))
+    await page.locator('#save-layout').click()
+    await expect(status).toHaveText('已保存布局。')
+    await submitExpectConflict('#save-cameras', 'PATCH', containerPath, before.revision)
+    expect(await json(peer.get(containerPath))).toEqual(changed)
+    await rename('A 已保存名称')
+    await submitExpectConflict('#save-cameras', 'PATCH', containerPath, before.revision)
+    expect((await json(peer.get(containerPath))).cameras).toEqual(changed.cameras)
+
+    // 重新载入后，相邻属性保存只推进共享修订；没有第三方镜头改动，可提交草稿。
+    await open()
+    await page.getByRole('button', { name: '基础与镜头' }).click()
+    await cameras.first().fill('A 的新近景')
+    await rename('再次改名')
+    await page.locator('#save-cameras').click()
+    await expect(status).toHaveText('已保存镜头预设。')
+    expect((await json(peer.get(containerPath))).cameras.map(row => row.name)).toEqual(['A 的新近景', 'B 的远景'])
+
+    // 空间表单使用目录修订，两位操作者选不同的空间。
+    await open()
+    const directory = await json(peer.get(bindingPath))
+    const [first, second] = directory.spaces
+    await page.locator('#container-space-original').uncheck()
+    await page.locator('#container-space').selectOption(String(first.id))
+    const bound = await json(peer.post(bindingPath, { data: { id: container.id, spaceIds: [second.id], expectRevision: directory.revision } }))
+    await page.locator('#save-layout').click()
+    await expect(status).toHaveText('已保存布局。')
+    await submitExpectConflict('#container-space-save', 'POST', bindingPath, directory.revision)
+    const after = await json(peer.get(bindingPath))
+    expect(after.revision).toBe(bound.revision)
+    expect(after.containers.find(row => row.id === container.id).spaceIds).toEqual([second.id])
+  } finally {
+    await json(peer.delete(layoutPath, { data: { expectRevision: (await json(peer.get(layoutPath))).revision } }))
+    await json(peer.delete(containerPath, { data: { expectRevision: (await json(peer.get(containerPath))).revision, confirm: true } }))
   }
 })

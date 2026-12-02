@@ -160,7 +160,7 @@ function attachPicking(viewport, config, revision) {
 }
 
 // 一个大屏布局只订阅一次。安装或撤下监听器时保留每格的画布、模型和镜头。
-export function watchViewportInteraction(initial, install, signal) {
+export function watchViewportInteraction(initial, install, signal, subscribe = true) {
   const watcher = new AbortController()
   const watching = AbortSignal.any([signal, watcher.signal])
   let revision
@@ -169,7 +169,12 @@ export function watchViewportInteraction(initial, install, signal) {
     if (!Number.isSafeInteger(snapshot?.revision)) throw new Error('视口交互配置缺少有效修订。')
     if (snapshot.revision === revision) return
     const config = parseViewportInteractionConfig(snapshot.config)
-    install(viewport => attachPicking(viewport, resolveViewportInteractionConfig(config, viewport.containerId), snapshot.revision))
+    const disabled = new Set(Object.entries(snapshot.containerConfigs ?? {}).filter(([, policy]) => !policy).map(([id]) => id))
+    install(viewport => {
+      const policy = Object.hasOwn(snapshot.containerConfigs ?? {}, viewport.containerId)
+        ? snapshot.containerConfigs[viewport.containerId] : resolveViewportInteractionConfig(config, viewport.containerId)
+      if (policy) return attachPicking(viewport, policy, snapshot.revision)
+    }, disabled)
     revision = snapshot.revision
   }
 
@@ -204,13 +209,21 @@ export function watchViewportInteraction(initial, install, signal) {
   }
 
   apply(initial)
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-viewport-interaction') : null
+  const channel = subscribe && typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-viewport-interaction') : null
   channel?.addEventListener('message', refresh, { signal: watching })
   document.addEventListener('visibilitychange', refreshWhenVisible, { signal: watching })
   const timer = setInterval(refreshWhenVisible, 15000)
   watching.addEventListener('abort', () => {
-    clearInterval(timer)
     channel?.close()
+    clearInterval(timer)
   }, { once: true })
   refreshWhenVisible()
+  return {
+    alive: () => !watching.aborted,
+    refresh,
+    update(next) {
+      pending?.abort()
+      apply(next)
+    },
+  }
 }

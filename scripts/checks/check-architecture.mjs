@@ -25,23 +25,24 @@ const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'r
 const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
   ...['domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
-    'scene-environment-contract', 'formal-scene-contract', 'container-config-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
+    'scene-environment-contract', 'formal-scene-contract', 'container-config-contract', 'slot-contributor-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
     'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract', 'plugin-detail-contract',
     'viewport-interaction-contract', 'viewport-interaction-rules', 'terrain-contract', 'terrain-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
-    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'plugin-storage', 'glb-inspect', 'storage-settings']
+    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query', 'mileage-config-store', 'mileage-config-http'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
-  ...[environment, 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
-  ...[formal, 'src/formal-scene.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
+  ...[environment, 'src/environment-store.ts', 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
+  ...[formal, 'src/formal-scene.ts', 'src/formal-scene-store.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
     'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts', 'src/formal-dialogue-capabilities.ts'].map(m => [m, 'L3:formal']),
   ...[verification, 'src/scene-verification.ts', 'src/scene-stage.ts', 'src/scene-presets.ts'].map(m => [m, 'L3:verification']),
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
+  ['src/image-adjustments-store.ts', 'L3:imageAdjustments'],
   ...viewportInteractionPrivate.map(m => [m, 'L3:viewportInteraction']),
   ...terrainPrivate.map(m => [m, 'L3:terrain']),
   ...['src/dialogue-workbench-plugin.ts', 'src/dialogue-workbench.ts', 'src/dialogue-workbench-store.ts']
@@ -82,7 +83,7 @@ const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/sr
 // e2e 是黑盒回归：只经 Node 内置模块、Playwright、e2e 内模块与两个包的公开导出协作，读取 tarball 与公开资源靠路径字符串，不靠导入。
 const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与两个包的公开导出，不穿透到主包或渲染包的源码。'
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
-  ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'container-config-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
+  ...['legacy-bundle', 'formal-scene', 'formal-scene-contract', 'container-config-contract', 'slot-contributor-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
     'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager',
     'dictionaries', 'dictionaries-contract', 'plugin-detail-contract', 'viewport-interaction', 'viewport-interaction-contract', 'terrain', 'terrain-contract']
@@ -129,8 +130,8 @@ function boundaries(modules) {
       rejects: target => /formal-|scene-image-adjustments\.|gltf-primitive-identity\.|viewport-interaction[.-]|viewport-extension\./.test(target) || seedthreeImplementation(target) },
     { from: [main], rule: '主插件通过环境服务契约取数，避免引用环境插件实现。',
       rejects: target => target === environment },
-    { from: [environment], rule: '环境插件独立装配，避免依赖主插件、HTTP 路由与资产存储。',
-      rejects: target => /^src\/(index\.ts|admin-pages\.ts|environment-preset-admin\.ts|formal-scene\.ts|scene-(stage|verification)\.ts|linear-span-query\.ts|web-resource\.ts|management\/)/.test(target) },
+    { from: [environment], rule: '环境插件独立装配，避免依赖主插件与资产存储。',
+      rejects: target => /^src\/(index\.ts|admin-pages\.ts|formal-scene\.ts|scene-(stage|verification)\.ts|linear-span-query\.ts|management\/)/.test(target) },
     { from: [verification], rule: '验证插件独立装配，通过共享资源和契约协作。',
       rejects: target => /^src\/(index\.ts|formal-scene\.ts|environment-preset-admin\.ts|scene-environment-plugin\.ts|management\/)/.test(target) },
     { from: ['src/formal-scene.ts', 'src/environment-preset-admin.ts'], rule: '正式场景和预设管理通过目录契约读取验证信息。',
@@ -179,6 +180,7 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/legacy-bundle') return legacyBundle
   if (specifier === 'dsh-tunnel-view/formal-scene') return formal
   if (specifier === 'dsh-tunnel-view/formal-scene-contract') return 'src/formal-scene-contract.ts'
+  if (specifier === 'dsh-tunnel-view/slot-contributor-contract') return 'src/slot-contributor-contract.ts'
   if (specifier === 'dsh-tunnel-view/container-config-contract') return 'src/container-config-contract.ts'
   if (specifier === 'dsh-tunnel-view/workspace-shell-contract') return 'src/workspace-shell-contract.ts'
   if (specifier === 'dsh-tunnel-view/assets') return assets

@@ -3,8 +3,7 @@ import type { TerrainBendConfig } from './terrain-contract.js'
 
 type Vector = [number, number, number]
 
-export interface NormalizedTerrainBinding {
-  enabled: boolean
+export interface TerrainInstanceParameters {
   modelId: number | null
   meshPattern?: string
   position: Vector
@@ -35,15 +34,14 @@ function vector(value: unknown, label: string): Vector {
   return [value[0], value[1], value[2]]
 }
 
-export function normalizeTerrainBinding(input: unknown): NormalizedTerrainBinding {
-  const { enabled, modelId, meshPattern, position, rotation, bend } = asRecord(input)
-  if (typeof enabled !== 'boolean' || (modelId !== null && (!finite(modelId) || !Number.isSafeInteger(modelId) || modelId < 1))) {
-    throw new HttpDomainError(400, '请提供有效的启用状态与地形模型标识。')
+export function normalizeInstanceParameters(input: unknown): TerrainInstanceParameters {
+  const { modelId, meshPattern, position, rotation, bend } = asRecord(input)
+  if (modelId !== null && (!finite(modelId) || !Number.isSafeInteger(modelId) || modelId < 1)) {
+    throw new HttpDomainError(400, '请提供有效的地形模型标识。')
   }
-  if (enabled && modelId === null) throw new HttpDomainError(400, '启用地形须选择模型。')
   if (meshPattern !== undefined && typeof meshPattern !== 'string') throw new HttpDomainError(400, '网格前缀须为文本。')
   return {
-    enabled, modelId, meshPattern: meshPattern?.trim() || undefined,
+    modelId, meshPattern: meshPattern?.trim() || undefined,
     position: vector(position, '位置'), rotation: vector(rotation, '旋转'), bend: validateTerrainBend(bend),
   }
 }
