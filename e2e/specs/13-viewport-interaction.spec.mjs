@@ -19,6 +19,7 @@ const triple = '/twin/scene-triple'
 const placements = '/twin/api/spaces/placements'
 const templates = '/twin/api/meta-models'
 const api = viewportInteractionPath
+const defaultInstance = api + '/instances/default'
 const ref = (kind, id) => ({ kind, id })
 const ids = entries => entries.map(row => row.id).sort((a, b) => a - b)
 const world = position => ({ kind: 'world', position, rotation: [0, 0, 0] })
@@ -86,8 +87,8 @@ const telemetry = () => data(api + '/telemetry')
 const pluginState = async () => (await data('/twin/api/plugins')).plugins.find(row => row.id === 'viewport-interaction')
 
 async function configure(notifier, changes) {
-  const { revision, config } = await data(api)
-  const next = await data(api, 'PUT', { expectRevision: revision, config: {
+  const { revision, config } = await data(defaultInstance)
+  const next = await data(defaultInstance, 'PUT', { expectRevision: revision, config: {
     ...config, mode: 'skip', selectionGranularity: 'placement', rules: [], containerOverrides: {}, ...changes,
     focus: { ...config.focus, doubleClickMs: 500, transitionMs: 200, minDistance: 10, maxDistance: 500, ...changes.focus },
   } })
@@ -123,9 +124,9 @@ test('AC-B2.1 默认 bundle 启动视口交互，模块与实包字节一致 @pa
   expect(snapshot).toMatchObject({ revision: 1, config: { focus: { doubleClickMs: 500, transitionMs: 200 } },
     extensionModuleUrl: viewportInteractionModuleUrl })
   const scene = await readScene(base, 'layout-overview')
-  expect(scene.viewportInteraction).toEqual({ revision: snapshot.revision, config: snapshot.config, moduleUrl: viewportInteractionModuleUrl })
+  expect(scene.viewportInteraction).toEqual({ revision: snapshot.revision, config: snapshot.config, containerConfigs: snapshot.containerConfigs, moduleUrl: viewportInteractionModuleUrl })
   const response = must(await call(base, viewportInteractionModuleUrl), 200, '浏览器模块')
-  const bytes = await readTarEntry(context.tarballs.main.path, 'package/dist/web/viewport-extension.js')
+  const bytes = await readTarEntry(context.tarballs.main.path, 'package/dist/web/viewport-interaction/viewport-extension.js')
   expect(response.headers.get('content-type')).toContain('application/javascript')
   expect(response.bytes.equals(bytes)).toBe(true)
   const geometries = scene.slots[0].geometries
@@ -193,7 +194,9 @@ test('AC-B2.2–3 拾取过滤、三档画布描边、待归属回退与原地�
     .toBe(true)
 
   // 显示在首格的容器覆盖与全局配置不同，兄弟格应保留自己的选择。
-  await configure(settings, { rules, containerOverrides: { 'scene-s1': { selectionGranularity: 'segment' } }, focus: { enabled: false } })
+  const policy = await configure(settings, { rules, focus: { enabled: false } })
+  const segment = await data(api + '/instances','POST',{ name: '分段策略',config: { ...policy.config,selectionGranularity: 'segment' } })
+  await data(api + '/bindings/scene-s1','PUT',{ instanceId: segment.id,enabled: true,expectRevision: 0 })
   const firstSlot = await setupBoard(page, triple)
   const [slotCenter] = await clickPositions(firstSlot, [rear])
   await clickAt(page, slotCenter)
@@ -534,7 +537,7 @@ test('AC-B3.1 停用卡片一键启用，专属双图可检查节点和打开大
   await expect(configForm(page)).toBeHidden()
   await expect(config.getByRole('button', { name: '一键启用', exact: true })).toBeEnabled()
   await enableViewportConfig(page, detail)
-  const { revision } = await data(api)
+  const { revision } = await data(defaultInstance)
   await expect(configRevision(page)).toContainText(`修订 ${revision}`)
   await expect(page).toHaveURL(detailUrl('config'))
 
@@ -609,15 +612,12 @@ async function editInteractionConfig(page, mode, { enabled, ...focus }) {
 
   await configField(form, 'focusEnabled').setChecked(enabled)
   for (const [field, value] of Object.entries(focus)) await configField(form, field).fill(String(value))
-  const override = form.locator('tr[data-container-id="scene-s1"]')
-  await configField(override, 'containerGranularity').selectOption('segment')
-  await configField(override, 'containerFocus').selectOption('false')
-  await configField(override, 'containerMaxDistance').fill('40')
+
 }
 
 async function saveInteractionConfig(page, status = 200) {
   const [response] = await Promise.all([
-    page.waitForResponse(response => response.url() === base + api && response.request().method() === 'PUT'),
+    page.waitForResponse(response => response.url() === base + defaultInstance && response.request().method() === 'PUT'),
     configForm(page).getByRole('button', { name: '保存配置', exact: true }).click(),
   ])
   expect(response.status()).toBe(status)
@@ -663,10 +663,19 @@ async function expectHotConfig(boards, revisions) {
 }
 
 test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查看并清理轨迹 @packed @webgl', async ({ page, context, monitor }, info) => {
+  const global = await data(defaultInstance)
+  const workPolicy = await data(api + '/instances','POST',{ name: '作业交互',config: { ...global.config,
+    mode: 'skip',selectionGranularity: 'segment',rules: [ref('meta-model',seed.front.metaModelId)],
+    focus: { ...global.config.focus,enabled: false } } })
+  for (const [id,instanceId] of [['scene-s0','default'],['scene-s1',workPolicy.id]]) {
+    const path = api + '/bindings/' + id
+    const { binding } = await data(path)
+    await data(path,'PUT',{ enabled: true,instanceId,expectRevision: binding?.revision ?? 0 })
+  }
   const detail = await openViewportConfig(page)
   const stale = await context.newPage()
   await openViewportConfig(stale)
-  const { revision } = await data(api)
+  const { revision } = await data(defaultInstance)
   await expect(configRevision(page)).toContainText(`修订 ${revision}`)
   await expect(configRevision(stale)).toContainText(`修订 ${revision}`)
 
@@ -686,11 +695,11 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
   const [overlap, pendingPoint] = await clickPositions(board, [rear, pending])
   const [workOverlap] = await clickPositions(work, [rear])
   const configured = { selectionGranularity: 'tunnel', rules: [ref('meta-model', front.metaModelId)],
-    containerOverrides: { 'scene-s1': { selectionGranularity: 'segment', focusEnabled: false, maxDistance: 40 } } }
+    containerOverrides: {} }
 
   await page.bringToFront()
   const blocking = await saveInteractionConfig(page)
-  expect(blocking.revision).toBe(revision + 1)
+  expect(blocking.revision).toBeGreaterThan(revision)
   expect(blocking.config).toEqual({ ...configured, mode: 'block', focus: blockFocus })
   await expectHotConfig(boards, [blocking.revision])
 
@@ -702,7 +711,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
   await expectPick(board, null, [])
 
   await stale.bringToFront()
-  monitor.expectStatus('PUT', api, 409)
+  monitor.expectStatus('PUT', defaultInstance, 409)
   await saveInteractionConfig(stale, 409)
   const draft = configForm(stale)
   await expect(configChoice(draft, 'mode', 'skip')).toBeChecked()
@@ -776,8 +785,7 @@ test('AC-B3.2 提交配置与冲突草稿，已开大屏原地生效，Tab 4 查
 const measureConfig = page => page.evaluate(() => {
   const form = document.querySelector('.viewport-config, form')
   const columns = selector => getComputedStyle(form.querySelector(selector)).gridTemplateColumns.split(' ').length
-  const table = form.querySelector('.container-table')
-  const row = table.querySelector('tbody tr')
+  const overrides = form.querySelectorAll('.container-table').length
   const footer = form.querySelector('.form-footer')
   const save = footer.querySelector('button[type="submit"]').getBoundingClientRect()
   const footerBox = footer.getBoundingClientRect()
@@ -787,7 +795,7 @@ const measureConfig = page => page.evaluate(() => {
     formWidth: formBox.width, formTop: formBox.top,
     globalColumns: columns('.global-fields'), configColumns: columns('.configuration-columns'),
     focusColumns: columns('.focus-fields'), focusInputs: form.querySelectorAll('.focus-fields input[type="number"]').length,
-    containerRow: getComputedStyle(row).display, containerOverflow: table.scrollWidth - table.clientWidth,
+    overrides,
     saveHeight: save.height, saveInFooter: save.left >= footerBox.left && save.right <= footerBox.right && save.bottom <= footerBox.bottom,
   }
 })
@@ -814,10 +822,9 @@ test('AC-B3.3 配置表单与 Open Design 同尺寸对照 @packed @smoke', async
     measurements.push({ viewport, actual, prototype })
     for (const metrics of [actual, prototype]) {
       expect(metrics).toMatchObject({ ...viewport, overflow: 0, globalColumns: narrow ? 1 : 2, configColumns: narrow ? 1 : 2,
-        focusColumns: narrow ? 2 : 4, focusInputs: 7, containerRow: narrow ? 'grid' : 'table-row', saveInFooter: true })
+        focusColumns: narrow ? 2 : 4, focusInputs: 7, overrides: 0, saveInFooter: true })
       expect(metrics.formTop).toBeGreaterThanOrEqual(0)
       expect(metrics.formTop).toBeLessThan(viewport.height)
-      expect(metrics.containerOverflow).toBeLessThanOrEqual(1)
       expect(metrics.saveHeight).toBeGreaterThanOrEqual(narrow ? 44 : 32)
     }
     expect(Math.abs(actual.formWidth - prototype.formWidth)).toBeLessThanOrEqual(viewport.width * .1)
@@ -827,10 +834,7 @@ test('AC-B3.3 配置表单与 Open Design 同尺寸对照 @packed @smoke', async
       await recordShot(info, `viewport-config-${label}-${viewport.width}`, await target.screenshot())
       await target.locator('.config-heading').evaluate(element => element.scrollIntoView({ block: 'start' }))
       await recordShot(info, `viewport-config-${label}-form-${viewport.width}`, await target.screenshot())
-      if (narrow) {
-        await target.locator('.container-table').evaluate(element => element.scrollIntoView({ block: 'start' }))
-        await recordShot(info, `viewport-config-${label}-containers-${viewport.width}`, await target.screenshot())
-      }
+
     }
   }
   await record(info, 'Open Design 与实包配置表单度量', measurements)
@@ -870,7 +874,7 @@ test('AC-B3.4 资产候选、离线编辑和恢复默认配置 @packed', async (
   await expect(configRevision(page)).toHaveText(`修订 ${saved.revision}`)
   page.once('dialog', dialog => dialog.accept())
   const [response] = await Promise.all([
-    page.waitForResponse(response => response.url() === `${base}${api}/reset` && response.request().method() === 'POST'),
+    page.waitForResponse(response => response.url() === base + defaultInstance && response.request().method() === 'PUT'),
     configForm(page).getByRole('button', { name: '恢复默认', exact: true }).click(),
   ])
   expect(response.status()).toBe(200)
@@ -884,4 +888,56 @@ test('AC-B3.4 资产候选、离线编辑和恢复默认配置 @packed', async (
   } })
   await record(info, '候选规则、离线删除与恢复默认', { revisions: [online.revision, saved.revision, reset.revision],
     kinds: online.config.rules.map(({ kind }) => kind), config: reset.config, assetPluginRestarted: true })
+})
+
+test('交互插槽换绑与停用在已开大屏保留镜头和画布 @packed @webgl', async ({ page, context }) => {
+  const canvas = await setupBoard(page)
+  const camera = await cameraState(canvas)
+  const document = await documentIdentity(page)
+  await markCanvases(page)
+  const source = await data(defaultInstance)
+  const instance = await data(defaultInstance + '/copy', 'POST', { name: '现场交互', expectRevision: source.revision })
+  const settings = await context.newPage()
+  await settings.goto(base + '/twin/scene-containers')
+  await settings.locator('#container-filter').fill('scene-s0')
+  await settings.locator('#container-list button').click()
+  await settings.locator('#tabs').getByRole('button', { name: '视口交互' }).click()
+  const panel = settings.locator('#plugin-panel')
+  await panel.getByLabel('逻辑实例').selectOption({ label: instance.name })
+  await panel.getByLabel('启用').check()
+  async function saveBinding() {
+    const [saved] = await Promise.all([
+      settings.waitForResponse(response => response.url() === base + api + '/bindings/scene-s0' && response.request().method() === 'PUT'),
+      panel.getByRole('button', { name: '保存绑定' }).click(),
+    ])
+    expect(saved.status()).toBe(200)
+    return (await saved.json()).data
+  }
+  const binding = await saveBinding()
+  await expect(canvas).toHaveAttribute('data-interaction-revision', String(binding.revision), { timeout: 8000 })
+  await panel.getByLabel('启用').uncheck()
+  await saveBinding()
+  await expect(canvas).not.toHaveAttribute('data-interaction-revision', /.+/, { timeout: 8000 })
+  expect(await cameraState(canvas)).toEqual(camera)
+  expect(await documentIdentity(page)).toEqual(document)
+  await expect(canvas).toHaveAttribute('data-e2e-kept', 'yes')
+})
+
+test('重命名交互实例更新修订并保留未提交的策略 @packed', async ({ page }) => {
+  const row = await data(api + '/instances', 'POST', { name: '待重命名交互' })
+  const path = api + '/instances/' + row.id
+  await page.goto(detailUrl('config'))
+  await page.getByLabel('选择实例').selectOption(row.id)
+  const mode = configChoice(configForm(page), 'mode', 'block')
+  await mode.check()
+  await page.getByLabel('实例名称').fill('已重命名交互')
+  await page.getByRole('button', { name: '重命名' }).click()
+  await expect(page.getByLabel('选择实例').locator('option:checked')).toHaveText('已重命名交互')
+  const renamed = await data(path)
+  expect(renamed.config.mode).toBe('skip')
+  await expect(configRevision(page)).toHaveText(`修订 ${renamed.revision}`)
+  await expect(mode).toBeChecked()
+  await configForm(page).getByRole('button', { name: '保存配置', exact: true }).click()
+  await expect(configFeedback(page)).toHaveText('配置已保存。')
+  expect((await data(path)).config.mode).toBe('block')
 })

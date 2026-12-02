@@ -67,7 +67,8 @@ test('正式容器随图像调整插件装卸显示菜单、发布设置，模�
   assert.doesNotMatch(await menu(), /href="\/twin\/image-adjustments"/)
   assert.equal((await layout()).imageAdjustments, undefined)
   const image = await ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
-  assert.match(await menu(), /href="\/twin\/image-adjustments"/)
+  assert.doesNotMatch(await menu(), /href="\/twin\/image-adjustments"/)
+  assert.equal((await get('/twin/image-adjustments')).status,302)
   const active = await layout()
   assert.equal(active.slots.length, 3)
   for (const slot of active.slots) {

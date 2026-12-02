@@ -19,6 +19,7 @@ async function compareContainers(source) {
   await reference.goto(source)
   await page.goto(route('scene-containers'))
   await page.locator('#container-list button[aria-pressed="true"]').waitFor()
+  assert.equal(await navigation.getByRole('link', { name: '图像调整', exact: true }).count(), 0)
   assert.equal(await navigation.getByRole('link').count(), await reference.locator('#admin-menu a').count())
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     for (const [target, label] of [[reference, 'prototype'], [page, 'live']]) {
@@ -54,7 +55,7 @@ try {
     const destinations = await navigation.getByRole('link').evaluateAll(links => links.map(link => link.pathname + link.hash.split('?')[0]))
     const original = await reference.locator('#nav a').evaluateAll(links => links.map(link => link.hash.slice(1)))
     const migrated = { '/twin/admin': '/twin/line-query', '/twin/mesh-manager': '/twin/models#/mesh-manager' }
-    for (const path of original) assert.ok(destinations.includes(migrated[path] ?? path), path)
+    for (const path of original.filter(path => path !== '/twin/image-adjustments')) assert.ok(destinations.includes(migrated[path] ?? path), path)
     await page.locator('#line').selectOption('6035')
     await page.locator('#chainage').fill('K8+005')
     await page.locator('#search').click()

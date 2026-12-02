@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +10,8 @@ import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
+import { openFormalSceneStore } from '../dist/formal-scene-store.js'
+import { parseViewportInteractionConfig, resolveViewportInteractionConfig } from '../dist/viewport-interaction-rules.js'
 import { viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
 const emptyCandidates = { assetsAvailable: false, metaModels: [], models: [], placements: [] }
@@ -60,25 +62,24 @@ async function open(t) {
 }
 
 test('公开插件可独立装卸，防止并发重复装配并随正式容器目录装卸降级', async t => {
-  const dir = await tempDir(t)
-  const catalogFile = join(dir, 'formal.json')
-  await writeFile(catalogFile, JSON.stringify({
-    containers: [{ id: 'offline', name: '离线容器', definition: { features: { environment: { presetId: 'day' } } } }],
-    layouts: [{ config: { slots: [] } }], legacyAssets: [], cameraRules: [], terrainRules: [],
-  }))
   const { ctx, routes, request, exchange } = await open(t)
   assert.equal((await exchange()).status, 404)
   assert.equal(ctx.get(viewportInteractionService), undefined)
 
-  const config = { stateFile: ':memory:', catalogFile }
+  const config = { stateFile: ':memory:' }
   const fibers = [ctx.plugin(plugin, config), ctx.plugin(plugin, config)]
   const mounted = await Promise.allSettled(fibers.map(fiber => fiber.await()))
   assert.equal(mounted.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(mounted.find(result => result.status === 'rejected').reason.message, /请勿重复挂载/)
-  assert.equal(routes.size, 4)
+  assert.equal(routes.size, 5)
+
+  const wrongMethod = await exchange('/bindings/missing', 'POST')
+  assert.equal(wrongMethod.status, 405)
+  assert.equal(wrongMethod.headers.get('allow'), 'GET, PUT, DELETE')
+  assert.equal(wrongMethod.headers.get('cache-control'), 'no-store')
 
   const { containers, ...snapshot } = await request()
-  assert.deepEqual(containers, [{ id: 'offline', name: '离线容器' }])
+  assert.deepEqual(containers, [])
   assert.equal(snapshot.revision, 1)
   assert.equal(snapshot.extensionModuleUrl, viewportInteractionModuleUrl)
   const module = await routes.get(viewportInteractionModuleUrl).resource(new Request('http://localhost' + viewportInteractionModuleUrl))
@@ -100,7 +101,7 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   assert.deepEqual(await service.read(), snapshot)
   assert.deepEqual(await request('/candidates'), emptyCandidates)
   const formal = ctx.plugin({ apply(scope) {
-    scope.provide(formalContainerDirectoryService, { containers: [{ id: 'online', name: '在线容器' }] })
+    scope.provide(formalContainerDirectoryService, { listContainers: async () => [{ id: 'online', name: '在线容器' }], hasContainer: async id => id === 'online' })
   } })
   await formal.await()
   assert.deepEqual((await request()).containers, [{ id: 'online', name: '在线容器' }])
@@ -140,70 +141,81 @@ test('读取真实资产插件的轻量候选，过滤装饰元模型与实例�
   assert.deepEqual(await request('/candidates'), emptyCandidates)
 })
 
-test('配置、容器覆盖和规则按 SQLite 修订原子写入，重装后回读并可恢复默认值', async t => {
-  const stateFile = join(await tempDir(t), 'data', 'interaction.sqlite')
-  const { ctx, origin, request, exchange } = await open(t)
-  const peer = await open(t)
-  const config = { stateFile }
-  const firstFiber = ctx.plugin(plugin, config)
-  await Promise.all([firstFiber.await(), peer.ctx.plugin(plugin, config).await()])
-  const initial = await request()
-  const draft = { expectRevision: initial.revision, config: { ...initial.config, mode: 'block' } }
-  await request('', 'PUT', { ...draft, expectRevision: '1' }, 400)
-  await request('', 'PUT', { ...draft, config: { ...draft.config, focus: { ...draft.config.focus, sizeFactor: 0 } } }, 400)
-  await request('/reset', 'POST', draft, 403, { origin: 'https://elsewhere.example' })
-  const responses = await Promise.all([
-    exchange('', 'PUT', draft, { origin }), peer.exchange('', 'PUT', draft),
-  ])
-  assert.deepEqual(responses.map(response => response.status).sort(), [200, 409])
-  await Promise.all(responses.map(response => response.json()))
-  const changed = await request()
-  assert.equal(changed.config.mode, 'block')
-  assert.equal(changed.revision, initial.revision + 1)
-  const containerId = initial.containers[0].id
-  const override = { selectionGranularity: 'segment', focusEnabled: false, maxDistance: 300 }
-  const update = { expectRevision: changed.revision, containerId, override }
-  await request('/containers', 'PUT', { ...update, override: { maxDistance: 1 } }, 400)
-  const edited = await request('/containers', 'PUT', update)
-  assert.deepEqual(edited.config.containerOverrides, { [containerId]: override })
+test('全局策略和覆盖迁移为独立实例，保存并发冲突与绑定修订互相隔离', async t => {
+  const stateFile = join(await tempDir(t),'legacy.sqlite')
+  const { ctx,request,exchange } = await open(t)
+  const probe = await open(t)
+  await probe.ctx.plugin(plugin,{ stateFile: ':memory:' }).await()
+  const policy = (await probe.request()).config
+  const old = new DatabaseSync(stateFile)
+  old.exec('CREATE TABLE viewport_interaction_config (id INTEGER PRIMARY KEY, revision INTEGER, body TEXT)')
+  old.prepare('INSERT INTO viewport_interaction_config VALUES (1,7,?)').run(JSON.stringify({ ...policy,mode: 'block',
+    containerOverrides: { a: { selectionGranularity: 'segment',focusEnabled: false },b: { maxDistance: 250 } } }))
+  old.close()
+  ctx.provide(formalContainerDirectoryService,{ listContainers: async () => [{ id: 'a',name: 'A' }], hasContainer: async id => id === 'a' })
+  const fiber = ctx.plugin(plugin,{ stateFile })
+  await fiber.await()
   const service = ctx.get(viewportInteractionService)
-  const scoped = await service.read(containerId)
-  assert.equal(scoped.config.selectionGranularity, 'segment')
-  assert.equal(scoped.config.focus.enabled, false)
-  assert.equal(scoped.config.focus.maxDistance, 300)
-  assert.equal((await service.read()).config.focus.maxDistance, 500)
+  assert.equal((await service.read()).config.mode,'block')
+  assert.equal((await service.read('a')).config.selectionGranularity,'segment')
+  assert.equal((await service.read('a')).config.focus.enabled,false)
+  assert.equal((await service.read('b')).config.focus.maxDistance,250)
+  const row = (await request('/instances')).find(row => row.config.selectionGranularity === 'segment')
+  const path = '/instances/' + row.id
+  const draft = { expectRevision: row.revision,config: { ...row.config,rules: [{ kind: 'model',id: 42 }] } }
+  const responses = await Promise.all([exchange(path,'PUT',draft),exchange(path,'PUT',draft)])
+  assert.deepEqual(responses.map(r => r.status).sort(),[200,409])
+  assert.deepEqual((await service.read('a')).config.rules,draft.config.rules)
+  const refreshed = await request()
+  assert.ok(refreshed.revision > 7)
+  // Reproduce the previous board's refresh path, which only knows config.containerOverrides.
+  const legacy = parseViewportInteractionConfig(refreshed.config)
+  assert.deepEqual(legacy.containerOverrides, { a: { selectionGranularity: 'segment', focusEnabled: false }, b: { maxDistance: 250 } })
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').mode, 'block')
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').selectionGranularity, 'segment')
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').focus.enabled, false)
+  assert.equal(resolveViewportInteractionConfig(legacy, 'b').focus.maxDistance, 250)
+  assert.deepEqual(refreshed.containerConfigs.a.rules, draft.config.rules)
+  const current = await request(path)
+  await request(path,'DELETE',{ expectRevision: current.revision },409)
+  await request('/orphans/cleanup','POST',{})
+  assert.deepEqual(await request('/orphans'),[])
+  const slot = ctx.get('tunnelContainerConfig').list()[0]
+  assert.equal(await slot.describeContainerBinding('a'),row.name)
+  await slot.cleanupContainerBinding('a')
+  await slot.cleanupContainerBinding('a')
+  await request(path,'DELETE',{ expectRevision: current.revision })
+  await fiber.dispose()
+  await ctx.plugin(plugin,{ stateFile }).await()
+  assert.deepEqual((await request('/bindings/a')).binding,null)
+})
 
-  const rule = { kind: 'model', id: 42 }
-  const inserted = await request('/rules', 'POST', { expectRevision: edited.revision, rule })
-  assert.deepEqual(inserted.config.rules, [rule])
-  await request('/rules', 'POST', { expectRevision: inserted.revision, rule }, 409)
-  await request('/rules', 'DELETE', { expectRevision: edited.revision, rule }, 409)
-  await request('', 'PUT', { expectRevision: inserted.revision, config: { ...inserted.config, rules: [rule, rule] } }, 409)
-  await request('/rules', 'DELETE', { expectRevision: inserted.revision, rule: { kind: 'placement', id: 42 } }, 404)
-  assert.deepEqual(await request(), inserted)
-  await request('/telemetry', 'POST', { level: 'info', message: '只保存在本次装配' })
+test('导入带空格的容器 ID 时，新旧大屏都能读取根快照并保留各自可用的策略', async t => {
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/formal-scene/catalog.json', import.meta.url), 'utf8'))
+  const padded = ' old-cell '
+  const ordinary = catalog.containers[0].id
+  catalog.containers.push({ ...catalog.containers[0], id: padded })
+  const catalogFile = join(await tempDir(t), 'catalog.json')
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  const formal = await openFormalSceneStore({ catalogFile, stateFile: ':memory:' }, () => undefined)
+  t.after(() => formal.close())
+  const { ctx, request } = await open(t)
+  ctx.provide(formalContainerDirectoryService, { listContainers: formal.listContainers, hasContainer: formal.hasContainer })
+  await ctx.plugin(plugin, { stateFile: ':memory:' }).await()
 
-  await firstFiber.dispose()
-  await ctx.plugin(plugin, config).await()
-  assert.deepEqual(await request(), inserted)
-  assert.deepEqual(await request('/telemetry'), [])
-  const db = new DatabaseSync(stateFile, { readOnly: true })
-  try {
-    assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all().map(row => row.name),
-      ['viewport_interaction_config'])
-    assert.equal(db.prepare('SELECT revision FROM viewport_interaction_config').get().revision, inserted.revision)
-  } finally {
-    db.close()
+  const { config } = await request()
+  const instance = await request('/instances', 'POST', { name: '按段选择', config: { ...config, selectionGranularity: 'segment' } })
+  for (const id of [ordinary, padded]) {
+    const saved = await request('/bindings/' + encodeURIComponent(id), 'PUT', { instanceId: instance.id, enabled: true, expectRevision: 0 })
+    assert.equal(saved.containerId, id)
   }
-
-  const removed = await request('/rules', 'DELETE', { expectRevision: inserted.revision, rule })
-  assert.deepEqual(removed.config.rules, [])
-  const cleared = await request('/containers', 'PUT', { expectRevision: removed.revision, containerId, override: null })
-  assert.deepEqual(cleared.config.containerOverrides, {})
-  await request('/reset', 'POST', { expectRevision: removed.revision }, 409)
-  const reset = await request('/reset', 'POST', { expectRevision: cleared.revision })
-  assert.deepEqual(reset, { ...initial, revision: cleared.revision + 1 })
-  assert.deepEqual(await peer.request(), reset)
+  const snapshot = await request()
+  const legacy = parseViewportInteractionConfig(snapshot.config)
+  assert.deepEqual(legacy.containerOverrides, { [ordinary]: { selectionGranularity: 'segment' } })
+  assert.equal(resolveViewportInteractionConfig(legacy, ordinary).selectionGranularity, 'segment')
+  assert.equal(resolveViewportInteractionConfig(legacy, padded).selectionGranularity, config.selectionGranularity)
+  assert.deepEqual(snapshot.containerConfigs, { [ordinary]: instance.config, [padded]: instance.config })
+  assert.equal(parseViewportInteractionConfig(snapshot.containerConfigs[padded]).selectionGranularity, 'segment')
 })
 
 test('调试上报校验同源、类型及长度，环形保留最后 200 条并支持筛选与清空', async t => {

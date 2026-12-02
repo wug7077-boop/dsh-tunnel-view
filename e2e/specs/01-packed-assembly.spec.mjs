@@ -9,11 +9,12 @@ import { listTarball, readTarEntry } from '../harness/tarball.mjs'
 
 const terrainExtension = 'dist/web/terrain/viewport-extension.js'
 const required = [
+  ...['image-adjustments','viewport-interaction'].flatMap(id => ['config-panel','container-panel'].map(panel => `dist/web/${id}/${panel}.js`)),
   'dist/web/scene-viewport.js', 'dist/web/verification-viewport.js', terrainExtension, 'dist/web/vegetation-editor.js',
   'dist/workspace-shell.js', 'dist/domain-error.js', 'dist/legacy-bundle-plugin.js',
   'dist/formal-scene-contract.js', 'dist/line-snapshots-contract.js', 'dist/scene-types.js',
 ]
-const forbidden = ['web/viewport-core.js', 'web/verification-viewport.js', 'web/scene-viewport.js']
+const forbidden = ['dist/web/config-panel.js', 'dist/web/config-panel.css', 'dist/web/viewport-extension.js', 'web/viewport-core.js', 'web/verification-viewport.js', 'web/scene-viewport.js']
 const pages = [
   '/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
   '/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/scene-containers',
@@ -70,7 +71,8 @@ test('主包包含正式视口、验证视口与独立地形扩展等必备产�
 test('A 显式装配通过页面与接口路由矩阵，/twin/admin 转到线路查询 @packed @smoke', async ({}, testInfo) => {
   const rows = await probe(context.hosts.a.origin, [...pages, ...apis])
   await record(testInfo, 'A 路由矩阵', rows)
-  expect(table(rows)).toEqual([['/twin/admin', 302], ...rows.slice(1).map(({ path }) => [path, 200])])
+  expect(table(rows)).toEqual([['/twin/admin', 302], ...rows.slice(1).map(({ path }) => [path, path === '/twin/image-adjustments' ? 302 : 200])])
+  expect(rows.find(row => row.path === '/twin/image-adjustments').location).toBe('/twin/plugins?plugin=image-adjustments&tab=config')
   expect(new URL(rows[0].location, context.hosts.a.origin).pathname).toBe('/twin/line-query')
 })
 
