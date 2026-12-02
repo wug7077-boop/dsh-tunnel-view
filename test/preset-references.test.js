@@ -195,6 +195,46 @@ test('验证插件自持的在线目录覆盖 legacy 的只读后备文件', asy
   assert.deepEqual(await ctx.tunnelSceneEnvironment.deleteOriginal(copy.id, 1), { id: copy.id })
 })
 
+test('验证插件卸载后，本机和共享库宿主同时保护独立目录及 legacy 后备目录', async t => {
+  const dir = await temp(t, 'environment-stage-fallback-')
+  const bundle = host(t).ctx, peer = host(t).ctx
+  const config = { stateFile: join(dir, 'shared.sqlite') }
+  await bundle.plugin(environment, config).await()
+  await peer.plugin(environment, config).await()
+  const service = bundle.tunnelSceneEnvironment
+  const primary = await disposable(bundle, '独立验证引用')
+  const fallback = await disposable(bundle, '后备验证引用')
+  const catalog = JSON.parse(await readFile(stageCatalog))
+  const container = catalog.containers[0]
+  const primaryFile = join(dir, 'primary.json'), fallbackFile = join(dir, 'fallback.json')
+  container.presetId = primary.id
+  await writeFile(primaryFile, JSON.stringify(catalog))
+  container.presetId = fallback.id
+  await writeFile(fallbackFile, JSON.stringify(catalog))
+  const standalone = bundle.plugin(verification, { sceneStage: { catalogFile: primaryFile } })
+  await standalone.await()
+  await bundle.plugin(legacyBundle, { modules: { assets: false, formal: false },
+    formalScene: { verificationPresetReferences: { catalogFile: fallbackFile } } }).await()
+  assert.deepEqual(await service.listReferences(fallback.id), [])
+
+  // 初读引用时独立目录在线，进入数据库删除复核前将其卸载。
+  const unregister = service.registerReferenceProvider({ id: 'observer', async listBindings() {
+    await standalone.dispose()
+    return []
+  } })
+  await assert.rejects(service.deleteOriginal(fallback.id, fallback.revision), { status: 409 })
+  unregister()
+
+  for (const reader of [peer.tunnelSceneEnvironment, service]) {
+    for (const preset of [fallback, primary]) {
+      const refs = await reader.listReferences(preset.id)
+      assert.deepEqual(refs.map(r => [r.kind, r.id, r.editable]), [['stage', container.id, false]])
+      await assert.rejects(reader.deleteOriginal(preset.id, preset.revision), { status: 409 })
+      assert.equal((await reader.readOriginal(preset.id)).id, preset.id)
+    }
+  }
+})
+
 test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿清理幂等', async t => {
   const dir = await temp(t, 'environment-autonomy-')
   const editableCatalogFile = join(dir, 'custom.json')

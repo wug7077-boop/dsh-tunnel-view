@@ -4,7 +4,7 @@ import { HttpDomainError } from './domain-error.js'
 import { loadStageCatalog } from './scene-stage-catalog.js'
 import { readHistoricalEnvironmentBindings } from './scene-environment-bindings.js'
 import { loadFormalCatalog, environmentContainers } from './formal-scene-directory.js'
-import type { FormalBindingSeed, StageReferenceSource } from './scene-environment-contract.js'
+import type { FormalBindingSeed, PresetReferenceProvider, StageReferenceSource } from './scene-environment-contract.js'
 import type { ScenePreset } from './scene-types.js'
 
 type Instance = { identity: ScenePreset; config: Record<string, unknown>; updatedAt?: string }
@@ -32,15 +32,13 @@ export async function openEnvironmentStore(config: PluginStorageConfig & { envir
   const bumpDirectory = (q: Query) => q(`UPDATE ${directory} SET revision=revision+1 WHERE id=1`)
   const matchesSource = (row: Row, source: StageReferenceSource) => row.catalog === resolve(source.catalogFile) &&
     row.editable === (source.editableCatalogFile ? resolve(source.editableCatalogFile) : null)
-  async function stageReferences(q: Query, online?: StageReferenceSource) {
-    const saved = await q(`SELECT * FROM ${sources} ORDER BY source`)
-    const primary = saved.find(row => row.source === 'stage')
-    // 升级前按路径登记的验证源继续受保护，直到验证插件明确提供新的权威目录。
-    const old = saved.filter(row => row.source !== 'stage-fallback')
-    const catalogs = primary ? [primary] : old.length ? old : saved
+  async function stageReferences(q: Query, online?: PresetReferenceProvider) {
+    // 持久登记在插件卸载后仍有效。只有当前宿主的在线验证目录能覆盖后备目录。
+    const filter = online ? "WHERE source <> 'stage-fallback'" : ''
+    const catalogs = await q(`SELECT DISTINCT catalog, editable FROM ${sources} ${filter} ORDER BY catalog, editable`)
     const rows = await Promise.all(catalogs.map(async source => {
       const { containers, revision } = await loadStageCatalog(String(source.catalog), source.editable ? String(source.editable) : undefined)
-      const editable = Boolean(online && source.editable && matchesSource(source, online))
+      const editable = Boolean(online?.catalogSource && source.editable && matchesSource(source, online.catalogSource))
       return containers.map(({ id, name, enabled, presetId }) => ({ id, name, enabled, presetId, revision, kind: 'stage', editable }))
     }))
     return rows.flat()
@@ -139,7 +137,7 @@ export async function openEnvironmentStore(config: PluginStorageConfig & { envir
           [offline ? 'stage-fallback' : 'stage', catalog, editable])
       })
     },
-    stageReferences: (online?: StageReferenceSource) => db.transaction(q => stageReferences(q, online), true),
+    stageReferences: (online?: PresetReferenceProvider) => db.transaction(q => stageReferences(q, online), true),
     pendingReferences: () => db.transaction(pendingReferences, true),
     withStageWrite<T>(source: StageReferenceSource, presetId: unknown, operation: () => Promise<T>) {
       return write(async q => {
@@ -150,12 +148,19 @@ export async function openEnvironmentStore(config: PluginStorageConfig & { envir
         return operation()
       })
     },
-    remove(id: string, revision: number) {
+    remove(id: string, revision: number, onlineStage: () => PresetReferenceProvider | undefined) {
       return write(async q => {
         if ((await q(`SELECT container_id FROM ${bindings} WHERE instance_id=?`, [id])).length ||
-            (await pendingReferences(q)).some(row => row.presetId === id) || (await stageReferences(q)).some(row => row.presetId === id)) throw new HttpDomainError(409, '预设仍被场景容器引用。')
+            (await pendingReferences(q)).some(row => row.presetId === id)) throw new HttpDomainError(409, '预设仍被场景容器引用。')
         if (!(await q(`DELETE FROM ${instances} WHERE id=? AND revision=? AND NOT is_default RETURNING id`, [id, revision])).length)
           throw new HttpDomainError(409, '预设修订已更新或为默认预设。')
+        // 目录读取期间插件可能卸载。提交前按仍在线的登记复核，否则回滚删除。
+        let provider: PresetReferenceProvider | undefined
+        do {
+          provider = onlineStage()
+          if ((await stageReferences(q, provider)).some(row => row.presetId === id))
+            throw new HttpDomainError(409, '预设仍被场景容器引用。')
+        } while (provider && provider !== onlineStage())
         return { id }
       })
     },

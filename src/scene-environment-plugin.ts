@@ -238,6 +238,7 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
   }
   // 各插件登记的容器目录。在线与离线目录分开汇总，同一 id 有在线目录时只认在线的。
   const providers: PresetReferenceProvider[] = []
+  const onlineStage = () => providers.find(p => p.id === 'stage' && !p.offline)
   async function readProviders(selected: PresetReferenceProvider[]) {
     // 字段顺序沿用预设管理页原先收到的行结构。
     const rows = await Promise.all(selected.map(async provider =>
@@ -250,7 +251,7 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
     const live = new Set(online.map(row => row.id))
     const active = [...online, ...providers.filter(row => row.offline && !live.has(row.id))]
     const formal = await formalState()
-    const savedStage = await store.stageReferences(online.find(p => p.id === 'stage' && p.catalogSource)?.catalogSource)
+    const savedStage = await store.stageReferences(onlineStage())
     const provided = await readProviders(active.filter(p => !p.catalogSource))
     const durable = savedStage.filter(row => !provided.some(p =>
       p.kind === row.kind && p.id === row.id && p.presetId === row.presetId))
@@ -421,7 +422,7 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
         const refs = await references(id)
         if (refs.length) throw new HttpDomainError(409, '预设仍被场景容器引用：' + refs.map(item => item.name).join('、'))
         if (id === defaultId) throw new HttpDomainError(409, '场景默认预设须保留。')
-        return store.remove(id, selected.identity.revision)
+        return store.remove(id, selected.identity.revision, onlineStage)
       })
     },
     registerReferenceProvider(provider) {
