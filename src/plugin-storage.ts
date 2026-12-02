@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { access, mkdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -77,8 +78,25 @@ export async function resolvePluginStorage(config: PluginStorageConfig): Promise
   return { stateFile: config.stateFile }
 }
 
+// 跨插件提交由外层持有正式目录锁。显式参加的同库操作复用事务；分库时按目录、环境库的顺序持锁。
+const identities = new WeakMap<PluginStorage, string | PluginStorage>()
+const transactionScope = new AsyncLocalStorage<{ identity: string | PluginStorage; query?: Query }>()
+
+export async function sharePluginTransaction<T>(db: PluginStorage, query: Query, operation: () => Promise<T>) {
+  const scope = { identity: identities.get(db) ?? db, query: query as Query | undefined }
+  try { return await transactionScope.run(scope, operation) }
+  finally { scope.query = undefined }
+}
+
+export function joinPluginTransaction<T>(db: PluginStorage, operation: (query: Query) => Promise<T>, readOnly = false) {
+  const scope = transactionScope.getStore()
+  return scope?.query && scope.identity === identities.get(db) ? operation(scope.query) : db.transaction(operation, readOnly)
+}
+
 export async function openPluginStorage(target: StorageTarget): Promise<PluginStorage> {
-  return 'databaseUrl' in target ? postgresStorage(target.databaseUrl) : sqliteStorage(target.stateFile)
+  const db = 'databaseUrl' in target ? postgresStorage(target.databaseUrl) : await sqliteStorage(target.stateFile)
+  identities.set(db, 'databaseUrl' in target ? target.databaseUrl : db.localFile ?? db)
+  return db
 }
 
 export async function connectPluginStorage(config: PluginStorageConfig): Promise<PluginStorage> {

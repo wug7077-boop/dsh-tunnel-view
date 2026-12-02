@@ -173,15 +173,16 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     assert.doesNotMatch(await (await routes.get('/twin/line-query')()).text(), /href="\/twin\/scene-verification"/)
     const presetsPath = '/twin/api/environment-presets'
     const presetRequest = (suffix = '') => routes.get(presetsPath)(new Request('http://localhost' + presetsPath + suffix))
-    assert.equal((await presetRequest()).status, 503)
+    assert.equal(routes.has(presetsPath), false)
     const environment = ctx.plugin(environmentPlugin, {
       catalogFile: new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url).pathname,
-      skyComparison: true,
+      stateFile: ':memory:', skyComparison: true,
     })
     await environment.await()
     try {
       const page = await routes.get('/twin/environment-presets')(new Request('http://localhost/twin/environment-presets'))
-      assert.match(await page.text(), /href="\/twin\/environment-presets" aria-current="page"/)
+      assert.equal(page.status, 302)
+      assert.equal(page.headers.get('location'), '/twin/plugins?plugin=environment&tab=config')
       const list = await (await presetRequest()).json()
       assert.equal(list.presets.length, 5)
       assert.equal(list.presets.find(item => item.id === list.defaultId).revision, 138)

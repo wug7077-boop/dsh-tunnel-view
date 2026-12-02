@@ -2,7 +2,8 @@ import { containerConfigRegistryService } from './container-config-contract.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readHistoricalEnvironmentBindings } from './scene-environment-bindings.js'
+import { formalLightingZone } from './formal-scene-contract.js'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { imageAdjustmentsService } from './image-adjustments-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
@@ -10,7 +11,7 @@ import { checkedSelection, noRules, type AssetDirectory } from './scene-space-bi
 import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 import type { FormalSceneStore } from './formal-scene-store.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
-import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
+import { environmentContainers, loadFormalCatalog, type FormalCatalog, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type ContainerAssetSelection, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationModelKey, vegetationService, type VegetationAssetSource, type VegetationView } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
@@ -65,7 +66,7 @@ async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnTyp
     geometries.push({ ...asset, assetSource: 'terrain', modelId: terrainModelId, versionId: terrainVersionId })
   }
   if (!geometries.length) issues.push({ message: '当前容器未绑定工程主体且地形未启用。' })
-  const zone = definition.templateKind === 'full-line' || definition.templateKind === 'single' ? 'overview' : 'detail'
+  const zone = formalLightingZone(definition.templateKind)
   const boundPreset = environmentBindings.get(container.id)
   let selected
   if (provider && boundPreset) {
@@ -90,45 +91,46 @@ async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnTyp
 }
 
 // 旧文件中的无代号覆盖只适用于迁移时已经存在的容器。新写入显式绑定到一代容器。
-export async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string) {
+export async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string, defaultCatalogFile?: string) {
   const active = environmentContainers(catalog)
-  async function readFileSettings() {
-    if (file) try {
-      const saved = asRecord(JSON.parse(await readFile(file, 'utf8')))
-      const overrides = asRecord(saved.overrides)
-      const generations = asRecord(saved.generations)
-      if (!Number.isSafeInteger(saved.revision) || Number(saved.revision) < 1 || saved.overrides !== overrides ||
-        Object.values(overrides).some(v => v !== null && (typeof v !== 'string' || !v)) ||
-        (saved.generations !== undefined && saved.generations !== generations) ||
-        Object.values(generations).some(v => typeof v !== 'string' || !v)) throw Error()
-      return { revision: Number(saved.revision), overrides: overrides as Record<string, string | null>,
-        generations: generations as Record<string, string> }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new HttpDomainError(503, '无法读取正式场景的环境绑定。')
-    }
-    return { revision: 1, overrides: {} as Record<string, string | null>, generations: {} as Record<string, string> }
+  if (defaultCatalogFile) {
+    const defaults = new Map(environmentContainers(await loadFormalCatalog(defaultCatalogFile)).map(c => [c.id, c.presetId]))
+    for (const [i, row] of active.entries())
+      if (catalog.containers[i].legacyEnvironment && defaults.has(row.id)) row.presetId = defaults.get(row.id)!
   }
+
   return {
-    async read() {
-      const saved = await readFileSettings()
+    async read(forMigration = false) {
+      const saved = await readHistoricalEnvironmentBindings(file)
       const overrides = Object.fromEntries(catalog.containers.flatMap(c => {
         if (!Object.hasOwn(saved.overrides, c.id)) return []
         const matches = Object.hasOwn(saved.generations, c.id) ? saved.generations[c.id] === c.generation : c.legacyEnvironment
         return matches ? [[c.id, saved.overrides[c.id]]] : []
       })) as Record<string, string | null>
-      const containers = active.map(c => ({ ...c, presetId: Object.hasOwn(overrides, c.id) ? overrides[c.id] : c.presetId }))
+      const containers = active.map((c, i) => ({ ...c, presetId: Object.hasOwn(overrides, c.id) ? overrides[c.id] : c.presetId,
+        ...(forMigration && { generation: catalog.containers[i].generation, legacyEnvironment: catalog.containers[i].legacyEnvironment }),
+        ...(forMigration && saved.generations[c.id] && Object.hasOwn(saved.overrides, c.id) && {
+          historicalOverride: { generation: saved.generations[c.id], presetId: saved.overrides[c.id] },
+        }),
+      }))
       return { revision: saved.revision, editable: Boolean(file), overrides, containers }
     },
     async save(id: string, preset: string | null, expected: unknown, generation: string) {
       if (!file) throw new HttpDomainError(503, '正式场景的环境绑定为只读。')
       await serializeFileWrite(file, async () => {
-        const saved = await readFileSettings()
+        const saved = await readHistoricalEnvironmentBindings(file)
         if (saved.revision !== expected) throw new HttpDomainError(409, '容器绑定已更新，请刷新后重试。')
         await replaceSceneJson(file, { revision: saved.revision + 1, overrides: { ...saved.overrides, [id]: preset },
           generations: { ...saved.generations, [id]: generation } })
       })
     },
   }
+}
+
+export function transferEnvironmentBindings(store: FormalSceneStore, environment: SceneEnvironmentService, bindingsFile?: string) {
+  return store.claimEnvironment(() => environment.importFormalBindings(async (preferredFile, defaultCatalogFile) =>
+    (await liveEnvironmentBindings((await store.snapshot()).catalog, preferredFile ?? bindingsFile, defaultCatalogFile)).read(true)),
+  () => environment.formalImportComplete())
 }
 
 export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindingFile?: string) {
@@ -140,12 +142,31 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   // 外部旧目录可能同时从 legacyAssets 和空间摆放引用同一地形模型。
   const terrainIds = (catalog: FormalCatalog) => new Set(catalog.containers.flatMap(row => (row.definition.assetRefs.meshRefs ?? [])
     .filter(ref => !ref.role || ref.role === 'terrain').map(ref => ref.modelId)))
-  const environmentOf = (catalog: FormalCatalog) => liveEnvironmentBindings(catalog, bindingFile)
+  async function environmentOf(catalog: FormalCatalog) {
+    const provider = ctx.get(environmentService, false)
+    if (!provider) {
+      if (await store.legacyEnvironmentWritable()) return liveEnvironmentBindings(catalog, bindingFile)
+      return { read: async () => ({ revision: 1, editable: false, overrides: {}, containers: environmentContainers(catalog).map(c => ({ ...c, presetId: null })) }) }
+    }
+    return {
+      async read() {
+        const snapshot = await provider.readFormalSnapshot()
+        const byId = new Map(snapshot.bindings.map(row => [row.id, row]))
+        const containers = environmentContainers(catalog).map((row, index) => {
+          const binding = byId.get(row.id)
+          return { ...row, presetId: binding?.enabled && binding.generation === catalog.containers[index].generation ? binding.presetId : null }
+        })
+        return { revision: snapshot.revision, editable: true, containers, overrides: Object.fromEntries(containers.map(c => [c.id, c.presetId])) }
+      },
+    }
+  }
   const bindings = {
     read: async () => (await environmentOf((await store.snapshot()).catalog)).read(),
     save: async (id: string, preset: string | null, expected: unknown) => {
-      const source = await environmentOf((await store.snapshot()).catalog)
-      return store.withActiveContainer(id, generation => source.save(id, preset, expected, generation))
+      const provider = ctx.get(environmentService, false)
+      if (provider) return provider.saveFormalBinding(id, preset, expected)
+      const source = await liveEnvironmentBindings((await store.snapshot()).catalog, bindingFile)
+      return store.withLegacyEnvironment(id, generation => source.save(id, preset, expected, generation))
     },
   }
   const firstSlot = (catalog: FormalCatalog, containerId: string) =>

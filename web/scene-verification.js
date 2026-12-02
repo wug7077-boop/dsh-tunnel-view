@@ -450,7 +450,7 @@ async function initStageEditor() {
   const response = await fetch('/twin/api/scene-stage')
   if (!response.ok) throw Error('无法读取验证容器与布局。')
   catalog = await response.json()
-  if (document.querySelector('#admin-menu a[href="/twin/environment-presets"]')) {
+  if (document.body.dataset.environmentEnabled === 'true') {
     try {
       const response = await fetch('/twin/api/environment-presets')
       if (!response.ok) throw Error('环境预设目录暂不可用。')

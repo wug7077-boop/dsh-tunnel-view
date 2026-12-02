@@ -14,6 +14,7 @@ const cameraControls = document.getElementById('formal-camera-controls')
 const pageLifetime = new AbortController()
 const slots = new Map()
 let sceneLoad
+let sceneMounted
 let displayedScene
 let terrainSnapshot
 let terrainCheck
@@ -66,7 +67,7 @@ function requestScene(data) {
   sceneLoad?.abort()
   sceneLoad = new AbortController()
   terrainSnapshot = undefined
-  void loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]), data)
+  sceneMounted = loadScene(AbortSignal.any([sceneLoad.signal, pageLifetime.signal]), data)
 }
 
 async function checkTerrain() {
@@ -89,6 +90,25 @@ function startBoard() {
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
   channel?.addEventListener('message', ({ data: containerId }) => {
     if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
+  })
+
+  const environmentChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-environment') : null
+  let pendingEnvironment = Promise.resolve()
+  environmentChannel?.addEventListener('message', () => {
+    pendingEnvironment = pendingEnvironment.then(async () => {
+      const current = sceneLoad
+      const signal = AbortSignal.any([current.signal, pageLifetime.signal])
+      const [fresh] = await Promise.all([readLayout(signal), sceneMounted])
+      if (signal.aborted || current !== sceneLoad) return
+      await Promise.all([...slots].map(async ([instance, slot]) => {
+        const baseline = fresh.slots.find(entry => entry.baseline.slot.id === slot.id)?.baseline
+        if (baseline?.container.id !== slot.containerId || baseline.container.generation !== slot.containerGeneration) return
+        const version = JSON.stringify(baseline.environmentPreset ?? null)
+        if (slot.environmentVersion === version) return
+        await instance.setEnvironment(baseline)
+        if (!signal.aborted && slots.get(instance) === slot) slot.environmentVersion = version
+      }))
+    }).catch(error => { if (!pageLifetime.signal.aborted && error.name !== 'AbortError') console.warn('无法更新场景环境。', error) })
   })
 
   const terrainChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-terrain') : null
@@ -118,6 +138,7 @@ function startBoard() {
     if (event.persisted) return
     pageLifetime.abort()
     channel?.close()
+    environmentChannel?.close()
     terrainChannel?.close()
     terrainCheck?.abort()
     sizing.disconnect()
@@ -296,7 +317,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, submit,
+    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, environmentVersion: JSON.stringify(spec.baseline.environmentPreset ?? null), submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', onCameraChange)
