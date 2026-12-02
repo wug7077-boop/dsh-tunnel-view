@@ -23,6 +23,7 @@ const presetCatalog = fixture('scene-verification/environment-presets.json')
 const emptyAssets = { resolve: async queries => queries.map(() => ({ assets: [], issues: [] })) }
 // 主入口相对 legacy-bundle 多出的线路域：页面、页面脚本与查询接口。
 const lineDomain = [
+  '/twin/admin-assets/open-design.css', '/twin/admin-assets/workspace-menu.js', '/twin/line-query/line-query.css',
   '/twin/admin', '/twin/admin/', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
   '/twin/line-query/line-query.js', '/twin/segment-layout/segment-layout.js', '/twin/mileage-calibration/mileage-calibration.js',
   '/twin/line-diagnostics/line-diagnostics.js', '/twin/admin-assets/layout-csv.js', '/twin/admin-assets/query.js',
@@ -88,7 +89,8 @@ test('legacy-bundle 按旧组合配置装配，与主入口相比只少线路域
   for (const path of bundle.routes.keys()) assert.ok(kernel.routes.has(path), `主入口缺少 ${path}`)
   assert.deepEqual([...kernel.routes.keys()].filter(path => !bundle.routes.has(path)).sort(), [...lineDomain].sort())
 
-  const pages = ['/twin/environment-presets', '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/scene-containers',
+  assert.equal(bundle.routes.has('/twin/environment-presets'), false)
+  const pages = ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/scene-containers',
     '/twin/scene-overview', '/twin/scene-triple', '/twin/scene-verification', '/twin/scene-stage']
   for (const path of pages) {
     const [page, reference] = await Promise.all([bundle.page(path), kernel.page(path)])
@@ -125,12 +127,12 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
   const entries = [
     ['资产与空间插件', [assetsPlugin], route('/twin/meta-models')],
     ['正式场景插件', [formalPlugin, inMemory], route('/twin/scene-containers')],
-    ['环境预设插件', [environment, { catalogFile: presetCatalog }], ({ ctx }) => Boolean(ctx.get(environment.environmentService))],
+    ['环境预设插件', [environment, { catalogFile: presetCatalog, stateFile: ':memory:' }], ({ ctx }) => Boolean(ctx.get(environment.environmentService))],
     ['场景验证插件', [verificationPlugin], route('/twin/scene-verification')],
     ['植被插件', [vegetationPlugin, inMemory], route('/twin/vegetation-config')],
     ['图像调整插件', [imageAdjustmentsPlugin, inMemory], route('/twin/image-adjustments')],
     ['主插件', [main, { formalScene: inMemory, management: { dataDir: join(dir, 'main') } }], route('/twin/line-query')],
-    ['主插件', [legacyBundle, { formalScene: inMemory, management: { dataDir: join(dir, 'bundle') } }], route('/twin/environment-presets')],
+    ['主插件', [legacyBundle, { formalScene: inMemory, management: { dataDir: join(dir, 'bundle') } }], route('/twin/scene-containers')],
   ]
   for (const [label, entry, alive] of entries) {
     const target = host(t)
@@ -178,7 +180,7 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
   ctx.provide(sceneAssetsService, emptyAssets)
   await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile }).await()
   await ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
-  await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
+  await ctx.plugin(environment, { catalogFile: presetCatalog, stateFile: ':memory:' }).await()
   await ctx.plugin(legacyBundle, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }).await()
   assert.deepEqual(ctx.get(formalContainerDirectoryService).containers.map(({ id, name }) => [id, name]), harbor)
   const overview = await json('/twin/api/formal-scene?layout=layout-overview')
@@ -189,8 +191,8 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
   assert.match(await page('/twin/scene-overview'), /href="\/twin\/scene-overview" target="_blank" rel="noopener" aria-current="page"/)
   // 预设管理页的容器列表同样来自这份目录，链接按容器所在的布局推导。
   const { containers } = await json('/twin/api/environment-presets?bindings=1')
-  assert.deepEqual(containers.map(({ id, name, href, kind }) => [id, name, href, kind]),
-    harbor.map(([id, name], index) => [id, name, index ? '/twin/scene-triple' : '/twin/scene-overview', 'formal']))
+  assert.deepEqual(containers.map(({ id, name, kind }) => [id, name, kind]),
+    harbor.map(([id, name]) => [id, name, 'formal']))
 
   const image = await poster(t, routes, '/twin/api/image-adjustments')
   const initial = await image.get()
@@ -223,18 +225,19 @@ test('组合入口转交独立数据库，种子移除后仍能上线并提供�
   await writeFile(formalScene.catalogFile, await readFile(fixture('formal-scene/catalog.json')))
   const { ctx, routes } = host(t)
   ctx.provide(sceneAssetsService, emptyAssets)
-  await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
+  await ctx.plugin(environment, { catalogFile: presetCatalog, stateFile: ':memory:' }).await()
   const config = { formalScene, modules: { assets: false } }
   const online = await ctx.plugin(legacyBundle, config).await()
   const api = await poster(t, routes, '/twin/api/formal-scene/containers')
   const { body: c, status } = await api.post({ name: '动态引用' })
   assert.equal(status, 200)
-  await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, 'my-preset', 1)
+  const { defaultId } = await ctx.tunnelSceneEnvironment.listOriginals()
+  await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, defaultId, 1)
   await online.dispose()
   await rm(formalScene.catalogFile)
   const offline = await ctx.plugin(main, { formalScene, modules: { assets: false, formal: false } }).await()
-  const refs = await ctx.get(environment.environmentService).listReferences('my-preset')
-  assert.deepEqual(refs.map(row => [row.id, row.name, row.editable]), [[c.id, c.name, false]])
+  const refs = await ctx.get(environment.environmentService).listReferences(defaultId)
+  assert.deepEqual(refs.filter(row => row.id === c.id).map(row => [row.id, row.editable]), [[c.id, false]])
   await offline.dispose()
   await ctx.plugin(legacyBundle, config).await()
   assert.equal(await ctx.get(formalContainerDirectoryService).hasContainer(c.id), true)

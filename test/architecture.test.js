@@ -14,7 +14,7 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
     'index.ts': '\nimport "./scene-reader.js"',
     'scene-reader.ts': 'export { environmentService } from "dsh-tunnel-view/environment"',
     'scene-environment-plugin.ts': 'export { registrar } from "./env-helpers.js"',
-    'env-helpers.ts': 'export { registrar } from "./management/index.js"',
+    'env-helpers.ts': 'export { registrar } from "./management/index.js"; import "./index.js"; import "./formal-scene.js"',
     'scene-verification-plugin.ts': 'import "./formal-scene.js"',
     'formal-scene.ts': 'import "dsh-tunnel-view/scene-verification"',
     'formal-scene-plugin.ts': 'import "dsh-tunnel-view/assets"',
@@ -31,6 +31,9 @@ test('架构检查发现绕过环境契约和纯规则中的间接依赖', t => 
     chain.join(' ') === 'src/index.ts src/scene-reader.ts src/scene-environment-plugin.ts'))
   assert.ok(violations.some(({ chain }) =>
     chain.join(' ') === 'src/scene-environment-plugin.ts src/env-helpers.ts src/management/index.ts'))
+  for (const target of ['src/index.ts', 'src/formal-scene.ts']) {
+    assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/scene-environment-plugin.ts src/env-helpers.ts ' + target))
+  }
   assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/scene-verification-plugin.ts src/formal-scene.ts'))
   assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/formal-scene.ts src/scene-verification-plugin.ts'))
   assert.ok(violations.some(({ chain }) => chain.join(' ') === 'src/formal-scene-plugin.ts src/management-plugin.ts'))

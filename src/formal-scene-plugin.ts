@@ -4,7 +4,7 @@ import { registerFormalDialogueCapabilities } from './formal-dialogue-capabiliti
 import { openFormalSceneStore } from './formal-scene-store.js'
 import { containerConfigRegistryService } from './container-config-contract.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
-import { registerFormalScene } from './formal-scene.js'
+import { transferEnvironmentBindings, registerFormalScene } from './formal-scene.js'
 import { registerAssemblyTool } from './formal-scene-tools.js'
 import { registerViewportClients } from './formal-viewport-clients.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
@@ -29,11 +29,11 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(formalEnvironmentBindingsService, false)) throw new Error('正式场景插件已在当前作用域装配，请勿重复挂载。')
   const store = await openFormalSceneStore(config ?? {}, () => ctx.get(containerConfigRegistryService, false))
   ctx.effect(() => store.close)
-  const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision }) =>
-    ({ id, name: name.replace('|', '与'), enabled, templateKind, revision }))
+  const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision, generation }) =>
+    ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))
   ctx.provide(formalContainerDirectoryService, {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
-    listContainers, hasContainer: store.hasContainer,
+    listContainers, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
   })
   const bindings = registerFormalScene(ctx, store, config?.environmentBindingsFile)
   ctx.provide(formalEnvironmentBindingsService, bindings)
@@ -52,16 +52,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       return Response.json({ error: '无法读取环境预设目录。' }, { status: 503 })
     }
   }))
-  // 环境插件早于或晚于本插件装配都一样：等它上线再登记容器引用，本插件停用时登记随之注销。
-  await ctx.inject([environmentService], scope => {
-    scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider({
-      id: 'formal',
-      async listBindings() {
-        const { containers, revision, editable } = await bindings.read()
-        return containers.map(row => ({ ...row, revision, editable }))
-      },
-      saveBinding: bindings.save,
-    }))
+  await ctx.inject([environmentService], async scope => {
+    await transferEnvironmentBindings(store, scope.tunnelSceneEnvironment, config?.environmentBindingsFile)
   }).await()
   // 所有服务上线后在后台补清。卸载只停止调度，已进入外部插件的清理由仓储持锁收尾。
   ctx.effect(() => {

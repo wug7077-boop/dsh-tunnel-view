@@ -49,6 +49,10 @@ test('新建、编辑、复制预设后按已保存修订预览合成模型 @pac
   })
   const workbench = page.locator('.env-workbench')
   await expect(workbench).toBeVisible()
+  const [directoryWidth, editorWidth] = await workbench.locator(':scope > section').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().width))
+  expect(editorWidth).toBeGreaterThan(directoryWidth)
+  await expect(workbench.locator(':scope > section').first().locator('#env-copy, #env-delete')).toHaveCount(2)
   await expect(workbench.locator('pre, textarea'), '环境预设工作台的原始配置展示和文本编辑入口数量应为零').toHaveCount(0)
   await button(page, '编辑预设').click()
   const renamed = name + ' 已重命名'
@@ -156,7 +160,13 @@ test('另一页先保存时，旧修订返回 409 并保留浏览器草稿 @pack
 })
 
 test('正式与验证容器读取绑定预设，有引用时拒删，解绑后可删除 @packed @cross-page @webgl', async ({ page, baseURL }, testInfo) => {
-  const preset = await createPreset(page, 'E2E 容器绑定预设', gradient)
+  const created = await createPreset(page, 'E2E 容器绑定预设', gradient)
+  const { original } = await readPreset(baseURL, created.id)
+  original.lighting.zones.overview.directional.intensity = 1
+  original.lighting.zones.detail.directional.intensity = 7
+  const preset = must(await call(baseURL, savePath, { method: 'POST', body: {
+    action: 'update', id: created.id, name: created.name, expectRevision: created.revision, config: original,
+  } }), 200, '为总览与详情配置不同的光强').body
   const { placement } = await ensureModel(baseURL)
   const formalId = 'scene-s3'
   const stageId = 'tunnel-overview'
@@ -168,18 +178,47 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
   const targets = (await bindings()).filter(row =>
     (row.kind === 'formal' && row.id === formalId) || (row.kind === 'stage' && row.id === stageId))
   expect(targets).toHaveLength(2)
-  const select = page.getByLabel('绑定场景容器')
+  const editor = page.url()
+  await expect(page.getByLabel('绑定场景容器')).toHaveCount(0)
+  const bind = async (row, presetId) => {
+    if (row.kind === 'stage') {
+      const current = (await bindings()).find(r => r.kind === row.kind && r.id === row.id)
+      must(await call(baseURL, savePath, { method: 'POST', body: { action: 'bind', kind: row.kind,
+        containerId: row.id, presetId, expectRevision: current.revision } }), 200, '绑定验证容器')
+      return
+    }
+    await page.goto('/twin/scene-containers?container=' + row.id)
+    await page.locator('#container-list button').filter({ hasText: row.name }).click()
+    await button(page, '环境').click()
+    await page.getByRole('combobox', { name: '环境实例', exact: true }).selectOption(presetId ?? '')
+    if (presetId) {
+      await expect(page.getByLabel('环境参数')).toContainText('背景 线性渐变')
+      await expect(page.getByLabel('环境参数')).toContainText('太阳光强度 7')
+      await writeInPage(page, '保存绑定')
+      return
+    }
+    // Hold the committed response while switching to another tab in the same container.
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers()
+    await page.route('**' + savePath, async route => {
+      const response = await route.fetch()
+      committed.resolve(response.status())
+      await deliver.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      await button(page, '保存绑定').click()
+      expect(await committed.promise).toBe(200)
+      await button(page, '空间与模型').click()
+      await expect(page.getByLabel('环境参数')).toHaveCount(0)
+    } finally { deliver.resolve() }
+  }
   const remove = button(page, '删除预设')
   const spaces = (await readBindings(baseURL)).containers.find(row => row.id === formalId)
   must(await bindSpaces(baseURL, formalId, [placement.spaceId]), 200, '为正式容器绑定合成模型的空间')
 
   try {
-    for (const row of targets) {
-      await select.selectOption(row.kind + ':' + row.id)
-      if (row.presetId !== null) page.once('dialog', dialog => dialog.accept())
-      expect(await writeInPage(page, '绑定此预设')).toEqual({ containerId: row.id, presetId: preset.id })
-      await expect(page.locator('#env-binding-status')).toHaveText(`已绑定到「${row.name}」。`)
-    }
+    for (const row of targets) await bind(row, preset.id)
+    await page.goto(editor)
     await expect(remove).toBeDisabled()
     const { references } = await list(new URLSearchParams({ id: preset.id, references: '1' }))
     expect(references.map(({ kind, id }) => kind + ':' + id).sort()).toEqual(['formal:scene-s3', 'stage:tunnel-overview'])
@@ -190,27 +229,54 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
 
     const stage = must(await call(baseURL, stageInstance), 200, '验证容器读取已绑定预设').body
     expect(stage.baseline.environmentPreset).toMatchObject(preset)
-    await select.selectOption('formal:' + formalId)
-    const editor = page.url()
+    const board = await page.context().newPage()
     const [formal] = await Promise.all([
-      page.waitForResponse(response => response.url() === baseURL + formalInstance),
-      page.getByRole('link', { name: '打开场景' }).click(),
+      board.waitForResponse(response => response.url() === baseURL + formalInstance),
+      board.goto('/twin/scene-triple'),
     ])
-    await expect(page).toHaveURL(/\/twin\/scene-triple/)
+    await expect(board).toHaveURL(/\/twin\/scene-triple/)
     expect(formal.status()).toBe(200)
-    expect(formalBaseline(await formal.json())?.environmentPreset).toMatchObject(preset)
-    const slot = page.locator(`.formal-part[data-container="${formalId}"]`)
+    const originalLayout = await formal.json()
+    expect(formalBaseline(originalLayout)?.environmentPreset).toMatchObject(preset)
+    expect(formalBaseline(originalLayout)?.lighting.directional.intensity).toBe(7)
+    const slot = board.locator(`.formal-part[data-container="${formalId}"]`)
     await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^linear-gradient/)
     await expect(slot.locator('canvas')).toHaveAttribute('data-triangles', /^[1-9]\d*$/)
     await recordShot(testInfo, '正式容器绑定预设', await slot.screenshot())
 
+    const canvas = await slot.locator('canvas').elementHandle()
+    await button(page, '编辑预设').click()
+    await page.getByTestId('st3-bg-gradient-type').getByText('径向', { exact: true }).click()
+    await writeInPage(page, '保存预设')
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^radial-gradient/)
+    expect(await canvas.evaluate(el => el.isConnected)).toBe(true)
+
+    // Deliver an earlier initial layout only after a broadcast has fetched the new preset revision.
+    const loading = Promise.withResolvers(), deliverLayout = Promise.withResolvers()
+    await board.route('**/api/formal-scene?layout=layout-work', async route => {
+      loading.resolve()
+      await deliverLayout.promise
+      await route.fulfill({ json: originalLayout })
+    }, { times: 1 })
+    await board.reload({ waitUntil: 'domcontentloaded' })
+    try {
+      await loading.promise
+      const refresh = board.waitForResponse(response => response.url() === baseURL + formalInstance)
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('tunnel-environment')
+        channel.postMessage({})
+        channel.close()
+      })
+      expect(formalBaseline(await (await refresh).json()).environmentPreset.revision).toBe(preset.revision + 1)
+    } finally { deliverLayout.resolve() }
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^radial-gradient/, { timeout: 60_000 })
+    const refreshedCanvas = await slot.locator('canvas').elementHandle()
+    for (const row of targets) await bind(row, null)
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', 'none')
+    expect(await refreshedCanvas.evaluate(el => el.isConnected)).toBe(true)
+    await board.close()
     await page.goto(editor)
-    for (const row of targets) {
-      await select.selectOption(row.kind + ':' + row.id)
-      expect(await writeInPage(page, '解除此绑定')).toEqual({ containerId: row.id, presetId: null })
-      await expect(page.locator('#env-binding-status')).toHaveText('已解除容器绑定。')
-    }
     expect((await list(new URLSearchParams({ id: preset.id, references: '1' }))).references).toEqual([])
     const formalAfter = formalBaseline(must(await call(baseURL, formalInstance), 200, '读取解绑后的正式容器').body)
     expect(formalAfter.container.id).toBe(formalId)

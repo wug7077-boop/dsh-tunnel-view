@@ -126,6 +126,8 @@
     "!web/image-adjustments",
     "!web/plugin-instance-panels.js",
     "!web/terrain",
+    "!web/environment",
+    "fixtures/scene-verification/environment-presets.json",
     "!web/vegetation-preview.js",
     "!web/scene-shadows.js",
     "!web/scene-fog.js",

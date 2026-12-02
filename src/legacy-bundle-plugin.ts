@@ -1,15 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import * as legacyFormal from './formal-scene-plugin.js'
 import { openFormalSceneStore } from './formal-scene-store.js'
-import { liveEnvironmentBindings } from './formal-scene.js'
+import { transferEnvironmentBindings } from './formal-scene.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
-import { registerAdminPages } from './admin-pages.js'
-import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import * as legacyVerification from './scene-verification-plugin.js'
 import { environmentService, type PresetReferenceProvider } from './scene-environment-contract.js'
 import { loadStageCatalog, type SceneStageConfig } from './scene-stage-catalog.js'
 import * as legacyAssets from './management-plugin.js'
-import { ensureWorkspaceShell } from './workspace-shell.js'
 
 export const name = 'dsh-tunnel-view-legacy-bundle'
 export const inject = ['webServer']
@@ -41,44 +38,44 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
     const fiber = ctx.plugin(legacyFormal, formal)
     if (ctx.get(sceneAssetsService)) await fiber.await()
   }
-  await registerAdminPages(ctx, 'environment')
-  registerEnvironmentPresetAdmin(ctx)
   if (config?.sceneVerification || config?.sceneStage) {
     await ctx.plugin(legacyVerification, {
       sceneVerification: config.sceneVerification, sceneStage: config.sceneStage,
     }).await()
   }
-  // 正式与验证插件停用期间，按原绑定文件登记只读的容器目录，删除预设时仍能查出容器引用。
-  // 同一目录的在线提供方在线时优先于这里，所以两者并存也不影响。
-  const offline: PresetReferenceProvider[] = [{
-    id: 'formal', offline: true,
-    async listBindings() {
-      const store = await openFormalSceneStore(formal, () => undefined)
-      try {
-        const { catalog } = await store.snapshot()
-        const source = await liveEnvironmentBindings(catalog, formal.environmentBindingsFile)
-        const { containers, revision } = await source.read()
-        return containers.map(row => ({ ...row, revision, editable: false }))
-      } finally { await store.close() }
-    },
-  }]
+  const offline: PresetReferenceProvider[] = []
   const stage = config?.formalScene?.verificationPresetReferences ?? config?.sceneStage
   if (stage) offline.push({
-    id: 'stage', offline: true,
+    id: 'stage', offline: true, catalogSource: stage,
     async listBindings() {
       const { containers, revision } = await loadStageCatalog(stage.catalogFile, stage.editableCatalogFile)
       return containers.map(({ id, name, enabled, presetId }) => ({ id, name, enabled, presetId, revision, editable: false }))
     },
   })
-  await ctx.inject([environmentService], scope => {
+  await ctx.inject([environmentService], async scope => {
+    if (stage) await scope.tunnelSceneEnvironment.registerStageSource(stage, true)
+    if (config?.modules?.formal === false && (formal.environmentBindingsFile || formal.catalogFile || config.formalScene?.stateFile)) {
+      const store = await openFormalSceneStore(formal, () => undefined)
+      try {
+        await transferEnvironmentBindings(store, scope.tunnelSceneEnvironment, formal.environmentBindingsFile)
+      } finally { await store.close() }
+    }
     for (const provider of offline) scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider(provider))
   }).await()
 }
 
-// 须是 async 函数：Cordis 把返回 Promise 的普通函数当作构造函数，不会等待装配完成。
+const assemblyOwner = Symbol.for('dsh-tunnel-view.assembly-owner')
+
+export function claimAssembly(ctx: Context, owner: 'core' | 'legacy-bundle') {
+  const root = ctx.root as Context & { [assemblyOwner]?: string }
+  const current = root[assemblyOwner]
+  if (current) throw new Error(current === 'legacy-bundle' && owner === 'core'
+    ? 'legacy-bundle 已在当前作用域装配，主插件与它只能装配一个。' : '主插件已在当前作用域装配，请勿重复挂载。')
+  root[assemblyOwner] = owner
+  ctx.effect(() => () => { delete root[assemblyOwner] })
+}
+
 export async function apply(ctx: Context, config?: LegacyConfig): Promise<void> {
-  // 主入口已含这份旧组合装配，两者在同一作用域只能装一个。
-  const shell = ensureWorkspaceShell(ctx)
-  if (shell.has('line') || shell.has('environment')) throw new Error('主插件已在当前作用域装配，请勿重复挂载。')
+  claimAssembly(ctx, 'legacy-bundle')
   await mountLegacyBundle(ctx, config)
 }

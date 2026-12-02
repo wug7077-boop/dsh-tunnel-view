@@ -1,35 +1,16 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>环境预设</title>
-  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
-  <link rel="stylesheet" href="/twin/line-query/line-query.css">
-  <link rel="stylesheet" href="/twin/environment-presets/environment-presets.css">
-  <script type="module" src="/twin/environment-presets/environment-presets.js"></script>
-</head>
-<body data-verification-enabled="{{verification-enabled}}" class="dsh tunnel-admin" data-surface="layout">
-  {{admin-menu}}
-  <main class="line-workspace" data-surface="layout">
-    <header class="page-head page-heading">
-      <div class="crumb">{{admin-route}}</div>
-      <h1>环境预设</h1>
-      <p>查看预设在不同区域和主题下的生效配置，并在验证场景中预览。</p>
-    </header>
-    <section class="panel base-card" aria-labelledby="env-filter-heading">
-      <h2 id="env-filter-heading">目录筛选</h2>
+    <div class="env-workbench">
+      <section class="panel base-card" data-surface="card" aria-labelledby="env-list-heading">
+        <div class="env-toolbar">
+          <h2 id="env-list-heading">环境实例</h2>
+          <button type="button" class="btn" id="env-cleanup" hidden>清理孤儿绑定</button><span id="env-orphans" role="status"></span>
+          <button type="button" id="env-new" class="btn" data-control-kind="button" data-variant="secondary" hidden>新建</button>
+          <button type="button" id="env-copy" class="btn" data-control-kind="button" data-variant="secondary" hidden>复制已保存预设</button>
+          <button type="button" id="env-delete" class="btn" data-control-kind="button" data-variant="danger" hidden disabled>删除预设</button>
+        </div>
         <label class="query-field" for="env-search">搜索预设
           <input id="env-search" class="input" type="search" autocomplete="off" data-control-kind="input" disabled>
         </label>
         <p id="env-list-status" class="notice" role="status">正在加载预设…</p>
-    </section>
-    <div class="result-grid split env-workbench">
-      <section class="panel base-card" data-surface="card" aria-labelledby="env-list-heading">
-        <div class="env-toolbar">
-          <h2 id="env-list-heading">预设目录</h2>
-          <button type="button" id="env-new" class="btn" data-control-kind="button" data-variant="secondary" hidden>新建</button>
-        </div>
         <div class="table-scroll">
           <table class="table directory-table">
             <thead><tr><th scope="col">名称</th><th scope="col">修订</th><th scope="col">用途</th></tr></thead>
@@ -48,8 +29,6 @@
             </div>
             <div class="env-toolbar">
               <button type="button" id="env-edit" class="btn" data-control-kind="button" data-variant="secondary" hidden>编辑预设</button>
-              <button type="button" id="env-copy" class="btn" data-control-kind="button" data-variant="secondary" hidden>复制已保存预设</button>
-              <button type="button" id="env-delete" class="btn" data-control-kind="button" data-variant="danger" hidden disabled>删除预设</button>
               <a id="env-preview" class="btn" data-control-kind="button" data-variant="primary" href="/twin/scene-verification">在场景中预览</a>
             </div>
           </div>
@@ -70,17 +49,6 @@
           <dl class="calibration-fields env-fields" id="env-fields"></dl>
           <h3 class="env-reference-heading">引用此预设的场景</h3>
           <p id="env-references" class="notice" role="status"></p>
-          <div class="env-binding" id="env-binding" data-surface="group" hidden>
-            <label class="query-field" for="env-container">绑定场景容器
-              <select id="env-container" class="select" data-control-kind="input"></select>
-            </label>
-            <div class="env-toolbar">
-              <button id="env-bind" type="button" class="btn" data-control-kind="button" data-variant="primary" disabled>绑定此预设</button>
-              <button id="env-unbind" type="button" class="btn" data-control-kind="button" data-variant="secondary" disabled>解除此绑定</button>
-              <a id="env-open-container" class="btn" data-control-kind="button" data-variant="secondary" hidden>打开场景</a>
-            </div>
-            <p id="env-binding-status" class="notice" role="status"></p>
-          </div>
         </div>
         <form id="env-editor" data-surface="group" hidden>
           <h3 id="env-editor-title"></h3>
@@ -97,6 +65,3 @@
         </form>
       </section>
     </div>
-  </main>
-</body>
-</html>

@@ -12,7 +12,7 @@ export function registerSceneEnvironmentAudio(ctx: Context, path: string) {
       return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'audio/wav', 'cache-control': 'no-store' } })
     } catch (error) {
       const known = error instanceof HttpDomainError
-      return Response.json({ error: known ? error.message : '无法读取环境声。' }, { status: known ? error.status : 500 })
+      return Response.json({ error: known ? error.message : '无法读取环境声。' }, { status: known ? error.status : 500, headers: { 'cache-control': 'no-store' } })
     }
   }))
 }

@@ -36,3 +36,9 @@ await build({
   entryPoints: ['web/terrain/viewport-extension.js', 'web/terrain/config-panel.js', 'web/terrain/container-panel.js'],
   outdir: 'dist/web/terrain', bundle: true, minify: true, format: 'esm', target: 'es2022',
 })
+
+await build({
+  entryPoints: ['web/environment/config-panel.js', 'web/environment/container-panel.js'],
+  outdir: 'dist/web/environment', bundle: true, minify: true, format: 'esm', target: 'es2022',
+  loader: { '.html': 'text', '.css': 'text' }, external: ['/twin/environment/assets/environment-editor.js'],
+})

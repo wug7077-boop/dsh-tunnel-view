@@ -44,7 +44,7 @@
 | 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过可选的 `tunnelTerrain` 读取容器地形。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
-| 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |
+| 环境预设管理 | 环境插件按需注册管理接口、插件配置面板与正式容器插槽。正式绑定保存在环境插件独立表中；验证绑定经在线或离线提供方检查。[预设管理](../../src/environment-preset-admin.ts) |
 | 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
 | 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过 `tunnelViewportInteraction` 读取可选配置快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
 
@@ -60,7 +60,7 @@
 
 「系统管理 → 插件管理」位于 `/twin/plugins`。目录覆盖主包入口和独立的 `dsh-seedthree-renderer`。状态取自当前 Cordis 根注册表。组合装配的资产与正式场景仍各有自己的 Fiber，可以单独管理。停用组合会一起卸载它拥有的子插件，重新启用组合会按原配置装配子插件。
 
-运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用图像调整、视口交互、植被配置、会话能力工作台和数据字典可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境预设管理页由主插件或旧组合登记，独立环境插件提供该页使用的预设服务。
+运行时停用会释放该 Fiber 及其路由、菜单和服务，并在管理入口内保存原父作用域、插件回调与配置。恢复时保留 Cordis 的必需依赖和配置校验，必需服务未就绪的 Fiber 会显示「等待依赖」。首次启用环境预设、图像调整、视口交互、植被配置、会话能力工作台和数据字典可使用默认配置，工作台运行用例仍需配置运行器。其余入口先按卡片提示在 Profile 装配。环境插件可无 webServer 装配；在线时旧页面地址跳转至插件配置面板。
 
 管理入口和承载它的上层插件受自停保护。主插件与旧组合互斥。存在多个同名 Fiber 时请先在 Profile 处理重复装配。启停操作串行执行。需要在重启后保持装配状态时，请修改对应 Profile 的 `cordis.patch.yml`。
 
@@ -173,7 +173,7 @@
 
 `stats().farBytes` 是该 renderer 已保留和在途的旧远卡纹理字节，`outerBytes` 记录更远环。兼容卡、近中树桶、元素、材质和帧缓冲另占显存。节能、均衡预算分别为 16、64 MiB，更远环预算为 128 MiB；同一纹理在两个独立 WebGL 上下文会分别上传。多格使用同一个 renderer 时共享其预算和该 renderer 最近登记的调色配置。种植、流送和资源来源见[视口适配器](../../packages/dsh-seedthree-renderer/src/frontend/src/scene-runtime/seedthree/viewport.ts)及 [渲染包](../../packages/dsh-seedthree-renderer/package.json)。
 
-正式场景可与资产插件一起部署。需要线路查询或解析按桩号锚定的摆放时，同时装配主插件的线路快照。需要运维预设时，装配环境插件和主插件的预设管理入口。以下配置片段假设 WebServer 已在当前 profile 装配。
+正式场景可与资产插件一起部署。需要线路查询或解析按桩号锚定的摆放时，同时装配主插件的线路快照。需要维护环境实例时，装配环境插件，在插件管理的「配置」页编辑。以下配置片段假设 WebServer 已在当前 profile 装配。
 
 ```yaml
 - insert:
@@ -198,7 +198,7 @@
         spaceBindingsFile: /path/to/formal/spaces.json
 ```
 
-把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。停用正式场景时，主插件内配置同一环境绑定文件供只读引用检查。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
+把原主插件的 `management` 字段内容移到资产条目，原 `formalScene` 的空间与环境绑定路径填进正式场景条目。正式场景停用时，组合插件可从同一正式仓储及历史绑定文件完成首次导入。验证场景目录的源文件与可编辑文件须对共享环境库的各宿主可读，验证插件下线后仍按该目录保护预设引用。正式场景复用原空间和预设绑定数据，正式容器页和大屏地址保持兼容。环境和验证可用各自条目按需加入。
 
 ## 正式视口操作
 

@@ -54,8 +54,11 @@ try {
     assert.deepEqual(await layout(page, '.admin-sidebar'), await layout(reference, '.shell aside'))
     const destinations = await navigation.getByRole('link').evaluateAll(links => links.map(link => link.pathname + link.hash.split('?')[0]))
     const original = await reference.locator('#nav a').evaluateAll(links => links.map(link => link.hash.slice(1)))
+    assert.ok(!destinations.includes('/twin/environment-presets'))
+    assert.ok(!destinations.includes('/twin/image-adjustments'))
     const migrated = { '/twin/admin': '/twin/line-query', '/twin/mesh-manager': '/twin/models#/mesh-manager' }
-    for (const path of original.filter(path => path !== '/twin/image-adjustments')) assert.ok(destinations.includes(migrated[path] ?? path), path)
+    const retired = new Set(['/twin/environment-presets', '/twin/image-adjustments'])
+    for (const path of original.filter(path => !retired.has(path))) assert.ok(destinations.includes(migrated[path] ?? path), path)
     await page.locator('#line').selectOption('6035')
     await page.locator('#chainage').fill('K8+005')
     await page.locator('#search').click()
@@ -78,7 +81,7 @@ try {
       ['mileage-calibration', '#calibration-line:not([disabled])'],
       ['line-diagnostics', '#diagnostic-line:not([disabled])'],
       ['scene-verification', '#scene-run:not([disabled])'],
-      ['environment-presets', '#env-detail:not([hidden])'],
+      ['plugins?plugin=environment&tab=config', '#env-detail:not([hidden])'],
       ['scene-containers', '#container-list button[aria-pressed="true"]'],
       ['meta-models', '#management-root .ant-table'],
       ['models', '#model-filters-heading'],
@@ -89,7 +92,10 @@ try {
       assert.ok(!response || response.ok(), path)
       await page.locator(ready).first().waitFor()
       assert.equal(await page.locator('link[href$="/open-design.css"]').count(), 1)
-      if (path === 'environment-presets' || path === 'scene-verification') {
+      if (path.startsWith('plugins?plugin=environment')) {
+        await page.screenshot({ path: join(directory, '环境实例配置-实际.png') })
+      }
+      if (path === 'scene-verification') {
         await reference.goto(prototype + '#/twin/' + path)
         await reference.locator(`#nav a[href='#/twin/${path}'][aria-current='page']`).waitFor()
         await reference.screenshot({ path: join(directory, path + '-原型.png') })
