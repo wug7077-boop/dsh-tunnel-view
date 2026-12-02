@@ -6,6 +6,8 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as formalPlugin from 'dsh-tunnel-view/formal-scene'
 import { loadFormalCatalog } from '../dist/formal-scene-directory.js'
+import { openTerrainStore } from '../dist/terrain-store.js'
+import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
 import { terrainExtensionModuleUrl } from 'dsh-tunnel-view/terrain-contract'
 
 const pose = { position: [1, 2, 3], rotation: [0, 0.2, 0], transform: { upAxis: 'Y', forwardAxis: 'Z', scale: 1 } }
@@ -128,4 +130,28 @@ test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取
   assert.deepEqual(slot.geometries, [])
   assert.equal(slot.autoFrame, true)
   assert.ok(slot.issues.some(row => row.message.includes('未绑定工程主体且地形未启用')))
+})
+
+test('切换地形实例或修改位姿时同一布局发布新的绑定修订及对应几何', async t => {
+  const board = await formalBoard(t)
+  const store = await openTerrainStore({ stateFile: ':memory:' })
+  t.after(() => store.close())
+  board.ctx.provide('tunnelTerrain', store)
+  const model = await store.createModel('共享山体')
+  const bytes = minimalGlb()
+  const upload = await store.reserve(model.id, { expectRevision: 1, fileName: 'mountain.glb', fileSize: bytes.length })
+  await store.upload(upload.versionId, upload.uploadToken, [bytes])
+  const near = await store.createInstance({ name: '近景', modelId: model.id })
+  const far = await store.createInstance({ name: '远景', modelId: model.id, position: [10, 20, 30], bend })
+  await store.bind('scene-s0', { instanceId: near.id, enabled: true, expectRevision: 0 })
+  const first = await board.read()
+  await store.bind('scene-s0', { instanceId: far.id, enabled: true, expectRevision: 1 })
+  const second = await board.read()
+  assert.notDeepEqual(first.terrainState, second.terrainState)
+  assert.deepEqual(second.slots[0].geometries[0].position, far.position)
+  assert.deepEqual(second.slots[0].terrain, far.bend)
+  await store.updateInstance(far.id, { expectRevision: far.revision, position: [1, 1, 1] })
+  const edited = await board.read()
+  assert.notDeepEqual(edited.terrainState, second.terrainState)
+  assert.deepEqual(edited.slots[0].geometries[0].position, [1, 1, 1])
 })

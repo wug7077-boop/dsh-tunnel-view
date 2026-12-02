@@ -5,6 +5,8 @@ export const terrainApiPath = '/twin/api/terrain'
 export const terrainExtensionModuleUrl = '/twin/terrain/assets/viewport-extension.js'
 export const terrainConfigPanelModuleUrl = '/twin/terrain/assets/config-panel.js'
 
+export const terrainContainerPanelModuleUrl = '/twin/terrain/assets/container-panel.js'
+
 export interface TerrainBendConfig {
   enabled: boolean
   bendStart: number

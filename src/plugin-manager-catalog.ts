@@ -107,10 +107,10 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   },
   {
     id: 'terrain', name: '地形', entry: 'dsh-tunnel-view/terrain', runtimeName: 'dsh-tunnel-terrain', layer: '可选',
-    summary: '管理地形 GLB 版本、容器位姿与远距弯曲，通过只读服务提供地形与逐面信息。',
+    summary: '管理共享 GLB 版本与具名地形实例，向容器提供引用插槽，向视口提供地形与逐面信息。',
     services: ['tunnelTerrain'], required: ['webServer'], optional: ['tunnelFormalContainerDirectory'],
-    pages: [], api: ['/twin/api/terrain', '/twin/terrain/assets/viewport-extension.js', '/twin/terrain/assets/config-panel.js'],
-    configuration: 'storageConfigFile 指定远端仓储，stateFile 指定本地 SQLite 文件，maxUploadBytes 调整单文件上限。', bootstrap: true,
+    pages: [], api: ['/twin/api/terrain', '/twin/terrain/assets/viewport-extension.js', '/twin/terrain/assets/config-panel.js', '/twin/terrain/assets/container-panel.js'],
+    multiInstance: true, configuration: '在插件配置项管理实例、位姿和远距弯曲，在场景容器选择实例。storageConfigFile 指定远端仓储，stateFile 指定本地 SQLite 文件，maxUploadBytes 调整单文件上限。', bootstrap: true,
   },
   {
     id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',

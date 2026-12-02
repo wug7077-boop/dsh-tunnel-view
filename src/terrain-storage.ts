@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
@@ -121,4 +122,28 @@ export async function connectTerrainStorage(config: TerrainStorageConfig): Promi
       if (ephemeral) await rm(tempDir, { recursive: true, force: true })
     }),
   }
+}
+
+/** Called inside the schema transaction while legacy binding writers are excluded. */
+export async function migrateTerrainBindings(q: Query, bindings: string, instances: string, target: string) {
+  const migrated = new Map<string, string>()
+  const document = (value: unknown) => typeof value === 'string' ? JSON.parse(value) : value
+  for (const row of await q(`SELECT * FROM ${bindings} ORDER BY container_id`)) {
+    const key = JSON.stringify([row.model_id, row.mesh_pattern, document(row.position), document(row.rotation),
+      Object.entries(document(row.bend)).sort(([a], [b]) => a.localeCompare(b))])
+    let instanceId = migrated.get(key)
+    const containerId = String(row.container_id)
+    if (!instanceId) {
+      instanceId = randomUUID()
+      // Copy directly in SQL to preserve the stored payload and timestamp on both drivers.
+      await q(`INSERT INTO ${instances} (id, name, model_id, mesh_pattern, position, rotation, bend, updated_at)
+        SELECT ?, ?, model_id, mesh_pattern, position, rotation, bend, updated_at FROM ${bindings} WHERE container_id = ?`,
+      [instanceId, '迁移地形 ' + (migrated.size + 1), containerId])
+      migrated.set(key, instanceId)
+    }
+    await q(`INSERT INTO ${target} (container_id, instance_id, enabled, revision, updated_at)
+      SELECT container_id, ?, enabled, revision, updated_at FROM ${bindings} WHERE container_id = ?`, [instanceId, containerId])
+  }
+  await q(`DROP TABLE ${bindings}`)
+  await q(`ALTER TABLE ${target} RENAME TO terrain_container_bindings`)
 }

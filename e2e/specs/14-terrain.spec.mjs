@@ -80,7 +80,7 @@ async function renderedCovers(canvas, count) {
 }
 
 test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置面板 @packed @webgl', async ({ page, baseURL, context, monitor }, info) => {
-  test.setTimeout(180_000)
+  test.setTimeout(300_000)
   const { model: engineering, placement } = await ensureModel(baseURL)
   const detail = page.locator('#plugin-detail-view')
   const panel = page.locator('.terrain-config')
@@ -152,10 +152,10 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await expect.poll(async () => (await read(page)).models.find(row => row.id === model.id).currentVersionId).toBe(first.id)
   await expect(modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' })).toBeVisible()
 
-  const form = panel.locator('form[data-container="scene-s0"]')
-  const containerId = await form.getAttribute('data-container')
-  expect(containerId).toBeTruthy()
-  await form.getByLabel('启用地形').check()
+  await expect(panel.locator('form[data-container]')).toHaveCount(0)
+  const containerId = 'scene-s0'
+  const form = panel.locator('form[data-instance="default"]')
+  await form.getByLabel('实例名称').fill('总览远山')
   await form.getByLabel('地形模型').selectOption(String(model.id))
   const layout = await readLayout(page)
   expect(layout.slots[0].autoFrame).toBe(true)
@@ -166,9 +166,19 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await form.getByLabel('启用弯曲').uncheck()
   await form.getByLabel('起始距离').fill('0')
   await form.getByLabel('曲率半径').fill(String(radius))
-  await form.getByRole('button', { name: '保存容器配置' }).click()
-  await expect.poll(async () => (await read(page)).bindings.find(row => row.containerId === containerId)?.modelId).toBe(model.id)
-  await expect(panel.locator('[data-status]')).toHaveText('容器地形配置已保存。')
+  await form.getByRole('button', { name: '保存实例' }).click()
+  await expect(panel.locator('[data-status]')).toHaveText('地形实例已保存。')
+  const slotPage = await context.newPage()
+  const openSlot = async () => {
+    await slotPage.goto('/twin/scene-containers?container=' + containerId)
+    await slotPage.getByRole('button', { name: '地形', exact: true }).click()
+  }
+  await openSlot()
+  const slot = slotPage.locator('#plugin-panel')
+  await slot.getByLabel('地形实例').selectOption({ label: '总览远山' })
+  await slot.getByLabel('启用地形').check()
+  await slot.getByRole('button', { name: '保存地形绑定' }).click()
+  await expect.poll(async () => (await read(page)).bindings.find(row => row.containerId === containerId)?.instanceId).toBe('default')
 
   await expect(board).toHaveAttribute('data-state', 'ready')
   await expect(camera.locator('option:checked')).toHaveText('总览')
@@ -186,7 +196,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   const flatBounds = await subjectBounds(canvas)
   const flatInstance = await viewport.getAttribute('data-instance-id')
   await form.getByLabel('启用弯曲').check()
-  await form.getByRole('button', { name: '保存容器配置' }).click()
+  await form.getByRole('button', { name: '保存实例' }).click()
   await expect(viewport).not.toHaveAttribute('data-instance-id', flatInstance)
   await expect(board).toHaveAttribute('data-state', 'ready')
   const bent = await groundPixels(canvas, positions, info, '地形-远距弯曲')
@@ -274,7 +284,9 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
     activeCovers, remainingCovers,
   })
   await card.getByRole('button', { name: '启用 地形' }).click()
-  await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
+  await expect.poll(async () => (await readLayout(page)).terrainState.online).toBe(true)
+  // Restoring the viewport also rebuilds the two vegetation covers and uploads their textures.
+  await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true', { timeout: 30_000 })
   await expect(board).toHaveAttribute('data-state', 'ready')
   await page.goto('/twin/plugins?plugin=terrain&tab=config')
   await expect(panel).toBeVisible()
@@ -321,17 +333,16 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
 
   monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
   await modelCard.getByRole('button', { name: '删除模型' }).click()
-  await expect(panel.locator('[data-status]')).toContainText('绑定')
-  expect((await read(page)).models.some(row => row.id === model.id)).toBe(true)
-  await panel.getByRole('button', { name: '刷新配置' }).click()
-  const binding = panel.locator(`form[data-container="${containerId}"]`)
-  await binding.getByLabel('启用地形').uncheck()
-  await binding.getByLabel('地形模型').selectOption('')
-  await binding.getByRole('button', { name: '保存容器配置' }).click()
-  await expect.poll(async () => (await read(page)).bindings.find(row => row.containerId === containerId)?.modelId).toBeNull()
+  await expect(panel.locator('[data-status]')).toContainText('植被绑定')
+  await openSlot()
+  await slot.getByLabel('地形实例').selectOption('')
+  await slot.getByRole('button', { name: '保存地形绑定' }).click()
+  await expect.poll(async () => (await read(page)).bindings.some(row => row.containerId === containerId)).toBe(false)
   await expect(camera.locator('option:checked')).toHaveText('主体自动取景')
   await expect(board.locator('canvas[data-first-frame-terrain="true"]')).toHaveCount(0)
-  await expect(panel.locator('[data-status]')).toHaveText('容器地形配置已保存。')
+  await slotPage.close()
+  await form.getByRole('button', { name: '删除实例' }).click()
+  await expect(form).toHaveCount(0)
   // 解除容器引用后，只剩地形 primitive 的植被绑定仍然阻止删除。
   monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
   const [guard] = await Promise.all([

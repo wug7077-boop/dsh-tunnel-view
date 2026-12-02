@@ -6,8 +6,8 @@ import { pipeline } from 'node:stream/promises'
 import { HttpDomainError } from './domain-error.js'
 import { inspectGlbStream, type GlbMesh, type Bounds } from './glb-inspect.js'
 import { terrainApiPath, terrainExtensionModuleUrl, type PublishedTerrainModel, type ResolvedContainerTerrain } from './terrain-contract.js'
-import { normalizeTerrainBinding, type NormalizedTerrainBinding } from './terrain-rules.js'
-import { connectTerrainStorage, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
+import { normalizeInstanceParameters, type TerrainInstanceParameters } from './terrain-rules.js'
+import { connectTerrainStorage, migrateTerrainBindings, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
 
 export const defaultMaxUploadBytes = 1024 ** 3
 const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] }
@@ -44,12 +44,21 @@ function version(row: Row) {
   }
 }
 
+const defaultInstance = {
+  modelId: null, position: [0, 0, 0], rotation: [0, 0, 0],
+  bend: { enabled: false, bendStart: 500, radius: 10000, fadeStart: 20000, fadeEnd: 30000 },
+}
+
 function binding(row: Row) {
+  return { containerId: String(row.container_id), instanceId: String(row.instance_id), enabled: Boolean(row.enabled), revision: Number(row.revision) }
+}
+
+function instance(row: Row) {
   return {
-    containerId: String(row.container_id), revision: Number(row.revision), modelId: row.model_id === null ? null : Number(row.model_id),
-    enabled: Boolean(row.enabled), meshPattern: row.mesh_pattern === null ? undefined : String(row.mesh_pattern),
-    position: json<NormalizedTerrainBinding['position']>(row.position), rotation: json<NormalizedTerrainBinding['rotation']>(row.rotation),
-    bend: json<NormalizedTerrainBinding['bend']>(row.bend),
+    id: String(row.id), name: String(row.name), revision: Number(row.revision), modelId: row.model_id === null ? null : Number(row.model_id),
+    meshPattern: row.mesh_pattern === null ? undefined : String(row.mesh_pattern),
+    position: json<TerrainInstanceParameters['position']>(row.position), rotation: json<TerrainInstanceParameters['rotation']>(row.rotation),
+    bend: json<TerrainInstanceParameters['bend']>(row.bend),
   }
 }
 
@@ -65,12 +74,14 @@ export async function openTerrainStore(config: TerrainStorageConfig = {}) {
 export class TerrainStore {
   private readonly models: string
   private readonly versions: string
+  private readonly instances: string
   private readonly bindings: string
 
   constructor(private readonly storage: TerrainStorage, readonly maxUploadBytes: number) {
     const prefix = storage.remote ? 'tunnel_view.' : ''
     this.models = prefix + 'terrain_models'
     this.versions = prefix + 'terrain_versions'
+    this.instances = prefix + 'terrain_instances'
     this.bindings = prefix + 'terrain_container_bindings'
   }
 
@@ -84,8 +95,8 @@ export class TerrainStore {
     return this.storage.transaction(async q => {
       if (remote) {
         const [existing] = await q(`SELECT to_regnamespace('tunnel_view') IS NOT NULL AS schema_exists,
-          to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AS ready`,
-        [this.models, this.versions, this.bindings])
+          to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AS ready`,
+        [this.models, this.versions, this.bindings, this.instances])
         if (existing.ready) return
         if (!existing.schema_exists) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
       }
@@ -96,9 +107,23 @@ export class TerrainStore {
         version TEXT NOT NULL, file_size BIGINT NOT NULL, sha256 TEXT, object_key TEXT NOT NULL UNIQUE, upload_token TEXT,
         meshes ${doc} NOT NULL DEFAULT '[]', bounds ${doc}, transform ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
         reserved_revision INTEGER NOT NULL, cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE, notes TEXT, created_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(model_id, version))`)
-      await q(`CREATE TABLE IF NOT EXISTS ${this.bindings} (container_id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL,
+      const columns = remote
+        ? await q("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'tunnel_view' AND table_name = 'terrain_container_bindings'")
+        : await q('PRAGMA table_info(terrain_container_bindings)')
+      if (columns.some(c => c.name === 'instance_id')) return
+      // On upgrade, serialize the snapshot with writes by the previous terrain implementation.
+      const legacy = columns.some(c => c.name === 'model_id')
+      if (legacy && remote) await q(`LOCK TABLE ${this.bindings} IN ACCESS EXCLUSIVE MODE`)
+      await q(`CREATE TABLE ${this.instances} (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
         model_id BIGINT REFERENCES ${this.models}(id) ON DELETE RESTRICT, mesh_pattern TEXT, position ${doc} NOT NULL,
         rotation ${doc} NOT NULL, bend ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+      await this.insertInstance(q, 'default', '默认地形', defaultInstance)
+      const target = legacy ? this.bindings + '_upgrade' : this.bindings
+      await q(`CREATE TABLE ${target} (container_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES ${this.instances}(id) ON DELETE RESTRICT,
+        enabled BOOLEAN NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+      if (legacy) {
+        await migrateTerrainBindings(q, this.bindings, this.instances, target)
+      }
     })
   }
 
@@ -107,7 +132,7 @@ export class TerrainStore {
       await this.createTables()
     } catch (error) {
       // Concurrent first installs can collide on PostgreSQL's schema/type/relation indexes even with
-      // IF NOT EXISTS. The winner commits all three tables together; recheck them in a fresh transaction.
+      // IF NOT EXISTS. The winner commits all terrain tables together; recheck them in a fresh transaction.
       const code = (error as NodeJS.ErrnoException).code
       if (!this.storage.remote || !['23505', '42P06', '42P07', '42710'].includes(code ?? '')) throw error
       await this.createTables()
@@ -134,10 +159,11 @@ export class TerrainStore {
       const models = (await q(`SELECT * FROM ${this.models} WHERE NOT deleting ORDER BY id`)).map(model)
       const versions = (await q(`SELECT v.* FROM ${this.versions} v JOIN ${this.models} m ON m.id = v.model_id
         WHERE v.sha256 IS NOT NULL AND NOT m.deleting ORDER BY v.id`)).map(version)
+      const instances = (await q(`SELECT * FROM ${this.instances} ORDER BY name`)).map(instance)
       const bindings = (await q(`SELECT * FROM ${this.bindings} ORDER BY container_id`)).map(binding)
       // The directory revision also changes on deletion without introducing a shared counter or lock.
-      const keys = [models.map(m => [m.id, m.revision]), bindings.map(b => [b.containerId, b.revision])]
-      return { models, versions, bindings, revision: createHash('sha256').update(JSON.stringify(keys)).digest('hex') }
+      const keys = [models.map(m => [m.id, m.revision]), instances.map(i => [i.id, i.revision]), bindings.map(b => [b.containerId, b.revision])]
+      return { models, versions, instances, bindings, revision: createHash('sha256').update(JSON.stringify(keys)).digest('hex') }
     }, true)
   }
 
@@ -269,19 +295,96 @@ export class TerrainStore {
     })
   }
 
+  private async instanceParams(q: Query, input: Record<string, unknown>) {
+    const data = normalizeInstanceParameters({ ...defaultInstance, ...input })
+    if (data.modelId !== null) await this.liveModel(q, data.modelId, ' FOR SHARE')
+    return [data.modelId, data.meshPattern ?? null, JSON.stringify(data.position), JSON.stringify(data.rotation), JSON.stringify(data.bend)]
+  }
+
+  private async insertInstance(q: Query, id: string, name: string, input: Record<string, unknown>) {
+    const params = await this.instanceParams(q, input)
+    const [row] = await q(`INSERT INTO ${this.instances} (id, name, model_id, mesh_pattern, position, rotation, bend)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING RETURNING *`, [id, name, ...params])
+    if (!row) throw new HttpDomainError(409, '实例名称已被使用。')
+    return instance(row)
+  }
+
+  private async getInstance(q: Query, id: string, lock: string) {
+    const [row] = await q(`SELECT * FROM ${this.instances} WHERE id = ?` + (this.storage.remote ? lock : ''), [id])
+    if (!row) throw new HttpDomainError(404, '地形实例不存在。')
+    return instance(row)
+  }
+
+  createInstance(input: Record<string, unknown>, copyId?: string) {
+    return this.storage.transaction(async q => {
+      const data = copyId ? await this.getInstance(q, copyId, ' FOR SHARE') : input
+      return this.insertInstance(q, randomUUID(), label(input.name, '实例名称'), data)
+    })
+  }
+
+  async updateInstance(id: string, input: Record<string, unknown>) {
+    try {
+      return await this.storage.transaction(async q => {
+        const current = await this.getInstance(q, id, ' FOR UPDATE')
+        if (current.revision !== revision(input.expectRevision)) throw conflict()
+        const name = label(input.name ?? current.name, '实例名称')
+        const params = await this.instanceParams(q, { ...current, ...input })
+        const [row] = await q(`UPDATE ${this.instances} SET name = ?, model_id = ?, mesh_pattern = ?, position = ?, rotation = ?,
+          bend = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING *`, [name, ...params, id])
+        // The formal board compares binding revisions, including for pose-only edits.
+        await q(`UPDATE ${this.bindings} SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE instance_id = ?`, [id])
+        return instance(row)
+      })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === '23505' || (error as { errcode?: number }).errcode === 2067) {
+        throw new HttpDomainError(409, '实例名称已被使用。')
+      }
+      throw error
+    }
+  }
+
+  deleteInstance(id: string, expected: unknown) {
+    return this.storage.transaction(async q => {
+      const row = await this.getInstance(q, id, ' FOR UPDATE')
+      if (row.revision !== revision(expected)) throw conflict()
+      const [used] = await q(`SELECT container_id FROM ${this.bindings} WHERE instance_id = ? LIMIT 1`, [id])
+      if (used) throw new HttpDomainError(409, '实例仍绑定在容器 ' + used.container_id + '。')
+      await q(`DELETE FROM ${this.instances} WHERE id = ?`, [id])
+      return { id }
+    })
+  }
+
+  readBinding(containerId: string) {
+    return this.storage.transaction(async q => {
+      const [row] = await q(`SELECT b.*, i.name FROM ${this.bindings} b JOIN ${this.instances} i ON i.id = b.instance_id WHERE container_id = ?`, [containerId])
+      return row ? { ...binding(row), name: String(row.name) } : null
+    }, true)
+  }
+
   bind(containerId: string, input: Record<string, unknown>) {
     const expected = revision(input.expectRevision)
-    const b = normalizeTerrainBinding(input)
-    const params = [b.enabled, b.modelId, b.meshPattern ?? null, JSON.stringify(b.position), JSON.stringify(b.rotation), JSON.stringify(b.bend)]
+    const id = label(input.instanceId, '实例标识')
+    const enabled = input.enabled
+    if (typeof enabled !== 'boolean') throw new HttpDomainError(400, '启用状态须为布尔值。')
     return this.storage.transaction(async q => {
-      if (b.modelId !== null) await this.liveModel(q, b.modelId, ' FOR SHARE')
+      const selected = await this.getInstance(q, id, ' FOR SHARE')
+      if (enabled && selected.modelId === null) throw new HttpDomainError(400, '启用地形须选择已设置模型的实例。')
       const [saved] = expected === 0
-        ? await q(`INSERT INTO ${this.bindings} (enabled, model_id, mesh_pattern, position, rotation, bend, container_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(container_id) DO NOTHING RETURNING *`, [...params, containerId])
-        : await q(`UPDATE ${this.bindings} SET enabled = ?, model_id = ?, mesh_pattern = ?, position = ?, rotation = ?, bend = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
-          WHERE container_id = ? AND revision = ? RETURNING *`, [...params, containerId, expected])
+        ? await q(`INSERT INTO ${this.bindings} (enabled, instance_id, container_id)
+          VALUES (?, ?, ?) ON CONFLICT(container_id) DO NOTHING RETURNING *`, [enabled, id, containerId])
+        : await q(`UPDATE ${this.bindings} SET enabled = ?, instance_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+          WHERE container_id = ? AND revision = ? RETURNING *`, [enabled, id, containerId, expected])
       if (!saved) throw conflict()
       return binding(saved)
+    })
+  }
+
+  async unbind(containerId: string, expected?: number) {
+    await this.storage.transaction(async q => {
+      const [deleted] = expected === undefined
+        ? await q(`DELETE FROM ${this.bindings} WHERE container_id = ? RETURNING container_id`, [containerId])
+        : await q(`DELETE FROM ${this.bindings} WHERE container_id = ? AND revision = ? RETURNING container_id`, [containerId, revision(expected)])
+      if (expected !== undefined && !deleted) throw conflict()
     })
   }
 
@@ -298,8 +401,8 @@ export class TerrainStore {
       if (!row) throw new HttpDomainError(404, '地形模型不存在。')
       if (Number(row.revision) !== rev) throw conflict()
       if (row.deleting) return
-      const [used] = await q(`SELECT container_id FROM ${this.bindings} WHERE model_id = ? LIMIT 1`, [id])
-      if (used) throw new HttpDomainError(409, '地形仍绑定在容器 ' + used.container_id + '。')
+      const [used] = await q(`SELECT name FROM ${this.instances} WHERE model_id = ? LIMIT 1`, [id])
+      if (used) throw new HttpDomainError(409, '地形模型仍被实例引用：' + used.name + '。')
       await q(`UPDATE ${this.models} SET deleting = TRUE WHERE id = ? AND revision = ?`, [id, rev])
     })
     await this.purgeModel(id)
@@ -307,13 +410,13 @@ export class TerrainStore {
 
   resolveForContainer(containerId: string): Promise<ResolvedContainerTerrain | null> {
     return this.storage.transaction(async q => {
-      const [row] = await q(`SELECT b.*, m.name, v.id AS version_id, v.sha256, v.file_size, v.transform
-        FROM ${this.bindings} b JOIN ${this.models} m ON m.id = b.model_id JOIN ${this.versions} v ON v.id = m.current_version_id
+      const [row] = await q(`SELECT i.*, b.revision AS binding_revision, m.name AS model_name, v.id AS version_id, v.sha256, v.file_size, v.transform
+        FROM ${this.bindings} b JOIN ${this.instances} i ON i.id = b.instance_id JOIN ${this.models} m ON m.id = i.model_id JOIN ${this.versions} v ON v.id = m.current_version_id
         WHERE b.container_id = ? AND b.enabled AND NOT m.deleting`, [containerId])
       if (!row) return null
-      const { revision, position, rotation, bend, meshPattern } = binding(row)
-      return { containerId, revision, bend, extensionModuleUrl: terrainExtensionModuleUrl, asset: {
-        terrainModelId: Number(row.model_id), terrainVersionId: Number(row.version_id), name: String(row.name),
+      const { position, rotation, bend, meshPattern } = instance(row)
+      return { containerId, revision: Number(row.binding_revision), bend, extensionModuleUrl: terrainExtensionModuleUrl, asset: {
+        terrainModelId: Number(row.model_id), terrainVersionId: Number(row.version_id), name: String(row.model_name),
         assetKey: String(row.sha256), url: assetUrl(Number(row.version_id)), bytes: Number(row.file_size),
         position, rotation, transform: json(row.transform), meshPattern,
       } }
