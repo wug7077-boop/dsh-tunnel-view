@@ -1,7 +1,7 @@
-// 06 正式大屏：空目录提示、最小模型首帧、切换视角、空间绑定同步与 Assembly 视口操作。
+// 06 正式大屏：空目录提示、最小模型首帧、切换视角、空间绑定同步、容器命中清单与 Assembly 视口操作。
 import { expect, pixelDiff, record, recordShot, test } from '../harness/assertions.mjs'
 import { EMPTY_MESSAGE, documentIdentity, markCanvases, openBoard, outlinePixels, readParts, screenPositions } from '../harness/boards.mjs'
-import { bindSpaces, call, clearPlacements, ensureModel, lineSnapshot, must, readBindings } from '../harness/seed-minimal.mjs'
+import { bindSpaces, call, clearPlacements, ensureModel, leftSegments, lineSnapshot, must, readBindings, segments } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 import { formalViewportModuleUrl } from 'dsh-tunnel-view/formal-scene-contract'
 
@@ -141,21 +141,28 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
   // 绑定在场景容器页保存，保存通知经浏览器广播到已打开的大屏。
   const settings = await page.context().newPage()
   await settings.goto(base + '/twin/scene-containers?container=scene-s2')
+  const original = settings.getByLabel('沿用原场景范围')
   const nodes = settings.getByLabel('空间节点')
+  await expect(original).toBeChecked()
   const save = async value => {
     const pending = settings.waitForResponse(response =>
       response.url() === base + bindingPath && response.request().method() === 'POST')
-    await nodes.selectOption(value)
+    // 空值表示恢复原场景范围，否则改为显式选择空间节点。
+    if (value === null) await original.check()
+    else {
+      await original.uncheck()
+      await nodes.selectOption(value)
+    }
     await settings.getByRole('button', { name: '保存空间绑定' }).click()
     return pending
   }
-  expect((await save(String(placement.spaceId))).status()).toBe(200)
+  expect((await save([String(placement.spaceId)])).status()).toBe(200)
   await expect(settings.getByText('已保存空间绑定。可打开对应正式场景查看。')).toBeVisible()
   await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
   const bound = (await readParts(page)).find(part => part.container === 'scene-s2')
   await recordShot(testInfo, 'triple-s2-bound', await page.screenshot())
   // 还原为原始空间范围，已打开的三屏随之回到空目录提示。
-  expect((await save('')).status()).toBe(200)
+  expect((await save(null)).status()).toBe(200)
   await expect(slot).toHaveAttribute('data-state', 'error', { timeout: 60_000 })
   await record(testInfo, '空间绑定同步', { spaceId: placement.spaceId, bound, restored: (await readParts(page)).find(part => part.container === 'scene-s2') })
   expect(await documentIdentity(page)).toEqual(identity)
@@ -185,6 +192,168 @@ async function checkPixels(page, canvas, clear, cuts, visible, label) {
   }
   return { shot, pixels }
 }
+
+test('多选空间与微调规则的命中清单同正式场景逐项一致，保存后同源大屏随之刷新 @packed @webgl', async ({ page, monitor }, testInfo) => {
+  const { model } = await ensureModel(base)
+  const original = (await readBindings(base)).containers
+  const created = []
+  const evidence = {}
+  const ruleKeys = ['excludeSpaceIds', 'excludeModelIds', 'excludePlacementIds', 'includeModelIds', 'includePlacementIds']
+  const place = async (spaceId, name, anchor) => {
+    const saved = must(await call(base, placementPath, { method: 'POST', body: {
+      name, modelId: model.id, spaceId, anchor,
+    } }), 200, '创建测试摆放').body.data
+    created.push(saved)
+    return saved
+  }
+  // 大屏一个槽位里有摆放编号的几何身份：摆放、模型与版本。
+  const identities = geometries => geometries.filter(row => row.placementId !== undefined)
+    .map(row => [row.placementId, row.modelId, row.versionId]).sort()
+  const identitiesOf = models => models.flatMap(row => row.placementIds.map(id => [id, row.modelId, row.versionId])).sort()
+  let settings
+  try {
+    const [right, next] = segments.map(row => row.tagId)
+    const appended = await place(next, '二段摆放', { kind: 'world', position: [214, 70, 270], rotation: [0, 0, 0] })
+    const excluded = await place(leftSegments[0].tagId, '左线摆放', { kind: 'world', position: [-36, 70, 338], rotation: [0, 0, 0] })
+    const pending = await place(next, '尚未定位的摆放', null)
+    await openBoard(page, '/twin/scene-overview')
+    const canvas = page.locator('[data-container="scene-s0"][data-state="ready"] canvas')
+    await canvas.waitFor({ timeout: 60_000 })
+    evidence.mountedBefore = Number(await canvas.getAttribute('data-mounted-count'))
+
+    settings = await page.context().newPage()
+    await settings.goto(base + '/twin/scene-containers?container=scene-s0')
+    const field = name => settings.getByLabel(name)
+    const summary = settings.locator('#container-hit-summary')
+    const rows = settings.locator('#container-hit-list tr')
+    // 预览在每次改动后防抖发出，后来的改动会中止在途的那一次；等最后一份草稿的预览结束再读清单。
+    const previews = { draft: undefined, request: null, done: false }
+    settings.on('request', request => {
+      if (request.url() !== base + bindingPath + '/preview') return
+      previews.draft = request.postDataJSON()
+      previews.request = request
+      previews.done = false
+    })
+    // 中止的请求没有响应，要按请求失败算结束。
+    const finish = request => { if (request === previews.request) previews.done = true }
+    settings.on('response', response => finish(response.request()))
+    settings.on('requestfailed', finish)
+    const settle = async draft => {
+      await expect.poll(() => previews.draft).toEqual(draft)
+      await expect.poll(() => previews.done).toBe(true)
+    }
+    const previewOf = async draft => (await must(await call(base, bindingPath + '/preview', { method: 'POST', body: draft }), 200, '预览命中清单')).body
+    const save = async () => {
+      const refreshed = page.waitForResponse(response => response.url().includes('/twin/api/formal-scene?layout='))
+      const posted = settings.waitForResponse(response => response.url() === base + bindingPath && response.request().method() === 'POST')
+      await settings.getByRole('button', { name: '保存空间绑定' }).click()
+      expect((await posted).status()).toBe(200)
+      await expect(settings.getByText('已保存空间绑定。可打开对应正式场景查看。')).toBeVisible()
+      // 保存通知经浏览器广播到同源的大屏，大屏随即重新读取布局。
+      return (await (await refreshed).json()).slots[0]
+    }
+
+    // 两个线路上的节点多选，再排除左线的摆放、追加未选中的二段摆放。
+    const draft = { id: 'scene-s0', spaceIds: [right, leftSegments[0].tagId], excludeSpaceIds: [], excludeModelIds: [],
+      excludePlacementIds: [excluded.id], includeModelIds: [], includePlacementIds: [appended.id] }
+    await field('沿用原场景范围').uncheck()
+    await field('空间节点').selectOption(draft.spaceIds.map(String))
+    await field('排除摆放').selectOption(String(excluded.id))
+    await field('追加摆放').selectOption(String(appended.id))
+    await settle(draft)
+    const tunedPreview = await previewOf(draft)
+    const { spaces } = await readBindings(base)
+    const pathOf = id => {
+      const names = []
+      for (let node = spaces.find(row => row.id === id); node; node = spaces.find(row => row.id === node.parentId)) names.unshift(node.name)
+      return names.join(' / ')
+    }
+    const [hitModel] = tunedPreview.models
+    await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
+    await expect(settings.locator('#container-hit-issues')).toBeHidden()
+    await expect(rows).toHaveCount(1)
+    expect(await rows.first().locator('td').allTextContents()).toEqual([hitModel.modelName + ' #' + hitModel.modelId,
+      '#' + hitModel.versionId, '2', '空间命中与追加', [right, next].map(pathOf).join('；'), '—'])
+    // 手机宽度下，已选了长名称摆放的多选列表和清单都不把页面撑出横向滚动。
+    await settings.setViewportSize({ width: 390, height: 844 })
+    expect(await settings.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+    await recordShot(testInfo, 'container-hit-list-390', await settings.screenshot({ fullPage: true }))
+    await settings.setViewportSize({ width: 1440, height: 900 })
+
+    // 同一模型既排除又追加时，页面上就拦下，不给出保存入口。
+    monitor.expectStatus('POST', bindingPath + '/preview', 400)
+    await field('排除模型').selectOption(String(model.id))
+    await field('追加模型').selectOption(String(model.id))
+    await settle({ ...draft, excludeModelIds: [model.id], includeModelIds: [model.id] })
+    await expect(summary).toHaveText('同一模型不能既排除又追加。')
+    await expect(settings.getByRole('button', { name: '保存空间绑定' })).toBeDisabled()
+    await field('排除模型').selectOption([])
+    await field('追加模型').selectOption([])
+    await settle(draft)
+    const { revision } = await readBindings(base)
+    for (const [body, status] of [
+      [{ spaceIds: [right], excludeModelIds: [model.id], includeModelIds: [model.id] }, 400],
+      [{ spaceIds: [2147483647] }, 400],
+      [{ spaceIds: [right], includePlacementIds: [2147483647] }, 400],
+      [{ spaceIds: [right], expectRevision: revision + 1 }, 409],
+    ]) {
+      must(await call(base, bindingPath, { method: 'POST', body: { id: 'scene-s0', expectRevision: revision, ...body } }), status, '拒绝 ' + JSON.stringify(body))
+    }
+
+    await recordShot(testInfo, 'container-hit-list', await settings.screenshot())
+    const slot = await save()
+    await expect(canvas).toHaveAttribute('data-mounted-count', '2', { timeout: 60_000 })
+    expect(identities(slot.geometries)).toEqual(identitiesOf(tunedPreview.models))
+    evidence.saved = { draft, models: tunedPreview.models, geometries: identities(slot.geometries), mountedAfter: '2' }
+    const stored = (await readBindings(base)).containers.find(row => row.id === 'scene-s0')
+    expect([stored.usesOriginal, stored.spaceIds, stored.excludePlacementIds, stored.includePlacementIds])
+      .toEqual([false, draft.spaceIds, [excluded.id], [appended.id]])
+    // 重新打开页面时，沿用开关、多选的节点和各组规则都按保存的绑定回填。
+    const selected = name => field(name).evaluate(node => [...node.selectedOptions].map(option => Number(option.value)))
+    await settings.reload()
+    await expect(rows).toHaveCount(1)
+    expect(await field('沿用原场景范围').isChecked()).toBe(false)
+    expect(await Promise.all(['空间节点', '排除子空间', '排除模型', '排除摆放', '追加模型', '追加摆放'].map(selected)))
+      .toEqual([draft.spaceIds, [], [], [excluded.id], [], [appended.id]])
+
+    // 把二段也选进来后，尚未定位的摆放只列入诊断，大屏几何不变。
+    const widened = { ...draft, spaceIds: [right, next, ...draft.spaceIds.slice(1)] }
+    await field('空间节点').selectOption(widened.spaceIds.map(String))
+    await settle(widened)
+    await expect(settings.locator('#container-hit-issues li')).toHaveText(['模型 ' + model.id + ' · 实例 ' + pending.id + ' · 尚未设置定位锚点。'])
+    await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
+    await expect(rows).toHaveCount(1)
+    await recordShot(testInfo, 'container-hit-issues', await settings.screenshot())
+    const widenedPreview = await previewOf(widened)
+    const widenedSlot = await save()
+    expect(identities(widenedSlot.geometries)).toEqual(identities(slot.geometries))
+    expect(widenedSlot.issues.slice(0, widenedPreview.issues.length)).toEqual(widenedPreview.issues)
+    await expect(canvas).toHaveAttribute('data-mounted-count', '2', { timeout: 60_000 })
+    evidence.unplaced = { issues: widenedPreview.issues, geometries: identities(widenedSlot.geometries) }
+    // 排除模型后，显式追加的二段摆放仍命中；成功预览不能清掉待保存的排除规则。
+    const modelRulePreview = settings.waitForResponse(response => response.url() === base + bindingPath + '/preview'
+      && response.request().postDataJSON()?.excludeModelIds.includes(model.id))
+    await field('排除模型').selectOption(String(model.id))
+    expect((await modelRulePreview).status()).toBe(200)
+    await expect(summary).toHaveText('共 1 个模型、1 个摆放实例。')
+    await expect(field('排除模型')).toHaveValues([String(model.id)])
+    const filteredSlot = await save()
+    expect(identities(filteredSlot.geometries)).toEqual([[appended.id, model.id, hitModel.versionId]])
+    expect((await readBindings(base)).containers.find(row => row.id === draft.id).excludeModelIds).toEqual([model.id])
+    await expect(field('排除模型')).toHaveValues([String(model.id)])
+    await record(testInfo, '容器命中清单', evidence)
+  } finally {
+    await settings?.close()
+    const row = original.find(row => row.id === 'scene-s0')
+    must(await call(base, bindingPath, { method: 'POST', body: {
+      ...Object.fromEntries(ruleKeys.map(key => [key, row[key] ?? []])), id: 'scene-s0',
+      spaceIds: row.usesOriginal ? null : row.spaceIds, expectRevision: (await readBindings(base)).revision,
+    } }), 200, '恢复 scene-s0')
+    for (const row of created) {
+      must(await call(base, `${placementPath}/${row.id}`, { method: 'DELETE', body: { expectRevision: row.revision } }), 200, '清理测试摆放')
+    }
+  }
+})
 
 test('AC3：全线与作业三屏按摆放描边、换选、清除并在指定格聚焦 @packed @webgl', async ({ page, browser }, testInfo) => {
   const { model, placement: first } = await ensureModel(base)

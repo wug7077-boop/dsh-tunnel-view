@@ -8,12 +8,29 @@ export interface SceneAssetInput {
   rotation: SceneVector
 }
 
+/** 容器的资产选择：沿用原场景范围或改选空间节点，再叠加排除与追加规则；各数组都是不重复的正整数编号。 */
+export interface ContainerAssetSelection {
+  usesOriginal: boolean
+  spaceIds: number[]
+  excludeSpaceIds: number[]
+  excludeModelIds: number[]
+  excludePlacementIds: number[]
+  includeModelIds: number[]
+  includePlacementIds: number[]
+}
+
+/** 微调规则：先从空间命中的摆放里依次扣除排除项，再并入追加项，按摆放编号去重。 */
+export type AssetSelectionRules = Pick<ContainerAssetSelection, 'excludeSpaceIds' | 'excludeModelIds' | 'excludePlacementIds' |
+  'includeModelIds' | 'includePlacementIds'>
+
 export interface SceneAssetQuery {
   spaceIds: number[]
   requiredAncestorId?: number
   legacyComponentId?: number
   reportMissingSpaces?: boolean
   legacyAssets: SceneAssetInput[]
+  /** 微调规则，省略的数组按空处理。 */
+  rules?: AssetSelectionRules
 }
 
 export interface SceneAsset {
@@ -40,11 +57,39 @@ export interface SceneAssets {
   resolve(queries: SceneAssetQuery[]): Promise<{
     assets: SceneAsset[]
     issues: { modelId?: number; placementId?: number; message: string }[]
+    /** 与 assets 同一轮解析得到的模型清单摘要；较早的实现可以不提供。 */
+    models?: ResolvedModelSummary[]
   }[]>
   /** Optional inventory of confirmed, currently published management GLBs. */
   listPublishedModels?(): Promise<PublishedSceneModel[]>
   /** Lightweight model and meta-model identities, including entries without a published GLB or placement. */
   listModelDirectory?(): Promise<SceneModelDirectory>
+  /** 全部摆放的轻量目录，含尚未摆放的条目；容器页据此挑选要排除或追加的摆放。 */
+  listPlacements?(): Promise<ScenePlacementDirectory[]>
+}
+
+/** 清单里的一行：同一模型同一版本进入场景的全部实例，按首次出现的顺序排列。 */
+export interface ResolvedModelSummary {
+  modelId: number
+  modelName: string
+  versionId: number
+  placementCount: number
+  placementIds: number[]
+  spaceIds: number[]
+  isDecorative: boolean
+  source: 'space' | 'included' | 'mixed'
+  /** 来自原场景目录、没有摆放编号的历史资产实例数。 */
+  legacyCount?: number
+  vegetationBound?: boolean
+}
+
+export interface ScenePlacementDirectory {
+  id: number
+  name: string
+  modelId: number
+  spaceId: number | null
+  /** 是否已设置定位锚点；未摆放的摆放不会被定位，只会出现在诊断里。 */
+  placed: boolean
 }
 
 export interface SceneModelDirectory {

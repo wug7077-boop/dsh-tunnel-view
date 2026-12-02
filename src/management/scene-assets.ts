@@ -1,5 +1,5 @@
 import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
-import type { SceneAssetInput, SceneAssetQuery, SceneAssets } from '../scene-assets-contract.js'
+import type { ResolvedModelSummary, SceneAssetInput, SceneAssetQuery, SceneAssets } from '../scene-assets-contract.js'
 import { inspectGlbStream } from './assets.js'
 import { locateAnchor, spaceAncestors } from './spaces.js'
 import type { Catalog, Placement, Resource, State } from './store.js'
@@ -23,14 +23,22 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
   const models = new Map(state.models.map(row => [row.id, row]))
   const metaModels = new Map(state.templates.map(row => [row.id, row]))
   const versions = new Map(state.resources.map(row => [row.id, row]))
-  const result: Awaited<ReturnType<SceneAssets['resolve']>>[number] = { assets: [], issues: [] }
+  const result: Awaited<ReturnType<SceneAssets['resolve']>>[number] = { assets: [], issues: [], models: [] }
+  // 微调规则：先从空间命中的摆放里扣除排除项，再并入追加项；同一摆放按编号只进入一次，追加优先于排除。
+  const { excludeSpaceIds, excludeModelIds, excludePlacementIds, includeModelIds, includePlacementIds } = query.rules ?? {}
+  const excludedSpaces = new Set(excludeSpaceIds)
+  const excludedModels = new Set(excludeModelIds)
+  const excludedPlacements = new Set(excludePlacementIds)
+  const includedModels = new Set(includeModelIds)
+  const includedPlacements = new Set(includePlacementIds)
+  const summary = new Map<string, ResolvedModelSummary & { spaces: Set<number> }>()
   if (query.reportMissingSpaces) {
     const existing = new Set(state.spaces.map(space => space.id))
     for (const id of sources) {
       if (!existing.has(id)) result.issues.push({ message: '已绑定的空间节点 #' + id + ' 不存在，请重新选择。' })
     }
   }
-  function add(input: SceneAssetInput, place?: Placement) {
+  function add(input: SceneAssetInput, place?: Placement, source: 'space' | 'included' = 'space') {
     const diagnostic = { modelId: input.modelId, placementId: place?.id }
     const model = models.get(input.modelId)
     if (!model) { result.issues.push({ ...diagnostic, message: '找不到模型。' }); return }
@@ -41,28 +49,57 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
       return
     }
     const metaModelId = place?.metaModelId ?? undefined
+    const isDecorative = metaModelId === undefined ? undefined : metaModels.get(metaModelId)?.isDecorative
     result.assets.push({
       ...input, ...diagnostic, metaModelId, spaceId: place?.spaceId ?? undefined,
-      isDecorative: metaModelId === undefined ? undefined : metaModels.get(metaModelId)?.isDecorative,
-      versionId: version.id, assetKey: version.sha256,
+      isDecorative, versionId: version.id, assetKey: version.sha256,
       url: resourceBase + version.id, bytes: version.fileSize, name: model.name, transform: version.transform,
     })
+    const key = model.id + '/' + version.id
+    const row: ResolvedModelSummary & { spaces: Set<number> } = summary.get(key) ?? { modelId: model.id, modelName: model.name,
+      versionId: version.id, placementCount: 0, placementIds: [], spaceIds: [], isDecorative: false, source, spaces: new Set<number>() }
+    if (place) {
+      row.placementCount++
+      row.placementIds.push(place.id)
+      if (place.spaceId !== null) row.spaces.add(place.spaceId)
+    } else row.legacyCount = (row.legacyCount ?? 0) + 1
+    if (isDecorative) row.isDecorative = true
+    if (source !== row.source) row.source = 'mixed'
+    summary.set(key, row)
   }
+  const knownPlacements = new Set(state.placements.map(row => row.id))
+  const placedModels = new Set(state.placements.map(row => row.modelId))
   for (const place of state.placements) {
-    if (query.legacyComponentId !== undefined && place.legacyTagId !== query.legacyComponentId) continue
-    if (place.spaceId === null) continue
+    const included = includedModels.has(place.modelId) || includedPlacements.has(place.id)
+    if (!included && query.legacyComponentId !== undefined && place.legacyTagId !== query.legacyComponentId) continue
+    if (place.spaceId === null) {
+      if (included) result.issues.push({ modelId: place.modelId, placementId: place.id, message: '尚未归属空间，无法定位。' })
+      continue
+    }
     const path = spaceAncestors(state, place.spaceId)
-    if (!path.some(row => sources.has(row.id))) continue
-    if (query.requiredAncestorId !== undefined && !path.some(row => row.id === query.requiredAncestorId)) continue
+    const scoped = path.some(row => sources.has(row.id)) &&
+      (query.requiredAncestorId === undefined || path.some(row => row.id === query.requiredAncestorId))
+    const excluded = path.some(row => excludedSpaces.has(row.id)) || excludedModels.has(place.modelId) || excludedPlacements.has(place.id)
+    const fromSpace = scoped && !excluded
+    if (!fromSpace && !included) continue
     const positioning = await locateAnchor(lines, place, path)
     if (positioning.status !== 'resolved') {
       result.issues.push({ modelId: place.modelId, placementId: place.id, message: positioning.message })
       continue
     }
     add({ tagId: place.legacyTagId ?? place.id, modelId: place.modelId,
-      position: positioning.position, rotation: positioning.rotation }, place)
+      position: positioning.position, rotation: positioning.rotation }, place, fromSpace ? 'space' : 'included')
   }
-  for (const item of query.legacyAssets) add(item)
+  // 追加的引用后来被删除或一直没有摆放时，不编造实例，只给出诊断。
+  for (const id of includePlacementIds ?? []) {
+    if (!knownPlacements.has(id)) result.issues.push({ placementId: id, message: '追加的摆放不存在。' })
+  }
+  for (const id of includeModelIds ?? []) {
+    if (!models.has(id)) result.issues.push({ modelId: id, message: '追加的模型不存在。' })
+    else if (!placedModels.has(id)) result.issues.push({ modelId: id, message: '追加的模型尚未摆放。' })
+  }
+  for (const item of query.legacyAssets) if (!excludedModels.has(item.modelId)) add(item)
+  result.models = [...summary.values()].map(({ spaces, ...row }) => ({ ...row, spaceIds: [...spaces].sort((a, b) => a - b) }))
   return result
 }
 
@@ -91,6 +128,10 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
         models: models.map(({ id, name }) => ({ id, name })),
         metaModels: templates.map(({ id, name, isDecorative }) => ({ id, name, isDecorative: isDecorative === true })),
       }
+    },
+    async listPlacements() {
+      const { placements } = await catalog.read()
+      return placements.map(({ id, name, modelId, spaceId, anchor }) => ({ id, name, modelId, spaceId, placed: anchor !== null }))
     },
     async resolve(queries) {
       const state = await catalog.read()
