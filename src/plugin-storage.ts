@@ -30,6 +30,24 @@ export interface PluginStorage {
   close(): Promise<void>
 }
 
+/** Keep a store's table initialization and seed atomic when another plugin creates the namespace first. */
+export async function initializePluginTables(db: PluginStorage, lockName: string, initialize: (q: Query) => Promise<void>) {
+  if (!db.remote) return db.transaction(initialize)
+  const schemaExists = "SELECT 1 FROM pg_namespace WHERE nspname = 'tunnel_view'"
+  const provision = async (q: Query) => {
+    await q('SELECT pg_advisory_xact_lock(hashtext(?))', [lockName])
+    if (!(await q(schemaExists)).length) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+    await initialize(q)
+  }
+  try {
+    await db.transaction(provision)
+  } catch (error) {
+    if (!(error instanceof pg.DatabaseError) || error.code !== '23505' || error.constraint !== 'pg_namespace_nspname_index') throw error
+    if (!(await db.transaction(q => q(schemaExists), true)).length) throw error
+    await db.transaction(provision)
+  }
+}
+
 /**
  * 按 storageConfigFile → DSH_TUNNEL_STORAGE_CONFIG → ${DSH_HOME}/storage-config.json 取第一个存在的配置；
  * 配置损坏或不可读时直接抛出，不回落本地库。配置文件与资产、地形共用，须同时含 databaseUrl 与 objectStore。

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
+import { openFormalSceneStore } from '../dist/formal-scene-store.js'
 import { parseViewportInteractionConfig, resolveViewportInteractionConfig } from '../dist/viewport-interaction-rules.js'
 import { viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
@@ -187,6 +188,34 @@ test('全局策略和覆盖迁移为独立实例，保存并发冲突与绑定�
   await fiber.dispose()
   await ctx.plugin(plugin,{ stateFile }).await()
   assert.deepEqual((await request('/bindings/a')).binding,null)
+})
+
+test('导入带空格的容器 ID 时，新旧大屏都能读取根快照并保留各自可用的策略', async t => {
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/formal-scene/catalog.json', import.meta.url), 'utf8'))
+  const padded = ' old-cell '
+  const ordinary = catalog.containers[0].id
+  catalog.containers.push({ ...catalog.containers[0], id: padded })
+  const catalogFile = join(await tempDir(t), 'catalog.json')
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  const formal = await openFormalSceneStore({ catalogFile, stateFile: ':memory:' }, () => undefined)
+  t.after(() => formal.close())
+  const { ctx, request } = await open(t)
+  ctx.provide(formalContainerDirectoryService, { listContainers: formal.listContainers, hasContainer: formal.hasContainer })
+  await ctx.plugin(plugin, { stateFile: ':memory:' }).await()
+
+  const { config } = await request()
+  const instance = await request('/instances', 'POST', { name: '按段选择', config: { ...config, selectionGranularity: 'segment' } })
+  for (const id of [ordinary, padded]) {
+    const saved = await request('/bindings/' + encodeURIComponent(id), 'PUT', { instanceId: instance.id, enabled: true, expectRevision: 0 })
+    assert.equal(saved.containerId, id)
+  }
+  const snapshot = await request()
+  const legacy = parseViewportInteractionConfig(snapshot.config)
+  assert.deepEqual(legacy.containerOverrides, { [ordinary]: { selectionGranularity: 'segment' } })
+  assert.equal(resolveViewportInteractionConfig(legacy, ordinary).selectionGranularity, 'segment')
+  assert.equal(resolveViewportInteractionConfig(legacy, padded).selectionGranularity, config.selectionGranularity)
+  assert.deepEqual(snapshot.containerConfigs, { [ordinary]: instance.config, [padded]: instance.config })
+  assert.equal(parseViewportInteractionConfig(snapshot.containerConfigs[padded]).selectionGranularity, 'segment')
 })
 
 test('调试上报校验同源、类型及长度，环形保留最后 200 条并支持筛选与清空', async t => {

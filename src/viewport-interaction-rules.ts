@@ -51,8 +51,12 @@ export function parseViewportInteractionRevision(input: unknown) {
   return integer(input, 'expectRevision')
 }
 
+export function isViewportContainerId(input: unknown): input is string {
+  return typeof input === 'string' && input.length > 0 && input.trim() === input
+}
+
 export function parseViewportContainerId(input: unknown) {
-  if (typeof input !== 'string' || !input || input.trim() !== input) return badInput('containerId')
+  if (!isViewportContainerId(input)) return badInput('containerId')
   return input
 }
 

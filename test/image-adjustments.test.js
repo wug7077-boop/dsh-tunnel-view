@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import pg from 'pg'
+import { openFormalSceneStore } from '../dist/formal-scene-store.js'
 import { openImageAdjustmentsStore } from '../dist/image-adjustments-store.js'
 import { openViewportInteractionStore } from '../dist/viewport-interaction-store.js'
 import { createServer } from 'node:http'
@@ -222,30 +223,56 @@ test('PG 预建模式允许仅有模式权限的应用角色首次建表并在�
   }
 })
 
-test('PG 首次安装与其他插件争建共享模式时在新事务中继续初始化', postgresTest, async t => {
-  const { url, admin, storageConfigFile } = await isolatedDatabase(t)
-  const peer = new pg.Client({ connectionString: url.href })
-  await peer.connect()
-  let opening
-  try {
-    await peer.query('BEGIN')
-    await peer.query('CREATE SCHEMA tunnel_view')
-    opening = openImageAdjustmentsStore({ storageConfigFile, stateFile: ':memory:' })
-    // Observe the real namespace conflict before releasing the other plugin's transaction.
-    let blocked = false
-    const deadline = Date.now() + 10000
-    while (!blocked && Date.now() < deadline) {
-      const { rows } = await admin.query(`SELECT 1 FROM pg_stat_activity
-        WHERE $1 = ANY(pg_blocking_pids(pid)) AND query = 'CREATE SCHEMA IF NOT EXISTS tunnel_view'`, [peer.processID])
-      blocked = rows.length > 0
-      if (!blocked) await new Promise(resolve => setTimeout(resolve, 20))
+for (const first of ['formal-scene', 'image-adjustments']) {
+  test(`PG 首次安装由 ${first} 先创建共享模式时两个真实仓储都可用`, postgresTest, async t => {
+    const { admin, storageConfigFile } = await isolatedDatabase(t)
+    const options = { stateFile: ':memory:', storageConfigFile }
+    const open = {
+      'formal-scene': () => openFormalSceneStore(options, () => undefined),
+      'image-adjustments': () => openImageAdjustmentsStore(options),
     }
-    assert.ok(blocked, '实际插件应等待未提交的共享模式')
-    await peer.query('COMMIT')
-    const store = await opening
-    assert.equal((await store.snapshot()).instances[0].name, '默认画质')
-  } finally {
-    await peer.end()
-    if (opening) await opening.then(store => store.close(), () => {})
-  }
-})
+    const second = first === 'formal-scene' ? 'image-adjustments' : 'formal-scene'
+    const ddl = 'CREATE SCHEMA IF NOT EXISTS tunnel_view'
+    const held = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    const query = pg.Client.prototype.query
+    let pause = true
+    // Only delay returning a successful real CREATE; the transaction still owns its namespace lock.
+    t.mock.method(pg.Client.prototype, 'query', function (sql, ...args) {
+      const result = query.call(this, sql, ...args)
+      if (!pause || sql !== ddl) return result
+      pause = false
+      return result.then(async rows => {
+        held.resolve(this.processID)
+        await release.promise
+        return rows
+      })
+    })
+
+    const openings = { [first]: open[first]() }
+    try {
+      const pid = await Promise.race([held.promise, openings[first].then(() => assert.fail('应观察到首次建模式'))])
+      openings[second] = open[second]()
+      async function waitForPeer() {
+        const deadline = Date.now() + 10000
+        while (Date.now() < deadline) {
+          const { rowCount } = await admin.query(`SELECT 1 FROM pg_stat_activity
+            WHERE $1 = ANY(pg_blocking_pids(pid)) AND query=$2`, [pid, ddl])
+          if (rowCount) return
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+        assert.fail('另一个仓储应等待未提交的共享模式')
+      }
+      await Promise.race([waitForPeer(), openings[second].then(() => assert.fail('应先等待模式提交'))])
+      release.resolve()
+      const [image, formal] = await Promise.all([openings['image-adjustments'], openings['formal-scene']])
+      assert.equal((await image.snapshot()).instances[0].name, '默认画质')
+      assert.ok(await formal.hasContainer('scene-s0'))
+    } finally {
+      release.resolve()
+      for (const result of await Promise.allSettled(Object.values(openings))) {
+        if (result.status === 'fulfilled') await result.value.close()
+      }
+    }
+  })
+}

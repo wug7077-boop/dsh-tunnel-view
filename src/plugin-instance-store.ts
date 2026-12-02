@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { access } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { PluginStorage, Query, Row } from './plugin-storage.js'
+import { initializePluginTables, type PluginStorage, type Query, type Row } from './plugin-storage.js'
 import { HttpDomainError } from './domain-error.js'
 
 type Input = Record<string, unknown>
@@ -54,11 +54,8 @@ export async function openPluginInstanceStore<T extends Input>(db: PluginStorage
   const marks = columns.map(() => '?').join(',')
   const insert = (q: Query, id: string, name: string, values: Values, revision: number) =>
     q(`INSERT INTO ${instances} (id,name,${columns},revision) VALUES (?,?,${marks},?) RETURNING *`, [id, name, ...values, revision])
-  const schemaExists = "SELECT 1 FROM pg_namespace WHERE nspname = 'tunnel_view'"
   const initialize = async (q: Query) => {
     if (db.remote) {
-      await q("SELECT pg_advisory_xact_lock(hashtext('tunnel_view.plugin_instances.init'))")
-      if (!(await q(schemaExists)).length) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
       const [tables] = await q('SELECT to_regclass(?) AS instances, to_regclass(?) AS bindings, to_regclass(?) AS clock',
         [instances, bindings, clock])
       if (tables.instances && tables.bindings && tables.clock && (await q(`SELECT id FROM ${clock} WHERE id=1`)).length) return
@@ -86,12 +83,7 @@ export async function openPluginInstanceStore<T extends Input>(db: PluginStorage
     await q(`INSERT INTO ${clock} VALUES (1,?)`, [revision])
   }
   try {
-    await db.transaction(initialize).catch(async error => {
-      // Another plugin may commit the shared namespace while CREATE SCHEMA waits on its transaction.
-      if (!db.remote || error.code !== '23505' || error.constraint !== 'pg_namespace_nspname_index') throw error
-      if (!(await db.transaction(q => q(schemaExists), true)).length) throw error
-      await db.transaction(initialize)
-    })
+    await initializePluginTables(db, 'tunnel_view.plugin_instances.init', initialize)
   } catch (error) { await db.close(); throw error }
 
   const decode = (row: Row) => ({ ...schema.decode(row), id: String(row.id), name: String(row.name), revision: Number(row.revision) })

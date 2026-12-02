@@ -15,7 +15,7 @@ import {
   type ViewportInteractionSnapshot, type ViewportTelemetryEntry, type ViewportTelemetryLevel,
 } from './viewport-interaction-contract.js'
 import { viewportInteractionArchitecture, viewportInteractionTopology } from './viewport-interaction-detail-diagrams.js'
-import { defaultViewportInteractionConfig } from './viewport-interaction-rules.js'
+import { defaultViewportInteractionConfig, isViewportContainerId } from './viewport-interaction-rules.js'
 import { openViewportInteractionStore } from './viewport-interaction-store.js'
 import { allowOrigin, readInput, registerProtectedHandler } from './web-resource.js'
 
@@ -110,7 +110,7 @@ function createTelemetryBuffer() {
 function legacyOverrides(base: ViewportInteractionConfig, policies: Record<string, ViewportInteractionConfig | null>) {
   const entries: [string, ViewportInteractionOverride][] = []
   for (const [id, policy] of Object.entries(policies)) {
-    if (!policy) continue
+    if (!policy || !isViewportContainerId(id)) continue
     const override: ViewportInteractionOverride = {}
     if (policy.selectionGranularity !== base.selectionGranularity) override.selectionGranularity = policy.selectionGranularity
     if (policy.focus.enabled !== base.focus.enabled) override.focusEnabled = policy.focus.enabled

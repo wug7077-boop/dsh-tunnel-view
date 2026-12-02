@@ -8,7 +8,7 @@ import { join, basename, dirname } from 'node:path'
 import type { ContainerConfigRegistry } from './container-config-contract.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import { loadFormalCatalog, type Camera, type Container, type FormalCatalog, type Slot } from './formal-scene-directory.js'
-import { openPluginStorage, resolvePluginStorage, type Query, type Row } from './plugin-storage.js'
+import { initializePluginTables, openPluginStorage, resolvePluginStorage, type Query, type Row } from './plugin-storage.js'
 import type { ContainerAssetSelection } from './scene-assets-contract.js'
 import { noRules, sceneSpaceBindings } from './scene-space-bindings.js'
 
@@ -139,11 +139,7 @@ export async function openFormalSceneStore(config: {
         application_name: 'formal-scene-cleanup' })
       lockPool.on('error', () => {})
     }
-    await db.transaction(async q => {
-      if (db.remote) {
-        await q("SELECT pg_advisory_xact_lock(hashtext('dsh-tunnel-view.formal-scene.init'))")
-        await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
-      }
+    await initializePluginTables(db, 'dsh-tunnel-view.formal-scene.init', async q => {
       await q(`CREATE TABLE IF NOT EXISTS ${containersTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, template_kind TEXT NOT NULL,
         enabled BOOLEAN NOT NULL DEFAULT TRUE, deleting BOOLEAN NOT NULL DEFAULT FALSE, cleanup_plugins ${json} NOT NULL DEFAULT '[]',
         cameras ${json} NOT NULL, asset_selection ${json} NOT NULL, definition ${json} NOT NULL, revision INTEGER NOT NULL,
