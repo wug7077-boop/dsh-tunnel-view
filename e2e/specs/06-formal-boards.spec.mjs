@@ -476,3 +476,75 @@ test('AC3：全线与作业三屏按摆放描边、换选、清除并在指定�
     }
   }
 })
+
+test('自定义左右双格在窄屏纵向排列，停用容器在自己的格内提示 @packed', async ({ page }) => {
+  const path = '/twin/api/formal-scene/layouts'
+  const { body: layout } = must(await call(base, path, { method: 'POST', body: { name: '双格检查', gridTemplate: 'dual-h',
+    slots: ['scene-s0', 'scene-s1'].map(containerId => ({ containerId })) } }), 200, '新建布局')
+  try {
+    // 正常保存会拒绝停用已被引用的容器。模拟历史布局里失效的一个槽位。
+    await page.route('**/twin/api/formal-scene?layout=' + layout.id, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[1].placeholder = '槽位引用的容器已停用或不存在。'
+      await route.fulfill({ response, json: data })
+    })
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const board = page.locator('#formal-board')
+    await expect(board).toHaveAttribute('data-grid-template', 'dual-h')
+    const parts = board.locator('.formal-part')
+    await expect(parts.nth(1).locator('.formal-error')).toHaveText('槽位引用的容器已停用或不存在。')
+    const [left, right] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(right.x).toBeGreaterThan(left.x)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const [top, bottom] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(bottom.x).toBe(top.x)
+    expect(bottom.y).toBeGreaterThan(top.y)
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除布局')
+  }
+})
+
+test('在线槽位已换绑时拒绝操作旧容器并刷新页面内布局 @packed', async ({ page }) => {
+  await ensureModel(base)
+  const path = '/twin/api/formal-scene/layouts'
+  let layout = must(await call(base, path, { method: 'POST', body: {
+    name: '在线换绑', slots: [{ containerId: 'scene-s0' }],
+  } }), 200, '新建单格布局').body
+  try {
+    const boardApi = '/twin/api/formal-scene?layout=' + layout.id
+    const current = must(await call(base, boardApi), 200, '读取容器代号').body.slots[0].baseline.container.generation
+    // 首次响应模拟仍显示同编号前一代的页面，刷新时返回服务器当前数据。
+    await page.route('**' + boardApi, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[0].baseline.container.generation = 'retired'
+      await route.fulfill({ response, json: data })
+    }, { times: 1 })
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const part = page.locator('.formal-part')
+    await expect(part).toHaveAttribute('data-container', 'scene-s0')
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    await expect(part).toHaveAttribute('data-container-generation', 'retired')
+    const stale = await page.evaluate(async ({ path, layoutId, current }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s0', containerGeneration: current, object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id, current })
+    expect(stale.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container-generation', current)
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    layout = must(await call(base, path, { method: 'PATCH', body: {
+      id: layout.id, expectRevision: layout.revision, slots: [{ containerId: 'scene-s1' }],
+    } }), 200, '换绑槽位').body
+    const result = await page.evaluate(async ({ path, layoutId }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s1', object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id })
+    expect(result.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container', 'scene-s1')
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除换绑布局')
+  }
+})

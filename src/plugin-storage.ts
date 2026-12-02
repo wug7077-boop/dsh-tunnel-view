@@ -23,6 +23,8 @@ export type Query = (sql: string, params?: Param[]) => Promise<Row[]>
 export interface PluginStorage {
   /** true 表示 PostgreSQL（表建在 tunnel_view 模式下），false 表示本地 SQLite。 */
   remote: boolean
+  /** 已打开的本地数据库的规范路径。 */
+  localFile?: string
   /** 在一个事务里执行操作，操作抛错即回滚并把异常原样抛出；readOnly 用于一致性读取。 */
   transaction<T>(operation: (query: Query) => Promise<T>, readOnly?: boolean): Promise<T>
   close(): Promise<void>
@@ -33,7 +35,9 @@ export interface PluginStorage {
  * 配置损坏或不可读时直接抛出，不回落本地库。配置文件与资产、地形共用，须同时含 databaseUrl 与 objectStore。
  * 只建数据库连接，不建 schema 与表，也不触碰资产目录的表和咨询锁。
  */
-export async function connectPluginStorage(config: PluginStorageConfig): Promise<PluginStorage> {
+export type StorageTarget = { databaseUrl: string } | { stateFile: string }
+
+export async function resolvePluginStorage(config: PluginStorageConfig): Promise<StorageTarget> {
   const candidates = [config.storageConfigFile, process.env.DSH_TUNNEL_STORAGE_CONFIG,
     join(process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view'), 'storage-config.json')]
   let file: string | undefined
@@ -50,9 +54,17 @@ export async function connectPluginStorage(config: PluginStorageConfig): Promise
   }
   if (file !== undefined) {
     const { databaseUrl } = await readStorageSettings(file)
-    return postgresStorage(databaseUrl)
+    return { databaseUrl }
   }
-  return sqliteStorage(config.stateFile)
+  return { stateFile: config.stateFile }
+}
+
+export async function openPluginStorage(target: StorageTarget): Promise<PluginStorage> {
+  return 'databaseUrl' in target ? postgresStorage(target.databaseUrl) : sqliteStorage(target.stateFile)
+}
+
+export async function connectPluginStorage(config: PluginStorageConfig): Promise<PluginStorage> {
+  return openPluginStorage(await resolvePluginStorage(config))
 }
 
 /** 只替换 SQL 代码里的问号；带引号的文本、标识符和注释都按原样传给驱动。 */
@@ -96,6 +108,8 @@ function postgresStorage(connectionString: string): PluginStorage {
       const query: Query = async (sql, params = []) =>
         (await connection.query(postgresPlaceholders(sql), params)).rows
       let discard = false
+      const onError = () => { discard = true }
+      connection.on('error', onError)
       try {
         await query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
         const result = await operation(query)
@@ -104,7 +118,10 @@ function postgresStorage(connectionString: string): PluginStorage {
       } catch (error) {
         try { await query('ROLLBACK') } catch { discard = true }
         throw error
-      } finally { connection.release(discard) }
+      } finally {
+        connection.off('error', onError)
+        connection.release(discard)
+      }
     },
     close: () => pool.end(),
   }
@@ -127,7 +144,7 @@ async function sqliteStorage(stateFile: string): Promise<PluginStorage> {
   const query: Query = async (sql, params = []) =>
     db.prepare(sql).all(...params.map(p => typeof p === 'boolean' ? Number(p) : p))
   return {
-    remote: false,
+    remote: false, localFile: ephemeral ? undefined : queueKey,
     transaction: (operation, readOnly) => serializeFileWrite(queueKey, async () => {
       db.exec(readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE')
       try {

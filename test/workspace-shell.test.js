@@ -96,7 +96,7 @@ async function mount(ctx, ...names) {
 
 test('插件逐个上线后，线路查询、图像调整与植被配置页的侧边栏分组和链接完全一致', async t => {
   const { ctx, routes, page } = open(t)
-  await ctx.plugin(main).await()
+  await ctx.plugin(main, { formalScene: { stateFile: ':memory:' } }).await()
   const online = new Set()
   for (const [names, menu] of stages) {
     await mount(ctx, ...names.filter(name => !online.has(name)))
@@ -118,7 +118,7 @@ test('插件逐个上线后，线路查询、图像调整与植被配置页的�
 
 test('卸载插件后它的菜单项与路由立即消失，重新装配后恢复', async t => {
   const { ctx, routes, page } = open(t)
-  await ctx.plugin(main).await()
+  await ctx.plugin(main, { formalScene: { stateFile: ':memory:' } }).await()
   const fibers = await mount(ctx, 'verification', 'imageAdjustments', 'vegetation', 'pluginManager', 'dictionaries')
   for (const path of ['/twin/line-query', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/plugins', '/twin/dictionaries']) {
     assert.deepEqual(sidebar(await page(path)), fullMenu, path)
@@ -153,9 +153,9 @@ test('卸载插件后它的菜单项与路由立即消失，重新装配后恢�
 
 test('不含主入口时各插件经 legacy-bundle 与独立入口装配，正式场景卸载后菜单随之增减', async t => {
   const { ctx, routes, page } = open(t)
-  await ctx.plugin(legacyBundle, { modules: { assets: false, formal: false } }).await()
+  await ctx.plugin(legacyBundle, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }).await()
   await ctx.plugin(assetsPlugin).await()
-  const formal = ctx.plugin(formalPlugin)
+  const formal = ctx.plugin(formalPlugin, { stateFile: ':memory:' })
   await formal.await()
   await mount(ctx, 'verification', 'imageAdjustments', 'vegetation', 'pluginManager', 'dictionaries')
   const pages = [...businessPages, '/twin/scene-containers', '/twin/scene-verification']
@@ -173,7 +173,7 @@ test('不含主入口时各插件经 legacy-bundle 与独立入口装配，正�
   }
   assert.equal(routes.has('/twin/scene-containers'), false)
   assert.equal(routes.has('/twin/scene-overview'), false)
-  await ctx.plugin(formalPlugin).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   assert.deepEqual(sidebar(await page('/twin/image-adjustments')), business)
 })
 
@@ -197,7 +197,7 @@ test('工作台壳层在同一根作用域内共用同一份登记表', async t 
 
 test('管理页的请求处理器不同步读盘', async t => {
   const { ctx, page } = open(t)
-  await ctx.plugin(main).await()
+  await ctx.plugin(main, { formalScene: { stateFile: ':memory:' } }).await()
   await mount(ctx, 'verification', 'imageAdjustments', 'vegetation', 'pluginManager', 'dictionaries')
   const sync = fs.readFileSync
   fs.readFileSync = () => { throw new Error('请求期同步读盘') }

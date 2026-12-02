@@ -78,7 +78,7 @@ test('legacy-bundle 按旧组合配置装配，与主入口相比只少线路域
   const config = {
     management: { dataDir: join(dir, 'data') },
     sceneStage: { catalogFile: stageCatalog, editableCatalogFile: join(dir, 'stage.json') },
-    formalScene: { environmentBindingsFile: join(dir, 'formal.environment.json') },
+    formalScene: { stateFile: ':memory:', environmentBindingsFile: join(dir, 'formal.environment.json') },
   }
   assert.equal(legacyBundle.name, 'dsh-tunnel-view-legacy-bundle')
   const bundle = host(t)
@@ -124,13 +124,13 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
   // 环境插件只提供服务、不登记路由，以服务是否在线为准。
   const entries = [
     ['资产与空间插件', [assetsPlugin], route('/twin/meta-models')],
-    ['正式场景插件', [formalPlugin], route('/twin/scene-containers')],
+    ['正式场景插件', [formalPlugin, inMemory], route('/twin/scene-containers')],
     ['环境预设插件', [environment, { catalogFile: presetCatalog }], ({ ctx }) => Boolean(ctx.get(environment.environmentService))],
     ['场景验证插件', [verificationPlugin], route('/twin/scene-verification')],
     ['植被插件', [vegetationPlugin, inMemory], route('/twin/vegetation-config')],
     ['图像调整插件', [imageAdjustmentsPlugin, inMemory], route('/twin/image-adjustments')],
-    ['主插件', [main, { management: { dataDir: join(dir, 'main') } }], route('/twin/line-query')],
-    ['主插件', [legacyBundle, { management: { dataDir: join(dir, 'bundle') } }], route('/twin/environment-presets')],
+    ['主插件', [main, { formalScene: inMemory, management: { dataDir: join(dir, 'main') } }], route('/twin/line-query')],
+    ['主插件', [legacyBundle, { formalScene: inMemory, management: { dataDir: join(dir, 'bundle') } }], route('/twin/environment-presets')],
   ]
   for (const [label, entry, alive] of entries) {
     const target = host(t)
@@ -155,8 +155,8 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
   ]
   for (const [index, [first, second]] of mixed.entries()) {
     const { ctx, routes } = host(t)
-    const management = { management: { dataDir: join(dir, 'mixed-' + index) } }
-    await ctx.plugin(first[0], first[0] === main ? management : undefined).await()
+    const management = { formalScene: inMemory, management: { dataDir: join(dir, 'mixed-' + index) } }
+    await ctx.plugin(first[0], first[0] === assetsPlugin ? undefined : management).await()
     const count = routes.size
     await assert.rejects(ctx.plugin(second[0], second[0] === assetsPlugin ? undefined : management).await(), second[1])
     assert.equal(routes.size, count)
@@ -176,10 +176,10 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
 
   const { ctx, routes, resource, page, json } = host(t)
   ctx.provide(sceneAssetsService, emptyAssets)
-  await ctx.plugin(formalPlugin, { catalogFile }).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile }).await()
   await ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
   await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
-  await ctx.plugin(legacyBundle, { modules: { assets: false, formal: false } }).await()
+  await ctx.plugin(legacyBundle, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }).await()
   assert.deepEqual(ctx.get(formalContainerDirectoryService).containers.map(({ id, name }) => [id, name]), harbor)
   const overview = await json('/twin/api/formal-scene?layout=layout-overview')
   assert.deepEqual(containersOf(overview), [['港口总览', 'harbor-0']])
@@ -213,9 +213,33 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
   for (const [file, message] of [[join(dir, 'missing.json'), /无法读取正式场景目录/], [empty, /正式场景目录格式无效/]]) {
     const broken = host(t)
     broken.ctx.provide(sceneAssetsService, emptyAssets)
-    await assert.rejects(broken.ctx.plugin(formalPlugin, { catalogFile: file }).await(), message)
+    await assert.rejects(broken.ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile: file }).await(), message)
     assert.equal(broken.routes.size, 0)
   }
   // 目录只在装配时异步读取，模块顶层不再同步读盘。
   assert.doesNotMatch(await readFile(new URL('../src/formal-scene-directory.ts', import.meta.url), 'utf8'), /readFileSync/)
+})
+
+test('组合入口转交独立数据库，种子移除后仍能上线并提供离线动态环境引用', async t => {
+  const dir = await temp(t, 'formal-offline-db-')
+  const formalScene = { stateFile: join(dir, 'state.sqlite'), catalogFile: join(dir, 'seed.json'),
+    environmentBindingsFile: join(dir, 'bindings.json') }
+  await writeFile(formalScene.catalogFile, await readFile(fixture('formal-scene/catalog.json')))
+  const { ctx, routes } = host(t)
+  ctx.provide(sceneAssetsService, emptyAssets)
+  await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
+  const config = { formalScene, modules: { assets: false } }
+  const online = await ctx.plugin(legacyBundle, config).await()
+  const api = await poster(t, routes, '/twin/api/formal-scene/containers')
+  const { body: c, status } = await api.post({ name: '动态引用' })
+  assert.equal(status, 200)
+  await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, 'my-preset', 1)
+  await online.dispose()
+  await rm(formalScene.catalogFile)
+  const offline = await ctx.plugin(main, { formalScene, modules: { assets: false, formal: false } }).await()
+  const refs = await ctx.get(environment.environmentService).listReferences('my-preset')
+  assert.deepEqual(refs.map(row => [row.id, row.name, row.editable]), [[c.id, c.name, false]])
+  await offline.dispose()
+  await ctx.plugin(legacyBundle, config).await()
+  assert.equal(await ctx.get(formalContainerDirectoryService).hasContainer(c.id), true)
 })

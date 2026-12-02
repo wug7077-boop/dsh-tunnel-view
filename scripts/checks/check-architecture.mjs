@@ -36,7 +36,7 @@ const srcLayers = new Map([
   ...['line-snapshot', 'linear-span-query'].map(name => ['src/' + name + '.ts', 'L3:line']),
   [assets, 'L3:assets'],
   ...[environment, 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
-  ...[formal, 'src/formal-scene.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
+  ...[formal, 'src/formal-scene.ts', 'src/formal-scene-store.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
     'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts', 'src/formal-dialogue-capabilities.ts'].map(m => [m, 'L3:formal']),
   ...[verification, 'src/scene-verification.ts', 'src/scene-stage.ts', 'src/scene-presets.ts'].map(m => [m, 'L3:verification']),
   ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']

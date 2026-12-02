@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import * as legacyFormal from './formal-scene-plugin.js'
-import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
+import { openFormalSceneStore } from './formal-scene-store.js'
+import { liveEnvironmentBindings } from './formal-scene.js'
 import { sceneAssetsService } from './scene-assets-contract.js'
-import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { registerAdminPages } from './admin-pages.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import * as legacyVerification from './scene-verification-plugin.js'
@@ -31,11 +31,12 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
   if (config?.modules?.assets !== false) await ctx.plugin(legacyAssets, config?.management).await()
   const stageFile = config?.sceneStage?.editableCatalogFile
   const formal = {
+    stateFile: config?.formalScene?.stateFile,
+    storageConfigFile: config?.formalScene?.storageConfigFile,
     catalogFile: config?.formalScene?.catalogFile,
     environmentBindingsFile: config?.formalScene?.environmentBindingsFile ?? (stageFile && stageFile + '.environment.json'),
     spaceBindingsFile: config?.formalScene?.spaceBindingsFile ?? (stageFile && stageFile + '.spaces.json'),
   }
-  const catalog = await loadFormalCatalog(formal.catalogFile)
   if (config?.modules?.formal !== false) {
     const fiber = ctx.plugin(legacyFormal, formal)
     if (ctx.get(sceneAssetsService)) await fiber.await()
@@ -52,8 +53,13 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
   const offline: PresetReferenceProvider[] = [{
     id: 'formal', offline: true,
     async listBindings() {
-      const { containers, revision } = await formalEnvironmentBindings(environmentContainers(catalog), formal.environmentBindingsFile).read()
-      return containers.map(row => ({ ...row, revision, editable: false }))
+      const store = await openFormalSceneStore(formal, () => undefined)
+      try {
+        const { catalog } = await store.snapshot()
+        const source = await liveEnvironmentBindings(catalog, formal.environmentBindingsFile)
+        const { containers, revision } = await source.read()
+        return containers.map(row => ({ ...row, revision, editable: false }))
+      } finally { await store.close() }
     },
   }]
   const stage = config?.formalScene?.verificationPresetReferences ?? config?.sceneStage

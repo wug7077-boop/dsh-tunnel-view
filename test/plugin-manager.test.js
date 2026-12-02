@@ -102,7 +102,7 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
   assert.match((await change('environment', 'enable', { status: 409 })).message, /catalogFile/)
   assert.match((await change('seedthree-renderer', 'enable', { status: 409 })).message, /安装 dsh-seedthree-renderer/)
 
-  await ctx.plugin(formal).await()
+  await ctx.plugin(formal, { stateFile: ':memory:' }).await()
   await ctx.plugin(renderer.default).await()
   await assert.rejects(ctx.plugin(environment).await(), /完整环境预设清单/)
   const live = await list()
@@ -141,7 +141,7 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   t.after(() => rm(directory, { recursive: true, force: true }))
   const { ctx, list, change, detail, request } = await open(t)
   const config = { dataDir: directory }
-  const owner = await ctx.plugin(core, { management: config }).await()
+  const owner = await ctx.plugin(core, { formalScene: { stateFile: ':memory:' }, management: config }).await()
   const [original] = ctx.registry.get(assets).fibers
   const before = await list()
   const asset = row(before, 'assets')
@@ -193,7 +193,7 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
 
 test('保护管理入口与互斥组合，拒绝跨域、未知路径和重复挂载', async t => {
   const { ctx, list, change, detail, request } = await open(t)
-  await ctx.plugin(legacy, { modules: { assets: false, formal: false } }).await()
+  await ctx.plugin(legacy, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }).await()
   await assert.rejects(ctx.plugin(manager).await(), /插件管理已在当前作用域装配/)
   const data = await list()
   assert.match(row(data, 'plugin-manager').blockedBy, /当前页面.*不可停用/)

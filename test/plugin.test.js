@@ -27,7 +27,7 @@ test('正式场景注册 DSH 工具，待确认的目标只能在同一对话的
   ctx.provide('agents', { turnBoundaryOf: () => ({ openTurnStartSeq: turn }) })
   let tool
   ctx.provide('tools', { register(definition) { tool = definition } })
-  await ctx.plugin(formalPlugin).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   assert.equal(tool.name, 'tw_assembly_view')
   const call = (args, id = 'session-1') => tool.execute(args, { agent: { id, session: {} }, signal: new AbortController().signal })
   const initial = await call({ action: 'focus', target: '同名设备', page: 'work', slot: '分段' })
@@ -60,7 +60,7 @@ test('正式容器随图像调整插件装卸显示菜单、发布设置，模�
     return () => routes.delete(route.path)
   } })
   ctx.provide(sceneAssetsService, { resolve: async queries => queries.map(() => ({ assets: [], issues: [] })) })
-  await ctx.plugin(formalPlugin).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   const get = path => routes.get(path.split('?')[0]).resource(new Request('http://localhost' + path))
   const layout = () => get('/twin/api/formal-scene?layout=layout-work').then(response => response.json())
   const menu = () => get('/twin/scene-containers').then(response => response.text())
@@ -95,7 +95,7 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
   ctx.provide(sceneAssetsService, { resolve: async () => [{ assets: rows, issues: [] }] })
   let reads = 0
   ctx.provide(vegetationService, { hasBindings: () => true, resolve() { reads++; return input } })
-  await ctx.plugin(formalPlugin).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
   assert.equal(response.status, 200)
   const { slots, vegetationInputs, vegetationRenderer, surfacePresets } = await response.json()
@@ -128,7 +128,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
 
   try {
     assert.equal(plugin.name, 'dsh-tunnel-view')
-    const fiber = ctx.plugin(plugin)
+    const fiber = ctx.plugin(plugin, { formalScene: { stateFile: ':memory:' } })
     await fiber.await()
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
@@ -363,7 +363,7 @@ test('验证插件先挂载时独立提供页面，主插件挂载和卸载后�
     const page = () => routes.get('/twin/scene-stage')()
     assert.match(await (await page()).text(), /href="\/twin\/scene-verification"[^>]+>返回管理/)
     assert.equal(routes.has('/twin/api/formal-scene'), false)
-    const main = ctx.plugin(plugin)
+    const main = ctx.plugin(plugin, { formalScene: { stateFile: ':memory:' } })
     await main.await()
     assert.match(await (await page()).text(), /href="\/twin\/admin"[^>]+>返回管理/)
     await main.dispose()
@@ -429,7 +429,7 @@ test('正式场景随资产依赖启停，验证路由保持独立', async t => 
   })
   try {
     const verification = await ctx.plugin(verificationPlugin).await()
-    const formal = await ctx.plugin(formalPlugin).await()
+    const formal = await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
     assert.equal(routes.has('/twin/scene-overview'), false)
     const assets = await ctx.plugin(assetsPlugin, { dataDir }).await()
     await formal.await()

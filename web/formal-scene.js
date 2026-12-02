@@ -3,7 +3,8 @@ import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js'
 import { connectViewportClient } from './formal-viewport-client.js'
 
-const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
+const layout = location.pathname === '/twin/scene' ? new URLSearchParams(location.search).get('layout') ?? 'layout-overview'
+  : location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
 const board = document.getElementById('formal-board')
 const status = document.getElementById('formal-status')
@@ -28,6 +29,11 @@ export async function operateFormalViewport(command, signal) {
   const address = { layoutId: viewport.layoutId, slotId: viewport.slotId }
   const target = action === 'clear' ? null : { kind: object.kind, id: object.id }
   const matches = address.layoutId === layout ? [...slots.values()].filter(slot => slot.id === address.slotId) : []
+  if (matches.length === 1 && (('expectedContainerId' in command && command.expectedContainerId !== matches[0].containerId) ||
+      ('containerGeneration' in command && command.containerGeneration !== matches[0].containerGeneration))) {
+    requestScene()
+    return { status: 'unavailable', viewport: address, action, object: target, message: '槽位已换绑，正在刷新大屏。' }
+  }
   if (matches.length === 1) return matches[0].submit(action, target, undefined, signal)
   return { status: 'unavailable', viewport: address, action, object: target,
     message: matches.length ? '此页面有多个同名槽位。' : '此页面没有指定的正式视口。' }
@@ -48,7 +54,7 @@ async function locateObject(object, signal) {
 }
 
 async function readLayout(signal) {
-  const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal })
+  const response = await fetch('/twin/api/formal-scene?layout=' + encodeURIComponent(layout), { signal })
   const data = await response.json()
   signal.throwIfAborted()
   if (!response.ok) throw new Error(data.error)
@@ -155,6 +161,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   }
   part.dataset.slot = slot.id
   part.dataset.container = container.id
+  if (container.generation) part.dataset.containerGeneration = container.generation
   part.dataset.state = 'loading'
   part.dataset.phase = 'loading'
   if (spec.subject) part.dataset.subject = spec.subject.id
@@ -163,11 +170,14 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     title.textContent = spec.name
     title.hidden = false
   }
-  const { x, y, w, h } = spec.rect
-  for (const [property, value] of Object.entries({ left: x, top: y, width: w, height: h })) {
-    part.style.setProperty('--slot-' + property, value * 100 + '%')
+  if (data.gridTemplate === 'custom') {
+    for (const [key, value] of Object.entries(spec.rect)) part.style.setProperty('--slot-' + key, value * 100 + '%')
   }
   board.append(part)
+  if (spec.placeholder) {
+    showError(spec.placeholder)
+    return
+  }
 
   function report(diagnostics) {
     const list = issues.querySelector('ul')
@@ -191,7 +201,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   let queued = Promise.resolve()
   function submit(action, object, pick, callerSignal) {
     if (!pick && !signal.aborted && !callerSignal?.aborted) instance.interruptInteraction('viewport-operation')
-    const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, instanceId: spec.id, action, object }
+    const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, containerGeneration: container.generation, instanceId: spec.id, action, object }
     const execute = async () => {
       const phase = part.dataset.phase
       if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pick && phase === 'interactive'))) {
@@ -286,7 +296,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, submit,
+    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', onCameraChange)
@@ -330,6 +340,11 @@ async function loadScene(signal, snapshot) {
     board.replaceChildren()
     cameraControls.replaceChildren()
     cameraControls.hidden = true
+    board.dataset.gridTemplate = data.gridTemplate
+    if (location.pathname === '/twin/scene') {
+      document.title = data.name
+      shell.querySelector('h1').textContent = data.name
+    }
     board.dataset.layout = data.id
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)

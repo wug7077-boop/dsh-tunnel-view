@@ -206,7 +206,10 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
     }
   }
   if (scope === 'formal') registerLegacyVegetationRoutes(ctx, prefix)
-  for (const page of pages) {
+  const pageRoutes = scope === 'formal'
+    ? [...pages, { ...pages.find(page => page.file === 'formal-scene.html')!, path: '/twin/scene', title: '场景大屏' }]
+    : pages
+  for (const page of pageRoutes) {
     const template = files.get(page.file)!.replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.route ?? page.path)
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template

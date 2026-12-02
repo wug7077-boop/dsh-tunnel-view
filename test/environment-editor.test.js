@@ -71,7 +71,7 @@ test('停用验证插件后，离线容器引用仍阻止删除预设', async t 
   })
   await ctx.plugin(environment, { catalogFile, editableCatalogFile: join(root, 'presets.json') }).await()
   await ctx.plugin(main, { formalScene: {
-    verificationPresetReferences: { catalogFile: stageFile, editableCatalogFile: savedStage },
+    stateFile: ':memory:', verificationPresetReferences: { catalogFile: stageFile, editableCatalogFile: savedStage },
   } }).await()
   assert.equal(routes.has('/twin/api/scene-stage'), false)
   const service = ctx.get(environment.environmentService)
@@ -125,7 +125,7 @@ test('容器绑定与预设删除互斥，正式绑定、验证目录和预设�
     catalogFile: fixture('scene-verification/environment-presets.json'), editableCatalogFile: join(root, 'presets.json'),
   }).await()
   await ctx.plugin(main, {
-    formalScene: { environmentBindingsFile: bindingsFile },
+    formalScene: { stateFile: ':memory:', environmentBindingsFile: bindingsFile },
     sceneStage: { catalogFile: stageFile, editableCatalogFile: savedStage },
   }).await()
   const service = ctx.get(environment.environmentService)

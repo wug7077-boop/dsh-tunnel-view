@@ -43,7 +43,7 @@ async function formalBoard(t, { legacy = false, placements = [], override = fals
       bytes: 42, name: '工程模型', ...row,
     })) }))
   } })
-  await ctx.plugin(formalPlugin, { catalogFile, spaceBindingsFile }).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile, spaceBindingsFile }).await()
   return { ctx, queries, async read(layout = 'layout-overview') {
     const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://local/twin/api/formal-scene?layout=' + layout))
     assert.equal(response.status, 200)

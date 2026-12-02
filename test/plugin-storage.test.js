@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -194,7 +195,7 @@ test('PostgreSQL 分支按事务协议使用连接池：改写占位符、只读
   t.after(() => db.close())
   const connections = []
   t.mock.method(pg.Pool.prototype, 'connect', async () => {
-    const connection = { released: 0, statements: [] }
+    const connection = Object.assign(new EventEmitter(), { released: 0, statements: [] })
     connection.release = () => { connection.released++ }
     connection.query = async (sql, params = []) => {
       connection.statements.push({ sql, params })
@@ -311,7 +312,7 @@ test('SQLite 经文件符号链接打开的连接与原文件串行写入', asyn
 async function mockPostgresStorage(t, connection) {
   const home = await isolateHome(t)
   await writeFile(join(home, 'storage-config.json'), settings('postgresql://localhost/mock'))
-  t.mock.method(pg.Pool.prototype, 'connect', async () => connection)
+  t.mock.method(pg.Pool.prototype, 'connect', async () => Object.assign(new EventEmitter(), connection))
   const storage = await connectPluginStorage({ stateFile: ':memory:' })
   t.after(() => storage.close())
   return storage
@@ -342,4 +343,16 @@ test('PostgreSQL 回滚失败时丢弃连接并抛出最初的事务错误', asy
   await assert.rejects(storage.transaction(async () => { throw original }), error => error === original)
   assert.equal(release.mock.callCount(), 1)
   assert.ok(release.mock.calls[0].arguments[0])
+})
+
+test('已借出的 PostgreSQL 客户端发生异步错误时吸收事件、丢弃连接并注销监听', async t => {
+  const home = await isolateHome(t)
+  await writeFile(join(home, 'storage-config.json'), settings('postgresql://localhost/mock'))
+  const connection = Object.assign(new EventEmitter(), { query: async () => ({ rows: [] }), release: t.mock.fn() })
+  t.mock.method(pg.Pool.prototype, 'connect', async () => connection)
+  const storage = await connectPluginStorage({ stateFile: ':memory:' })
+  t.after(storage.close)
+  await storage.transaction(async () => { connection.emit('error', new Error('backend terminated')) })
+  assert.deepEqual(connection.release.mock.calls[0].arguments, [true])
+  assert.equal(connection.listenerCount('error'), 0)
 })

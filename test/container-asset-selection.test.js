@@ -52,7 +52,7 @@ async function formalCatalog() {
   return catalog
 }
 
-async function setup(t, saved, readOnly = false) {
+async function setup(t, saved, withoutSeed = false) {
   const dir = await mkdtemp(join(tmpdir(), 'tunnel-container-selection-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const files = { spaces: join(dir, 'spaces.json'), assets: join(dir, 'assets', 'catalog.json') }
@@ -67,7 +67,9 @@ async function setup(t, saved, readOnly = false) {
   const routes = new Map()
   ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
   await ctx.plugin(assetsPlugin, { dataDir: join(dir, 'assets') }).await()
-  await ctx.plugin(formalPlugin, { catalogFile, ...(readOnly ? {} : { spaceBindingsFile: files.spaces }) }).await()
+  const config = { catalogFile, stateFile: join(dir, 'formal.sqlite'), ...(withoutSeed ? {} : { spaceBindingsFile: files.spaces }) }
+  let formal = await ctx.plugin(formalPlugin, config).await()
+  const restart = async () => { await formal.dispose(); formal = await ctx.plugin(formalPlugin, config).await() }
   const server = createServer((req, res) => {
     const entry = routes.get(new URL(req.url, 'http://local').pathname)
     if (entry?.handler) return entry.handler(req, res)
@@ -83,7 +85,7 @@ async function setup(t, saved, readOnly = false) {
   }
   const board = async layout => (await routes.get('/twin/api/formal-scene')
     .resource(new Request('http://local/twin/api/formal-scene?layout=' + layout))).json()
-  return { api, board, files, ctx }
+  return { api, board, files, ctx, restart }
 }
 
 const sorted = values => [...values].sort((a, b) => a - b)
@@ -168,10 +170,9 @@ test('空间多选与微调规则的预览清单同保存后的大屏几何逐�
     { modelId: 101, modelName: '闸机', versionId: 1001, placementCount: 1, placementIds: [502], spaceIds: [22], isDecorative: false, source: 'space', legacyCount: 1 })
 })
 
-test('旧格式的空间绑定无损读取，无规则的显式绑定仍写成旧版本可读的编号数组', async t => {
+test('旧格式的空间绑定无损读取，保存仅更新数据库，重启保留修订与微调规则', async t => {
   const saved = JSON.stringify({ revision: 4, byContainer: { 'scene-s1': [21] } }, null, 2) + '\n'
-  const { api, board, files } = await setup(t, saved)
-  const stored = async () => JSON.parse(await readFile(files.spaces, 'utf8'))
+  const { api, board, files, restart } = await setup(t, saved)
   const slotOf = async (layout, id) => (await board(layout)).slots.find(slot => slot.baseline.container.id === id)
   const settings = await api(route)
   const row = settings.containers.find(item => item.id === 'scene-s1')
@@ -183,14 +184,14 @@ test('旧格式的空间绑定无损读取，无规则的显式绑定仍写成�
   // 只带空间编号的旧载荷仍然可用：端到端用例和对话运行器共用这一种写法。
   const save = (body, revision) => api(route, 'POST', { ...body, expectRevision: revision })
   assert.equal((await save({ id: 'scene-s0', spaceIds: [21] }, 4)).status, 200)
-  assert.deepEqual(await stored(), { revision: 5, byContainer: { 'scene-s1': [21], 'scene-s0': [21] } })
   assert.equal((await save({ id: 'scene-s0', spaceIds: [21], excludePlacementIds: [503] }, 5)).status, 200)
-  assert.deepEqual((await stored()).byContainer['scene-s0'], { usesOriginal: false, spaceIds: [21], excludeSpaceIds: [],
-    excludeModelIds: [], excludePlacementIds: [503], includeModelIds: [], includePlacementIds: [] })
+  await restart()
+  assert.equal(await readFile(files.spaces, 'utf8'), saved)
+  assert.equal((await api(route)).revision, 6)
   assert.deepEqual(drawn(await slotOf('layout-overview', 'scene-s0')), [[501], 0])
   // 恢复原场景范围即删除条目，其余容器的条目原样保留。
   assert.equal((await save({ id: 'scene-s0', spaceIds: null }, 6)).status, 200)
-  assert.deepEqual(await stored(), { revision: 7, byContainer: { 'scene-s1': [21] } })
+  assert.equal(await readFile(files.spaces, 'utf8'), saved)
   // 只写微调规则时沿用原场景范围，规则随条目保存并回显。
   assert.equal((await save({ id: 'scene-s0', spaceIds: null, excludeModelIds: [101] }, 7)).status, 200)
   const overview = (await api(route)).containers.find(item => item.id === 'scene-s0')
@@ -239,15 +240,15 @@ test('规则冲突或引用已不存在的编号返回 400，过期修订返回 
   await assert.rejects(readFile(files.spaces), { code: 'ENOENT' })
 })
 
-test('实例未配置空间绑定文件时为只读：清单与预览照常可查，保存返回 503', async t => {
+test('实例未配置空间绑定文件时仍能保存和预览', async t => {
   const { api } = await setup(t, undefined, true)
   const settings = await api(route)
-  assert.equal(settings.editable, false)
+  assert.equal(settings.editable, true)
   assert.deepEqual(settings.containers.find(row => row.id === 'scene-s1').spaceIds, [22])
   const preview = await api(route + '/preview', 'POST', { id: 'scene-s1', spaceIds: [21], excludeModelIds: [101] })
   assert.deepEqual([preview.status, preview.models.map(row => row.modelId)], [200, [102]])
   const saved = await api(route, 'POST', { id: 'scene-s1', spaceIds: [21], expectRevision: settings.revision })
-  assert.deepEqual([saved.status, saved.error], [503, '当前实例的空间绑定为只读。'])
+  assert.deepEqual([saved.status, saved.revision], [200, settings.revision + 1])
 })
 
 test('清单标出带植被绑定的模型，绑定引用的版本摘要对不上时与大屏给出同一条诊断', async t => {
@@ -266,4 +267,14 @@ test('清单标出带植被绑定的模型，绑定引用的版本摘要对不�
   assert.deepEqual(slot.geometries.map(row => [row.placementId, row.vegetationBound]), [[502, undefined], [507, true]])
   assert.deepEqual(slot.issues.slice(0, 2), preview.issues.slice(0, 2))
   assert.deepEqual(slot.issues.at(-1), preview.issues.at(-1))
+})
+
+test('容器混合提交返回 400，集合不支持的方法在解析请求体前返回 405', async t => {
+  const { api } = await setup(t)
+  const settings = await api(route)
+  const id = settings.containers[0].id
+  const before = await api(route + '?id=' + id)
+  assert.equal((await api(route, 'POST', { id, name: '混合意图', spaceIds: [21], expectRevision: settings.revision })).status, 400)
+  assert.deepEqual(await api(route + '?id=' + id), before)
+  for (const path of [route, '/twin/api/formal-scene/layouts']) assert.equal((await api(path, 'OPTIONS')).status, 405)
 })
