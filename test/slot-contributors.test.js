@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
+import * as interactionRules from '../dist/viewport-interaction-rules.js'
 import * as formal from 'dsh-tunnel-view/formal-scene'
 import { sceneSlotContributorService } from 'dsh-tunnel-view/slot-contributor-contract'
 import { ensureSceneSlotContributorRegistry, resolveSceneSlotContributors } from '../dist/slot-contributor-registry.js'
@@ -40,12 +41,22 @@ test('正式大屏装配从公开贡献服务读取能力', async () => {
 
 // Run the shipped board controller against the in-process API. The viewport double owns
 // a canvas and a mutable camera so a remount or camera reset is independently observable.
-async function boardBrowser(read, metadata) {
+async function boardBrowser(read, metadata, options = {}) {
   class Element extends EventTarget {
     dataset = {}
     children = []
     nodes = new Map()
-    append(node) { this.children.push(node) }
+    append(node) { this.insertBefore(node, null) }
+    insertBefore(node, before) {
+      const index = before === null ? this.children.length : this.children.indexOf(before)
+      assert.ok(index >= 0)
+      this.children.splice(index, 0, node)
+      node.parentElement = this
+    }
+    remove() {
+      const siblings = this.parentElement.children
+      siblings.splice(siblings.indexOf(this), 1)
+    }
     add(node) { this.append(node) }
     replaceChildren() { this.children = [] }
     querySelector(selector) {
@@ -64,7 +75,7 @@ async function boardBrowser(read, metadata) {
   const instances = []
   let reads = 0
   const globals = {
-    document, location: { pathname: '/twin/scene-overview' }, URL, AbortController, AbortSignal, CustomEvent,
+    document, location: { pathname: '/twin/scene-overview', href: 'http://local/twin/scene-overview', origin: 'http://local' }, URL, AbortController, AbortSignal, CustomEvent,
     addEventListener: window.addEventListener.bind(window), Option: Element, console,
     ResizeObserver: class { observe() {} disconnect() {} },
     BroadcastChannel: class extends EventTarget {
@@ -72,21 +83,36 @@ async function boardBrowser(read, metadata) {
       close() { channels.delete(this.name) }
     },
     fetch: async path => {
-      if (path.endsWith('/contributors')) return Response.json({ contributors: metadata })
+      if (path.endsWith('/contributors')) return Response.json({ contributors: await metadata })
+      if (!path.includes('formal-scene?')) return options.fetch(path)
       reads++
       return Response.json(await read())
     },
-    formalSpaceChannel: 'spaces', connectViewportClient() {}, imageSettingsFor() {},
+    formalSpaceChannel: 'spaces', connectViewportClient() {}, setInterval, clearInterval,
+    viewportInteractionPath: '/twin/api/viewport-interaction', ...interactionRules,
     createBufferLoader: () => ({ clear() {} }),
-    createSceneContainerInstance(host) {
-      const viewport = { canvas: host.querySelector('canvas'), camera: [0, 0, 0],
-        mount: async () => ({ failures: [] }), dispose() { this.disposed = true } }
+    createSceneContainerInstance(host, spec) {
+      const viewport = { spec, image: [], interaction: [], buffer: {},
+        setInteraction(policy) { this.interaction.push(policy) },
+        setImageAdjustments(settings) { this.image.push(settings) },
+        canvas: host.querySelector('canvas'), camera: [0, 0, 0],
+        async mount() { await options.onMount?.(spec); return { failures: [] } },
+        dispose() { this.disposed = true; this.buffer.disposed = true } }
       instances.push(viewport)
       return viewport
     },
   }
   const source = await readFile(new URL('../web/formal-scene.js', import.meta.url), 'utf8')
-  runInNewContext(source.replace(/^import .*$/gm, '').replace('export async function', 'async function'), globals)
+  const imageModule = await readFile(new URL('../web/formal-image-settings.js', import.meta.url), 'utf8')
+  const interactionModule = await readFile(new URL('../web/viewport-extension.js', import.meta.url), 'utf8')
+  Object.assign(globals, runInNewContext(imageModule.replaceAll('export function', 'function') +
+    '\n;({imageSettingsFor, watchImageSettings})', globals))
+  globals.importInteraction = async url => {
+    options.onImport?.(url)
+    return runInNewContext('(() => {\n' + interactionModule.replace(/^import [^']*'[^']+'$/gm, '').replace('export function', 'function') +
+      '\nreturn {watchViewportInteraction}})()', globals)
+  }
+  runInNewContext(source.replace('import(url.href)', 'importInteraction(url.href)').replace(/^import .*$/gm, '').replace('export async function', 'async function'), globals)
   async function settle(expectedReads) {
     for (let i = 0; i < 200 && reads < expectedReads; i++) await setImmediate()
     await setImmediate()
@@ -125,7 +151,8 @@ test('外部热更新与重建贡献者经真实布局路由进入大屏，并�
   for (const [index, entry] of metadata.entries()) {
     const { key } = entry
     assert.deepEqual(board.contributors[index], { ...entry, layoutState: states[key] })
-    assert.deepEqual(slot.contributions[key], { data: states[key], extensionModuleUrl: '/' + key + '.js' })
+    assert.match(slot.contributions[key].fingerprint, /^[0-9a-f]{64}$/)
+    assert.deepEqual(slot.contributions[key], { fingerprint: slot.contributions[key].fingerprint, data: states[key], extensionModuleUrl: '/' + key + '.js' })
     assert.deepEqual(board.assets[key], { bytes: 24, url: '/' + key })
     assert.ok(slot.geometries.some(g => g.assetKey === key))
     assert.ok(slot.issues.some(row => row.message === key + '-diagnostic'))
@@ -154,6 +181,179 @@ test('外部热更新与重建贡献者经真实布局路由进入大屏，并�
   assert.equal(browser.instances.length, 2)
   assert.equal(first.disposed, true)
   assert.notEqual(browser.instances[1].canvas, canvas)
+  let modelId = 40
+  const membership = browser.channels.get('tunnel-scene-contributors')
+  const remove = ctx.get(sceneSlotContributorService).register({
+    key: 'geometry-only', reloadMode: 'rebuild-slot', broadcastChannel: 'geometry-updates',
+    async resolveForLayout(ids) {
+      return { byContainer: { [ids[0]]: { geometries: [{ assetKey: 'mesh', modelId, versionId: 1 }] } } }
+    },
+  })
+  membership.dispatchEvent(new Event('message'))
+  await browser.settle(5)
+  const before = browser.instances.at(-1)
+  assert.equal(before.spec.geometries.at(-1).modelId, modelId)
+  modelId++
+  browser.channels.get('geometry-updates').dispatchEvent(new Event('message'))
+  await browser.settle(6)
+  const after = browser.instances.at(-1)
+  assert.equal(before.disposed, true)
+  assert.equal(after.spec.geometries.at(-1).modelId, modelId)
+  assert.notEqual(before.spec.contributions['geometry-only'].fingerprint, after.spec.contributions['geometry-only'].fingerprint)
+  remove()
+  membership.dispatchEvent(new Event('message'))
+  await browser.settle(7)
+  assert.equal(browser.channels.has('geometry-updates'), false)
+  assert.equal(browser.channels.get('tunnel-scene-contributors'), membership)
   browser.window.dispatchEvent(new Event('pagehide'))
   assert.equal(browser.channels.size, 0)
+})
+
+const modelContributor = { key: 'model', reloadMode: 'rebuild-slot', broadcastChannel: 'model-updates' }
+
+function twoSlots(modelId, contributors = [modelContributor]) {
+  const slots = [modelId, 2].map((id, index) => ({
+    name: 'Slot ' + index, baseline: { container: { id: 'c' + index, generation: 'g1' }, slot: { id: 's' + index } },
+    cameras: [{ name: 'Overview' }], geometries: [{ modelId: id, assetKey: 'mesh' }], issues: [],
+    contributions: { model: { fingerprint: String(id) } },
+  }))
+  return { id: 'board', slots, assets: { mesh: { bytes: 12, url: '/mesh' } }, contributors }
+}
+
+function notify(browser, channel = 'tunnel-scene-contributors') {
+  browser.channels.get(channel).dispatchEvent(new Event('message'))
+}
+
+test('重建读取期间的新广播再次触发核对，只替换变化槽位及其取景控件', async t => {
+  let snapshot = twoSlots(1)
+  let gate
+  const browser = await boardBrowser(async () => {
+    const data = snapshot
+    if (gate) await gate.promise
+    return data
+  }, [modelContributor])
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  const [first, retained] = browser.instances
+  const controls = browser.document.getElementById('formal-camera-controls')
+  const board = browser.document.getElementById('formal-board')
+  const [oldControl, retainedControl] = controls.children
+  const [oldPart, retainedPart] = board.children
+  const camera = retained.camera = [4, 5, 6]
+  const buffer = retained.buffer
+  gate = Promise.withResolvers()
+  snapshot = twoSlots(3)
+  notify(browser, 'model-updates')
+  await browser.settle(2)
+  snapshot = twoSlots(4)
+  notify(browser, 'model-updates')
+  gate.resolve()
+  await browser.settle(3)
+  assert.equal(first.disposed, true)
+  assert.equal(browser.instances.at(-1).spec.geometries[0].modelId, 4)
+  assert.equal(browser.instances.filter(row => row.spec.baseline.slot.id === 's1').length, 1)
+  assert.equal(retained.disposed, undefined)
+  assert.equal(retained.camera, camera)
+  assert.equal(retained.buffer, buffer)
+  assert.ok(!buffer.disposed)
+  assert.deepEqual(board.children.map(part => part.dataset.slot), ['s0', 's1'])
+  assert.deepEqual(controls.children.map(label => label.children[0].dataset.slot), ['s0', 's1'])
+  assert.notEqual(board.children[0], oldPart)
+  assert.notEqual(controls.children[0], oldControl)
+  assert.equal(board.children[1], retainedPart)
+  assert.equal(controls.children[1], retainedControl)
+
+  snapshot = { ...snapshot, gridTemplate: 'different' }
+  notify(browser)
+  await browser.settle(4)
+  assert.equal(retained.disposed, true)
+})
+
+test('迟到的启动目录不会覆盖已装配布局的频道', async t => {
+  const directory = Promise.withResolvers()
+  const browser = await boardBrowser(() => twoSlots(1), directory.promise)
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  notify(browser, 'spaces')
+  await browser.settle(1)
+  directory.resolve([{ ...modelContributor, broadcastChannel: 'obsolete' }])
+  await setImmediate()
+  assert.ok(browser.channels.has('model-updates'))
+  assert.ok(!browser.channels.has('obsolete'))
+})
+
+test('启停画质插件立即在已有视口上应用和撤销配置', async t => {
+  const settings = { containers: [{ id: 'c0', bloom: true, smaa: true }, { id: 'c1', bloom: false, smaa: true }] }
+  const image = { key: 'image-adjustments', reloadMode: 'hot-update', broadcastChannel: 'image', layoutState: settings }
+  let snapshot = twoSlots(1)
+  const browser = await boardBrowser(() => snapshot, [], { fetch: async () => Response.json(settings) })
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  snapshot = { ...snapshot, contributors: [modelContributor, image], imageAdjustments: settings }
+  notify(browser)
+  await browser.settle(2)
+  assert.equal(browser.instances.length, 2)
+  assert.deepEqual(browser.instances.map(row => row.image[0]), settings.containers)
+  snapshot = twoSlots(1)
+  notify(browser)
+  await browser.settle(3)
+  for (const viewport of browser.instances) {
+    assert.equal(viewport.image.at(-1).smaa, false)
+    assert.equal(viewport.image.at(-1).bloom, false)
+    assert.ok(!viewport.disposed)
+  }
+  assert.ok(!browser.channels.has('image'))
+})
+
+test('交互模块加载失败后重试，同地址同修订在 404 后重新安装策略', async t => {
+  const policy = { revision: 1, config: interactionRules.defaultViewportInteractionConfig(), moduleUrl: '/interaction.js' }
+  const metadata = { key: 'viewport-interaction', reloadMode: 'hot-update', broadcastChannel: 'interaction', layoutState: policy }
+  const urls = []
+  let online = true
+  const browser = await boardBrowser(() => twoSlots(1, [modelContributor, metadata]), [], {
+    onImport(url) {
+      urls.push(url)
+      if (urls.length === 1) throw Error('temporary module failure')
+    },
+    fetch: async () => online ? Response.json({ data: policy }) : new Response(null, { status: 404 }),
+  })
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  notify(browser, 'interaction')
+  await browser.settle(2)
+  assert.equal(urls.length, 2)
+  assert.notEqual(urls[0], urls[1])
+  for (const viewport of browser.instances) assert.equal(typeof viewport.interaction.at(-1), 'function')
+  online = false
+  notify(browser, 'interaction')
+  await setImmediate()
+  for (const viewport of browser.instances) assert.equal(viewport.interaction.at(-1), undefined)
+  online = true
+  notify(browser)
+  await browser.settle(3)
+  assert.equal(urls.length, 3)
+  assert.equal(browser.instances.length, 2)
+  for (const viewport of browser.instances) assert.equal(typeof viewport.interaction.at(-1), 'function')
+})
+
+test('布局替换期间的广播在新布局挂载后继续核对', async t => {
+  const mounted = Promise.withResolvers(), release = Promise.withResolvers()
+  let snapshot = twoSlots(1)
+  const browser = await boardBrowser(() => snapshot, [], {
+    async onMount(spec) {
+      if (spec.geometries[0].modelId === 3) {
+        mounted.resolve()
+        await release.promise
+      }
+    },
+  })
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  snapshot = { ...twoSlots(3), id: 'another-layout' }
+  notify(browser)
+  await mounted.promise
+  snapshot = { ...twoSlots(4), id: 'another-layout' }
+  notify(browser)
+  release.resolve()
+  await browser.settle(3)
+  assert.equal(browser.instances.at(-1).spec.geometries[0].modelId, 4)
 })

@@ -301,7 +301,7 @@
             <!-- L2 -->
             <g class="node-btn active" data-layer="L2">
               <rect class="node-frame" x="16" y="136" width="608" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8" />
-              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（16 个非插件模块）</text>
+              <text x="32" y="160" font-size="13.5" font-weight="700" fill="#92400e">L2 壳层与宿主基础设施（19 个非插件模块）</text>
               <text x="32" y="180" font-size="11.5" fill="#78350f">微内核导航 · 静态托管 · 鉴权路由 · 分桶写锁 · 容器目录 · 插槽登记 · 详情登记 · 双驱动存储 · GLB 解析</text>
               <text x="32" y="198" font-size="10.5" fill="#b45309">允许导入：L0、L1、L2 ｜ 禁止导入：L3、L4</text>
             </g>
@@ -311,7 +311,7 @@
             <!-- L1 -->
             <g class="node-btn" data-layer="L1">
               <rect class="node-frame" x="16" y="238" width="608" height="76" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8" />
-              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（22 个非插件模块）</text>
+              <text x="32" y="262" font-size="13.5" font-weight="700" fill="#115e59">L1 公开契约、领域错误与纯规则（23 个非插件模块）</text>
               <text x="32" y="282" font-size="11.5" fill="#134e4a">13 个对外契约导出 · Cordis Context 强类型 · HttpDomainError · 对话、视口交互与地形纯规则</text>
               <text x="32" y="300" font-size="10.5" fill="#0f766e">允许导入：L0、L1 ｜ 禁止导入：node:*、L2、L3、L4</text>
             </g>
@@ -597,14 +597,14 @@
         files: manifest.serverBase.L0,
       },
       L1: {
-        title: 'L1 公开契约、领域错误与纯规则（22 个模块）',
+        title: 'L1 公开契约、领域错误与纯规则（23 个模块）',
         allow: 'L0、L1',
         deny: '禁止 node:*、L2、L3、L4',
         gate: 'check:architecture（L1 零 Node 内置模块拦截）',
         files: manifest.serverBase.L1,
       },
       L2: {
-        title: 'L2 壳层与宿主基础设施（16 个模块）',
+        title: 'L2 壳层与宿主基础设施（19 个模块）',
         allow: 'L0、L1、L2',
         deny: '禁止导入任何 L3 插件或 L4 组合入口',
         gate: 'check:architecture + test/workspace-shell.test.js + test/plugin-manager.test.js + test/slot-contributors.test.js + test/container-config-registry.test.js + test/plugin-storage.test.js',

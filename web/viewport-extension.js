@@ -219,6 +219,7 @@ export function watchViewportInteraction(initial, install, signal, subscribe = t
   }, { once: true })
   refreshWhenVisible()
   return {
+    alive: () => !watching.aborted,
     refresh,
     update(next) {
       pending?.abort()

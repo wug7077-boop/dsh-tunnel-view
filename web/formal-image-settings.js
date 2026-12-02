@@ -6,7 +6,7 @@ export function imageSettingsFor(snapshot, containerId) {
 
 // Each layout owns its subscriptions. Updating a viewport preserves its model buffers and camera.
 export function watchImageSettings(initial, slots, signal, subscribe = true) {
-  let snapshot = initial
+  let snapshot
   let pending
   function apply(next) {
     for (const [instance, { containerId }] of slots) {
@@ -16,6 +16,7 @@ export function watchImageSettings(initial, slots, signal, subscribe = true) {
     }
     snapshot = next
   }
+  apply(initial)
   async function refresh() {
     if (signal.aborted) return
     pending?.abort()

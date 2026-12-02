@@ -156,9 +156,9 @@
 
 在「插件管理 → 插件配置项」维护环境、地形、画质和视口交互逻辑实例，在「场景容器」的对应插槽选择实例并启用。修改共享实例影响所有绑定它的容器。旧独立菜单已撤下，旧地址 `/twin/environment-presets`、`/twin/image-adjustments` 分别以 HTTP 302 转到对应插件的配置页。地形与视口交互也在插件配置项管理。
 
-`/twin/scene?layout=<id>` 展示自定义或内置布局。扩展插件通过公开契约取得 `tunnelSceneSlotContributors`，用 `ctx.effect` 托管注册的释放函数。每个贡献者提供唯一的 `key`、刷新模式、可选广播频道与 `resolveForLayout(ids, context)`。大屏先读取 `GET /twin/api/formal-scene/contributors` 建立订阅，再读取布局。布局响应的 `contributors` 携带布局状态，各槽位的 `contributions[key]` 携带数据和扩展模块地址。贡献者提供的资产按键归并，几何与诊断按槽位追加。
+`/twin/scene?layout=<id>` 展示自定义或内置布局。扩展插件通过公开契约取得 `tunnelSceneSlotContributors`，用 `ctx.effect` 托管注册的释放函数。每个贡献者提供唯一的 `key`、刷新模式、可选广播频道与 `resolveForLayout(ids, context)`。大屏先读取 `GET /twin/api/formal-scene/contributors` 建立订阅，再读取布局。布局响应的 `contributors` 携带布局状态，各槽位的 `contributions[key]` 携带数据、扩展模块地址和完整槽位贡献的指纹。贡献者提供的资产按键归并，几何与诊断按槽位追加。
 
-环境、图像调整与视口交互声明 `hot-update`。自定义贡献数据变化时，原槽位元素发出 `slot-contribution` 事件，`detail` 包含 `key` 和 `contribution`。地形声明 `rebuild-slot`；广播和页面恢复可见都会触发核对，状态变化后重建布局。[ADR 0004](../adr/0004-scene-container-composition-and-plugin-instances.md)
+环境、图像调整与视口交互声明 `hot-update`。自定义贡献数据变化时，原槽位元素发出 `slot-contribution` 事件，`detail` 包含 `key` 和 `contribution`。地形声明 `rebuild-slot`；大屏在数据广播或恢复可见时核对布局快照。布局结构相同时，只重建输入变化的槽位，保留其余视口的模型缓冲和镜头。插件管理页启停插件后通过常驻的 `tunnel-scene-contributors` 频道通知打开的大屏重新核对布局及数据频道订阅。[ADR 0004](../adr/0004-scene-container-composition-and-plugin-instances.md)
 
 正式大屏的工程主体取自资产服务。旧 `catalogFile` 可省略 `terrainRules`，已有数组仅供目录兼容。旧目录中地形网格引用指向的模型会从历史资产和空间摆放两处过滤，资产库继续保留原始记录。显式绑定空间时，工程主体仅取所选空间的摆放。
 

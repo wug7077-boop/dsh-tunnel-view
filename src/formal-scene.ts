@@ -1,7 +1,7 @@
 import { containerConfigRegistryService } from './container-config-contract.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readHistoricalEnvironmentBindings } from './scene-environment-bindings.js'
 import { sceneSlotContributorService, type SlotGeometry } from './slot-contributor-contract.js'
 import { ensureSceneSlotContributorRegistry, resolveSceneSlotContributors } from './slot-contributor-registry.js'
@@ -61,7 +61,10 @@ function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnType<type
     for (const [key, asset] of Object.entries(value.assets ?? {})) assets[key] = asset
     geometries.push(...value.geometries ?? [])
     issues.push(...value.issues ?? [])
-    return [[key, { data: value.data, extensionModuleUrl: value.extensionModuleUrl }]]
+    const json = JSON.stringify(value, (_, entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
+      ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry)
+    const fingerprint = createHash('sha256').update(json).digest('hex')
+    return [[key, { fingerprint, data: value.data, extensionModuleUrl: value.extensionModuleUrl }]]
   }))
   const extraBaseline = Object.assign({}, ...contributors.map(row => row.byContainer[container.id]?.baseline))
   if (!geometries.length) issues.push({ message: '当前容器未绑定工程主体且地形未启用。' })
