@@ -22,9 +22,8 @@ test('预设编辑保持源快照，连续保存和复制按修订约束', async
     t.after(() => fiber.dispose())
     return ctx.get(environment.environmentService)
   }
-  const readOnly = await open({})
-  assert.equal((await readOnly.listOriginals()).editable, false)
-  await assert.rejects(readOnly.saveOriginal({ action: 'create' }), { status: 503 })
+  const standalone = await open({ stateFile: ':memory:' })
+  assert.equal((await standalone.listOriginals()).editable, true)
   const service = await open({ editableCatalogFile })
   const { defaultId } = await service.listOriginals()
   const seed = await service.readOriginal(defaultId)
@@ -150,14 +149,13 @@ test('容器绑定与预设删除互斥，正式绑定、验证目录和预设�
   const formal = containers.filter(({ kind, editable }) => kind === 'formal' && editable)
   const stage = containers.filter(({ kind, editable }) => kind === 'stage' && editable)
   assert.ok(formal.length >= 2 && stage.length >= 1)
-  // 两个正式容器基于同一修订并发绑定：一个落盘，另一个被明确拒绝而不是覆盖
-  const racing = await Promise.all(formal.slice(0, 2).map(({ id }) => bind('formal', id, null, 1)))
-  const winner = racing.findIndex(({ status }) => status === 200)
+  // 同一容器的并发修改只接受一次，其它容器按各自修订保存。
+  const racing = await Promise.all([1, 2].map(() => bind('formal', formal[0].id, preset.id, formal[0].revision)))
   assert.deepEqual(racing.map(({ status }) => status).sort(), [200, 409])
-  assert.deepEqual(JSON.parse(await readFile(bindingsFile, 'utf8')).overrides, { [formal[winner].id]: null })
-  // 正式绑定、验证目录绑定与保存预设分属三个文件，同时提交都能完成
+  assert.equal((await bind('formal', formal[0].id, null, formal[0].revision + 1)).status, 200)
+  await assert.rejects(readFile(bindingsFile), { code: 'ENOENT' })
   const [bound, staged, created] = await Promise.all([
-    bind('formal', formal[1 - winner].id, null, 2),
+    bind('formal', formal[1].id, null, formal[1].revision),
     bind('stage', stage[0].id, preset.id, 1),
     service.saveOriginal({ action: 'copy', id: defaultId, expectRevision: revision, name: '并发保存' }),
   ])
@@ -176,4 +174,44 @@ test('容器绑定与预设删除互斥，正式绑定、验证目录和预设�
   const saved = await post('/twin/api/scene-stage/save', { expectRevision: 3, kind: 'layout', value: layout })
   assert.equal(saved.status, 200)
   assert.equal((await saved.json()).revision, 4)
+})
+
+const postgres = process.env.TUNNEL_TEST_POSTGRES_URL
+test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产目录', { skip: !postgres }, async t => {
+  const { Pool } = await import('pg')
+  const admin = new Pool({ connectionString: postgres })
+  const database = 'environment_test_' + process.pid
+  await admin.query('CREATE DATABASE ' + database)
+  const url = new URL(postgres)
+  url.pathname = '/' + database
+  const audit = new Pool({ connectionString: url.href })
+  const dir = await mkdtemp(join(tmpdir(), 'environment-pg-'))
+  const storageConfigFile = join(dir, 'storage.json')
+  const hosts = []
+  t.after(async () => {
+    for (const ctx of hosts) await ctx.fiber.dispose()
+    await audit.end()
+    try { await admin.query('DROP DATABASE ' + database) } finally { await admin.end(); await rm(dir, { recursive: true }) }
+  })
+  await writeFile(storageConfigFile, JSON.stringify({ databaseUrl: url.href,
+    objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
+  async function open() {
+    const ctx = new Context()
+    hosts.push(ctx)
+    ctx.provide('tunnelFormalContainerDirectory', { containers: [], listContainers: async () => [], hasContainer: async id => id === 'board' })
+    await ctx.plugin(environment, { storageConfigFile }).await()
+    return ctx.tunnelSceneEnvironment
+  }
+  const [first, second] = await Promise.all([open(), open()])
+  const { defaultId } = await first.listOriginals()
+  const seed = await first.readOriginal(defaultId)
+  const copy = await second.saveOriginal({ action: 'copy', name: '正式容器环境', id: defaultId, expectRevision: seed.revision })
+  await first.saveBinding('formal', 'board', copy.id, 1, false)
+  const [binding] = await second.formalBindings()
+  assert.deepEqual(binding, { id: 'board', presetId: copy.id, revision: 2, enabled: false })
+  await assert.rejects(second.deleteOriginal(copy.id, 1), { status: 409 })
+  await second.saveBinding('formal', 'board', null, 2)
+  await assert.rejects(first.saveBinding('formal', 'board', copy.id, 1), { status: 409 })
+  assert.deepEqual(await first.deleteOriginal(copy.id, 1), { id: copy.id })
+  assert.equal((await audit.query("SELECT to_regclass('tunnel_view.catalog') AS assets")).rows[0].assets, null)
 })

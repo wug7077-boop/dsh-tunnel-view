@@ -15,8 +15,6 @@ import * as legacyBundle from 'dsh-tunnel-view/legacy-bundle'
 const presetCatalog = fileURLToPath(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url))
 const stageCatalog = fileURLToPath(new URL('../fixtures/scene-stage/catalog.json', import.meta.url))
 const admin = '/twin/api/environment-presets'
-// 预设管理页与接口由 legacy-bundle 登记；这里停用它自带的资产与正式场景，只用独立入口装配的正式场景。
-const presetAdmin = [legacyBundle, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }]
 
 async function temp(t, name) {
   const dir = await mkdtemp(join(tmpdir(), name))
@@ -67,7 +65,7 @@ test('跨插件服务按声明类型取用，预设管理不再读取其它插�
   assert.doesNotMatch(admin, /scene-stage-catalog|scene-environment-bindings|formal-scene-directory|scene-baseline|loadStageCatalog/)
 })
 
-test('正式场景在线登记容器引用：装配次序不影响登记，引用阻止删除，卸载后自动注销', async t => {
+test('正式场景在线登记容器引用：装配次序不影响登记，引用阻止删除，正式插件卸载后绑定仍受保护', async t => {
   const dir = await temp(t, 'preset-references-')
   // 正式场景先于环境插件装配。
   const first = host(t)
@@ -75,7 +73,6 @@ test('正式场景在线登记容器引用：装配次序不影响登记，引�
   const formal = first.ctx.plugin(formalPlugin, { stateFile: ':memory:', environmentBindingsFile: join(dir, 'formal.environment.json') })
   await formal.await()
   await first.ctx.plugin(environment, { catalogFile: presetCatalog, editableCatalogFile: join(dir, 'presets.json') }).await()
-  await first.ctx.plugin(...presetAdmin).await()
   const save = await poster(t, first.routes)
   const copy = await disposable(first.ctx, '在线引用')
   const { containers } = await first.get('bindings=1')
@@ -110,7 +107,6 @@ test('正式场景在线登记容器引用：装配次序不影响登记，引�
   await second.ctx.plugin(assetsPlugin).await()
   const late = second.ctx.plugin(formalPlugin, { stateFile: ':memory:', environmentBindingsFile: join(dir, 'late.environment.json') })
   await late.await()
-  await second.ctx.plugin(...presetAdmin).await()
   const lateSave = await poster(t, second.routes)
   const lateCopy = await disposable(second.ctx, '晚装配引用')
   const lateContainer = (await second.get('bindings=1')).containers[1]
@@ -120,8 +116,10 @@ test('正式场景在线登记容器引用：装配次序不影响登记，引�
   assert.equal((await lateRemove()).status, 409)
   await late.dispose()
   assert.equal(second.routes.has('/twin/api/formal-scene'), false)
-  assert.deepEqual(await second.ctx.get(environment.environmentService).listReferences(lateCopy.id), [])
-  assert.equal((await lateRemove()).status, 200)
+  const service = second.ctx.tunnelSceneEnvironment
+  assert.deepEqual((await service.listReferences(lateCopy.id)).map(r => r.id), [lateContainer.id])
+  assert.equal((await lateRemove()).status, 409)
+  await assert.rejects(service.orphanBindings(), { status: 503 })
 })
 
 test('主入口与 legacy-bundle 按原绑定文件登记只读的离线目录，插件停用时仍阻止删除预设', async t => {
@@ -159,18 +157,18 @@ test('主入口与 legacy-bundle 按原绑定文件登记只读的离线目录�
 
 test('同 id 在线目录存在时不触发被覆盖的离线目录（即使在线目录为空或离线目录不可读）', async t => {
   const { ctx } = host(t)
-  await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
+  await ctx.plugin(environment, { catalogFile: presetCatalog, stateFile: ':memory:' }).await()
   const service = ctx.get(environment.environmentService)
   let offlineCalled = false
   service.registerReferenceProvider({
-    id: 'formal', offline: true,
+    id: 'stage', offline: true,
     async listBindings() {
       offlineCalled = true
       throw new Error('不应读取被在线目录覆盖的离线文件')
     },
   })
   const unregister = service.registerReferenceProvider({
-    id: 'formal',
+    id: 'stage',
     async listBindings() { return [] },
   })
   assert.deepEqual(await service.listReferences(), [])
@@ -179,4 +177,42 @@ test('同 id 在线目录存在时不触发被覆盖的离线目录（即使在�
   unregister()
   await assert.rejects(service.listReferences(), /不应读取被在线目录覆盖的离线文件/)
   assert.equal(offlineCalled, true)
+})
+
+test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿清理幂等', async t => {
+  const dir = await temp(t, 'environment-autonomy-')
+  const editableCatalogFile = join(dir, 'custom.json')
+  const catalog = JSON.parse(await readFile(presetCatalog))
+  const preset = catalog.presets.find(row => row.id !== catalog.defaultId)
+  preset.name = '来自可编辑目录'
+  await writeFile(editableCatalogFile, JSON.stringify(catalog))
+  const environmentBindingsFile = join(dir, 'bindings.json')
+  const seed = JSON.stringify({ revision: 7, overrides: { 'scene-s0': preset.id, 'scene-s1': null } })
+  await writeFile(environmentBindingsFile, seed)
+  const config = { catalogFile: presetCatalog, editableCatalogFile, environmentBindingsFile, stateFile: join(dir, 'state.sqlite') }
+  const { ctx, routes, get } = host(t)
+  const first = ctx.plugin(environment, config)
+  await first.await()
+  const service = ctx.tunnelSceneEnvironment
+  assert.deepEqual((await service.readOriginal(preset.id)).original, preset.config)
+  assert.equal((await service.readOriginal(preset.id)).name, preset.name)
+  assert.equal((await service.formalBindings()).find(row => row.id === 'scene-s0').revision, 7)
+  assert.ok(!(await service.formalBindings()).some(row => row.id === 'scene-s1'))
+  await assert.rejects(service.deleteOriginal(preset.id, preset.revision), { status: 409 })
+  assert.equal(await readFile(environmentBindingsFile, 'utf8'), seed)
+  await first.dispose()
+  await rm(environmentBindingsFile)
+  await rm(editableCatalogFile)
+  await ctx.plugin(environment, config).await()
+  ctx.provide('tunnelFormalContainerDirectory', { containers: [], listContainers: async () => [], hasContainer: async () => false })
+  const orphans = (await get('orphans=1')).orphans
+  assert.ok(orphans.some(row => row.id === 'scene-s0' && row.presetId === preset.id))
+  const redirect = await routes.get('/twin/environment-presets').resource(new Request('http://localhost/twin/environment-presets?id=' + preset.id))
+  assert.equal(redirect.status, 302)
+  assert.equal(redirect.headers.get('location'), '/twin/plugins?plugin=environment&tab=config&id=' + preset.id)
+  assert.equal(redirect.headers.get('cache-control'), 'no-store')
+  const save = await poster(t, routes)
+  assert.deepEqual((await save({ action: 'cleanup-orphans' })).body, { orphans: [] })
+  assert.deepEqual((await save({ action: 'cleanup-orphans' })).body, { orphans: [] })
+  assert.equal((await save({ action: 'delete', id: preset.id, expectRevision: preset.revision })).status, 200)
 })

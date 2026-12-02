@@ -91,6 +91,24 @@ function startBoard() {
     if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
   })
 
+  const environmentChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-environment') : null
+  let pendingEnvironment = Promise.resolve()
+  environmentChannel?.addEventListener('message', () => {
+    pendingEnvironment = pendingEnvironment.then(async () => {
+      const current = sceneLoad
+      const fresh = await readLayout(pageLifetime.signal)
+      if (current !== sceneLoad) return
+      await Promise.all([...slots].map(async ([instance, slot]) => {
+        const baseline = fresh.slots.find(entry => entry.baseline.slot.id === slot.id)?.baseline
+        if (baseline?.container.id !== slot.containerId || baseline.container.generation !== slot.containerGeneration) return
+        const version = JSON.stringify(baseline.environmentPreset ?? null)
+        if (slot.environmentVersion === version) return
+        await instance.setEnvironment(baseline)
+        slot.environmentVersion = version
+      }))
+    }).catch(error => { if (!pageLifetime.signal.aborted) console.warn('无法更新场景环境。', error) })
+  })
+
   const terrainChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-terrain') : null
   terrainChannel?.addEventListener('message', checkTerrain)
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkTerrain() }, { signal: pageLifetime.signal })
@@ -118,6 +136,7 @@ function startBoard() {
     if (event.persisted) return
     pageLifetime.abort()
     channel?.close()
+    environmentChannel?.close()
     terrainChannel?.close()
     terrainCheck?.abort()
     sizing.disconnect()
@@ -296,7 +315,7 @@ async function mountSlot(spec, assetBuffer, signal, data) {
       dispose()
       showError('当前格的 3D 视口已中断。')
     })
-    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, submit,
+    slots.set(instance, { id: slot.id, containerId: container.id, containerGeneration: container.generation, environmentVersion: JSON.stringify(spec.baseline.environmentPreset ?? null), submit,
       canSelect: ids => !signal.aborted && part.dataset.phase === 'settled' && instance.canSelect(ids) })
     signal.addEventListener('abort', dispose, { once: true })
     cameras?.addEventListener('change', onCameraChange)

@@ -140,10 +140,26 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   // 外部旧目录可能同时从 legacyAssets 和空间摆放引用同一地形模型。
   const terrainIds = (catalog: FormalCatalog) => new Set(catalog.containers.flatMap(row => (row.definition.assetRefs.meshRefs ?? [])
     .filter(ref => !ref.role || ref.role === 'terrain').map(ref => ref.modelId)))
-  const environmentOf = (catalog: FormalCatalog) => liveEnvironmentBindings(catalog, bindingFile)
+  async function environmentOf(catalog: FormalCatalog) {
+    const provider = ctx.get(environmentService, false)
+    if (!provider) return liveEnvironmentBindings(catalog, bindingFile)
+    return {
+      async read() {
+        const byId = new Map((await provider!.formalBindings()).map(row => [row.id, row]))
+        const containers = environmentContainers(catalog).map(row => {
+          const binding = byId.get(row.id)
+          return { ...row, presetId: binding?.enabled ? binding.presetId : null }
+        })
+        return { revision: 1, editable: true, containers, overrides: Object.fromEntries(containers.map(c => [c.id, c.presetId])) }
+      },
+      save: (id: string, preset: string | null, expected: unknown) => provider.saveBinding('formal', id, preset, expected),
+    }
+  }
   const bindings = {
     read: async () => (await environmentOf((await store.snapshot()).catalog)).read(),
     save: async (id: string, preset: string | null, expected: unknown) => {
+      const provider = ctx.get(environmentService, false)
+      if (provider) return provider.saveBinding('formal', id, preset, expected)
       const source = await environmentOf((await store.snapshot()).catalog)
       return store.withActiveContainer(id, generation => source.save(id, preset, expected, generation))
     },

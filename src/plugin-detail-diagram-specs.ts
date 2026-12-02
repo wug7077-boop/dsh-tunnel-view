@@ -142,8 +142,8 @@ const architectures: Record<string, () => string> = {
       title: '装配入口',
       idPrefix: 'entry',
       nodes: [
-        { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/environment', description: '只提供 tunnelSceneEnvironment 服务，不注册页面或 HTTP 路由。', source: 'src/scene-environment-plugin.ts#apply' },
-        { id: 'service', name: '环境服务', subtitle: 'tunnelSceneEnvironment', description: '按 catalogFile 提供灯光、阴影、雾、天空、风场与环境声预设。', source: 'src/scene-environment-contract.ts#environmentService' },
+        { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/environment', description: '提供环境解析服务，webServer 在线时登记管理 API 与面板。', source: 'src/scene-environment-plugin.ts#apply' },
+        { id: 'service', name: '环境服务', subtitle: 'tunnelSceneEnvironment', description: '按实例配置提供灯光、阴影、雾、天空、风场与环境声预设。', source: 'src/scene-environment-contract.ts#environmentService' },
         { id: 'load-catalog', name: '预设加载', subtitle: 'loadCatalog', description: '读取并校验完整环境预设清单。', source: 'src/scene-environment-plugin.ts#loadCatalog' },
         { id: 'resolve-preset', name: '预设解析', subtitle: 'resolvePreset', description: '按容器选择生效预设并解析引用。', source: 'src/scene-environment-plugin.ts#resolvePreset' },
       ],
@@ -152,6 +152,7 @@ const architectures: Record<string, () => string> = {
       title: '预设读写与引用守卫',
       idPrefix: 'guard',
       nodes: [
+        { id: 'store', name: '环境实例库', subtitle: 'openEnvironmentStore', description: '事务保存预设及正式容器引用。', source: 'src/environment-store.ts#openEnvironmentStore' },
         { id: 'list-originals', name: '预设清单', subtitle: 'listOriginals', description: '列出原始预设，供环境编辑与管理页读取。', source: 'src/scene-environment-plugin.ts#listOriginals' },
         { id: 'save-original', name: '保存预设', subtitle: 'saveOriginal', description: '写入修改后的环境预设。', source: 'src/scene-environment-plugin.ts#saveOriginal' },
         { id: 'delete-original', name: '删除守卫', subtitle: 'deleteOriginal', description: '删除前检查反向引用，避免留下失效绑定。', source: 'src/scene-environment-plugin.ts#deleteOriginal' },
@@ -160,18 +161,18 @@ const architectures: Record<string, () => string> = {
       ],
     },
     {
-      title: '消费方与旧组合页面',
+      title: '消费方与配置面板',
       idPrefix: 'api',
       nodes: [
-        { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneEnvironment', description: '读取预设渲染，并登记正式环境引用来源。', source: 'src/formal-scene-plugin.ts#environmentService' },
+        { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneEnvironment', description: '迁移历史绑定，读取生效实例。', source: 'src/formal-scene-plugin.ts#environmentService' },
         { id: 'verification', name: '场景验证', subtitle: 'tunnelSceneEnvironment', description: '对比环境预设与验收基线。', source: 'src/scene-verification.ts#environmentService' },
-        { id: 'admin', name: '旧组合管理页', subtitle: 'registerEnvironmentPresetAdmin', description: '/twin/environment-presets 页面与 API 由旧组合装配，不属于本插件输出。', source: 'src/environment-preset-admin.ts#registerEnvironmentPresetAdmin' },
+        { id: 'admin', name: '插件配置面板', subtitle: 'registerEnvironmentPresetAdmin', description: '旧地址跳转插件配置页，管理接口由环境插件提供。', source: 'src/environment-preset-admin.ts#registerEnvironmentPresetAdmin' },
         { id: 'binding', name: '预设绑定', subtitle: 'saveBinding', description: '保存容器到预设的绑定关系。', source: 'src/scene-environment-plugin.ts#saveBinding' },
       ],
     },
   ], [
     ['apply', 'service'], ['service', 'load-catalog'], ['load-catalog', 'resolve-preset'],
-    ['resolve-preset', 'list-originals'], ['list-originals', 'save-original'], ['save-original', 'delete-original'],
+    ['store', 'list-originals'], ['resolve-preset', 'list-originals'], ['list-originals', 'save-original'], ['save-original', 'delete-original'],
     ['delete-original', 'references'], ['references', 'audio'], ['audio', 'binding'],
     ['service', 'formal'], ['formal', 'verification'], ['binding', 'admin'],
   ]),
@@ -182,9 +183,9 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'entry',
       nodes: [
         { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view', description: '声明 webServer 必需依赖，装配工作台壳层与线路域，再挂载旧组合。', source: 'src/index.ts#apply' },
-        { id: 'shell', name: '工作台壳层', subtitle: 'tunnelWorkspaceShell', description: '管理菜单与页面分组，提供互斥检查所需的页面集合。', source: 'src/workspace-shell.ts#ensureWorkspaceShell' },
+        { id: 'shell', name: '工作台壳层', subtitle: 'tunnelWorkspaceShell', description: '管理菜单与页面分组。', source: 'src/workspace-shell.ts#ensureWorkspaceShell' },
         { id: 'snapshot', name: '线路快照', subtitle: 'tunnelLineSnapshots', description: '加载外部线路快照，供桩号与线性查询复用。', source: 'src/line-snapshot.ts#loadLineSnapshots' },
-        { id: 'legacy', name: '旧组合挂载', subtitle: 'mountLegacyBundle', description: '按 Profile 把资产、正式场景、验证与环境预设挂到当前作用域。', source: 'src/legacy-bundle-plugin.ts#mountLegacyBundle' },
+        { id: 'legacy', name: '旧组合挂载', subtitle: 'mountLegacyBundle', description: '按 Profile 挂载资产、正式场景与验证。', source: 'src/legacy-bundle-plugin.ts#mountLegacyBundle' },
       ],
     },
     {
@@ -221,7 +222,7 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'entry',
       nodes: [
         { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/legacy-bundle', description: '声明 webServer 必需依赖，按旧 Profile 装配子插件。', source: 'src/legacy-bundle-plugin.ts#apply' },
-        { id: 'mount', name: '旧组合装配', subtitle: 'mountLegacyBundle', description: '依次挂载资产、正式场景、环境预设管理与场景验证。', source: 'src/legacy-bundle-plugin.ts#mountLegacyBundle' },
+        { id: 'mount', name: '旧组合装配', subtitle: 'mountLegacyBundle', description: '依次挂载资产、正式场景与场景验证。', source: 'src/legacy-bundle-plugin.ts#mountLegacyBundle' },
         { id: 'assets', name: '资产子插件', subtitle: 'dsh-tunnel-assets', description: '按 modules.assets 配置装配资产与空间管理。', source: 'src/management-plugin.ts#apply' },
         { id: 'formal', name: '场景子插件', subtitle: 'dsh-tunnel-formal-scene', description: '在资产在线时装配合式大屏。', source: 'src/formal-scene-plugin.ts#apply' },
         { id: 'verification', name: '验证子插件', subtitle: 'dsh-tunnel-scene-verification', description: '按 sceneVerification 与 sceneStage 配置装配验证能力。', source: 'src/scene-verification-plugin.ts#apply' },
@@ -231,18 +232,18 @@ const architectures: Record<string, () => string> = {
       title: '环境预设引用与保护',
       idPrefix: 'guard',
       nodes: [
-        { id: 'environment', name: '环境服务引用', subtitle: 'tunnelSceneEnvironment', description: '以离线引用方向正式场景登记环境预设来源。', source: 'src/scene-environment-contract.ts#environmentService' },
+        { id: 'environment', name: '环境服务引用', subtitle: 'tunnelSceneEnvironment', description: '兼容停用验证容器的引用检查。', source: 'src/scene-environment-contract.ts#environmentService' },
         { id: 'references', name: '引用登记', subtitle: 'registerReferenceProvider', description: '把旧组合持有的预设登记为反向引用来源。', source: 'src/legacy-bundle-plugin.ts#registerReferenceProvider' },
         { id: 'catalog', name: '目录加载', subtitle: 'loadFormalCatalog', description: '读取正式容器目录供场景子插件使用。', source: 'src/formal-scene-directory.ts#loadFormalCatalog' },
-        { id: 'shell', name: '互斥检查', subtitle: 'ensureWorkspaceShell', description: '通过壳层页面集合阻止与线路组合同时装配。', source: 'src/workspace-shell.ts#ensureWorkspaceShell' },
+        { id: 'shell', name: '互斥检查', subtitle: 'claimAssembly', description: '通过根作用域登记阻止重复装配。', source: 'src/legacy-bundle-plugin.ts#claimAssembly' },
       ],
     },
     {
       title: '页面与接口',
       idPrefix: 'api',
       nodes: [
-        { id: 'page', name: '环境预设页', subtitle: '/twin/environment-presets', description: '由旧组合装配的环境预设管理页面。', source: 'src/admin-pages.ts#environment: {' },
-        { id: 'api', name: '预设接口', subtitle: '/twin/api/environment-presets', description: '读取、保存环境预设与反向引用。', source: 'src/environment-preset-admin.ts#registerEnvironmentPresetAdmin' },
+        { id: 'page', name: '场景容器页', subtitle: 'registerAdminPages', description: '正式场景子插件提供容器页。', source: 'src/formal-scene-plugin.ts#registerAdminPages' },
+        { id: 'api', name: '离线验证引用', subtitle: 'loadStageCatalog', description: '读取停用验证容器的引用。', source: 'src/legacy-bundle-plugin.ts#loadStageCatalog' },
         { id: 'audio', name: '环境声接口', subtitle: 'ambient-audio', description: '读取环境声资源。', source: 'src/scene-environment-audio.ts#registerSceneEnvironmentAudio' },
       ],
     },

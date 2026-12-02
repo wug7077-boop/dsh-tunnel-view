@@ -48,6 +48,11 @@ export interface SceneEnvironmentService {
   listOriginals(): Promise<EnvironmentPresetDirectory & { editable: boolean }>
   readOriginal(id: string, zone?: string, theme?: string): Promise<OriginalPreset>
   saveOriginal(input: Record<string, unknown>): Promise<ScenePreset>
+  importFormalBindings(seed: () => Promise<{ revision: number; containers: { id: string; presetId: string | null }[] }>): Promise<void>
+  formalBindings(): Promise<{ id: string; presetId: string; revision: number; enabled: boolean }[]>
+  cleanupOrphanBindings(): Promise<void>
+  orphanBindings(): Promise<PresetReference[]>
+  cleanupContainerBinding(containerId: string): Promise<void>
   /** 仍被任何已登记目录的容器引用的预设不能删除。 */
   deleteOriginal(id: string, revision: unknown): Promise<{ id: string }>
   resolve(id?: unknown, revision?: unknown, zone?: unknown, theme?: unknown,
@@ -60,7 +65,7 @@ export interface SceneEnvironmentService {
   /** 全部容器对预设的引用，含停用插件留下的离线只读目录；传入 `presetId` 时只列引用它的容器。 */
   listReferences(presetId?: string): Promise<PresetReference[]>
   /** 把容器改为引用指定预设；该目录不在线或只读时抛出领域错误。 */
-  saveBinding(kind: string, containerId: string, presetId: string | null, expectRevision: unknown): Promise<void>
+  saveBinding(kind: string, containerId: string, presetId: string | null, expectRevision: unknown, enabled?: boolean): Promise<void>
 }
 
 // 环境插件提供；正式场景、验证与预设管理按需读取，未装配时为 undefined。

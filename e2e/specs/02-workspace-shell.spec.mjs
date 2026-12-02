@@ -9,14 +9,14 @@ import { runContext } from '../harness/run-context.mjs'
 const menu = [
   ['线路工程', [['线路与桩号查询', '/twin/line-query'], ['段布局查看', '/twin/segment-layout'],
     ['里程标定查看', '/twin/mileage-calibration'], ['线路诊断', '/twin/line-diagnostics']]],
-  ['场景运维', [['场景验证', '/twin/scene-verification'], ['环境预设', '/twin/environment-presets'],
+  ['场景运维', [['场景验证', '/twin/scene-verification'],
     ['图像调整', '/twin/image-adjustments'], ['场景容器', '/twin/scene-containers'], ['植被配置', '/twin/vegetation-config']]],
   ['资源管理', [['元模型管理', '/twin/meta-models'], ['模型管理', '/twin/models'], ['空间与对象', '/twin/tags'],
     ['装配管理', '/twin/assembly-management'], ['网格目录', '/twin/models#/mesh-manager'], ['网格绑定', '/twin/vegetation-config?source=mesh']]],
   ['系统管理', [['插件管理', '/twin/plugins'], ['数据字典', '/twin/dictionaries']]],
   ['可视化大屏', [['场景大屏', '/twin/scene-stage'], ['全线大屏', '/twin/scene-overview'], ['作业三屏', '/twin/scene-triple']]],
 ]
-const adminPages = ['/twin/line-query', '/twin/environment-presets', '/twin/image-adjustments',
+const adminPages = ['/twin/line-query', '/twin/image-adjustments',
   '/twin/vegetation-config', '/twin/scene-containers', '/twin/meta-models', '/twin/assembly-management', '/twin/plugins', '/twin/dictionaries']
 const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)

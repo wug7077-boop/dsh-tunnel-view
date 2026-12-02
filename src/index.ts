@@ -2,8 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { loadLineSnapshots } from './line-snapshot.js'
 import { registerLinearSpanQuery } from './linear-span-query.js'
 import { registerAdminPages } from './admin-pages.js'
-import { ensureWorkspaceShell } from './workspace-shell.js'
-import { mountLegacyBundle, type LegacyConfig } from './legacy-bundle-plugin.js'
+import { claimAssembly, mountLegacyBundle, type LegacyConfig } from './legacy-bundle-plugin.js'
 
 export const name = 'dsh-tunnel-view'
 export const inject = ['webServer']
@@ -14,10 +13,7 @@ export interface Config extends LegacyConfig {
 }
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
-  const shell = ensureWorkspaceShell(ctx)
-  if (shell.has('line')) throw new Error('主插件已在当前作用域装配，请勿重复挂载。')
-  // 旧组合的装配已由 legacy-bundle 承担时，主入口不再重复装配。
-  if (shell.has('environment')) throw new Error('legacy-bundle 已在当前作用域装配，主插件与它只能装配一个。')
+  claimAssembly(ctx, 'core')
   // 线路域是主入口自己的页面；线路快照与查询接口见下，组合装配交给 legacy-bundle。
   await registerAdminPages(ctx, 'line')
   const files = config?.lineSnapshotFiles

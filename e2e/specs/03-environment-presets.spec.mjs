@@ -49,6 +49,10 @@ test('新建、编辑、复制预设后按已保存修订预览合成模型 @pac
   })
   const workbench = page.locator('.env-workbench')
   await expect(workbench).toBeVisible()
+  const [directoryWidth, editorWidth] = await workbench.locator(':scope > section').evaluateAll(nodes =>
+    nodes.map(node => node.getBoundingClientRect().width))
+  expect(editorWidth).toBeGreaterThan(directoryWidth)
+  await expect(workbench.locator(':scope > section').first().locator('#env-copy, #env-delete')).toHaveCount(2)
   await expect(workbench.locator('pre, textarea'), '环境预设工作台的原始配置展示和文本编辑入口数量应为零').toHaveCount(0)
   await button(page, '编辑预设').click()
   const renamed = name + ' 已重命名'
@@ -168,18 +172,28 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
   const targets = (await bindings()).filter(row =>
     (row.kind === 'formal' && row.id === formalId) || (row.kind === 'stage' && row.id === stageId))
   expect(targets).toHaveLength(2)
-  const select = page.getByLabel('绑定场景容器')
+  const editor = page.url()
+  await expect(page.getByLabel('绑定场景容器')).toHaveCount(0)
+  const bind = async (row, presetId) => {
+    if (row.kind === 'stage') {
+      const current = (await bindings()).find(r => r.kind === row.kind && r.id === row.id)
+      must(await call(baseURL, savePath, { method: 'POST', body: { action: 'bind', kind: row.kind,
+        containerId: row.id, presetId, expectRevision: current.revision } }), 200, '绑定验证容器')
+      return
+    }
+    await page.goto('/twin/scene-containers?container=' + row.id)
+    await page.locator('#container-list button').filter({ hasText: row.name }).click()
+    await button(page, '环境').click()
+    await page.getByRole('combobox', { name: '环境实例', exact: true }).selectOption(presetId ?? '')
+    await writeInPage(page, '保存绑定')
+  }
   const remove = button(page, '删除预设')
   const spaces = (await readBindings(baseURL)).containers.find(row => row.id === formalId)
   must(await bindSpaces(baseURL, formalId, [placement.spaceId]), 200, '为正式容器绑定合成模型的空间')
 
   try {
-    for (const row of targets) {
-      await select.selectOption(row.kind + ':' + row.id)
-      if (row.presetId !== null) page.once('dialog', dialog => dialog.accept())
-      expect(await writeInPage(page, '绑定此预设')).toEqual({ containerId: row.id, presetId: preset.id })
-      await expect(page.locator('#env-binding-status')).toHaveText(`已绑定到「${row.name}」。`)
-    }
+    for (const row of targets) await bind(row, preset.id)
+    await page.goto(editor)
     await expect(remove).toBeDisabled()
     const { references } = await list(new URLSearchParams({ id: preset.id, references: '1' }))
     expect(references.map(({ kind, id }) => kind + ':' + id).sort()).toEqual(['formal:scene-s3', 'stage:tunnel-overview'])
@@ -190,27 +204,30 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
 
     const stage = must(await call(baseURL, stageInstance), 200, '验证容器读取已绑定预设').body
     expect(stage.baseline.environmentPreset).toMatchObject(preset)
-    await select.selectOption('formal:' + formalId)
-    const editor = page.url()
+    const board = await page.context().newPage()
     const [formal] = await Promise.all([
-      page.waitForResponse(response => response.url() === baseURL + formalInstance),
-      page.getByRole('link', { name: '打开场景' }).click(),
+      board.waitForResponse(response => response.url() === baseURL + formalInstance),
+      board.goto('/twin/scene-triple'),
     ])
-    await expect(page).toHaveURL(/\/twin\/scene-triple/)
+    await expect(board).toHaveURL(/\/twin\/scene-triple/)
     expect(formal.status()).toBe(200)
     expect(formalBaseline(await formal.json())?.environmentPreset).toMatchObject(preset)
-    const slot = page.locator(`.formal-part[data-container="${formalId}"]`)
+    const slot = board.locator(`.formal-part[data-container="${formalId}"]`)
     await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^linear-gradient/)
     await expect(slot.locator('canvas')).toHaveAttribute('data-triangles', /^[1-9]\d*$/)
     await recordShot(testInfo, '正式容器绑定预设', await slot.screenshot())
 
+    const canvas = await slot.locator('canvas').elementHandle()
+    await button(page, '编辑预设').click()
+    await page.getByTestId('st3-bg-gradient-type').getByText('径向', { exact: true }).click()
+    await writeInPage(page, '保存预设')
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^radial-gradient/)
+    for (const row of targets) await bind(row, null)
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', 'none')
+    expect(await canvas.evaluate(el => el.isConnected)).toBe(true)
+    await board.close()
     await page.goto(editor)
-    for (const row of targets) {
-      await select.selectOption(row.kind + ':' + row.id)
-      expect(await writeInPage(page, '解除此绑定')).toEqual({ containerId: row.id, presetId: null })
-      await expect(page.locator('#env-binding-status')).toHaveText('已解除容器绑定。')
-    }
     expect((await list(new URLSearchParams({ id: preset.id, references: '1' }))).references).toEqual([])
     const formalAfter = formalBaseline(must(await call(baseURL, formalInstance), 200, '读取解绑后的正式容器').body)
     expect(formalAfter.container.id).toBe(formalId)
