@@ -278,21 +278,23 @@
 
 ## 独立地形插件
 
-在「系统管理 → 插件管理 → 地形」启用后，进入「插件配置项」维护模型、版本和容器绑定。宿主提供鉴权，所有地形路由均禁用响应缓存。浏览器在配置保存和启停成功后通过 `tunnel-terrain` 广播变更。架构拓扑显示实际存储模式及正式容器目录的在线状态，运行诊断保留最近 200 条事件。
+在「系统管理 → 插件管理 → 地形」启用后，进入「插件配置项」维护共享模型、版本和具名地形实例，也可清理孤儿绑定。在「场景容器 → 地形」选择实例、启用或解绑。宿主提供鉴权，所有地形路由均禁用响应缓存。浏览器在配置保存和启停成功后通过 `tunnel-terrain` 广播变更。架构拓扑显示实际存储模式及正式容器目录的在线状态，运行诊断保留最近 200 条事件。
 
 | 操作 | 受保护接口 |
 | --- | --- |
-| 读取模型、已上传版本、容器、绑定及目录修订 | `GET /twin/api/terrain` |
+| 读取模型、已上传版本、实例、在线容器、绑定、孤儿及目录修订 | `GET /twin/api/terrain` |
 | 创建或删除模型 | `POST /models`、`DELETE /models/:id` |
 | 预留上传位 | `POST /models/:id/versions`，提交 `fileName`、`fileSize`、`version` 和模型的 `expectRevision` |
 | 上传或下载 GLB | 对返回的 `uploadUrl` 使用一次 `PUT`，发布成功后从 `GET /assets/:versionId` 流式下载 |
 | 切换已上传的历史版本 | `PUT /models/:id/current-version` |
-| 保存地形绑定 | `PUT /containers/:containerId`，含模型、位姿、可选网格名前缀与弯曲配置 |
+| 新建、复制、修改或删除实例 | `POST /instances`、`POST /instances/:id/copy`、`PUT /instances/:id`、`DELETE /instances/:id`；实例保存模型、网格前缀、位姿和弯曲参数 |
+| 查询、保存或解除容器绑定 | `GET /containers/:containerId`、`PUT /containers/:containerId`（提交 `instanceId`、`enabled` 和 `expectRevision`）、`DELETE /containers/:containerId`（提交 `expectRevision`） |
+| 清理孤儿绑定 | `POST /orphans/cleanup` |
 | 读取、追加、清空诊断 | `GET /telemetry`、`POST /telemetry`、`DELETE /telemetry` |
 
-表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建绑定使用 0。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。绑定（含停用的绑定）或在线引用守卫命中时，删除返回 409。绑定目录优先取自 `tunnelFormalContainerDirectory`，离线时读取 `catalogFile` 或随包目录。
+表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
 
-地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形三表的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
+地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形四表（`terrain_models`、`terrain_versions`、`terrain_instances`、`terrain_container_bindings`）的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
 
 视口扩展模块导出 `createTerrainViewportExtension({ bend, meshPattern })`。用 `attach(root)` 挂到地形模型，`bendObject(group)` 或 `bendInstanced(mesh)` 对普通摆放执行刚性位移，卸载时调用 `dispose()`。弯曲始终使用世界 XZ 平面到原点的距离，位移沿世界 Y 轴。服务调用方经 `tunnelTerrain.resolveForContainer` 取得当前版本、位姿和扩展 URL，经 `listPublishedModels` 取得模型及其 primitive 索引。
 

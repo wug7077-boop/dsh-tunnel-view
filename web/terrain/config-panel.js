@@ -1,6 +1,6 @@
 import './config-panel.css'
 
-const api = '/twin/api/terrain'
+import { terrainApi as api, requestTerrain, broadcastTerrain as broadcast } from './panel-api.js'
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[character])
@@ -12,7 +12,7 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   if (signal?.aborted) return
   const lifetime = new AbortController()
   const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
-  let snapshot = { models: [], versions: [], containers: [], bindings: [] }
+  let snapshot = { models: [], versions: [], instances: [], orphans: [] }
   let busy = false
   let upload = null
   const style = document.createElement('link')
@@ -34,26 +34,10 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     status.textContent = message
     status.classList.toggle('terrain-error', error)
   }
-  const request = async (path, options = {}) => {
-    const response = await fetch(path, {
-      ...options,
-      signal: active,
-      headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers },
-    })
-    const body = await response.json()
-    if (!response.ok || body.code !== 0) throw new Error(body.message || `请求失败 (${response.status})`)
-    return body.data
-  }
-  const broadcast = () => {
-    if (typeof BroadcastChannel === 'undefined') return
-    const channel = new BroadcastChannel('tunnel-terrain')
-    channel.postMessage({ type: 'changed' })
-    channel.close()
-  }
+  const request = (path, options) => requestTerrain(path, active, options)
   const render = () => {
     const models = snapshot.models || []
     const versions = snapshot.versions || []
-    const bindings = snapshot.bindings || []
     const modelCards = models.map(model => {
       const current = versions.find(version => version.id === model.currentVersionId)
       const rows = versions.filter(version => version.modelId === model.id).map(version => {
@@ -83,32 +67,30 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
         <div class="terrain-versions">${rows}</div>
       </article>`
     }).join('')
-    const containerCards = (snapshot.containers || []).map(item => {
-      const binding = bindings.find(row => row.containerId === item.id) || {}
-      const bend = { ...defaultBend, ...binding.bend }
+    const instanceCards = snapshot.instances.map(item => {
+      const bend = { ...defaultBend, ...item.bend }
       const options = models.map(model => `<option value="${escape(model.id)}"
-        ${model.id === binding.modelId ? 'selected' : ''}>${escape(model.name)}</option>`).join('')
+        ${model.id === item.modelId ? 'selected' : ''}>${escape(model.name)}</option>`).join('')
       const bendFields = [
         ['bendStart', '起始距离'], ['radius', '曲率半径'],
         ['fadeStart', '淡出起始'], ['fadeEnd', '淡出结束'],
       ].map(([key, label]) => `<label>${label}（m）
         <input type="number" step="any" name="${key}" value="${escape(bend[key])}" required>
       </label>`).join('')
-      return `<form class="terrain-card" data-container="${escape(item.id)}">
+      return `<form class="terrain-card" data-instance="${escape(item.id)}">
         <div class="terrain-section-heading">
-          <h4>${escape(item.name || item.id)}</h4>
-          <label class="terrain-check"><input type="checkbox" name="enabled" ${binding.enabled ? 'checked' : ''}>启用地形</label>
+          <label>实例名称<input name="name" required maxlength="255" value="${escape(item.name)}"></label>
         </div>
         <div class="terrain-grid">
           <label>地形模型<select name="modelId"><option value="">未选择</option>${options}</select></label>
-          <label>网格名前缀（可选）<input name="meshPattern" value="${escape(binding.meshPattern || '')}" placeholder="全部网格"></label>
-          <label>位置 X, Y, Z<input name="position" value="${escape(vector(binding.position))}"></label>
-          <label>旋转 X, Y, Z<input name="rotation" value="${escape(vector(binding.rotation))}"></label>
+          <label>网格名前缀（可选）<input name="meshPattern" value="${escape(item.meshPattern || '')}" placeholder="全部网格"></label>
+          <label>位置 X, Y, Z<input name="position" value="${escape(vector(item.position))}"></label>
+          <label>旋转 X, Y, Z<input name="rotation" value="${escape(vector(item.rotation))}"></label>
         </div>
         <h4>远距弯曲</h4>
         <label class="terrain-check"><input type="checkbox" name="bendEnabled" ${bend.enabled ? 'checked' : ''}>启用弯曲</label>
         <div class="terrain-grid terrain-bend">${bendFields}</div>
-        <div class="terrain-actions"><button>保存容器配置</button></div>
+        <div class="terrain-actions"><button type="button" data-copy="${escape(item.id)}">复制实例</button> <button type="button" class="terrain-danger" data-remove="${escape(item.id)}">删除实例</button> <button>保存实例</button></div>
       </form>`
     }).join('')
     content.innerHTML = `<section class="terrain-section">
@@ -120,11 +102,30 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       ${modelCards || '<p class="terrain-muted">还没有地形模型。输入名称并新建模型以开始上传。</p>'}
     </section>
     <section class="terrain-section">
-      <div class="terrain-section-heading"><h3>容器绑定与远距弯曲</h3></div>
-      ${containerCards || '<p class="terrain-muted">没有可用的正式容器。</p>'}
+      <h3>地形逻辑实例</h3>
+      <form class="terrain-inline" data-new-instance><label>新实例名称<input name="name" maxlength="255" required></label><button>新建实例</button></form>
+      ${instanceCards}
+    </section>
+    <section class="terrain-section">
+      <h3>孤儿绑定</h3>
+      <p>${snapshot.directoryOnline ? snapshot.orphans.map(row => escape(row.containerId)).join('、') || '没有孤儿绑定。' : '正式容器目录离线。'}</p>
+      <button type="button" data-clean ${snapshot.orphans.length ? '' : 'disabled'}>清理孤儿绑定</button>
     </section>`
   }
-  const refresh = async () => { snapshot = await request(api); render() }
+  let generation = 0
+  const refresh = async () => {
+    const current = ++generation
+    try {
+      const data = await request(api)
+      if (current !== generation || active.aborted) return false
+      snapshot = data
+      render()
+      return true
+    } catch (error) {
+      if (current !== generation || active.aborted) return false
+      throw error
+    }
+  }
   const send = (path, method, data) => request(path, { method, body: JSON.stringify(data) })
   const parseVector = text => {
     const parts = text.split(/[,，\s]+/).filter(Boolean).map(Number)
@@ -182,22 +183,24 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
         await uploadFile(reservation.uploadUrl, file, form.parentElement.querySelector('progress'))
         announce('地形版本已上传。')
         broadcast()
-      } else if (form.hasAttribute('data-container')) {
-        const old = (snapshot.bindings || []).find(row => row.containerId === form.dataset.container)
+      } else if (form.hasAttribute('data-new-instance')) {
+        await send(api + '/instances', 'POST', { name: fields.get('name') })
+        announce('地形实例已创建。')
+      } else if (form.hasAttribute('data-instance')) {
+        const old = snapshot.instances.find(row => row.id === form.dataset.instance)
         const bend = { enabled: fields.has('bendEnabled') }
         for (const key of ['bendStart', 'radius', 'fadeStart', 'fadeEnd']) {
           bend[key] = Number(fields.get(key))
         }
-        await send(`${api}/containers/${encodeURIComponent(form.dataset.container)}`, 'PUT', {
-          expectRevision: old?.revision || 0,
-          enabled: fields.has('enabled'),
+        await send(`${api}/instances/${old.id}`, 'PUT', {
+          expectRevision: old.revision, name: fields.get('name'),
           modelId: fields.get('modelId') ? Number(fields.get('modelId')) : null,
           meshPattern: fields.get('meshPattern'),
           position: parseVector(fields.get('position')),
           rotation: parseVector(fields.get('rotation')),
           bend,
         })
-        announce('容器地形配置已保存。')
+        announce('地形实例已保存。')
         broadcast()
       }
       await refresh()
@@ -209,12 +212,12 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     }
   }, { signal: active })
   container.addEventListener('click', async event => {
-    const button = event.target.closest('button[data-delete], button[data-switch], button[data-refresh]')
+    const button = event.target.closest('button[data-delete], button[data-switch], button[data-refresh], button[data-copy], button[data-remove], button[data-clean]')
     if (!button || busy) return
     if (button.hasAttribute('data-refresh')) {
       busy = true
       try {
-        await refresh()
+        if (await refresh()) announce('')
       } catch (error) {
         if (!active.aborted) announce(`刷新失败。${error.message}`, true)
       } finally {
@@ -222,18 +225,32 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       }
       return
     }
+    const instance = snapshot.instances.find(row => row.id === (button.dataset.copy || button.dataset.remove))
     const model = snapshot.models.find(row => String(row.id) === (button.dataset.delete || button.dataset.model))
-    if (!model || (button.dataset.delete && !confirm(`删除地形模型「${model.name}」及其版本？`))) return
+    if (button.dataset.delete && !confirm(`删除地形模型「${model.name}」及其版本？`)) return
+    if (button.dataset.remove && !confirm(`删除实例「${instance.name}」？`)) return
     busy = true
     try {
-      if (button.dataset.delete) {
+      if (button.dataset.copy) {
+        const name = prompt('副本名称', instance.name + ' 副本')
+        if (!name) return
+        await send(`${api}/instances/${instance.id}/copy`, 'POST', { name })
+        announce('地形实例已复制。')
+      } else if (button.dataset.remove) {
+        await send(`${api}/instances/${instance.id}`, 'DELETE', { expectRevision: instance.revision })
+        announce('地形实例已删除。')
+      } else if (button.hasAttribute('data-clean')) {
+        const { removed } = await send(api + '/orphans/cleanup', 'POST', {})
+        announce(`已清理 ${removed.length} 个孤儿绑定。`)
+      } else if (button.dataset.delete) {
         await send(`${api}/models/${model.id}`, 'DELETE', { expectRevision: model.revision })
+        announce('地形模型已删除。')
       } else {
         await send(`${api}/models/${model.id}/current-version`, 'PUT', {
           versionId: Number(button.dataset.switch), expectRevision: model.revision,
         })
+        announce('当前版本已切换。')
       }
-      announce(button.dataset.delete ? '地形模型已删除。' : '当前版本已切换。')
       broadcast()
       await refresh()
     } catch (error) {
@@ -244,6 +261,6 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   }, { signal: active })
   active.addEventListener('abort', () => { upload?.abort(); style.remove(); panel.remove() }, { once: true })
   announce('正在加载地形配置…')
-  refresh().then(() => announce('')).catch(error => { if (!active.aborted) announce(`加载失败。${error.message} 请刷新配置重试。`, true) })
+  refresh().then(applied => { if (applied) announce('') }).catch(error => { if (!active.aborted) announce(`加载失败。${error.message} 请刷新配置重试。`, true) })
   return () => lifetime.abort()
 }
