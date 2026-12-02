@@ -55,7 +55,9 @@ export async function openEnvironmentStore(config: PluginStorageConfig & { envir
   const migrated = (q: Query) => q(`SELECT id FROM ${migrations} WHERE id='formal-2'`)
   async function initialize(q: Query) {
     if (db.remote) await q('SELECT pg_advisory_xact_lock(20261202, 88)')
-    await q(`CREATE TABLE IF NOT EXISTS ${migrations} (id TEXT PRIMARY KEY)`)
+    if (!db.remote || !(await q("SELECT to_regclass('tunnel_view.environment_migrations') AS t"))[0].t) {
+      await q(`CREATE TABLE IF NOT EXISTS ${migrations} (id TEXT PRIMARY KEY)`)
+    }
     if (!(await q(`SELECT id FROM ${migrations} WHERE id='schema-2'`)).length) {
       // Rebuild both sides of the FK in one transaction, including when upgrading a populated SQLite database.
       const existing = db.remote ? (await q("SELECT to_regclass('tunnel_view.environment_instances') AS t"))[0].t
@@ -91,7 +93,9 @@ export async function openEnvironmentStore(config: PluginStorageConfig & { envir
       await q(`CREATE TABLE ${sources} (source TEXT PRIMARY KEY, catalog TEXT NOT NULL, editable TEXT)`)
       await q(`INSERT INTO ${migrations} VALUES ('schema-2')`)
     }
-    await q(`CREATE TABLE IF NOT EXISTS ${pending} (id INTEGER PRIMARY KEY, bindings_file TEXT, catalog_file TEXT)`)
+    if (!db.remote || !(await q("SELECT to_regclass('tunnel_view.environment_pending_formal') AS t"))[0].t) {
+      await q(`CREATE TABLE IF NOT EXISTS ${pending} (id INTEGER PRIMARY KEY, bindings_file TEXT, catalog_file TEXT)`)
+    }
     if ((config.environmentBindingsFile || config.formalCatalogFile) && !(await migrated(q)).length)
       await q(`INSERT INTO ${pending} VALUES (1,?,?) ON CONFLICT (id) DO UPDATE SET
         bindings_file=COALESCE(excluded.bindings_file,environment_pending_formal.bindings_file),

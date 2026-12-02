@@ -140,13 +140,17 @@ export async function openFormalSceneStore(config: {
       lockPool.on('error', () => {})
     }
     await initializePluginTables(db, 'dsh-tunnel-view.formal-scene.init', async q => {
-      await q(`CREATE TABLE IF NOT EXISTS ${containersTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, template_kind TEXT NOT NULL,
-        enabled BOOLEAN NOT NULL DEFAULT TRUE, deleting BOOLEAN NOT NULL DEFAULT FALSE, cleanup_plugins ${json} NOT NULL DEFAULT '[]',
-        cameras ${json} NOT NULL, asset_selection ${json} NOT NULL, definition ${json} NOT NULL, revision INTEGER NOT NULL,
-        sort_order INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-      await q(`CREATE TABLE IF NOT EXISTS ${layoutsTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, builtin BOOLEAN NOT NULL,
-        grid_template TEXT NOT NULL, slots ${json} NOT NULL, revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-      await q(`CREATE TABLE IF NOT EXISTS ${directoryTable} (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, legacy_assets ${json} NOT NULL)`)
+      const tables = db.remote ? (await q(`SELECT to_regclass('tunnel_view.scene_containers') AS c,
+        to_regclass('tunnel_view.scene_layouts') AS l, to_regclass('tunnel_view.scene_directory_state') AS d`))[0] : null
+      if (!tables?.c || !tables.l || !tables.d) {
+        await q(`CREATE TABLE IF NOT EXISTS ${containersTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, template_kind TEXT NOT NULL,
+          enabled BOOLEAN NOT NULL DEFAULT TRUE, deleting BOOLEAN NOT NULL DEFAULT FALSE, cleanup_plugins ${json} NOT NULL DEFAULT '[]',
+          cameras ${json} NOT NULL, asset_selection ${json} NOT NULL, definition ${json} NOT NULL, revision INTEGER NOT NULL,
+          sort_order INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+        await q(`CREATE TABLE IF NOT EXISTS ${layoutsTable} (id TEXT PRIMARY KEY, name TEXT NOT NULL, builtin BOOLEAN NOT NULL,
+          grid_template TEXT NOT NULL, slots ${json} NOT NULL, revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+        await q(`CREATE TABLE IF NOT EXISTS ${directoryTable} (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, legacy_assets ${json} NOT NULL)`)
+      }
       // 升级已有数据库。旧墓碑也分配唯一代号，重建同名容器不会复用。
       const columns = db.remote
         ? await q("SELECT column_name AS name FROM information_schema.columns WHERE table_schema='tunnel_view' AND table_name='scene_containers'")
