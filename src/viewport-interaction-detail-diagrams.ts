@@ -35,7 +35,7 @@ export function viewportInteractionTopology(services: { containers: boolean; obj
       },
       {
         id: 'tunnelFormalContainerDirectory', name: '正式容器目录', subtitle: 'tunnelFormalContainerDirectory',
-        description: '提供容器覆盖候选与校验。服务未就绪时使用配置的目录或随包目录。',
+        description: '实时校验容器绑定并识别孤儿引用。',
         bounds: [28, 221, 232, 48], status: availability(services.containers),
       },
       {
@@ -54,8 +54,8 @@ export function viewportInteractionTopology(services: { containers: boolean; obj
         bounds: [328, 164, 178, 79], status: 'running',
       },
       {
-        id: 'viewport-interaction-sqlite', name: '独立 SQLite', subtitle: 'viewport-interaction.sqlite',
-        description: '在独立 stateFile 内保存交互配置与修订号，更新时校验提交的修订。',
+        id: 'viewport-interaction-sqlite', name: '实例与绑定', subtitle: 'PostgreSQL / SQLite',
+        description: '插件独立表保存策略实例、容器绑定与修订。',
         bounds: [575, 146, 220, 50], status: '独立存储',
       },
       {

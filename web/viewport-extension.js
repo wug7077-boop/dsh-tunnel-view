@@ -169,7 +169,12 @@ export function watchViewportInteraction(initial, install, signal) {
     if (!Number.isSafeInteger(snapshot?.revision)) throw new Error('视口交互配置缺少有效修订。')
     if (snapshot.revision === revision) return
     const config = parseViewportInteractionConfig(snapshot.config)
-    install(viewport => attachPicking(viewport, resolveViewportInteractionConfig(config, viewport.containerId), snapshot.revision))
+    const disabled = new Set(Object.entries(snapshot.containerConfigs ?? {}).filter(([, policy]) => !policy).map(([id]) => id))
+    install(viewport => {
+      const policy = Object.hasOwn(snapshot.containerConfigs ?? {}, viewport.containerId)
+        ? snapshot.containerConfigs[viewport.containerId] : resolveViewportInteractionConfig(config, viewport.containerId)
+      if (policy) return attachPicking(viewport, policy, snapshot.revision)
+    }, disabled)
     revision = snapshot.revision
   }
 

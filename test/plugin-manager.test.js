@@ -454,7 +454,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     assert.deepEqual((await clear(id)).data.events, [])
     assert.deepEqual((await (await request(viewportInteractionPath + '/telemetry')).json()).data, [])
     const initial = await ctx.get(viewportInteractionService).read()
-    const saved = await request(viewportInteractionPath, { method: 'PUT', headers: { 'content-type': 'application/json' },
+    const saved = await request(viewportInteractionPath + '/instances/default', { method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ expectRevision: initial.revision, config: { ...initial.config, mode: 'block' } }) })
     assert.equal(saved.status, 200)
     assert.equal((await saved.json()).data.revision, initial.revision + 1)

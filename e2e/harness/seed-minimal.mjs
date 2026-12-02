@@ -76,6 +76,7 @@ export async function writeSeed(dataDir, repoRoot) {
     management: target('management'),
     formalEnvironment: target('formal/environment.json'),
     formalSpaces: target('formal/spaces.json'),
+    formalState: target('formal/state.sqlite'),
     baseline: target('verification/baseline-v2.json'),
     runs: target('runs'),
     stage: target('stage/catalog.json'),
@@ -251,10 +252,3 @@ export async function bindSpaces(origin, containerId, spaceIds) {
 }
 
 export const imageSettings = async origin => (await call(origin, '/twin/api/image-adjustments')).body
-
-/** 保存一个容器的图像调整并返回新的设置快照；修订是全局的，每次保存都取当前值。 */
-export async function saveImageSettings(origin, containerId, settings) {
-  const { revision } = await imageSettings(origin)
-  return must(await call(origin, '/twin/api/image-adjustments', { method: 'POST',
-    body: { containerId, revision, ...settings } }), 200, '保存图像调整').body
-}

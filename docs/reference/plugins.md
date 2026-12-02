@@ -8,7 +8,7 @@
 | 主插件 | `dsh-tunnel-view` | 管理线路查询与线路页，通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
 | 旧组合兼容插件 | `dsh-tunnel-view/legacy-bundle` | 承接旧组合 profile 的资产、正式场景、预设管理与验证装配（不含线路域），与主插件互斥。[兼容入口](../../src/legacy-bundle-plugin.ts) |
 | 地形插件 | `dsh-tunnel-view/terrain` | 在插件详情管理独立的 GLB 版本与容器绑定，提供 `tunnelTerrain` 及远距弯曲扩展。依赖 `webServer`，支持从插件管理启用。[入口](../../src/terrain-plugin.ts) |
-| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 注册管理页和 API，按正式场景容器保存 SMAA 与 Bloom 开关，通过 `tunnelImageAdjustments` 提供只读快照；优先消费 `tunnelFormalContainerDirectory`，未装配正式场景时可按 `catalogFile` 降级。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
+| 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 管理画质实例和容器绑定，通过实时正式容器目录及 `tunnelImageAdjustments` 提供生效快照。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
 | 可选业务插件（默认 bundle 装配） | `dsh-tunnel-view/viewport-interaction` | 保存拾取、颗粒度与双击聚焦配置，提供正式大屏按需加载的浏览器模块和受保护的配置、候选、调试接口。[视口交互装配与 API](#视口交互配置) |
 | 可选业务插件 | `dsh-tunnel-view/environment` | 管理环境预设、解析灯光与气氛、读取环境声，提供 `tunnelSceneEnvironment` 与 `registerReferenceProvider` 反向引用守卫。可在 profile 独立配置和停用。[环境入口](../../src/scene-environment-plugin.ts) · [服务契约](../../src/scene-environment-contract.ts) |
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
@@ -159,7 +159,7 @@
 
 无有效地形时，视角默认「主体自动取景」。后续批次扩大主体包围盒时，镜头随之更新。用户拖动、缩放或切换到预设后保留所选镜头。选回「主体自动取景」可恢复跟随。启用地形时，地形只扩大裁剪范围，远裁剪面下限为 45000。纯地形容器若没有预设，首次按已加载地形设置镜头，主体包围盒保持为空。
 
-图像调整菜单、页面与写入接口共用一个插件。三者管理同一组容器设置，共用修订和卸载周期。正式场景通过可选只读服务获得设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
+图像调整插件在插件配置项管理画质实例，在场景容器提供绑定插槽。正式场景通过可选只读服务获得设置。GPU 资源由每个视口创建和释放，以配合尺寸调整、上下文恢复和植被帧调度。两个效果都关闭时直接输出原画面；启用效果后在已绘制的画面上做后处理。当前 Bloom 筛选整幅画面的亮部，作用范围覆盖该容器的所有可见对象。
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
@@ -298,13 +298,13 @@
 
 ## 视口交互配置
 
-主包默认 bundle 以 `tunnel-viewport-interaction` 装配 `dsh-tunnel-view/viewport-interaction`，可从插件管理启停。自定义 Profile 可以显式装配该入口。它只要求 `webServer`。`stateFile` 默认使用 `${DSH_HOME}/data/viewport-interaction.sqlite`，可指定绝对路径或 `:memory:`。未装配正式场景时从 `catalogFile` 或随包目录提供容器摘要。资产服务停用时返回相应的空候选。
+主包默认 bundle 以 `tunnel-viewport-interaction` 装配 `dsh-tunnel-view/viewport-interaction`，可从插件管理启停。自定义 Profile 可以显式装配该入口。它只要求 `webServer`。`stateFile` 默认使用 `${DSH_HOME}/data/viewport-interaction.sqlite`，可指定绝对路径或 `:memory:`。图像调整和视口交互均可通过 `storageConfigFile` 配置 PostgreSQL。正式容器目录离线时仍可管理实例，绑定与孤儿清理需要在线目录。资产服务停用时返回相应的空候选。
 
-`tunnelViewportInteraction.read()` 返回全局配置快照。`read(containerId)` 将该容器的 `selectionGranularity`、`focusEnabled`、`maxDistance` 合并到快照。拾取规则使用 `{ kind, id }`，`kind` 为 `meta-model`、`model` 或 `placement`，ID 为正整数。装饰摆放始终穿透，策略排除项按 `skip` 穿透或 `block` 阻断。工程对象接口解析段和单体成员，待归属摆放回退到单次摆放。
+`tunnelViewportInteraction.read()` 返回全局配置快照。`read(containerId)` 返回绑定实例的完整策略，未绑定时沿用默认策略。拾取规则使用 `{ kind, id }`，`kind` 为 `meta-model`、`model` 或 `placement`，ID 为正整数。装饰摆放始终穿透，策略排除项按 `skip` 穿透或 `block` 阻断。工程对象接口解析段和单体成员，待归属摆放回退到单次摆放。
 
-插件通过 `tunnelPluginDetails` 注册架构拓扑、功能图、业务配置面板和调试读取与清空回调。配置唯一编辑入口为「插件管理 → 视口交互 → 插件配置项」。受保护的 `/twin/viewport-interaction/assets/config-panel.js` 提供具名 ESM 挂载函数，保存用一次全量修订写入同时提交全局设置、拾取规则和容器覆盖。停用插件会注销面板资源和专属详情，详情页恢复目录内容并提供启用入口。
+插件通过 `tunnelPluginDetails` 注册架构拓扑、功能图、业务配置面板和调试读取与清空回调。配置唯一编辑入口为「插件管理 → 视口交互 → 插件配置项」。受保护的 `/twin/viewport-interaction/assets/config-panel.js` 提供具名 ESM 挂载函数，实例保存按实例修订提交完整策略；正式容器通过场景容器页单独管理绑定。停用插件会注销面板资源和专属详情，详情页恢复目录内容并提供启用入口。
 
-正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
+正式大屏通过 `GET /twin/api/formal-scene` 的可选 `viewportInteraction: { revision, config, containerConfigs, moduleUrl }` 发现插件。`moduleUrl` 指向插件注册的受保护 ESM `/twin/viewport-interaction/assets/viewport-extension.js`。正式视口用 `setInteraction` 安装工厂，提供画布、容器 ID、槽位 ID、生命周期信号、`raycast`、`select`、`resolveBounds`、`currentCamera` 和 `animateCameraTo`。工厂返回手势重置函数，监听器随信号中止。配置通过 `tunnel-viewport-interaction` 广播、页面恢复可见和前台 15 秒轮询更新。广播可刷新后台标签页中的大屏。接口返回 404 时停止订阅，已打开的视口恢复基础单击，保留画布、模型和镜头。再次启用插件后，打开大屏时重新发现模块。
 
 点击后的业务对象写入 `canvas.dataset.selectedObject`，已描边的摆放写入 `selectedPlacementIds`，回退时附 `selectionFallback`。默认 500ms 内两次有效点击命中同一业务对象时触发聚焦。相机距离按半径、`sizeFactor`、`minDistance` 和 `maxDistance` 计算，异常半径使用 `fallbackDistance`，落位以刚性位移后的世界包围盒为准，再应用近侧抬升。默认过渡 200ms，后台页即时落位。按下、滚轮、视角切换或程序指令可中断过渡。`operateFormalViewport('focus')` 仍按即时取景提交，核对实际入镜和描边后才返回回执。
 
@@ -312,12 +312,13 @@
 
 | 方法与路径 | 输入与结果 |
 | --- | --- |
-| `GET /` | 返回 `{ revision, config, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。 |
-| `PUT /` | 提交 `{ expectRevision, config }` 替换全量配置，返回更新后的摘要。 |
-| `PUT /containers` | 提交 `{ expectRevision, containerId, override }` 替换指定容器的覆盖。`override: null` 清除覆盖，目录切换后已保存的容器 ID 仍可编辑。 |
+| `GET /` | 返回 `{ revision, config, containerConfigs, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。 |
+| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
+| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用。 |
+| `POST /instances/:id/copy` | 提交源实例修订和新名称，产生独立实例。 |
+| `GET /bindings/:id`、`PUT /bindings/:id`、`DELETE /bindings/:id` | 读取、保存或解除容器绑定。保存提交 instanceId、enabled 和 expectRevision，首次绑定的修订为 0。 |
+| `GET /orphans`、`POST /orphans/cleanup` | 目录在线时列出或清理已失去容器的绑定。 |
 | `GET /candidates` | 返回 `metaModels`、`models`、`placements` 三组策略候选，过滤装饰元模型及其摆放。`assetsAvailable` 区分候选来源离线与在线空目录。 |
-| `POST /rules`、`DELETE /rules` | 提交 `{ expectRevision, rule }` 新增或删除拾取规则，返回更新后的摘要。 |
-| `POST /reset` | 提交 `{ expectRevision }` 恢复配置默认值并递增修订。 |
 | `POST /telemetry` | 提交 `{ level, message, event?, containerId?, slotId? }`。级别为 `debug`、`info`、`warn` 或 `error`，消息保留前 1024 个 Unicode 码点，时间戳由服务端生成。 |
 | `GET /telemetry`、`DELETE /telemetry` | 读取或清空最近 200 条调试记录。读取可用 `?level=warn` 等级别过滤。记录只存于内存，随插件重启清空。 |
 

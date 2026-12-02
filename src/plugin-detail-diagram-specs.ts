@@ -297,8 +297,8 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'entry',
       nodes: [
         { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/image-adjustments', description: '声明 webServer 必需依赖，装配后处理设置存储与页面。', source: 'src/image-adjustments-plugin.ts#apply' },
-        { id: 'directory', name: '容器目录', subtitle: 'tunnelFormalContainerDirectory', description: '从正式场景发现容器清单，缺省时使用随包夹具。', source: 'src/formal-scene-contract.ts#formalContainerDirectoryService' },
-        { id: 'store', name: '设置存储', subtitle: 'image_adjustments', description: '独立 SQLite 表保存按容器的后处理设置与修订号。', source: 'src/image-adjustments-plugin.ts#image_adjustments' },
+        { id: 'directory', name: '容器目录', subtitle: 'tunnelFormalContainerDirectory', description: '实时读取正式场景容器目录。', source: 'src/formal-scene-contract.ts#formalContainerDirectoryService' },
+        { id: 'store', name: '设置存储', subtitle: 'image_adjustment_instances', description: '插件独立表保存画质实例和容器引用。', source: 'src/image-adjustments-store.ts#openImageAdjustmentsStore' },
         { id: 'service', name: '只读服务', subtitle: 'tunnelImageAdjustments', description: '向正式场景发布按容器读取的设置快照。', source: 'src/image-adjustments-contract.ts#ImageAdjustmentsService' },
       ],
     },
@@ -307,7 +307,7 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'guard',
       nodes: [
         { id: 'read', name: '读取设置', subtitle: 'read', description: '按容器读取 SMAA 与 Bloom 开关。', source: 'src/image-adjustments-plugin.ts#read' },
-        { id: 'save', name: '保存设置', subtitle: 'save', description: '提交时校验全局修订号，冲突返回 409。', source: 'src/image-adjustments-plugin.ts#save' },
+        { id: 'save', name: '保存设置', subtitle: 'save', description: '提交时校验记录修订号，冲突返回 409。', source: 'src/plugin-instance-store.ts#saveInstance' },
         { id: 'origin', name: '同源校验', subtitle: 'allowOrigin', description: '写入接口只接受同源请求。', source: 'src/web-resource.ts#allowOrigin' },
       ],
     },
@@ -315,8 +315,8 @@ const architectures: Record<string, () => string> = {
       title: '页面与接口',
       idPrefix: 'api',
       nodes: [
-        { id: 'page', name: '设置页面', subtitle: '/twin/image-adjustments', description: '按容器切换后处理开关。', source: 'src/admin-pages.ts#/twin/image-adjustments' },
-        { id: 'api', name: '设置接口', subtitle: '/twin/api/image-adjustments', description: 'GET 读取、POST 保存当前设置。', source: 'src/image-adjustments-contract.ts#imageAdjustmentsPath' },
+        { id: 'page', name: '设置页面', subtitle: '场景容器 → 图像调整', description: '启用或切换绑定的画质实例。', source: 'web/image-adjustments/container-panel.js#mountContainerConfigPanel' },
+        { id: 'api', name: '设置接口', subtitle: '/twin/api/image-adjustments', description: '读取生效快照，通过子路由管理实例与绑定。', source: 'src/image-adjustments-contract.ts#imageAdjustmentsPath' },
         { id: 'formal', name: '正式场景', subtitle: 'tunnelImageAdjustments', description: '渲染端按容器读取设置并应用后处理。', source: 'src/formal-scene.ts#imageAdjustmentsService' },
       ],
     },

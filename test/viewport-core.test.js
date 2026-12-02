@@ -405,7 +405,7 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
     assert.match(formal, marker, label)
     assert.doesNotMatch(verification, marker, label)
   }
-  const plugin = readFileSync(new URL('../dist/web/viewport-extension.js', import.meta.url), 'utf8')
+  const plugin = readFileSync(new URL('../dist/web/viewport-interaction/viewport-extension.js', import.meta.url), 'utf8')
   for (const marker of [/tunnel-viewport-interaction/, /selection-fallback/, /double-click-focus/]) {
     assert.match(plugin, marker)
     assert.doesNotMatch(formal, marker)
