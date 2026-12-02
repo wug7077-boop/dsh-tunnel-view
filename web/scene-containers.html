@@ -37,16 +37,45 @@
           </dl>
           <fieldset class="space-field">
             <legend>空间绑定</legend>
-            <label class="query-field" for="container-space">空间节点
-              <select id="container-space" class="select" data-control-kind="input" aria-describedby="space-help"></select>
-            </label>
-            <small id="space-help">所选节点及其下级空间中的摆放实例会进入场景。</small>
+            <label class="check-field"><input type="checkbox" id="container-space-original"> 沿用原场景范围</label>
             <p id="container-space-current" class="muted"></p>
+            <label class="query-field" for="container-space">空间节点
+              <select id="container-space" class="select" data-control-kind="input" multiple size="6" aria-describedby="space-help"></select>
+            </label>
+            <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。</small>
+            <fieldset class="tuning-field">
+              <legend>微调规则</legend>
+              <label class="query-field" for="container-exclude-spaces">排除子空间
+                <select id="container-exclude-spaces" class="select" data-control-kind="input" multiple size="4"
+                  data-missing-label="空间"></select>
+              </label>
+              <label class="query-field" for="container-exclude-models">排除模型
+                <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4"
+                  data-missing-label="模型"></select>
+              </label>
+              <label class="query-field placement-field" for="container-exclude-placements">排除摆放
+                <select id="container-exclude-placements" class="select" data-control-kind="input" multiple size="4"
+                  data-missing-label="摆放"></select>
+              </label>
+              <label class="query-field" for="container-include-models">追加模型
+                <select id="container-include-models" class="select" data-control-kind="input" multiple size="4"
+                  data-missing-label="模型"></select>
+              </label>
+              <label class="query-field placement-field" for="container-include-placements">追加摆放
+                <select id="container-include-placements" class="select" data-control-kind="input" multiple size="4"
+                  data-missing-label="摆放"></select>
+              </label>
+              <small id="tuning-help">先从空间命中的摆放里扣除排除项，再并入追加项；未摆放或无法定位的摆放不进入场景，只列入下方诊断。</small>
+            </fieldset>
           </fieldset>
           <div class="container-actions">
             <button type="submit" class="btn" data-control-kind="button" data-variant="primary" id="container-space-save">保存空间绑定</button>
             <a id="formal-container-open" class="btn" data-control-kind="button" data-variant="secondary"
               target="_blank" rel="noopener">查看正式场景</a>
+            <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/tags"
+              target="_blank" rel="noopener">空间与对象</a>
+            <a class="btn" data-control-kind="button" data-variant="secondary" href="/twin/assembly-management"
+              target="_blank" rel="noopener">装配管理</a>
           </div>
         </form>
         <form id="container-form" class="container-form" hidden>
@@ -73,6 +102,17 @@
         </form>
       </section>
     </div>
+    <section id="container-hit" class="panel base-card" aria-labelledby="hit-title" hidden>
+      <h2 id="hit-title">命中的模型清单</h2>
+      <p id="container-hit-summary" class="muted"></p>
+      <div class="table-scroll">
+        <table class="table" aria-label="命中的模型清单">
+          <thead><tr><th scope="col">模型</th><th scope="col">版本</th><th scope="col">摆放数</th><th scope="col">来源</th><th scope="col">来源空间</th><th scope="col">标记</th></tr></thead>
+          <tbody id="container-hit-list"></tbody>
+        </table>
+      </div>
+      <ul id="container-hit-issues" class="hit-issues" aria-label="诊断告警" hidden></ul>
+    </section>
     <section class="panel base-card display-layout" aria-labelledby="layout-title">
       <h2 id="layout-title">显示布局</h2>
       <label class="query-field" for="container-layout">布局
