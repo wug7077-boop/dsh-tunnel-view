@@ -124,7 +124,7 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
   // 环境插件只提供服务、不登记路由，以服务是否在线为准。
   const entries = [
     ['资产与空间插件', [assetsPlugin], route('/twin/meta-models')],
-    ['正式场景插件', [formalPlugin], route('/twin/scene-containers')],
+    ['正式场景插件', [formalPlugin, inMemory], route('/twin/scene-containers')],
     ['环境预设插件', [environment, { catalogFile: presetCatalog }], ({ ctx }) => Boolean(ctx.get(environment.environmentService))],
     ['场景验证插件', [verificationPlugin], route('/twin/scene-verification')],
     ['植被插件', [vegetationPlugin, inMemory], route('/twin/vegetation-config')],
@@ -176,7 +176,7 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
 
   const { ctx, routes, resource, page, json } = host(t)
   ctx.provide(sceneAssetsService, emptyAssets)
-  await ctx.plugin(formalPlugin, { catalogFile }).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile }).await()
   await ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
   await ctx.plugin(environment, { catalogFile: presetCatalog }).await()
   await ctx.plugin(legacyBundle, { modules: { assets: false, formal: false } }).await()
@@ -213,7 +213,7 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
   for (const [file, message] of [[join(dir, 'missing.json'), /无法读取正式场景目录/], [empty, /正式场景目录格式无效/]]) {
     const broken = host(t)
     broken.ctx.provide(sceneAssetsService, emptyAssets)
-    await assert.rejects(broken.ctx.plugin(formalPlugin, { catalogFile: file }).await(), message)
+    await assert.rejects(broken.ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile: file }).await(), message)
     assert.equal(broken.routes.size, 0)
   }
   // 目录只在装配时异步读取，模块顶层不再同步读盘。

@@ -476,3 +476,31 @@ test('AC3：全线与作业三屏按摆放描边、换选、清除并在指定�
     }
   }
 })
+
+test('自定义左右双格在窄屏纵向排列，停用容器在自己的格内提示 @packed', async ({ page }) => {
+  const path = '/twin/api/formal-scene/layouts'
+  const { body: layout } = must(await call(base, path, { method: 'POST', body: { name: '双格检查', gridTemplate: 'dual-h',
+    slots: ['scene-s0', 'scene-s1'].map(containerId => ({ containerId })) } }), 200, '新建布局')
+  try {
+    // 正常保存会拒绝停用已被引用的容器。模拟历史布局里失效的一个槽位。
+    await page.route('**/twin/api/formal-scene?layout=' + layout.id, async route => {
+      const response = await route.fetch()
+      const data = await response.json()
+      data.slots[1].placeholder = '槽位引用的容器已停用或不存在。'
+      await route.fulfill({ response, json: data })
+    })
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const board = page.locator('#formal-board')
+    await expect(board).toHaveAttribute('data-grid-template', 'dual-h')
+    const parts = board.locator('.formal-part')
+    await expect(parts.nth(1).locator('.formal-error')).toHaveText('槽位引用的容器已停用或不存在。')
+    const [left, right] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(right.x).toBeGreaterThan(left.x)
+    await page.setViewportSize({ width: 390, height: 844 })
+    const [top, bottom] = await Promise.all([parts.first().boundingBox(), parts.last().boundingBox()])
+    expect(bottom.x).toBe(top.x)
+    expect(bottom.y).toBeGreaterThan(top.y)
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除布局')
+  }
+})

@@ -72,7 +72,7 @@ test('正式场景在线登记容器引用：装配次序不影响登记，引�
   // 正式场景先于环境插件装配。
   const first = host(t)
   await first.ctx.plugin(assetsPlugin).await()
-  const formal = first.ctx.plugin(formalPlugin, { environmentBindingsFile: join(dir, 'formal.environment.json') })
+  const formal = first.ctx.plugin(formalPlugin, { stateFile: ':memory:', environmentBindingsFile: join(dir, 'formal.environment.json') })
   await formal.await()
   await first.ctx.plugin(environment, { catalogFile: presetCatalog, editableCatalogFile: join(dir, 'presets.json') }).await()
   await first.ctx.plugin(...presetAdmin).await()
@@ -108,7 +108,7 @@ test('正式场景在线登记容器引用：装配次序不影响登记，引�
   const second = host(t)
   await second.ctx.plugin(environment, { catalogFile: presetCatalog, editableCatalogFile: join(dir, 'presets-2.json') }).await()
   await second.ctx.plugin(assetsPlugin).await()
-  const late = second.ctx.plugin(formalPlugin, { environmentBindingsFile: join(dir, 'late.environment.json') })
+  const late = second.ctx.plugin(formalPlugin, { stateFile: ':memory:', environmentBindingsFile: join(dir, 'late.environment.json') })
   await late.await()
   await second.ctx.plugin(...presetAdmin).await()
   const lateSave = await poster(t, second.routes)

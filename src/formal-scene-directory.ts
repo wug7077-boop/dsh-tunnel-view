@@ -6,22 +6,23 @@ import type { EnvironmentContainer } from './scene-environment-bindings.js'
 type Subject = { id: string; kind: 'segment' | 'component'; parentIds: [] }
 export type Slot = { id: string; name: string; rect: { x: number; y: number; w: number; h: number }; sortOrder: number
   initial: { templateId: string; subject: Subject | null } }
-type Container = {
+export type Container = {
   id: string
   name: string
   revision: number
+  enabled?: boolean
   definition: {
     templateKind: string
     assetRefs: { tagRefs: { tagIds: number[]; recursive?: boolean }[]; meshRefs?: { modelId: number; role?: string; meshPattern?: string }[] }
-    features: { environment: { presetId: string } }
+    features: { environment: { presetId: string | null } }
   }
 }
 type LegacyRule<T> = { owner: { templateId: string; subject: null }; enabled: boolean; params: T }
-type Camera = { name: string; position: SceneVector; target: SceneVector }
+export type Camera = { name: string; position: SceneVector; target: SceneVector }
 /** 正式场景目录：容器与布局，以及它们引用的资产和镜头；兼容旧目录中的地形规则。 */
 export type FormalCatalog = {
   containers: Container[]
-  layouts: { id: string; name: string; revision: number; config: { slots: Slot[] } }[]
+  layouts: { id: string; name: string; revision: number; gridTemplate?: string; config: { slots: Slot[] } }[]
   legacyAssets: SceneAssetInput[]
   cameraRules: LegacyRule<{ presets: Camera[] }>[]
   terrainRules?: unknown[]
@@ -57,13 +58,13 @@ export const formalBoards = {
 
 function screenOf(catalog: FormalCatalog, containerId: string) {
   const layout = catalog.layouts.find(layout => layout.config.slots.some(slot => slot.initial.templateId === containerId))
-  return Object.values(formalBoards).find(board => board.layoutId === layout?.id)?.path
+  return Object.values(formalBoards).find(board => board.layoutId === layout?.id)?.path ?? (layout && '/twin/scene?layout=' + encodeURIComponent(layout.id))
 }
 
 /** 各容器默认引用的环境预设；容器排在哪种大屏的布局里，就从预设管理页链接到那种大屏。 */
 export function environmentContainers(catalog: FormalCatalog): EnvironmentContainer[] {
   return catalog.containers.map(container => ({
-    id: container.id, name: container.name.replace('|', '与'), enabled: true,
+    id: container.id, name: container.name.replace('|', '与'), enabled: container.enabled ?? true,
     presetId: container.definition.features.environment.presetId,
     href: screenOf(catalog, container.id),
   }))

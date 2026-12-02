@@ -211,3 +211,17 @@ test('AC4：重叠消歧续办及指定格，误指范围、多窗口和未打�
     await record(testInfo, '路由歧义与实际回执', { dialogue: evidence, browser: receipts, rejected })
     await recordShot(testInfo, '指定格聚焦及选中', await triple.page.screenshot())
   })
+
+test('自定义布局能建立正式视口事件流 @packed', async ({ page }) => {
+  const origin = runContext().hosts.a.origin
+  const path = '/twin/api/formal-scene/layouts'
+  const { body: layout } = must(await call(origin, path, { method: 'POST', body: {
+    name: '会话视口', slots: [{ containerId: 'scene-s0' }],
+  } }), 200, '新建会话布局')
+  try {
+    await openAssemblyBoard(page, origin, '/twin/scene?layout=' + layout.id, layout.id)
+    await expect(page.locator('#formal-board')).toHaveAttribute('data-layout', layout.id)
+  } finally {
+    must(await call(origin, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除会话布局')
+  }
+})

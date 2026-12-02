@@ -3,7 +3,8 @@ import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js'
 import { connectViewportClient } from './formal-viewport-client.js'
 
-const layout = location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
+const layout = location.pathname === '/twin/scene' ? new URLSearchParams(location.search).get('layout') ?? 'layout-overview'
+  : location.pathname.endsWith('/scene-triple') ? 'layout-work' : 'layout-overview'
 const shell = document.getElementById('formal-shell')
 const board = document.getElementById('formal-board')
 const status = document.getElementById('formal-status')
@@ -48,7 +49,7 @@ async function locateObject(object, signal) {
 }
 
 async function readLayout(signal) {
-  const response = await fetch('/twin/api/formal-scene?layout=' + layout, { signal })
+  const response = await fetch('/twin/api/formal-scene?layout=' + encodeURIComponent(layout), { signal })
   const data = await response.json()
   signal.throwIfAborted()
   if (!response.ok) throw new Error(data.error)
@@ -163,11 +164,11 @@ async function mountSlot(spec, assetBuffer, signal, data) {
     title.textContent = spec.name
     title.hidden = false
   }
-  const { x, y, w, h } = spec.rect
-  for (const [property, value] of Object.entries({ left: x, top: y, width: w, height: h })) {
-    part.style.setProperty('--slot-' + property, value * 100 + '%')
-  }
   board.append(part)
+  if (spec.placeholder) {
+    showError(spec.placeholder)
+    return
+  }
 
   function report(diagnostics) {
     const list = issues.querySelector('ul')
@@ -330,6 +331,11 @@ async function loadScene(signal, snapshot) {
     board.replaceChildren()
     cameraControls.replaceChildren()
     cameraControls.hidden = true
+    board.dataset.gridTemplate = data.gridTemplate
+    if (location.pathname === '/twin/scene') {
+      document.title = data.name
+      shell.querySelector('h1').textContent = data.name
+    }
     board.dataset.layout = data.id
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)

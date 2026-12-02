@@ -1,12 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { imageAdjustmentsService } from './image-adjustments-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
-import { checkedSelection, noRules, sceneSpaceBindings, type AssetDirectory } from './scene-space-bindings.js'
+import { checkedSelection, noRules, type AssetDirectory } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
-import { HttpDomainError } from './domain-error.js'
+import type { FormalSceneStore } from './formal-scene-store.js'
+import { asRecord, HttpDomainError } from './domain-error.js'
 import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
 import { sceneAssetsService, type ContainerAssetSelection, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationModelKey, vegetationService, type VegetationAssetSource, type VegetationView } from './vegetation-contract.js'
@@ -40,12 +42,12 @@ function containerQuery(catalog: FormalCatalog, container: FormalCatalog['contai
 
 function selectSlot(catalog: FormalCatalog, slot: Slot, selections: Record<string, ContainerAssetSelection>, legacyTerrain: Set<number>) {
   const container = catalog.containers.find(row => row.id === slot.initial.templateId)
-  if (!container) throw new HttpDomainError(503, '布局引用的原场景容器不存在。')
+  if (!container || container.enabled === false) return null
   const { subject, query } = containerQuery(catalog, container, slot.initial.subject, selections[container.id], legacyTerrain)
   return { slot, container, subject, query, legacyTerrain }
 }
 
-async function assemble(catalog: FormalCatalog, selection: ReturnType<typeof selectSlot>,
+async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnType<typeof selectSlot>>,
   resolved: Awaited<ReturnType<SceneAssets['resolve']>>[number],
   assets: Record<string, Asset>, provider: SceneEnvironmentService | undefined, environmentBindings: Map<string, string | null>,
   terrain: ResolvedContainerTerrain | null) {
@@ -86,19 +88,51 @@ async function assemble(catalog: FormalCatalog, selection: ReturnType<typeof sel
   }
 }
 
-export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindingFile?: string, spaceFile?: string) {
+// 旧环境文件可以保留已删除容器的条目。仍用原绑定服务校验文件和串行保存，
+// 只把现存容器交给调用方，并拒绝向已删除的容器写环境绑定。
+async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string) {
+  const active = environmentContainers(catalog)
+  const ids = new Set(active.map(c => c.id))
+  const defaults = [...active]
+  if (file) {
+    try {
+      const saved = asRecord(JSON.parse(await readFile(file, 'utf8')))
+      for (const id of Object.keys(asRecord(saved.overrides))) {
+        if (!ids.has(id)) defaults.push({ id, name: id, presetId: null, enabled: false })
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new HttpDomainError(503, '无法读取正式场景的环境绑定。')
+    }
+  }
+  const source = formalEnvironmentBindings(defaults, file)
+  return {
+    async read() {
+      const saved = await source.read()
+      return { ...saved, containers: saved.containers.filter(c => ids.has(c.id)) }
+    },
+    async save(id: string, preset: string | null, expected: unknown) {
+      if (!ids.has(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
+      return source.save(id, preset, expected)
+    },
+  }
+}
+
+export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindingFile?: string) {
   const sceneAssets = () => {
     const service = ctx.get(sceneAssetsService)
     if (!service) throw new HttpDomainError(503, '当前实例未启用资产与空间插件。')
     return service
   }
   // 外部旧目录可能同时从 legacyAssets 和空间摆放引用同一地形模型。
-  const legacyTerrain = new Set(catalog.containers.flatMap(row => (row.definition.assetRefs.meshRefs ?? [])
+  const terrainIds = (catalog: FormalCatalog) => new Set(catalog.containers.flatMap(row => (row.definition.assetRefs.meshRefs ?? [])
     .filter(ref => !ref.role || ref.role === 'terrain').map(ref => ref.modelId)))
-  const containers = environmentContainers(catalog)
-  const bindings = formalEnvironmentBindings(containers, bindingFile)
-  const spaces = sceneSpaceBindings(containers.map(row => row.id), spaceFile)
-  const firstSlot = (containerId: string) =>
+  const environmentOf = (catalog: FormalCatalog) => liveEnvironmentBindings(catalog, bindingFile)
+  const bindings = {
+    read: async () => (await environmentOf((await store.snapshot()).catalog)).read(),
+    save: async (id: string, preset: string | null, expected: unknown) =>
+      (await environmentOf((await store.snapshot()).catalog)).save(id, preset, expected),
+  }
+  const firstSlot = (catalog: FormalCatalog, containerId: string) =>
     catalog.layouts.flatMap(layout => layout.config.slots).find(slot => slot.initial.templateId === containerId)
   const assetDirectory = async (): Promise<AssetDirectory> => {
     const service = sceneAssets()
@@ -118,38 +152,61 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
     }
   }
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', respond(async req => {
-    if (req.method === 'POST') {
-      const input = await readInput(req, 16 * 1024)
-      const saved = await spaces.save(input.id, input, input.expectRevision, assetDirectory)
-      return { revision: saved.revision }
+    const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
+    if (req.method !== 'GET') {
+      const input = await readInput(req, 64 * 1024)
+      if (req.method === 'POST' && 'spaceIds' in input) {
+        return store.saveSelection(String(input.id), input.expectRevision, checkedSelection(input, await assetDirectory()))
+      }
+      const key = id ?? String(input.id ?? '')
+      if (req.method === 'DELETE') return store.deleteContainer(key, input)
+      if (!['POST', 'PUT', 'PATCH'].includes(req.method ?? '')) throw new HttpDomainError(405, '不支持此操作。')
+      const draft = asRecord(input.assetSelection)
+      const selection = input.assetSelection === undefined ? undefined :
+        checkedSelection({ ...draft, spaceIds: draft.usesOriginal === true ? null : draft.spaceIds }, await assetDirectory())
+      return store.saveContainer(req.method === 'POST' ? null : key, input, selection)
     }
-    if (req.method !== 'GET') throw new HttpDomainError(405, '此接口只支持读取或保存空间绑定。')
+    if (id !== null) return store.getContainer(id)
+    const spaceSettings = await store.snapshot()
+    const { catalog } = spaceSettings
     const service = sceneAssets()
-    const [directory, environment, spaceSettings, modelDirectory, placements] = await Promise.all([service.listSpaces(),
-      bindings.read(), spaces.read(), service.listModelDirectory?.() ?? { models: [] }, service.listPlacements?.() ?? []])
+    const [directory, environment, modelDirectory, placements] = await Promise.all([service.listSpaces(),
+      environmentOf(catalog).then(source => source.read()), service.listModelDirectory?.() ?? { models: [] }, service.listPlacements?.() ?? []])
     const availableIds = new Set(directory.map(space => space.id))
     const containers = environment.containers.map(row => {
       const definition = catalog.containers.find(container => container.id === row.id)!.definition
-      const subject = firstSlot(row.id)?.initial.subject
+      const subject = firstSlot(catalog, row.id)?.initial.subject
       const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
         definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
       const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
       const selection = spaceSettings.byContainer[row.id]
       const usesOriginal = !selection || selection.usesOriginal
-      return { ...row, ...noRules, ...selection, defaultSpaceIds, usesOriginal,
+      return { ...spaceSettings.containers.find(c => c.id === row.id), ...row, ...noRules, ...selection, defaultSpaceIds, usesOriginal,
         spaceIds: usesOriginal ? defaultSpaceIds : selection!.spaceIds }
     })
-    return { revision: spaceSettings.revision, editable: spaces.editable, containers, spaces: directory,
+    return { revision: spaceSettings.revision, editable: true, containers, spaces: directory,
       models: modelDirectory.models, placements }
+  })))
+  ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/layouts', respond(async req => {
+    const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
+    if (req.method === 'GET') return id === null ? { layouts: await store.listLayouts() } : store.getLayout(id)
+    const input = await readInput(req, 64 * 1024)
+    const key = id ?? String(input.id ?? '')
+    if (req.method === 'DELETE') return store.deleteLayout(key, input.expectRevision)
+    if (req.method === 'POST') return store.saveLayout(null, input)
+    if (req.method === 'PUT' || req.method === 'PATCH') return store.saveLayout(key, input)
+    throw new HttpDomainError(405, '不支持此操作。')
   })))
   // 预览与正式大屏共用同一段查询和解析，清单里的摆放与 slots[].geometries 逐项对应；地形由地形插件另行提供，不在清单内。
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers/preview', respond(async req => {
     if (req.method !== 'POST') throw new HttpDomainError(405, '此接口只支持预览空间绑定。')
     const input = await readInput(req, 16 * 1024)
+    const { catalog } = await store.snapshot()
+    const legacyTerrain = terrainIds(catalog)
     const container = catalog.containers.find(row => row.id === input.id)
     if (!container) throw new HttpDomainError(404, '找不到正式场景容器。')
     const selection = checkedSelection(input, await assetDirectory())
-    const { query } = containerQuery(catalog, container, firstSlot(container.id)?.initial.subject ?? null, selection, legacyTerrain)
+    const { query } = containerQuery(catalog, container, firstSlot(catalog, container.id)?.initial.subject ?? null, selection, legacyTerrain)
     const [resolved] = await sceneAssets().resolve([query])
     const vegetation = ctx.get(vegetationService)
     const bound = new Set<string>()
@@ -172,12 +229,15 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene', async request => {
     try {
       const id = new URL(request.url).searchParams.get('layout')
+      const spaceSettings = await store.snapshot()
+      const { catalog } = spaceSettings
+      const legacyTerrain = terrainIds(catalog)
       const layout = catalog.layouts.find(entry => entry.id === id)
       if (!layout) throw new HttpDomainError(404, '找不到原场景布局。')
       const imageProvider = ctx.get(imageAdjustmentsService)
       const interactionProvider = ctx.get(viewportInteractionService)
-      const [environment, spaceSettings, imageAdjustments, interaction] = await Promise.all([
-        bindings.read(), spaces.read(), imageProvider?.read().catch(() => null),
+      const [environment, imageAdjustments, interaction] = await Promise.all([
+        environmentOf(catalog).then(source => source.read()), imageProvider?.read().catch(() => null),
         interactionProvider?.read().catch(() => undefined),
       ])
       const viewportInteraction = interaction && {
@@ -186,10 +246,11 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}
       const provider = ctx.get(environmentService)
-      const selection = layout.config.slots.map(slot => selectSlot(catalog, slot, spaceSettings.byContainer, legacyTerrain))
+      const selected = layout.config.slots.map(slot => selectSlot(catalog, slot, spaceSettings.byContainer, legacyTerrain))
+      const selection = selected.filter(row => row !== null)
       const terrainProvider = ctx.get(terrainService)
       const [resolved, terrainRows] = await Promise.all([
-        sceneAssets().resolve(selection.map(row => row.query)),
+        selection.length ? sceneAssets().resolve(selection.map(row => row.query)) : [],
         Promise.all(selection.map(row => terrainProvider?.resolveForContainer(row.container.id) ?? null)),
       ])
       const terrainState = { online: Boolean(terrainProvider), containers: Object.fromEntries(
@@ -234,7 +295,12 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
           }
         }
       }
-      return Response.json({ id, name: layout.name, revision: layout.revision, assets, slots, terrainState, vegetationInputs, imageAdjustments, viewportInteraction,
+      let activeIndex = 0
+      const boardSlots = layout.config.slots.map((slot, i) => selected[i] ? slots[activeIndex++] : {
+        id: randomUUID(), name: slot.name, rect: slot.rect, placeholder: '槽位引用的容器已停用或不存在。',
+        cameras: [], geometries: [], issues: [], baseline: { slot: { id: slot.id }, container: { id: slot.initial.templateId } },
+      })
+      return Response.json({ id, name: layout.name, revision: layout.revision, gridTemplate: layout.gridTemplate, assets, slots: boardSlots, terrainState, vegetationInputs, imageAdjustments, viewportInteraction,
         surfacePresets: [...surfacePresets.values()],
         vegetationRenderer: vegetationRenderer(ctx) },
         { headers: { 'cache-control': 'no-store' } })

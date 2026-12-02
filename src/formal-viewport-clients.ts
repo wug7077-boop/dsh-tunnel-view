@@ -4,12 +4,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { asRecord, HttpDomainError } from './domain-error.js'
 import type { EngineeringObjectRef } from './engineering-objects-contract.js'
 import type { FormalViewportAddress, FormalViewportResult } from './formal-scene-contract.js'
-import { formalBoards as boards, type FormalCatalog, type Slot } from './formal-scene-directory.js'
+import { formalBoards as boards, type Slot } from './formal-scene-directory.js'
 import { allowOrigin, readInput, registerProtectedHandler } from './web-resource.js'
 
 const clientUrl = '/twin/api/formal-scene/client'
 export type BoardName = keyof typeof boards
-type Board = (typeof boards)[BoardName]
+type Board = { layoutId: string; name: string; path: string }
 type Page = { id: string; board: Board; response: ServerResponse }
 type Target = { page: BoardName; slot?: string }
 type Action = { action: 'select' | 'focus'; object: EngineeringObjectRef }
@@ -63,13 +63,13 @@ function readResult(input: unknown, command: Action & { viewport: FormalViewport
   }
 }
 
-export function registerViewportClients(ctx: Context, catalog: FormalCatalog): ViewportClients {
+export function registerViewportClients(ctx: Context, listLayouts: () => Promise<{ id: string; name: string; slots: Slot[] }[]>): ViewportClients {
   const pages = new Map<string, Page>()
   const pending = new Map<string, { page: Page; receive(result: unknown): boolean; close(): void }>()
-  const slotsOf = (board: Board) => catalog.layouts.find(layout => layout.id === board.layoutId)?.config.slots ?? []
+  const slotsOf = async (board: Board) => (await listLayouts()).find(layout => layout.id === board.layoutId)?.slots ?? []
   const address = (board: Board, slot: Slot): Address =>
     ({ layoutId: board.layoutId, slotId: slot.id, name: slot.name, path: board.path })
-  const connections = (board: Board) => [...pages.values()].filter(page => page.board === board)
+  const connections = (layoutId: string) => [...pages.values()].filter(page => page.board.layoutId === layoutId)
 
   function forget(page: Page) {
     if (!pages.delete(page.id)) return
@@ -83,9 +83,11 @@ export function registerViewportClients(ctx: Context, catalog: FormalCatalog): V
     if (page.response.destroyed || !page.response.write(`event: ${event}\ndata: ${envelope}\n\n`)) forget(page)
   }
 
-  function listen(layoutId: string | null, response: ServerResponse) {
-    const board = Object.values(boards).find(board => board.layoutId === layoutId)
-    if (!board) throw new HttpDomainError(400, '未知的正式大屏布局。')
+  async function listen(layoutId: string | null, response: ServerResponse) {
+    const layout = (await listLayouts()).find(row => row.id === layoutId)
+    if (!layout) throw new HttpDomainError(400, '未知的正式大屏布局。')
+    const board = Object.values(boards).find(board => board.layoutId === layoutId) ??
+      { layoutId: layout.id, name: layout.name, path: '/twin/scene?layout=' + encodeURIComponent(layout.id) }
     if (pages.size >= 64) throw new HttpDomainError(503, '已达到正式大屏连接上限。')
     const page = { id: randomUUID(), board, response }
     response.writeHead(200, {
@@ -103,7 +105,7 @@ export function registerViewportClients(ctx: Context, catalog: FormalCatalog): V
       try {
         if (req.method === 'GET') {
           allowOrigin(req)
-          listen(new URL(req.url ?? '/', 'http://localhost').searchParams.get('layout'), res)
+          await listen(new URL(req.url ?? '/', 'http://localhost').searchParams.get('layout'), res)
           return
         }
         if (req.method !== 'POST') throw new HttpDomainError(405, '此接口仅接受客户端连接或回执。')
@@ -160,14 +162,15 @@ export function registerViewportClients(ctx: Context, catalog: FormalCatalog): V
   }
 
   async function locate(object: EngineeringObjectRef, signal: AbortSignal) {
-    const candidates = await Promise.all(Object.values(boards).map(async board => {
-      const current = connections(board)
+    const candidates = await Promise.all((await listLayouts()).map(async layout => {
+      const current = connections(layout.id)
       if (current.length !== 1) return []
       const [page] = current
       const ids = await ask(page, { kind: 'locate', object }, signal, value =>
         Array.isArray(value) && value.every(id => typeof id === 'string') ? new Set<string>(value) : undefined).result
-      const slots = slotsOf(board)
-      if (!ids || !pages.has(page.id) || connections(board).length !== 1) return []
+      const { board } = page
+      const { slots } = layout
+      if (!ids || !pages.has(page.id) || connections(board.layoutId).length !== 1) return []
       return slots.filter(slot => ids.has(slot.id) && slots.filter(row => row.id === slot.id).length === 1)
         .map(slot => ({ ...address(board, slot), pageId: page.id }))
     }))
@@ -177,7 +180,7 @@ export function registerViewportClients(ctx: Context, catalog: FormalCatalog): V
   return {
     async operate(target: Target, action: Action, signal: AbortSignal) {
       const board = boards[target.page]
-      const slots = slotsOf(board)
+      const slots = await slotsOf(board)
       const selector = target.slot?.trim().toLowerCase()
       const matches = target.page === 'overview' ? slots
         : slots.filter(slot => [slot.id, slot.name].some(value => value.trim().toLowerCase() === selector))
@@ -187,7 +190,7 @@ export function registerViewportClients(ctx: Context, catalog: FormalCatalog): V
           viewports: slots.map(slot => address(board, slot)) }
       }
       const viewport = address(board, matches[0])
-      const matching = connections(board)
+      const matching = connections(board.layoutId)
       if (!matching.length) {
         return { status: 'page-not-open', message: `请先打开${board.name}（${board.path}），然后重试。`, viewport }
       }

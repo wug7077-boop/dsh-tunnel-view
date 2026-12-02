@@ -187,7 +187,7 @@ test('正式场景入口发布的目录服务带异步接口：listContainers �
   ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
   ctx.provide(sceneAssetsService, { resolve: async queries => queries.map(() => ({ assets: [], issues: [] })) })
   const catalogFile = fileURLToPath(new URL('../fixtures/formal-scene/catalog.json', import.meta.url))
-  await ctx.plugin(formalPlugin, { catalogFile }).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:', catalogFile }).await()
   // 期望值从目录文件推导：容器一律启用，带竖线的名称换成「与」。
   const catalog = JSON.parse(await readFile(catalogFile, 'utf8'))
   const expected = catalog.containers.map(({ id, name, revision, definition: { templateKind } }) =>

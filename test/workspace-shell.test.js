@@ -155,7 +155,7 @@ test('不含主入口时各插件经 legacy-bundle 与独立入口装配，正�
   const { ctx, routes, page } = open(t)
   await ctx.plugin(legacyBundle, { modules: { assets: false, formal: false } }).await()
   await ctx.plugin(assetsPlugin).await()
-  const formal = ctx.plugin(formalPlugin)
+  const formal = ctx.plugin(formalPlugin, { stateFile: ':memory:' })
   await formal.await()
   await mount(ctx, 'verification', 'imageAdjustments', 'vegetation', 'pluginManager', 'dictionaries')
   const pages = [...businessPages, '/twin/scene-containers', '/twin/scene-verification']
@@ -173,7 +173,7 @@ test('不含主入口时各插件经 legacy-bundle 与独立入口装配，正�
   }
   assert.equal(routes.has('/twin/scene-containers'), false)
   assert.equal(routes.has('/twin/scene-overview'), false)
-  await ctx.plugin(formalPlugin).await()
+  await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   assert.deepEqual(sidebar(await page('/twin/image-adjustments')), business)
 })
 
