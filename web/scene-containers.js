@@ -210,7 +210,7 @@ async function refreshPreview() {
     renderHit(result)
     // 清单里出现的模型随后可以被排除，补进模型列表并保留已选的编号。
     hitModelIds = new Set(result.models.map(row => row.modelId))
-    fillModels(formal.containers.find(item => item.id === selectedId))
+    fillModels(draft())
   } catch (error) {
     if (signal.aborted) return
     draftValid = false

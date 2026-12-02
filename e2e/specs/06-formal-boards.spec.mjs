@@ -330,6 +330,17 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     expect(widenedSlot.issues.slice(0, widenedPreview.issues.length)).toEqual(widenedPreview.issues)
     await expect(canvas).toHaveAttribute('data-mounted-count', '2', { timeout: 60_000 })
     evidence.unplaced = { issues: widenedPreview.issues, geometries: identities(widenedSlot.geometries) }
+    // 排除模型后，显式追加的二段摆放仍命中；成功预览不能清掉待保存的排除规则。
+    const modelRulePreview = settings.waitForResponse(response => response.url() === base + bindingPath + '/preview'
+      && response.request().postDataJSON()?.excludeModelIds.includes(model.id))
+    await field('排除模型').selectOption(String(model.id))
+    expect((await modelRulePreview).status()).toBe(200)
+    await expect(summary).toHaveText('共 1 个模型、1 个摆放实例。')
+    await expect(field('排除模型')).toHaveValues([String(model.id)])
+    const filteredSlot = await save()
+    expect(identities(filteredSlot.geometries)).toEqual([[appended.id, model.id, hitModel.versionId]])
+    expect((await readBindings(base)).containers.find(row => row.id === draft.id).excludeModelIds).toEqual([model.id])
+    await expect(field('排除模型')).toHaveValues([String(model.id)])
     await record(testInfo, '容器命中清单', evidence)
   } finally {
     await settings?.close()
