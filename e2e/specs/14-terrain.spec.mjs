@@ -333,7 +333,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
 
   monitor.expectStatus('DELETE', `${api}/models/${model.id}`, 409)
   await modelCard.getByRole('button', { name: '删除模型' }).click()
-  await expect(panel.locator('[data-status]')).toContainText('植被绑定')
+  await expect(panel.locator('[data-status]')).toContainText('实例引用：总览远山')
   await openSlot()
   await slot.getByLabel('地形实例').selectOption('')
   await slot.getByRole('button', { name: '保存地形绑定' }).click()
