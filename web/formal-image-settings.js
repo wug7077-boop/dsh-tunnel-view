@@ -9,7 +9,7 @@ export function watchImageSettings(initial, slots, signal) {
   let snapshot = initial
   let pending
   async function refresh() {
-    if (signal.aborted || document.hidden) return
+    if (signal.aborted) return
     pending?.abort()
     const request = new AbortController()
     pending = request
@@ -34,8 +34,9 @@ export function watchImageSettings(initial, slots, signal) {
   }
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-image-adjustments') : null
   channel?.addEventListener('message', refresh, { signal })
-  document.addEventListener('visibilitychange', refresh, { signal })
-  const timer = setInterval(refresh, 15000)
+  const refreshVisible = () => { if (!document.hidden) void refresh() }
+  document.addEventListener('visibilitychange', refreshVisible, { signal })
+  const timer = setInterval(refreshVisible, 15000)
   signal.addEventListener('abort', () => {
     clearInterval(timer)
     channel?.close()

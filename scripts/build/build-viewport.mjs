@@ -1,8 +1,11 @@
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, rm } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 // The native ESM entry imports ./three.core.min.js. Both URLs must survive packaging.
 await mkdir('dist/web', { recursive: true })
+for (const name of ['config-panel.js', 'config-panel.css', 'viewport-extension.js']) {
+  await rm('dist/web/' + name, { force: true })
+}
 const moduleUrl = import.meta.resolve('three')
 for (const name of ['three.module.min.js', 'three.core.min.js']) {
   await copyFile(new URL(name, moduleUrl), 'dist/web/' + name)
@@ -21,12 +24,16 @@ for (const entry of ['scene-viewport', 'verification-viewport']) {
 
 // 独立插件模块随包发布，浏览器按需加载并复用服务端的契约和纯规则。
 await build({
-  entryPoints: { 'viewport-extension': 'web/viewport-extension.js', 'config-panel': 'web/viewport-interaction/config-panel.js' },
+  entryPoints: { 'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
+    'viewport-interaction/config-panel': 'web/viewport-interaction/config-panel.js',
+    'viewport-interaction/container-panel': 'web/viewport-interaction/container-panel.js',
+    'image-adjustments/config-panel': 'web/image-adjustments/config-panel.js',
+    'image-adjustments/container-panel': 'web/image-adjustments/container-panel.js' },
   outdir: 'dist/web', bundle: true, minify: true, format: 'esm', target: 'es2022',
 })
 
 await build({
-  entryPoints: ['web/terrain/viewport-extension.js', 'web/terrain/config-panel.js'],
+  entryPoints: ['web/terrain/viewport-extension.js', 'web/terrain/config-panel.js', 'web/terrain/container-panel.js'],
   outdir: 'dist/web/terrain', bundle: true, minify: true, format: 'esm', target: 'es2022',
 })
 

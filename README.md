@@ -266,7 +266,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 ## 图像调整
 
-在管理菜单的「场景运维 → 图像调整」选择正式容器，分别设置 SMAA 抗锯齿和 Bloom 辉光，然后点「保存设置」。SMAA 平滑桥栏、管线等斜边，Bloom 使整幅画面中超过亮度阈值的区域向周围泛光。四个容器分别保存，初始均关闭。同源大屏收到设置页的通知后会原地更新。其他终端上的可见大屏约每 15 秒读取一次设置。切换效果保留模型和镜头。
+在「插件管理 → 图像调整 → 插件配置项」新建画质实例，设置 SMAA 抗锯齿和 Bloom 辉光。在「场景容器 → 图像调整」选择实例并启用绑定。SMAA 平滑桥栏、管线等斜边，Bloom 使整幅画面中超过亮度阈值的区域向周围泛光。多个容器可共用实例。未绑定或停用绑定时两个效果均关闭。同源大屏收到设置页的通知后会原地更新。其他终端上的可见大屏约每 15 秒读取一次设置。切换效果保留模型和镜头。
 
 默认 bundle 包含该插件。自行编排 profile 时，可在 `insert` 中添加以下条目。各实例使用独立的数据库路径。
 
@@ -277,7 +277,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
     stateFile: /path/to/image-adjustments.sqlite
 ```
 
-受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。同源 `POST` 提交 `{containerId, revision, smaa, bloom}`，其他人已保存时返回 HTTP 409。停用插件会移除菜单和设置接口，大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
+受保护的 `GET /twin/api/image-adjustments` 返回修订及各容器状态。实例与绑定分别校验修订。旧地址 `/twin/image-adjustments` 重定向至插件配置项。停用插件后大屏仍可使用。[装配边界](docs/reference/plugins.md#正式场景装配) · [Open Design 页面原型](docs/explanation/design/image-adjustments-prototype.zip)
 
 ## 地形模型与容器绑定
 
@@ -293,7 +293,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 视觉方案和交互原型来自 [Open Design 项目](http://127.0.0.1:7456/projects/dsh-tunnel-view-frontend-redesign/conversations/bb704c76-df20-4fb0-a5e4-ac3178f76c04)。原型 CSS 接入为 `web/open-design.css`。正式页面使用真实数据、已有操作与 3D 渲染。 可用 `node scripts/verify/verify-open-design.mjs <DSH 地址> <原型 HTML 地址> <截图目录>` 核对两边的配色、导航尺寸和实际操作。
 
-隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在九个管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
+隔离实包回归的 `e2e/specs/02-workspace-shell.spec.mjs` 在管理页和两块正式大屏上自动核对菜单分组、顺序、可访问名称、目的地址，以及 390×844 下的抽屉开合。 [隔离实包回归](e2e/README.md)
 
 ## 插件管理
 
@@ -301,7 +301,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 点击任意状态的插件名称进入详情。架构拓扑和功能架构图均可选择节点查看上下游，也可在新标签页放大。插件配置项展示部署级 Profile 脱敏值，并在运行中的插件提供配置模块时加载业务配置。调试与故障诊断可筛选、刷新事件，支持清空的插件还可清空事件。插件和当前 Tab 保存在 URL 中，刷新及前进、后退后可继续查看。 [详情契约](docs/reference/plugins.md#插件详情契约) · [四 Tab Open Design 原型与对照](docs/explanation/design/plugin-detail-prototype/README.md)
 
-在「视口交互 → 插件配置项」编辑拾取模式、策略规则、默认颗粒度、双击聚焦和正式容器覆盖。保存后，已打开的全线大屏和作业三屏就地应用新修订，保留当前镜头。遇到修订冲突时，先保留草稿并刷新修订，再核对内容后保存。资产插件离线时仍可查看和删除已有规则。进入「调试与故障诊断」按级别查看或清空最近 200 条交互事件。停用时可在配置 Tab 一键启用。 [视口交互配置](docs/reference/plugins.md#视口交互配置) · [Open Design 原型与实包对照](docs/explanation/design/viewport-interaction-config-prototype/README.md)
+在「视口交互 → 插件配置项」选择交互实例，编辑拾取模式、策略规则、颗粒度和双击聚焦。在「场景容器 → 视口交互」绑定实例。保存后，已打开的全线大屏和作业三屏就地应用新修订，保留当前镜头。遇到修订冲突时，先保留草稿并刷新修订，再核对内容后保存。资产插件离线时仍可查看和删除已有规则。进入「调试与故障诊断」按级别查看或清空最近 200 条交互事件。停用时可在配置 Tab 一键启用。 [视口交互配置](docs/reference/plugins.md#视口交互配置) · [Open Design 原型与实包对照](docs/explanation/design/viewport-interaction-config-prototype/README.md)
 
 ## 数据字典
 

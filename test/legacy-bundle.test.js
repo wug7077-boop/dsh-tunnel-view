@@ -197,18 +197,14 @@ test('正式容器目录经 catalogFile 外置后，正式场景与图像调整�
   const image = await poster(t, routes, '/twin/api/image-adjustments')
   const initial = await image.get()
   assert.deepEqual(initial.containers.map(({ id, name }) => [id, name]), harbor)
-  const saved = await image.post({ containerId: 'harbor-0', revision: initial.revision, smaa: true, bloom: false })
-  assert.equal(saved.status, 200)
-  assert.deepEqual(saved.body.containers.map(({ id, smaa }) => [id, smaa]), harbor.map(([id], index) => [id, index === 0]))
-  assert.equal((await image.post({ containerId: 'scene-s0', revision: saved.body.revision, smaa: true, bloom: false })).status, 404)
-  assert.equal((await resource('/twin/image-adjustments')).status, 200)
-
-  // 图像调整单独装配、没有正式场景时，按自己的 catalogFile 取容器。
+  assert.equal((await image.post({})).status,405)
+  const redirect = await resource('/twin/image-adjustments')
+  assert.equal(redirect.status,302)
+  assert.equal(redirect.headers.get('cache-control'),'no-store')
+  assert.equal(redirect.headers.get('location'),'/twin/plugins?plugin=image-adjustments&tab=config')
   const alone = host(t)
-  await alone.ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:', catalogFile }).await()
-  const read = await alone.ctx.get('tunnelImageAdjustments').read()
-  assert.deepEqual(read.containers.map(({ id, name }) => [id, name]), harbor)
-
+  await alone.ctx.plugin(imageAdjustmentsPlugin, { stateFile: ':memory:' }).await()
+  assert.deepEqual((await alone.ctx.get('tunnelImageAdjustments').read()).containers,[])
   // 目录读不出或结构不对时在装配阶段报错，不留半装配的插件。
   const empty = join(dir, 'empty.json')
   await writeFile(empty, '{"containers":[]}')

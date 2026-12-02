@@ -334,9 +334,9 @@ async function mountSlot(spec, assetBuffer, signal, data) {
 
 async function loadViewportInteraction(snapshot, signal) {
   if (!snapshot?.moduleUrl) return
-  const install = attach => {
+  const install = (attach, disabled = new Set()) => {
     if (signal.aborted) return
-    for (const instance of slots.keys()) instance.setInteraction(attach)
+    for (const [instance, { containerId }] of slots) instance.setInteraction(disabled.has(containerId) ? undefined : attach)
   }
   try {
     const url = new URL(snapshot.moduleUrl, location.href)

@@ -23,12 +23,15 @@
 <button type="button" role="tab" id="tab-3" aria-controls="panel-3" aria-selected="false" tabindex="-1">调试与故障</button>
 </div>
 <section class="auxiliary" role="tabpanel" id="panel-0" aria-labelledby="tab-0" tabindex="0" hidden><h2>交互架构</h2><p>视口输入依次经过拾取规则、对象选择与镜头聚焦。</p></section>
-<section class="auxiliary" role="tabpanel" id="panel-1" aria-labelledby="tab-1" tabindex="0" hidden><h2>功能架构</h2><p>全局设置提供默认策略，容器可按字段覆盖。</p></section>
+<section class="auxiliary" role="tabpanel" id="panel-1" aria-labelledby="tab-1" tabindex="0" hidden><h2>功能架构</h2><p>容器引用具名交互实例。</p></section>
 <section class="auxiliary" role="tabpanel" id="panel-3" aria-labelledby="tab-3" tabindex="0" hidden><h2>调试与故障</h2><p>检查当前配置修订与本地保存状态。</p><p id="history-entry">修订 12 · 初始化示例配置</p></section>
 <section class="settings" role="tabpanel" id="panel-2" aria-labelledby="tab-2">
 <details class="profile"><summary><span>Profile 配置</span><span class="profile-value">默认 Profile</span></summary><p>此示例使用默认 Profile。下方设置适用于当前 Profile。</p></details>
+<fieldset><legend>逻辑实例</legend><label>选择实例 <select><option>默认交互</option></select></label>
+<label>实例名称 <input value="默认交互"></label>
+<button>新建</button> <button>复制</button> <button>重命名</button> <button>删除实例</button> <button>清理孤儿绑定</button></fieldset>
 <form aria-labelledby="config-title">
-<header class="config-heading"><div><h2 id="config-title">视口交互配置</h2><p>全局设置为默认值，容器可逐项覆盖。</p></div><span class="badge revision" id="revision">修订 12</span></header>
+<header class="config-heading"><div><h2 id="config-title">视口交互配置</h2><p>配置所选实例的拾取和聚焦行为。</p></div><span class="badge revision" id="revision">修订 12</span></header>
 <section class="form-section global-section" aria-labelledby="global-title">
 <h3 id="global-title">全局策略</h3>
 <div class="global-fields">
@@ -64,24 +67,7 @@
 <label class="field"><span>最小抬升高度</span><span class="number-field"><input type="number" name="minHeightAbove" min="0" step="any" value="3" required aria-describedby="minHeightAbove-unit"><span class="unit" id="minHeightAbove-unit">m</span></span></label>
 <label class="field"><span>过渡时长</span><span class="number-field"><input type="number" name="transitionMs" min="0" step="any" value="200" required aria-describedby="transitionMs-unit"><span class="unit" id="transitionMs-unit">ms</span></span></label>
 </div></section></div>
-<section class="form-section container-section" aria-labelledby="containers-title">
-<div class="section-heading"><h3 id="containers-title">容器配置</h3><span class="section-note" id="distance-hint">最大距离留空时继承全局</span></div>
-<table class="data-table container-table" role="table" aria-labelledby="containers-title"><thead><tr><th scope="col">容器</th><th scope="col">选择粒度</th><th scope="col">视口聚焦</th><th scope="col">最大距离</th></tr></thead>
-<tbody>
-<tr role="row"><th role="rowheader" scope="row"><span class="row-name">北线区间</span><span class="row-code">CT-01</span></th>
-<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="north-granularity" aria-label="北线区间选择粒度"><option value="inherit" selected>继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment">覆盖 · 工程段</option><option value="tunnel">覆盖 · 单体</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="north-focus" aria-label="北线区间视口聚焦"><option value="inherit" selected>继承全局</option><option value="on">覆盖 · 开启</option><option value="off">覆盖 · 关闭</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="north-distance" min="0" step="any" placeholder="继承全局" aria-describedby="distance-hint" aria-label="北线区间最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
-<tr role="row"><th role="rowheader" scope="row"><span class="row-name">换乘节点</span><span class="row-code">CT-02</span></th>
-<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="station-granularity" aria-label="换乘节点选择粒度"><option value="inherit">继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment" selected>覆盖 · 工程段</option><option value="tunnel">覆盖 · 单体</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="station-focus" aria-label="换乘节点视口聚焦"><option value="inherit">继承全局</option><option value="on">覆盖 · 开启</option><option value="off" selected>覆盖 · 关闭</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="station-distance" min="0" step="any" value="300" placeholder="继承全局" aria-describedby="distance-hint" aria-label="换乘节点最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
-<tr role="row"><th role="rowheader" scope="row"><span class="row-name">附属通道</span><span class="row-code">CT-03</span></th>
-<td role="cell"><span class="mobile-label" aria-hidden="true">选择粒度</span><select name="aux-granularity" aria-label="附属通道选择粒度"><option value="inherit">继承全局</option><option value="placement">覆盖 · 摆放实例</option><option value="segment">覆盖 · 工程段</option><option value="tunnel" selected>覆盖 · 单体</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">视口聚焦</span><select name="aux-focus" aria-label="附属通道视口聚焦"><option value="inherit" selected>继承全局</option><option value="on">覆盖 · 开启</option><option value="off">覆盖 · 关闭</option></select></td>
-<td role="cell"><span class="mobile-label" aria-hidden="true">最大距离</span><span class="number-field"><input type="number" name="aux-distance" min="0" step="any" placeholder="继承全局" aria-describedby="distance-hint" aria-label="附属通道最大距离（米）"><span class="unit" aria-hidden="true">m</span></span></td></tr>
-</tbody></table>
-</section>
+
 <footer class="form-footer"><p id="save-status" role="status">示例数据 · 本地配置</p><div class="form-actions"><button class="btn btn-ghost" type="reset">重置</button><button class="btn btn-primary" type="submit">保存配置</button></div></footer>
 </form></section>
 </main></div>
@@ -226,16 +212,6 @@ function updateRevision() {
 let saved = snapshot();
 try {
   let stored = JSON.parse(localStorage.getItem(storageKey));
-  if (!stored) {
-    const previous = JSON.parse(localStorage.getItem('viewport-interaction-config-demo-v1'));
-    if (Array.isArray(previous?.values) && previous.values.length === 30) {
-      const values = previous.values;
-      const containers = [18, 22, 26].flatMap(index =>
-        [values[index], values[index + 1], values[index + 2] === 'inherit' ? '' : values[index + 3]]
-      );
-      stored = {revision: previous.revision, values: [...values.slice(0, 5), ...values.slice(10, 18), ...containers], ruleIds: saved.ruleIds};
-    }
-  }
   if (stored && Number.isInteger(stored.revision) && stored.revision >= 12 &&
       Array.isArray(stored.values) && stored.values.length === saved.values.length &&
       stored.values.every((value, index) => typeof value === typeof saved.values[index]) &&

@@ -298,8 +298,8 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'entry',
       nodes: [
         { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/image-adjustments', description: '声明 webServer 必需依赖，装配后处理设置存储与页面。', source: 'src/image-adjustments-plugin.ts#apply' },
-        { id: 'directory', name: '容器目录', subtitle: 'tunnelFormalContainerDirectory', description: '从正式场景发现容器清单，缺省时使用随包夹具。', source: 'src/formal-scene-contract.ts#formalContainerDirectoryService' },
-        { id: 'store', name: '设置存储', subtitle: 'image_adjustments', description: '独立 SQLite 表保存按容器的后处理设置与修订号。', source: 'src/image-adjustments-plugin.ts#image_adjustments' },
+        { id: 'directory', name: '容器目录', subtitle: 'tunnelFormalContainerDirectory', description: '实时读取正式场景容器目录。', source: 'src/formal-scene-contract.ts#formalContainerDirectoryService' },
+        { id: 'store', name: '设置存储', subtitle: 'image_adjustment_instances', description: '插件独立表保存画质实例和容器引用。', source: 'src/image-adjustments-store.ts#openImageAdjustmentsStore' },
         { id: 'service', name: '只读服务', subtitle: 'tunnelImageAdjustments', description: '向正式场景发布按容器读取的设置快照。', source: 'src/image-adjustments-contract.ts#ImageAdjustmentsService' },
       ],
     },
@@ -308,7 +308,7 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'guard',
       nodes: [
         { id: 'read', name: '读取设置', subtitle: 'read', description: '按容器读取 SMAA 与 Bloom 开关。', source: 'src/image-adjustments-plugin.ts#read' },
-        { id: 'save', name: '保存设置', subtitle: 'save', description: '提交时校验全局修订号，冲突返回 409。', source: 'src/image-adjustments-plugin.ts#save' },
+        { id: 'save', name: '保存设置', subtitle: 'save', description: '提交时校验记录修订号，冲突返回 409。', source: 'src/plugin-instance-store.ts#saveInstance' },
         { id: 'origin', name: '同源校验', subtitle: 'allowOrigin', description: '写入接口只接受同源请求。', source: 'src/web-resource.ts#allowOrigin' },
       ],
     },
@@ -316,8 +316,8 @@ const architectures: Record<string, () => string> = {
       title: '页面与接口',
       idPrefix: 'api',
       nodes: [
-        { id: 'page', name: '设置页面', subtitle: '/twin/image-adjustments', description: '按容器切换后处理开关。', source: 'src/admin-pages.ts#/twin/image-adjustments' },
-        { id: 'api', name: '设置接口', subtitle: '/twin/api/image-adjustments', description: 'GET 读取、POST 保存当前设置。', source: 'src/image-adjustments-contract.ts#imageAdjustmentsPath' },
+        { id: 'page', name: '设置页面', subtitle: '场景容器 → 图像调整', description: '启用或切换绑定的画质实例。', source: 'web/image-adjustments/container-panel.js#mountContainerConfigPanel' },
+        { id: 'api', name: '设置接口', subtitle: '/twin/api/image-adjustments', description: '读取生效快照，通过子路由管理实例与绑定。', source: 'src/image-adjustments-contract.ts#imageAdjustmentsPath' },
         { id: 'formal', name: '正式场景', subtitle: 'tunnelImageAdjustments', description: '渲染端按容器读取设置并应用后处理。', source: 'src/formal-scene.ts#imageAdjustmentsService' },
       ],
     },
@@ -331,27 +331,29 @@ const architectures: Record<string, () => string> = {
     {
       title: '装配与仓储', idPrefix: 'host', nodes: [
         { id: 'apply', name: '地形插件', subtitle: '独立启停', description: '提供地形只读服务并登记四页签详情。', source: 'src/terrain-plugin.ts#apply' },
-        { id: 'directory', name: '正式容器目录', subtitle: '服务或备用文件', description: '读取可用容器及其名称。', source: 'src/terrain-plugin.ts#containers' },
-        { id: 'store', name: '地形仓储', subtitle: '远端或本地', description: '独立连接与对象前缀保存模型、版本和绑定。', source: 'src/terrain-storage.ts#connectTerrainStorage' },
+        { id: 'directory', name: '正式容器目录', subtitle: '实时目录服务', description: '通过实时目录读取容器并核对绑定目标。', source: 'src/terrain-plugin.ts#directory' },
+        { id: 'store', name: '地形仓储', subtitle: '远端或本地', description: '四张表保存模型、版本、逻辑实例和容器绑定。', source: 'src/terrain-storage.ts#connectTerrainStorage' },
       ],
     },
     {
       title: '版本与绑定', idPrefix: 'model', nodes: [
         { id: 'upload', name: '两阶段上传', subtitle: '一次性令牌 · SHA-256', description: '预留版本后流式校验并发布，更新当前版本。', source: 'src/terrain-store.ts#upload' },
         { id: 'inspect', name: '共享 GLB 解析', subtitle: 'primitive 与包围盒', description: '检查外链并提取各网格的逐面标识。', source: 'src/glb-inspect.ts#inspectGlbStream' },
+        { id: 'instance', name: '地形逻辑实例', subtitle: '模型、位姿与弯曲', description: '多个容器可共享具名实例。', source: 'src/terrain-store.ts#updateInstance' },
         { id: 'binding', name: '解析容器绑定', subtitle: '模型、位姿与弯曲', description: '通过绑定和当前版本解析容器地形。', source: 'src/terrain-store.ts#resolveForContainer' },
       ],
     },
     {
       title: '页面与接口', idPrefix: 'api', nodes: [
-        { id: 'panel', name: '地形配置面板', subtitle: '插件管理 → 插件配置项', description: '上传模型、切换版本、保存容器配置。', source: 'web/terrain/config-panel.js#mountPluginConfigPanel' },
+        { id: 'panel', name: '地形配置面板', subtitle: '插件管理 → 插件配置项', description: '上传模型、切换版本、维护逻辑实例并清理孤儿绑定。', source: 'web/terrain/config-panel.js#mountPluginConfigPanel' },
+        { id: 'slot', name: '容器引用插槽', subtitle: '场景容器 → 地形', description: '选择实例、启用或解绑，显示只读参数。', source: 'web/terrain/container-panel.js#mountContainerConfigPanel' },
         { id: 'api', name: '受保护 API', subtitle: '/twin/api/terrain', description: '提供模型、版本、容器、诊断与流式文件接口。', source: 'src/terrain-contract.ts#terrainApiPath' },
         { id: 'bend', name: '视口扩展', subtitle: '世界原点远距弯曲', description: '地形顶点下弯和淡出，普通摆放沿世界 Y 轴平移。', source: 'web/terrain/viewport-extension.js#createTerrainViewportExtension' },
       ],
     },
   ], [
     ['apply', 'store'], ['apply', 'directory'], ['directory', 'binding'], ['store', 'upload'], ['upload', 'inspect'],
-    ['store', 'binding'], ['panel', 'api'], ['api', 'upload'], ['api', 'binding'], ['binding', 'bend'],
+    ['store', 'instance'], ['instance', 'binding'], ['slot', 'api'], ['panel', 'api'], ['api', 'upload'], ['api', 'binding'], ['binding', 'bend'],
   ]),
 
   vegetation: () => layout([

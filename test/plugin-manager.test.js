@@ -452,7 +452,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
     assert.deepEqual((await clear(id)).data.events, [])
     assert.deepEqual((await (await request(viewportInteractionPath + '/telemetry')).json()).data, [])
     const initial = await ctx.get(viewportInteractionService).read()
-    const saved = await request(viewportInteractionPath, { method: 'PUT', headers: { 'content-type': 'application/json' },
+    const saved = await request(viewportInteractionPath + '/instances/default', { method: 'PUT', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ expectRevision: initial.revision, config: { ...initial.config, mode: 'block' } }) })
     assert.equal(saved.status, 200)
     assert.equal((await saved.json()).data.revision, initial.revision + 1)
@@ -556,10 +556,13 @@ test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后
   const initial = await list()
   assert.equal(row(initial, 'terrain').status, 'unassembled')
   assert.equal((await request('/twin/api/terrain')).status, 404)
+  assert.equal((await request('/twin/terrain/assets/container-panel.js')).status, 404)
   assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 404)
 
   const { data: enabled } = await change('terrain', 'enable')
   assert.equal(row(enabled, 'terrain').status, 'running')
+  assert.equal(row(enabled, 'terrain').multiInstance, true)
+  assert.equal((await request('/twin/terrain/assets/container-panel.js')).status, 200)
   assert.equal((await request('/twin/api/terrain')).status, 200)
   assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 200)
   assert.equal((await request('/twin/terrain/assets/viewport-extension.js')).status, 200)
@@ -567,7 +570,10 @@ test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后
   assert.equal(view.status, 'running')
   assert.equal(view.runtimeConfig.panelModuleUrl, '/twin/terrain/assets/config-panel.js')
   assert.match(view.topology, /地形/)
-  assert.match(view.architecture, /地形/)
+  for (const anchor of ['src/terrain-plugin.ts#directory', 'src/terrain-store.ts#updateInstance',
+    'web/terrain/container-panel.js#mountContainerConfigPanel']) assert.ok(view.architecture.includes(anchor))
+  assert.match(view.architecture, /实时目录服务/)
+  assert.match(view.architecture, /四张表/)
   assert.equal(view.diagnostics.canClear, true)
   assert.ok(view.diagnostics.summary.includes(process.env.TERRAIN_TEST_STORAGE_CONFIG ? 'PostgreSQL + MinIO' : 'SQLite'))
   assert.deepEqual(view.diagnostics.events, [])
@@ -582,6 +588,7 @@ test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后
   await change('terrain', 'disable')
   assert.equal(row(await list(), 'terrain').status, 'disabled')
   assert.equal((await request('/twin/api/terrain')).status, 404)
+  assert.equal((await request('/twin/terrain/assets/container-panel.js')).status, 404)
   assert.equal((await request('/twin/terrain/assets/config-panel.js')).status, 404)
   assert.equal((await detail('terrain')).data.runtimeConfig.panelModuleUrl, undefined)
   assert.equal((await detail('terrain')).data.diagnostics.canClear, false)

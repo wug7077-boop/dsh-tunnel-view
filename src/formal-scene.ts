@@ -297,7 +297,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
         interactionProvider?.read().catch(() => undefined),
       ])
       const viewportInteraction = interaction && {
-        revision: interaction.revision, config: interaction.config, moduleUrl: interaction.extensionModuleUrl,
+        revision: interaction.revision, config: interaction.config, containerConfigs: interaction.containerConfigs, moduleUrl: interaction.extensionModuleUrl,
       }
       const byId = new Map(environment.containers.map(row => [row.id, row.presetId]))
       const assets: Record<string, Asset> = {}

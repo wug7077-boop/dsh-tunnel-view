@@ -27,7 +27,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'verification' | 'imageAdjustments' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries'
+type Scope = 'line' | 'verification' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -47,10 +47,6 @@ const scopes: Record<Scope, ScopePages> = {
       { path: '/twin/scene-verification', file: 'scene-verification.html', title: '场景验证', group: 'scene-ops', order: 10 },
       { path: '/twin/scene-stage', file: 'scene-stage.html', title: '场景大屏', group: 'stage-screen', order: 10 },
     ],
-  },
-  imageAdjustments: {
-    home: '/twin/image-adjustments', shared: '/twin/image-adjustments/assets/',
-    pages: [{ path: '/twin/image-adjustments', file: 'image-adjustments.html', title: '图像调整', group: 'scene-ops', order: 30 }],
   },
   formal: {
     home: '/twin/scene-containers', shared: '/twin/formal-scene/assets/',
@@ -102,10 +98,6 @@ const assets = {
     ['/twin/scene-verification/assets/scene-viewport.js', 'verification-viewport.js'],
     ['/twin/scene-verification/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/scene-verification/assets/three.core.min.js', 'three.core.min.js'],
-  ],
-  imageAdjustments: [
-    ['/twin/image-adjustments/assets/image-adjustments.js', 'image-adjustments.js'],
-    ['/twin/image-adjustments/assets/image-adjustments.css', 'image-adjustments.css'],
   ],
   formal: [
     [formalViewportModuleUrl, 'formal-scene.js'],

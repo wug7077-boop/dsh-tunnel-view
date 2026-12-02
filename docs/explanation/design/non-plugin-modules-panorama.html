@@ -517,6 +517,8 @@
         { "path": "src/dialogue-capability-registry.ts", "note": "根作用域共享的会话能力登记服务 tunnelDialogueCapabilities" },
         { "path": "src/plugin-detail-registry.ts", "note": "根作用域共享的插件详情登记服务 tunnelPluginDetails，按目录短 ID 注册与注销" },
         { "path": "src/container-config-registry.ts", "note": "根作用域共享的容器配置插槽登记服务 tunnelContainerConfig：按插件 ID 防重登记，并行汇总绑定摘要，清理幂等且可重试" },
+        { "path": "src/plugin-instance-store.ts", "note": "逻辑实例与容器绑定的事务存储和修订保护" },
+        { "path": "src/plugin-instance-management.ts", "note": "插件实例管理路由与容器插槽登记" },
         { "path": "src/plugin-storage.ts", "note": "插件独立表的存储基座：PostgreSQL 独立表与本地 SQLite 双驱动的连接与事务封装，建表与冲突语义归各插件仓储" }
       ]
     },
