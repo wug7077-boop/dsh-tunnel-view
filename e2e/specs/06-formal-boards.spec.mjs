@@ -33,12 +33,21 @@ test('地形消息和前台核对处理首次加载竞争及后续修订 @packed
   let requests = 0
   let revision = 0
   const releaseFirst = Promise.withResolvers()
+  // 此装配可以没有地形插件；模拟其声明，并让新旧响应字段共享同一修订。
+  const terrain = { key: 'terrain', reloadMode: 'rebuild-slot', broadcastChannel: 'tunnel-terrain' }
+  const withTerrain = (rows, entry) => [...rows.filter(row => row.key !== terrain.key), entry]
+  await page.route('**/twin/api/formal-scene/contributors', async route => {
+    const response = await route.fetch()
+    const { contributors } = await response.json()
+    await route.fulfill({ response, json: { contributors: withTerrain(contributors, terrain) } })
+  })
   await page.route('**/twin/api/formal-scene?layout=*', async route => {
     const number = ++requests
     const response = await route.fetch()
     const data = await response.json()
     // 每次响应有新的槽位 id，只有采纳这份布局时 DOM 才会被替换。
     data.terrainState = { online: true, containers: { 'scene-s0': { revision } } }
+    data.contributors = withTerrain(data.contributors, { ...terrain, layoutState: data.terrainState })
     if (number === 1) await releaseFirst.promise
     await route.fulfill({ response, json: data }).catch(error => {
       if (number !== 1) throw error

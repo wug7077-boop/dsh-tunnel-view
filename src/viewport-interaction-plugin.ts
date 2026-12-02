@@ -1,3 +1,4 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { registerInstanceAssets, registerInstanceManagement } from './plugin-instance-management.js'
 import type { IncomingMessage } from 'node:http'
@@ -145,6 +146,17 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     return { revision, config: config ?? defaultViewportInteractionConfig(), containerConfigs, extensionModuleUrl: config ? viewportInteractionModuleUrl : null }
   }
   ctx.provide(viewportInteractionService, { read })
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'viewport-interaction', reloadMode: 'hot-update', broadcastChannel: 'tunnel-viewport-interaction',
+    async resolveForLayout(ids) {
+      const { revision, config, containerConfigs = {}, extensionModuleUrl } = await read()
+      return { layoutState: { revision, config, containerConfigs, moduleUrl: extensionModuleUrl },
+        byContainer: Object.fromEntries(ids.map(id => {
+          const policy = Object.hasOwn(containerConfigs, id) ? containerConfigs[id] : config
+          return [id, { data: policy, extensionModuleUrl: policy ? extensionModuleUrl : null }]
+        })) }
+    },
+  }))
   const manage = registerInstanceManagement(ctx, 'viewport-interaction', '视口交互', 40, store)
   await registerInstanceAssets(ctx, 'viewport-interaction', ['viewport-extension.js', 'config-panel.js', 'config-panel.css', 'container-panel.js'])
   const routes = new Map<string, Record<string, Handler>>([

@@ -318,7 +318,7 @@ const architectures: Record<string, () => string> = {
       nodes: [
         { id: 'page', name: '设置页面', subtitle: '场景容器 → 图像调整', description: '启用或切换绑定的画质实例。', source: 'web/image-adjustments/container-panel.js#mountContainerConfigPanel' },
         { id: 'api', name: '设置接口', subtitle: '/twin/api/image-adjustments', description: '读取生效快照，通过子路由管理实例与绑定。', source: 'src/image-adjustments-contract.ts#imageAdjustmentsPath' },
-        { id: 'formal', name: '正式场景', subtitle: 'tunnelImageAdjustments', description: '渲染端按容器读取设置并应用后处理。', source: 'src/formal-scene.ts#imageAdjustmentsService' },
+        { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneSlotContributors', description: '正式场景合并每格的画质贡献，渲染端原地更新后处理。', source: 'src/formal-scene.ts#resolveSceneSlotContributors' },
       ],
     },
   ], [

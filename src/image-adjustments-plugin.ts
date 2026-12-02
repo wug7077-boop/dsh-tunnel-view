@@ -1,3 +1,4 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +30,17 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     }
   }
   ctx.provide(imageAdjustmentsService, { read })
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'image-adjustments', reloadMode: 'hot-update', broadcastChannel: 'tunnel-image-adjustments',
+    async resolveForLayout(ids) {
+      const snapshot = await read()
+      const byId = new Map(snapshot.containers.map(row => [row.id, row]))
+      return { layoutState: snapshot, byContainer: Object.fromEntries(ids.map(id => {
+        const row = byId.get(id)
+        return [id, { data: { smaa: row?.smaa ?? false, bloom: row?.bloom ?? false } }]
+      })) }
+    },
+  }))
   const id = 'image-adjustments'
   const manage = registerInstanceManagement(ctx, id, '图像调整', 30, store)
   ctx.effect(() => ensurePluginDetailRegistry(ctx).register({

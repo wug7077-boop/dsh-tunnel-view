@@ -19,6 +19,10 @@
       "types": "./dist/formal-scene-contract.d.ts",
       "default": "./dist/formal-scene-contract.js"
     },
+    "./slot-contributor-contract": {
+      "types": "./dist/slot-contributor-contract.d.ts",
+      "default": "./dist/slot-contributor-contract.js"
+    },
     "./container-config-contract": {
       "types": "./dist/container-config-contract.d.ts",
       "default": "./dist/container-config-contract.js"

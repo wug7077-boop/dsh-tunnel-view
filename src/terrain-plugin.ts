@@ -1,3 +1,4 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -72,6 +73,26 @@ function keyedFence<K>() {
 
 type Endpoint = (req: IncomingMessage, param: string, url: URL, res: ServerResponse) => unknown
 type Route = [path: RegExp, methods: Record<string, Endpoint>]
+
+export function registerTerrainContributor(ctx: Context, service: Pick<SceneTerrainService, 'resolveForContainer'>) {
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'terrain', reloadMode: 'rebuild-slot', broadcastChannel: 'tunnel-terrain',
+    async resolveForLayout(ids) {
+      const resolved = await Promise.all(ids.map(id => service.resolveForContainer(id)))
+      const rows = resolved.filter(row => row !== null)
+      const containers = Object.fromEntries(rows.map(row => [row.containerId, {
+        revision: row.revision, versionId: row.asset.terrainVersionId, assetKey: row.asset.assetKey, bend: row.bend,
+      }]))
+      return { layoutState: { online: true, containers }, byContainer: Object.fromEntries(rows.map(row => {
+        const { terrainModelId, terrainVersionId, url, bytes, ...geometry } = row.asset
+        const { bend, extensionModuleUrl } = row
+        return [row.containerId, { data: { bend, extensionModuleUrl }, extensionModuleUrl,
+          assets: { [geometry.assetKey]: { url, bytes } },
+          geometries: [{ ...geometry, assetSource: 'terrain', modelId: terrainModelId, versionId: terrainVersionId }] }]
+      })) }
+    },
+  }))
+}
 
 export async function apply(ctx: Context, config: Config = {}) {
   const checkDuplicate = () => {
@@ -167,6 +188,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   }
   ctx.provide(terrainService, service)
+  registerTerrainContributor(ctx, service)
   for (const { path, body, type } of resources) {
     ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(body, {
       headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' },

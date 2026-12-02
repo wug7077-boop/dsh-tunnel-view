@@ -1,3 +1,4 @@
+import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -505,6 +506,27 @@ export async function apply(ctx: Context, config: EnvironmentConfig = {}) {
     throw error
   }
   if (ctx.get(environmentService, false)) throw new Error('环境预设插件已在当前作用域装配，请勿重复挂载。')
-  ctx.provide(environmentService, service(ctx, store, config))
+  const provider = service(ctx, store, config)
+  ctx.provide(environmentService, provider)
+  ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
+    key: 'environment', reloadMode: 'hot-update', broadcastChannel: 'tunnel-environment',
+    async resolveForLayout(ids, context) {
+      const snapshot = await provider.readFormalSnapshot()
+      const bindings = new Map(snapshot.bindings.map(row => [row.id, row]))
+      const containers = context?.containers ?? new Map((await ctx.get(formalContainerDirectoryService, false)?.listContainers() ?? []).map(row => [row.id, row]))
+      const entries = await Promise.all(ids.map(async id => {
+        const binding = bindings.get(id)
+        const container = containers.get(id)
+        if (!container || !binding?.enabled || binding.generation !== container.generation) return [id, {}]
+        try {
+          const data = await provider.resolve(binding.presetId, undefined, formalLightingZone(container.templateKind))
+          return [id, { data, baseline: { ...data, environmentPreset: data.identity, environmentView: data.view } }]
+        } catch (error) {
+          return [id, { issues: [{ message: error instanceof HttpDomainError ? error.message : '无法应用绑定的环境预设。' }] }]
+        }
+      }))
+      return { byContainer: Object.fromEntries(entries) }
+    },
+  }))
   await ctx.inject(['webServer'], scope => registerEnvironmentPresetAdmin(scope)).await()
 }

@@ -5,9 +5,18 @@ export function imageSettingsFor(snapshot, containerId) {
 }
 
 // Each layout owns its subscriptions. Updating a viewport preserves its model buffers and camera.
-export function watchImageSettings(initial, slots, signal) {
-  let snapshot = initial
+export function watchImageSettings(initial, slots, signal, subscribe = true) {
+  let snapshot
   let pending
+  function apply(next) {
+    for (const [instance, { containerId }] of slots) {
+      const before = imageSettingsFor(snapshot, containerId)
+      const after = imageSettingsFor(next, containerId)
+      if (after.smaa !== before.smaa || after.bloom !== before.bloom) instance.setImageAdjustments(after)
+    }
+    snapshot = next
+  }
+  apply(initial)
   async function refresh() {
     if (signal.aborted) return
     pending?.abort()
@@ -20,26 +29,28 @@ export function watchImageSettings(initial, slots, signal) {
       if (!response.ok && response.status !== 404) return
       const next = response.ok ? await response.json() : null
       if (signal.aborted || request.signal.aborted || (next && !Array.isArray(next.containers))) return
-      for (const [instance, { containerId }] of slots) {
-        const before = imageSettingsFor(snapshot, containerId)
-        const after = imageSettingsFor(next, containerId)
-        if (after.smaa !== before.smaa || after.bloom !== before.bloom) instance.setImageAdjustments(after)
-      }
-      snapshot = next
+      apply(next)
     } catch {
       // A temporary outage leaves the current image on screen until the next refresh.
     } finally {
       if (pending === request) pending = undefined
     }
   }
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-image-adjustments') : null
-  channel?.addEventListener('message', refresh, { signal })
+  const channel = subscribe && typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-image-adjustments') : null
+  channel?.addEventListener('message', refresh, { signal: signal })
   const refreshVisible = () => { if (!document.hidden) void refresh() }
   document.addEventListener('visibilitychange', refreshVisible, { signal })
   const timer = setInterval(refreshVisible, 15000)
   signal.addEventListener('abort', () => {
-    clearInterval(timer)
     channel?.close()
+    clearInterval(timer)
   }, { once: true })
   void refresh()
+  return {
+    refresh,
+    update(next) {
+      pending?.abort()
+      apply(next)
+    },
+  }
 }

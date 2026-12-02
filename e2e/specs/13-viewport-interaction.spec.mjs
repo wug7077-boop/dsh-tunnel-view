@@ -460,12 +460,19 @@ test('AC-B2.5 插件管理热停用，画布保持原位并恢复基础单击 @p
   const card = settings.locator('[data-plugin="viewport-interaction"]')
   await expect(card.locator('.plugin-badge')).toHaveText('运行中')
   settings.once('dialog', dialog => dialog.accept())
+  // Hold the membership refresh so the watcher observes the real 404 first.
+  const releaseLayout = Promise.withResolvers()
+  await page.route('**/twin/api/formal-scene?layout=*', async route => {
+    await releaseLayout.promise
+    await route.continue()
+  }, { times: 1 })
   monitor.expectStatus('GET', api, 404)
-  await card.getByRole('button', { name: '停用 视口交互', exact: true }).click({ timeout: 8000 })
-  await expect(card.locator('.plugin-badge')).toHaveText('已停用')
-  // 不发配置广播，前台轮询或恢复可见时的读取须检测到真实 404。
-  await page.bringToFront()
-  await expect(board).not.toHaveAttribute('data-interaction-revision', /.+/, { timeout: 18_000 })
+  try {
+    await card.getByRole('button', { name: '停用 视口交互', exact: true }).click({ timeout: 8000 })
+    await expect(card.locator('.plugin-badge')).toHaveText('已停用')
+    await page.bringToFront()
+    await expect(board).not.toHaveAttribute('data-interaction-revision', /.+/, { timeout: 18_000 })
+  } finally { releaseLayout.resolve() }
   expect((await call(base, viewportInteractionModuleUrl)).status).toBe(404)
   expect(await readScene(base, 'layout-overview')).not.toHaveProperty('viewportInteraction')
   await clickAt(page, overlap)
