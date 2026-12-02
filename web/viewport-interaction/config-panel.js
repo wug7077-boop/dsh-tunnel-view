@@ -137,11 +137,9 @@ export function mountPluginConfigPanel(host, options) {
   return mountInstances(host, options, 'viewport-interaction', mountEditor)
 }
 
-function mountEditor(container, instance, signal, updated) {
+function mountEditor(container, instance, active, updated) {
   const path = '/instances/' + encodeURIComponent(instance.id)
-  if (signal.aborted) return
-  const lifetime = new AbortController()
-  const active = AbortSignal.any([signal, lifetime.signal])
+  if (active.aborted) return
   const template = element('template', { innerHTML: markup })
   const form = template.content.firstElementChild
   const get = selector => form.querySelector(selector)
@@ -349,9 +347,5 @@ function mountEditor(container, instance, signal, updated) {
   updateActions()
   show('')
   void loadCandidates()
-  return () => {
-    lifetime.abort()
-    style.remove()
-    form.remove()
-  }
+  return setRevision
 }

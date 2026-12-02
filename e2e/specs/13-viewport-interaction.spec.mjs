@@ -922,3 +922,22 @@ test('交互插槽换绑与停用在已开大屏保留镜头和画布 @packed @w
   expect(await documentIdentity(page)).toEqual(document)
   await expect(canvas).toHaveAttribute('data-e2e-kept', 'yes')
 })
+
+test('重命名交互实例更新修订并保留未提交的策略 @packed', async ({ page }) => {
+  const row = await data(api + '/instances', 'POST', { name: '待重命名交互' })
+  const path = api + '/instances/' + row.id
+  await page.goto(detailUrl('config'))
+  await page.getByLabel('选择实例').selectOption(row.id)
+  const mode = configChoice(configForm(page), 'mode', 'block')
+  await mode.check()
+  await page.getByLabel('实例名称').fill('已重命名交互')
+  await page.getByRole('button', { name: '重命名' }).click()
+  await expect(page.getByLabel('选择实例').locator('option:checked')).toHaveText('已重命名交互')
+  const renamed = await data(path)
+  expect(renamed.config.mode).toBe('skip')
+  await expect(configRevision(page)).toHaveText(`修订 ${renamed.revision}`)
+  await expect(mode).toBeChecked()
+  await configForm(page).getByRole('button', { name: '保存配置', exact: true }).click()
+  await expect(configFeedback(page)).toHaveText('配置已保存。')
+  expect((await data(path)).config.mode).toBe('block')
+})

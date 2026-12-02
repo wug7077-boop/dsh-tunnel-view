@@ -45,8 +45,11 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     try {
       allowOrigin(req)
       const path = new URL(req.url ?? '/', 'http://localhost').pathname.slice(imageAdjustmentsPath.length)
-      if (!path && req.method !== 'GET') throw new HttpDomainError(405, '生效快照仅支持读取。')
-      res.end(JSON.stringify(path ? await manage(req, path) : await read()))
+      if (!path && req.method !== 'GET') {
+        res.setHeader('allow', 'GET')
+        throw new HttpDomainError(405, '生效快照仅支持读取。')
+      }
+      res.end(JSON.stringify(path ? await manage(req, res, path) : await read()))
     } catch (error) {
       res.statusCode = error instanceof HttpDomainError ? error.status : 500
       res.end(JSON.stringify({ message: error instanceof HttpDomainError ? error.message : '图像调整操作失败。' }))

@@ -10,6 +10,7 @@ import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
+import { parseViewportInteractionConfig, resolveViewportInteractionConfig } from '../dist/viewport-interaction-rules.js'
 import { viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
 const emptyCandidates = { assetsAvailable: false, metaModels: [], models: [], placements: [] }
@@ -70,6 +71,11 @@ test('公开插件可独立装卸，防止并发重复装配并随正式容器�
   assert.equal(mounted.filter(result => result.status === 'fulfilled').length, 1)
   assert.match(mounted.find(result => result.status === 'rejected').reason.message, /请勿重复挂载/)
   assert.equal(routes.size, 5)
+
+  const wrongMethod = await exchange('/bindings/missing', 'POST')
+  assert.equal(wrongMethod.status, 405)
+  assert.equal(wrongMethod.headers.get('allow'), 'GET, PUT, DELETE')
+  assert.equal(wrongMethod.headers.get('cache-control'), 'no-store')
 
   const { containers, ...snapshot } = await request()
   assert.deepEqual(containers, [])
@@ -159,6 +165,16 @@ test('全局策略和覆盖迁移为独立实例，保存并发冲突与绑定�
   const responses = await Promise.all([exchange(path,'PUT',draft),exchange(path,'PUT',draft)])
   assert.deepEqual(responses.map(r => r.status).sort(),[200,409])
   assert.deepEqual((await service.read('a')).config.rules,draft.config.rules)
+  const refreshed = await request()
+  assert.ok(refreshed.revision > 7)
+  // Reproduce the previous board's refresh path, which only knows config.containerOverrides.
+  const legacy = parseViewportInteractionConfig(refreshed.config)
+  assert.deepEqual(legacy.containerOverrides, { a: { selectionGranularity: 'segment', focusEnabled: false }, b: { maxDistance: 250 } })
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').mode, 'block')
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').selectionGranularity, 'segment')
+  assert.equal(resolveViewportInteractionConfig(legacy, 'a').focus.enabled, false)
+  assert.equal(resolveViewportInteractionConfig(legacy, 'b').focus.maxDistance, 250)
+  assert.deepEqual(refreshed.containerConfigs.a.rules, draft.config.rules)
   const current = await request(path)
   await request(path,'DELETE',{ expectRevision: current.revision },409)
   await request('/orphans/cleanup','POST',{})

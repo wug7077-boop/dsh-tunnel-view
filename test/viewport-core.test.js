@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { access, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { registerHooks } from 'node:module'
 import test, { after } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
@@ -411,4 +416,21 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
     assert.doesNotMatch(formal, marker)
     assert.doesNotMatch(verification, marker)
   }
+})
+
+test('增量构建清理旧根模块并生成插件目录内的替代文件', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'viewport-build-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await symlink(fileURLToPath(web), join(dir, 'web'), 'dir')
+  const output = join(dir, 'dist/web')
+  await mkdir(output, { recursive: true })
+  const obsolete = ['config-panel.js', 'config-panel.css', 'viewport-extension.js']
+  for (const name of obsolete) await writeFile(join(output, name), 'previous build')
+  const buildScript = fileURLToPath(new URL('../scripts/build/build-viewport.mjs', import.meta.url))
+  execFileSync(process.execPath, [buildScript], { cwd: dir })
+  for (const name of obsolete) {
+    await assert.rejects(access(join(output, name)), { code: 'ENOENT' })
+    await access(join(output, 'viewport-interaction', name))
+  }
+  await access(join(output, 'image-adjustments/config-panel.js'))
 })

@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { ensureContainerConfigRegistry } from './container-config-registry.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
@@ -34,23 +34,32 @@ export function registerInstanceManagement(ctx: Context, id: string, title: stri
     cleanupContainerBinding: containerId => store.removeBinding(containerId),
   }))
   function fail(status: number, message: string): never { throw new HttpDomainError(status, message) }
-  return async (req: IncomingMessage, path: string) => {
-    const method = req.method
+  return async (req: IncomingMessage, res: ServerResponse, path: string) => {
+    const method = req.method ?? 'GET'
     const input = () => readInput(req, 64 * 1024)
     const parts = path.split('/').slice(1).map(decodeURIComponent)
     const [area, key, action] = parts
-    if (area === 'instances') {
-      if (parts.length === 1 && method === 'POST') return store.saveInstance(undefined, await input())
-      if (parts.length <= 2 && method === 'GET') {
-        const { instances } = await store.snapshot()
-        return key ? instances.find(instance => instance.id === key) ?? fail(404, '找不到实例。') : instances
-      }
-      if (key && parts.length === 2) {
-        if (method === 'PUT' || method === 'PATCH') return store.saveInstance(key, await input())
-        if (method === 'DELETE') { await store.removeInstance(key, (await input()).expectRevision); return null }
-      }
-      if (key && parts.length === 3 && action === 'copy' && method === 'POST') return store.saveInstance(key, await input(), true)
-    } else if (area === 'bindings' && parts.length === 2 && key) {
+    function allow(...methods: string[]) {
+      if (methods.includes(method)) return
+      res.setHeader('allow', methods.join(', '))
+      fail(405, '此接口不支持该操作。')
+    }
+    if (area === 'instances' && parts.length === 1) {
+      allow('GET', 'POST')
+      return method === 'POST' ? store.saveInstance(undefined, await input()) : (await store.snapshot()).instances
+    }
+    if (area === 'instances' && key && parts.length === 2) {
+      allow('GET', 'PUT', 'PATCH', 'DELETE')
+      if (method === 'GET') return (await store.snapshot()).instances.find(instance => instance.id === key) ?? fail(404, '找不到实例。')
+      if (method === 'DELETE') { await store.removeInstance(key, (await input()).expectRevision); return null }
+      return store.saveInstance(key, await input())
+    }
+    if (area === 'instances' && key && action === 'copy' && parts.length === 3) {
+      allow('POST')
+      return store.saveInstance(key, await input(), true)
+    }
+    if (area === 'bindings' && key && parts.length === 2) {
+      allow('GET', 'PUT', 'DELETE')
       if (!await directory().hasContainer(key)) fail(404, '找不到正式容器。')
       if (method === 'GET') return binding(key)
       if (method === 'PUT') {
@@ -62,13 +71,14 @@ export function registerInstanceManagement(ctx: Context, id: string, title: stri
         }
         return saved
       }
-      if (method === 'DELETE') {
-        const { expectRevision } = await input()
-        if (expectRevision === undefined) fail(400, '请提供绑定修订。')
-        await store.removeBinding(key, expectRevision)
-        return null
-      }
-    } else if ((path === '/orphans' && method === 'GET') || (path === '/orphans/cleanup' && method === 'POST')) {
+      const { expectRevision } = await input()
+      if (expectRevision === undefined) fail(400, '请提供绑定修订。')
+      await store.removeBinding(key, expectRevision)
+      return null
+    }
+    if (path === '/orphans' || path === '/orphans/cleanup') {
+      allow(path === '/orphans' ? 'GET' : 'POST')
+      if (method === 'POST' && (req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0)) await input()
       const dir = directory()
       const { bindings } = await store.snapshot()
       const ids = new Set((await dir.listContainers()).map(c => c.id))
@@ -83,7 +93,7 @@ export function registerInstanceManagement(ctx: Context, id: string, title: stri
         return removed
       }
       return orphans
-    } else fail(404, '找不到管理接口。')
-    fail(405, '此接口不支持该操作。')
+    }
+    fail(404, '找不到管理接口。')
   }
 }

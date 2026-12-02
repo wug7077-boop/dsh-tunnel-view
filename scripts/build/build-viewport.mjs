@@ -1,8 +1,11 @@
-import { copyFile, mkdir } from 'node:fs/promises'
+import { copyFile, mkdir, rm } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 // The native ESM entry imports ./three.core.min.js. Both URLs must survive packaging.
 await mkdir('dist/web', { recursive: true })
+for (const name of ['config-panel.js', 'config-panel.css', 'viewport-extension.js']) {
+  await rm('dist/web/' + name, { force: true })
+}
 const moduleUrl = import.meta.resolve('three')
 for (const name of ['three.module.min.js', 'three.core.min.js']) {
   await copyFile(new URL(name, moduleUrl), 'dist/web/' + name)

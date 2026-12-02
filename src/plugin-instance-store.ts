@@ -54,33 +54,43 @@ export async function openPluginInstanceStore<T extends Input>(db: PluginStorage
   const marks = columns.map(() => '?').join(',')
   const insert = (q: Query, id: string, name: string, values: Values, revision: number) =>
     q(`INSERT INTO ${instances} (id,name,${columns},revision) VALUES (?,?,${marks},?) RETURNING *`, [id, name, ...values, revision])
-  try {
-    await db.transaction(async q => {
-      if (db.remote) {
-        await q("SELECT pg_advisory_xact_lock(hashtext('tunnel_view.plugin_instances.init'))")
-        await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
-      }
-      await q(`CREATE TABLE IF NOT EXISTS ${instances} (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
-        ${Object.entries(schema.columns).map(([name, type]) => name + ' ' + type + ' NOT NULL').join(',')},
-        revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-      await q(`CREATE TABLE IF NOT EXISTS ${bindings} (container_id TEXT PRIMARY KEY,
-        instance_id TEXT NOT NULL REFERENCES ${instances}(id) ON DELETE RESTRICT, enabled BOOLEAN NOT NULL,
-        revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-      await q(`CREATE TABLE IF NOT EXISTS ${clock} (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)`)
-      if ((await q(`SELECT id FROM ${clock}`)).length) return
-      let revision = 1
-      if (!(await q(`SELECT id FROM ${instances} LIMIT 1`)).length) {
-        for (const seed of await schema.seed(q, db.remote)) {
-          await insert(q, seed.id, seed.name, seed.values, seed.revision ?? 1)
-          revision = Math.max(revision, seed.revision ?? 1)
-          for (const binding of seed.bindings ?? []) {
-            await q(`INSERT INTO ${bindings} (container_id,instance_id,enabled,revision) VALUES (?,?,TRUE,?)`,
-              [binding.id, seed.id, binding.revision])
-            revision = Math.max(revision, binding.revision)
-          }
+  const schemaExists = "SELECT 1 FROM pg_namespace WHERE nspname = 'tunnel_view'"
+  const initialize = async (q: Query) => {
+    if (db.remote) {
+      await q("SELECT pg_advisory_xact_lock(hashtext('tunnel_view.plugin_instances.init'))")
+      if (!(await q(schemaExists)).length) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+      const [tables] = await q('SELECT to_regclass(?) AS instances, to_regclass(?) AS bindings, to_regclass(?) AS clock',
+        [instances, bindings, clock])
+      if (tables.instances && tables.bindings && tables.clock && (await q(`SELECT id FROM ${clock} WHERE id=1`)).length) return
+    }
+    await q(`CREATE TABLE IF NOT EXISTS ${instances} (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+      ${Object.entries(schema.columns).map(([name, type]) => name + ' ' + type + ' NOT NULL').join(',')},
+      revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+    await q(`CREATE TABLE IF NOT EXISTS ${bindings} (container_id TEXT PRIMARY KEY,
+      instance_id TEXT NOT NULL REFERENCES ${instances}(id) ON DELETE RESTRICT, enabled BOOLEAN NOT NULL,
+      revision INTEGER NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+    await q(`CREATE TABLE IF NOT EXISTS ${clock} (id INTEGER PRIMARY KEY, revision INTEGER NOT NULL)`)
+    if ((await q(`SELECT id FROM ${clock}`)).length) return
+    let revision = 1
+    if (!(await q(`SELECT id FROM ${instances} LIMIT 1`)).length) {
+      for (const seed of await schema.seed(q, db.remote)) {
+        await insert(q, seed.id, seed.name, seed.values, seed.revision ?? 1)
+        revision = Math.max(revision, seed.revision ?? 1)
+        for (const binding of seed.bindings ?? []) {
+          await q(`INSERT INTO ${bindings} (container_id,instance_id,enabled,revision) VALUES (?,?,TRUE,?)`,
+            [binding.id, seed.id, binding.revision])
+          revision = Math.max(revision, binding.revision)
         }
       }
-      await q(`INSERT INTO ${clock} VALUES (1,?)`, [revision])
+    }
+    await q(`INSERT INTO ${clock} VALUES (1,?)`, [revision])
+  }
+  try {
+    await db.transaction(initialize).catch(async error => {
+      // Another plugin may commit the shared namespace while CREATE SCHEMA waits on its transaction.
+      if (!db.remote || error.code !== '23505' || error.constraint !== 'pg_namespace_nspname_index') throw error
+      if (!(await db.transaction(q => q(schemaExists), true)).length) throw error
+      await db.transaction(initialize)
     })
   } catch (error) { await db.close(); throw error }
 

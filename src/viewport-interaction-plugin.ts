@@ -11,7 +11,7 @@ import { sceneAssetsService } from './scene-assets-contract.js'
 import {
   viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService,
   viewportTelemetryLevels,
-  type ViewportInteractionCandidates,
+  type ViewportInteractionCandidates, type ViewportInteractionConfig, type ViewportInteractionOverride,
   type ViewportInteractionSnapshot, type ViewportTelemetryEntry, type ViewportTelemetryLevel,
 } from './viewport-interaction-contract.js'
 import { viewportInteractionArchitecture, viewportInteractionTopology } from './viewport-interaction-detail-diagrams.js'
@@ -106,6 +106,22 @@ function createTelemetryBuffer() {
   }
 }
 
+// Earlier boards resolve these three per-container fields from the root config.
+function legacyOverrides(base: ViewportInteractionConfig, policies: Record<string, ViewportInteractionConfig | null>) {
+  const entries: [string, ViewportInteractionOverride][] = []
+  for (const [id, policy] of Object.entries(policies)) {
+    if (!policy) continue
+    const override: ViewportInteractionOverride = {}
+    if (policy.selectionGranularity !== base.selectionGranularity) override.selectionGranularity = policy.selectionGranularity
+    if (policy.focus.enabled !== base.focus.enabled) override.focusEnabled = policy.focus.enabled
+    if (policy.focus.maxDistance !== base.focus.maxDistance && policy.focus.maxDistance >= base.focus.minDistance) {
+      override.maxDistance = policy.focus.maxDistance
+    }
+    if (Object.keys(override).length) entries.push([id, override])
+  }
+  return Object.fromEntries(entries)
+}
+
 type Handler = (req: IncomingMessage, url: URL) => unknown
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
@@ -124,7 +140,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     const policies = new Map(instances.map(row => [row.id, row.config]))
     const fallback = policies.get('default') ?? defaultViewportInteractionConfig()
     const containerConfigs = Object.fromEntries(bindings.map(row => [row.containerId, row.enabled ? policies.get(row.instanceId)! : null]))
-    const config = containerId && Object.hasOwn(containerConfigs, containerId) ? containerConfigs[containerId] : fallback
+    const config = containerId && Object.hasOwn(containerConfigs, containerId)
+      ? containerConfigs[containerId] : { ...fallback, containerOverrides: legacyOverrides(fallback, containerConfigs) }
     return { revision, config: config ?? defaultViewportInteractionConfig(), containerConfigs, extensionModuleUrl: config ? viewportInteractionModuleUrl : null }
   }
   ctx.provide(viewportInteractionService, { read })
@@ -154,7 +171,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       const path = url.pathname.replace(/\/$/, '')
       const methods = (path === viewportInteractionPath || path.startsWith(viewportInteractionPath + '/'))
         && routes.get(path.slice(viewportInteractionPath.length))
-      if (!methods) return json(200, await manage(req, path.slice(viewportInteractionPath.length)), 'ok')
+      if (!methods) return json(200, await manage(req, res, path.slice(viewportInteractionPath.length)), 'ok')
       const method = req.method ?? 'GET'
       if (!Object.hasOwn(methods, method)) {
         res.setHeader('allow', Object.keys(methods).join(', '))
