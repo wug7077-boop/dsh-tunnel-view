@@ -41,7 +41,7 @@
 | 模块 | 输入和调用方向 |
 | --- | --- |
 | Admin 和浏览器场景 | 页面由对应插件注册受保护的 HTTP 路由。验证与正式场景各自启停，各自注册路由并复用基础样式，导航按当前装配显示。两个场景各用一个视口入口，同建于视口内核。[页面注册](../../src/admin-pages.ts) · [视口内核](../../web/viewport-core.js) · [正式视口](../../web/scene-viewport.js) · [验证视口](../../web/verification-viewport.js) |
-| 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。桩号与段范围计算接收显式输入。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
+| 线路 | 由主插件提供 `tunnelLineSnapshots`，线路查询与空间定位读取同一份快照。`L3:line` 在读取时按线路叠加里程标定。主插件拥有受保护的 `/twin/api/mileage-config`，GET 返回生效配置和快照基线，PUT、DELETE 以 `expectRevision` 比较修订，POST 到 `/preview` 只试算。仓储复用 `plugin-storage`，SQLite 与 PostgreSQL 各用独立表 `mileage_calibrations`，后者位于 `tunnel_view` schema。[线路读取](../../src/line-snapshot.ts) · [查询](../../src/linear-span-query.ts) · [投影](../../src/linear-span.ts) |
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过可选的 `tunnelTerrain` 读取容器地形。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 主插件注册页面和路由，通过环境服务读写预设，通过正式和验证目录办理容器绑定。正式或验证插件停用时，可按原绑定文件配置离线引用检查，避免删除仍被引用的预设。[预设管理](../../src/environment-preset-admin.ts) |

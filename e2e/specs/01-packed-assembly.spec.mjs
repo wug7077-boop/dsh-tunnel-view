@@ -107,7 +107,8 @@ test('弯曲着色器仅进入地形扩展，验证视口不含正式实现标�
 
 test('B legacy-bundle：元模型页、装配管理与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {
   const lineDomain = ['/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration',
-    '/twin/line-diagnostics', '/twin/api/lines', '/twin/api/linear-spans']
+    '/twin/line-diagnostics', '/twin/api/lines', '/twin/api/linear-spans',
+    '/twin/api/mileage-config', '/twin/mileage-calibration/mileage-calibration.css']
   const compatible = ['/twin/meta-models', '/twin/assembly-management', '/twin/scene-overview']
   const [absent, present] = await Promise.all([probe(context.hosts.b.origin, lineDomain), probe(context.hosts.b.origin, compatible)])
   await record(testInfo, 'B 路由矩阵', [...absent, ...present])

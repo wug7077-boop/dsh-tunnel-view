@@ -26,6 +26,7 @@ const lineDomain = [
   '/twin/admin', '/twin/admin/', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
   '/twin/line-query/line-query.js', '/twin/segment-layout/segment-layout.js', '/twin/mileage-calibration/mileage-calibration.js',
   '/twin/line-diagnostics/line-diagnostics.js', '/twin/admin-assets/layout-csv.js', '/twin/admin-assets/query.js',
+  '/twin/api/mileage-config', '/twin/mileage-calibration/mileage-calibration.css',
   '/twin/api/lines', '/twin/api/linear-spans', '/twin/api/chainage', '/twin/api/segment-detail', '/twin/api/mileage-calibration',
   '/twin/api/reference-point', '/twin/api/linear-bend-config',
 ]

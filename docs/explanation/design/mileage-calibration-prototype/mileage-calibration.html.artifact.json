@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "线路里程标定 · 编辑与试算",
+  "entry": "docs/explanation/design/mileage-calibration-prototype/mileage-calibration.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "mileage-calibration.css"
+  ],
+  "createdAt": "2026-12-02T08:22:00.900Z",
+  "updatedAt": "2026-12-02T08:22:00.900Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "metadata": {
+    "brief": {
+      "text": "1440×900 双栏标定编辑与零落库试算，390×844 单列，沿用工作台白瓷系统。",
+      "assumptions": [
+        "原型采用合成线路数据与简化导航。"
+      ]
+    }
+  }
+}

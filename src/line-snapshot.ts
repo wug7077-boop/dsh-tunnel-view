@@ -6,6 +6,7 @@ import { projectLinearSpans, type LinearSpanCenterlineDto, type LinearSpanDiagno
 import type { LineDirectoryEntry, TunnelLineSnapshots } from './linear-span-query.js'
 import type { LinearBendConfig, PositioningConflict, PositioningResolution, SegmentLengthSource } from './linear-span-input.js'
 import { normalizeCalibration, type MileageConfig } from './mileage.js'
+import type { MileageConfigRow, MileageConfigStore } from './mileage-config-store.js'
 import type { ReferencePointRecord } from './reference-point.js'
 
 interface Segment {
@@ -181,7 +182,28 @@ async function readLineSnapshot(file: string): Promise<NamedLineSnapshot> {
   return { name: data.name?.trim() ?? `线路 #${lineTagId}`, projectionInput, referencePoints, bendConfig: bend?.config }
 }
 
-export async function loadLineSnapshots(files: readonly string[]): Promise<TunnelLineSnapshots> {
+export type LineBaseline = Pick<NamedLineSnapshot, 'name' | 'projectionInput'>
+
+export function applyMileageOverride(input: ProjectLinearSpanInput, row: MileageConfigRow | null) {
+  if (!row) return input
+  return {
+    ...input,
+    mileage: {
+      calibration: row.calibration,
+      thresholds: { mismatchMeters: row.mismatchMeters },
+      names: input.segmentNames ?? input.mileage?.names ?? new Map<number, string>(),
+    },
+    revision: createHash('sha256').update(`${input.revision}:mileage:${row.revision}:${row.updatedAt}`).digest('hex'),
+  }
+}
+
+function directoryEntry(name: string, input: ProjectLinearSpanInput): LineDirectoryEntry {
+  const line = projectLinearSpans(input)
+  const status = !line.ok ? 'layout-conflict' : hasUsableMileage(line) ? 'ready' : 'mileage-unavailable'
+  return { lineTagId: input.lineTagId, name, status }
+}
+
+export async function loadLineSnapshots(files: readonly string[], mileageStore?: Pick<MileageConfigStore, 'get'>) {
   const snapshots = new Map<number, NamedLineSnapshot>()
   for (const snapshot of await Promise.all(files.map(readLineSnapshot))) {
     const { lineTagId } = snapshot.projectionInput
@@ -190,14 +212,27 @@ export async function loadLineSnapshots(files: readonly string[]): Promise<Tunne
     }
     snapshots.set(lineTagId, snapshot)
   }
-  return {
-    read: id => snapshots.get(id)?.projectionInput ?? null,
-    readBendConfig: id => snapshots.get(id)?.bendConfig,
-    readReferencePoint: (lineTagId, tagId) => snapshots.get(lineTagId)?.referencePoints.get(tagId),
-    list: () => Array.from(snapshots, ([lineTagId, { name, projectionInput }]): LineDirectoryEntry => {
-      const line = projectLinearSpans(projectionInput)
-      const status = !line.ok ? 'layout-conflict' : hasUsableMileage(line) ? 'ready' : 'mileage-unavailable'
-      return { lineTagId, name, status }
-    }).sort((left, right) => left.lineTagId - right.lineTagId),
+  const lines = Array.from(snapshots.values()).sort((left, right) =>
+    left.projectionInput.lineTagId - right.projectionInput.lineTagId)
+  const base = {
+    readBaseline: (id: number): LineBaseline | null => snapshots.get(id) ?? null,
+    readBendConfig: (id: number) => snapshots.get(id)?.bendConfig,
+    readReferencePoint: (id: number, tagId: number) => snapshots.get(id)?.referencePoints.get(tagId),
   }
+  if (!mileageStore) return {
+    ...base,
+    read: (id: number) => snapshots.get(id)?.projectionInput ?? null,
+    list: () => lines.map(line => directoryEntry(line.name, line.projectionInput)),
+  } satisfies TunnelLineSnapshots & typeof base
+
+  const effective = async (line: NamedLineSnapshot) =>
+    applyMileageOverride(line.projectionInput, await mileageStore.get(line.projectionInput.lineTagId))
+  return {
+    ...base,
+    read: async (id: number) => {
+      const line = snapshots.get(id)
+      return line ? effective(line) : null
+    },
+    list: () => Promise.all(lines.map(async line => directoryEntry(line.name, await effective(line)))),
+  } satisfies TunnelLineSnapshots & typeof base
 }
