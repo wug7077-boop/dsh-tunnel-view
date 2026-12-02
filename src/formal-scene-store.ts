@@ -79,6 +79,10 @@ function ownerExited(owner: string, namespace: string | null) {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
 }
 
+// 同一进程中的仓储共享回调状态。释放失败时记住对应代号和令牌，供后续恢复接管。
+const settledClaims = new Map<string, { generation: string; databaseUrl: string }>()
+const pendingOwners = new Set<string>()
+
 function trySidecarLock(lock: DatabaseSync) {
   try { lock.exec('BEGIN IMMEDIATE'); return true }
   catch (error) {
@@ -222,7 +226,10 @@ export async function openFormalSceneStore(config: {
   let closing: Promise<void> | undefined
   const closeHandles = () => closing ??= Promise.all([db.close(), lockPool?.end()]).then(() => {})
   type Job = { id: string; revision: number; generation: string; required: string[] }
-  async function cleanup(job: Job) {
+  function pendingJob(row: Row): Job {
+    return { id: String(row.id), revision: Number(row.revision), generation: String(row.cleanup_generation), required: parse(row.cleanup_plugins) }
+  }
+  async function cleanup(job: Job, quiescedOwner?: string) {
     if (closed || running.has(job.generation)) return false
     running.add(job.generation)
     const owner = [namespace ?? 'unknown', process.pid, randomUUID()].join('|')
@@ -233,13 +240,20 @@ export async function openFormalSceneStore(config: {
     async function cleanOwned(finish: () => Promise<unknown> = deleteRow) {
       if (closed || lost) return false
       const claimed = await write(async q => {
-        const [current] = await q(`SELECT cleanup_owner FROM ${containersTable} WHERE ${fence}`, key)
+        const [current] = await q(`SELECT cleanup_owner FROM ${containersTable} WHERE ${fence}${db.remote ? ' FOR UPDATE' : ''}`, key)
         if (!current) return 'gone'
-        if (lockPool && current.cleanup_owner && !ownerExited(String(current.cleanup_owner), namespace)) return 'busy'
+        const previous = current.cleanup_owner === null ? null : String(current.cleanup_owner)
+        if (quiescedOwner !== undefined && previous !== quiescedOwner) return 'busy'
+        if (lockPool && previous && settledClaims.get(previous)?.generation !== job.generation) {
+          if (pendingOwners.has(previous)) return 'busy'
+          if (previous !== quiescedOwner && !ownerExited(previous, namespace)) return 'busy'
+        }
         await q(`UPDATE ${containersTable} SET cleanup_owner=? WHERE ${fence}`, [owner, ...key])
-        return 'claimed'
+        return { previous }
       })
-      if (claimed !== 'claimed') return claimed === 'gone'
+      if (typeof claimed === 'string') return claimed === 'gone' && quiescedOwner === undefined
+      if (claimed.previous) settledClaims.delete(claimed.previous)
+      let deleted = false
       try {
         if (closed || lost) return false
         const plugins = registry()
@@ -254,16 +268,25 @@ export async function openFormalSceneStore(config: {
         }
         if (closed || lost) return false
         await finish()
+        deleted = true
         return true
       } catch (error) {
         fail(503, error instanceof Error ? error.message : '容器绑定清理失败。')
       } finally {
         // 进入此处时所有已经开始的回调均已结算，此时才能解除持久隔离。
-        await write(q => q(`UPDATE ${containersTable} SET cleanup_owner=NULL WHERE ${fence} AND cleanup_owner=?`, [...key, owner]))
+        if (!deleted) {
+          try {
+            await write(q => q(`UPDATE ${containersTable} SET cleanup_owner=NULL WHERE ${fence} AND cleanup_owner=?`, [...key, owner]))
+          } catch (error) {
+            if ('databaseUrl' in target) settledClaims.set(owner, { generation: job.generation, databaseUrl: target.databaseUrl })
+            throw error
+          }
+        }
       }
     }
     try {
       if (lockPool) {
+        pendingOwners.add(owner)
         const client = await lockPool.connect()
         const onLoss = () => { lost = true }
         client.on('error', onLoss)
@@ -298,6 +321,7 @@ export async function openFormalSceneStore(config: {
         if (finished) await rm(path, { force: true })
       }
     } finally {
+      pendingOwners.delete(owner)
       running.delete(job.generation)
       if (closed && !running.size) await closeHandles()
     }
@@ -384,10 +408,22 @@ export async function openFormalSceneStore(config: {
       if (!await cleanup(job)) fail(503, '容器绑定正在清理。')
       return { deleted: true }
     },
+    /** 调用方须先确认旧宿主已停止执行钩子。代号和所有者取自核实过的墓碑；已变化或仍被持锁时返回 false。 */
+    async recoverQuiescedClaim(id: string, generation: string, owner: string) {
+      if (!generation || !owner) return false
+      const [row] = await db.transaction(q => q(`SELECT id,revision,cleanup_generation,cleanup_plugins FROM ${containersTable}
+        WHERE id=? AND deleting=TRUE AND cleanup_generation=? AND cleanup_owner=?`, [id, generation, owner]), true)
+      return row ? cleanup(pendingJob(row), owner) : false
+    },
     async recover(background = false) {
-      const pending = await db.transaction(q => q(`SELECT id,revision,cleanup_generation,cleanup_plugins FROM ${containersTable} WHERE deleting=TRUE`), true)
-      const jobs = pending.filter(row => !running.has(String(row.cleanup_generation))).map(row => cleanup({ id: String(row.id), revision: Number(row.revision),
-        generation: String(row.cleanup_generation), required: parse(row.cleanup_plugins) }))
+      // 只回收本次快照之前已结算的令牌，兼容另一宿主已经完成显式恢复的情况。
+      const settled = [...settledClaims].filter(([, claim]) => 'databaseUrl' in target && claim.databaseUrl === target.databaseUrl)
+      const pending = await db.transaction(q => q(`SELECT id,revision,cleanup_generation,cleanup_owner,cleanup_plugins FROM ${containersTable} WHERE deleting=TRUE`), true)
+      if (settled.length) {
+        const owners = new Set(pending.map(row => row.cleanup_owner))
+        for (const [token] of settled) if (!owners.has(token)) settledClaims.delete(token)
+      }
+      const jobs = pending.filter(row => !running.has(String(row.cleanup_generation))).map(row => cleanup(pendingJob(row)))
       const completion = Promise.allSettled(jobs)
       if (background) return pending.length === 0
       const results = await completion

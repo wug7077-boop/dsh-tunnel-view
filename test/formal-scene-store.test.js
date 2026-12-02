@@ -137,16 +137,18 @@ async function postgresFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'formal-pg-'))
   const url = new URL(databaseUrl)
   url.pathname = '/' + name
+  const database = new Pool({ connectionString: url.href })
   const config = { storageConfigFile: join(dir, 'storage.json') }
   const stores = []
   t.after(async () => {
     await Promise.all(stores.map(store => store.close()))
+    await database.end()
     await rm(dir, { force: true, recursive: true })
     try { await admin.query('DROP DATABASE ' + name) } finally { await admin.end() }
   })
   await writeFile(config.storageConfigFile, JSON.stringify({ databaseUrl: url.href,
     objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
-  return { admin, name, stores, config }
+  return { admin, database, name, stores, config }
 }
 
 test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提交一方', { skip: !databaseUrl }, async t => {
@@ -184,7 +186,7 @@ test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提
 })
 
 test('PostgreSQL 清理会话超时与连接丢失分别保护正在运行的钩子', { skip: !databaseUrl }, async t => {
-  const { admin, name, stores, config } = await postgresFixture(t)
+  const { admin, database, name, stores, config } = await postgresFixture(t)
   await admin.query(`ALTER DATABASE ${name} SET idle_in_transaction_session_timeout TO '800ms'`)
   let binding, entered, release
   let peerCalls = 0
@@ -232,6 +234,8 @@ test('PostgreSQL 清理会话超时与连接丢失分别保护正在运行的钩
       const { rows: [terminated] } = await admin.query('SELECT pg_terminate_backend($1, 3000) AS ok', [pid])
       assert.equal(terminated.ok, true)
       assert.equal(await backend(), undefined)
+      const { rows: [claim] } = await database.query('SELECT cleanup_owner FROM tunnel_view.scene_containers WHERE id=$1', [c.id])
+      assert.equal(await peer.recoverQuiescedClaim(c.id, c.generation, claim.cleanup_owner), false)
       assert.equal(await peer.recover(), false)
       await assert.rejects(peer.saveContainer(null, { id: c.id, name: '复用' }), { status: 409 })
       assert.equal(peerCalls, 0)
@@ -247,6 +251,68 @@ test('PostgreSQL 清理会话超时与连接丢失分别保护正在运行的钩
     assert.equal(await owner.recover(), true)
     assert.equal(binding, 'replacement')
   })
+})
+
+test('PostgreSQL 钩子结算后释放令牌遇到锁超时，同一进程重试可完成清理', { skip: !databaseUrl }, async t => {
+  const { admin, database, name, stores, config } = await postgresFixture(t)
+  await admin.query(`ALTER DATABASE ${name} SET lock_timeout TO '200ms'`)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let calls = 0
+  const plugins = { list: () => [], describeBindings: async () => [], async cleanupBindings() {
+    if (++calls === 1) {
+      entered.resolve()
+      await release.promise
+      throw Error('首次清理失败')
+    }
+  } }
+  const store = await openFormalSceneStore(config, () => plugins)
+  stores.push(store)
+  const c = await store.saveContainer(null, { name: '重试释放' })
+  const blocker = await database.connect()
+  try {
+    const deleting = store.deleteContainer(c.id, { expectRevision: c.revision })
+    await entered.promise
+    await blocker.query('BEGIN')
+    await blocker.query('SELECT id FROM tunnel_view.scene_directory_state WHERE id=1 FOR UPDATE')
+    release.resolve()
+    await assert.rejects(deleting, { code: '55P03' })
+    const { rows: [pending] } = await blocker.query('SELECT deleting,cleanup_owner FROM tunnel_view.scene_containers WHERE id=$1', [c.id])
+    assert.equal(pending.deleting, true)
+    assert.ok(pending.cleanup_owner)
+  } finally {
+    release.resolve()
+    await blocker.query('ROLLBACK')
+    blocker.release()
+  }
+  assert.equal(await store.recover(), true)
+  assert.equal(calls, 2)
+  const replacement = await store.saveContainer(null, { id: c.id, name: '已恢复' })
+  assert.notEqual(replacement.generation, c.generation)
+})
+
+test('PostgreSQL 旧 UUID 所有者只能按已核实的墓碑代号和令牌显式恢复', { skip: !databaseUrl }, async t => {
+  const { database, stores, config } = await postgresFixture(t)
+  const original = await openFormalSceneStore(config, () => undefined)
+  const c = await original.saveContainer(null, { name: '升级前的容器' })
+  await original.close()
+  const { rows: [claim] } = await database.query(`UPDATE tunnel_view.scene_containers SET deleting=TRUE,cleanup_owner=gen_random_uuid()::text
+    WHERE id=$1 RETURNING cleanup_owner`, [c.id])
+  const owner = claim.cleanup_owner
+  assert.match(owner, /^[a-f0-9-]{36}$/)
+  const cleaned = []
+  const store = await openFormalSceneStore(config, () => ({ list: () => [], async cleanupBindings(id) { cleaned.push(id) } }))
+  stores.push(store)
+  assert.equal(await store.recover(), false)
+  assert.equal(await store.recoverQuiescedClaim(c.id, 'other-generation', owner), false)
+  assert.equal(await store.recoverQuiescedClaim(c.id, c.generation, 'other-owner'), false)
+  assert.deepEqual(cleaned, [])
+  await assert.rejects(store.saveContainer(null, { id: c.id, name: '过早复用' }), { status: 409 })
+  assert.equal(await store.recoverQuiescedClaim(c.id, c.generation, owner), true)
+  assert.deepEqual(cleaned, [c.id])
+  const replacement = await store.saveContainer(null, { id: c.id, name: '已恢复' })
+  assert.notEqual(replacement.generation, c.generation)
+  assert.equal(await store.recoverQuiescedClaim(c.id, c.generation, owner), false)
+  assert.deepEqual(cleaned, [c.id])
 })
 
 test('仅有业务行时补齐目录元数据，旧五格保留原始顺序与非均匀矩形', async t => {
