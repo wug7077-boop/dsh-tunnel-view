@@ -54,11 +54,12 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
   })
   await ctx.inject([environmentService], async scope => {
     if (config?.modules?.formal === false && (formal.environmentBindingsFile || formal.catalogFile || config.formalScene?.stateFile)) {
-      await scope.tunnelSceneEnvironment.importFormalBindings(async () => {
-        const store = await openFormalSceneStore(formal, () => undefined)
-        try { return await (await liveEnvironmentBindings((await store.snapshot()).catalog, formal.environmentBindingsFile)).read() }
-        finally { await store.close() }
-      })
+      const store = await openFormalSceneStore(formal, () => undefined)
+      try {
+        await store.claimEnvironment()
+        await scope.tunnelSceneEnvironment.importFormalBindings(async (preferredFile, defaultCatalogFile) =>
+          (await liveEnvironmentBindings((await store.snapshot()).catalog, preferredFile ?? formal.environmentBindingsFile, defaultCatalogFile)).read(true))
+      } finally { await store.close() }
     }
     for (const provider of offline) scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider(provider))
   }).await()

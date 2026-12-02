@@ -29,8 +29,8 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(formalEnvironmentBindingsService, false)) throw new Error('正式场景插件已在当前作用域装配，请勿重复挂载。')
   const store = await openFormalSceneStore(config ?? {}, () => ctx.get(containerConfigRegistryService, false))
   ctx.effect(() => store.close)
-  const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision }) =>
-    ({ id, name: name.replace('|', '与'), enabled, templateKind, revision }))
+  const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision, generation }) =>
+    ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))
   ctx.provide(formalContainerDirectoryService, {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
     listContainers, hasContainer: store.hasContainer,
@@ -53,8 +53,9 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     }
   }))
   await ctx.inject([environmentService], async scope => {
-    await scope.tunnelSceneEnvironment.importFormalBindings(async () =>
-      (await liveEnvironmentBindings((await store.snapshot()).catalog, config?.environmentBindingsFile)).read())
+    await store.claimEnvironment()
+    await scope.tunnelSceneEnvironment.importFormalBindings(async (preferredFile, defaultCatalogFile) =>
+      (await liveEnvironmentBindings((await store.snapshot()).catalog, preferredFile ?? config?.environmentBindingsFile, defaultCatalogFile)).read(true))
   }).await()
   // 所有服务上线后在后台补清。卸载只停止调度，已进入外部插件的清理由仓储持锁收尾。
   ctx.effect(() => {

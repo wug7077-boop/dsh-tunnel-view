@@ -176,6 +176,43 @@ test('容器绑定与预设删除互斥，正式绑定、验证目录和预设�
   assert.equal((await saved.json()).revision, 4)
 })
 
+async function duplicateSeed(dir) {
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url)))
+  catalog.presets[1].name = catalog.presets[0].name
+  const catalogFile = join(dir, 'duplicates.json')
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  return { catalogFile, pair: catalog.presets.slice(0, 2) }
+}
+
+async function checkDuplicates(service, pair) {
+  for (const p of pair) assert.equal((await service.readOriginal(p.id)).name, p.name)
+  const [a, b] = pair
+  await service.importFormalBindings(async () => ({ revision: 1, containers: pair.map(p => ({ id: p.id, presetId: p.id })) }))
+  const bound = await service.formalBindings()
+  for (const p of pair) assert.equal(bound.find(r => r.id === p.id).presetId, p.id)
+  await assert.rejects(service.saveOriginal({ action: 'create', name: a.name, config: a.config }), { status: 409 })
+  await assert.rejects(service.saveOriginal({ action: 'copy', id: a.id, name: a.name, expectRevision: a.revision }), { status: 409 })
+  const update = await service.saveOriginal({ action: 'update', id: b.id, name: b.name, config: b.config, expectRevision: b.revision })
+  const copy = await service.saveOriginal({ action: 'copy', id: b.id, name: '独立副本', expectRevision: update.revision })
+  await assert.rejects(service.saveOriginal({ action: 'update', id: copy.id, name: b.name, config: b.config, expectRevision: copy.revision }), { status: 409 })
+}
+
+function duplicateDirectory(pair) {
+  const containers = [...pair.map(p => ({ id: p.id, name: p.name })), { id: 'board', name: '大屏' }]
+  return { containers, listContainers: async () => containers, hasContainer: async id => containers.some(c => c.id === id) }
+}
+
+test('SQLite 导入同名历史实例，保留 UUID、名称和绑定', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'environment-duplicates-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { catalogFile, pair } = await duplicateSeed(dir)
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('tunnelFormalContainerDirectory', duplicateDirectory(pair))
+  await ctx.plugin(environment, { catalogFile, stateFile: ':memory:' }).await()
+  await checkDuplicates(ctx.tunnelSceneEnvironment, pair)
+})
+
 const postgres = process.env.TUNNEL_TEST_POSTGRES_URL
 test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产目录', { skip: !postgres }, async t => {
   const { Pool } = await import('pg')
@@ -187,6 +224,7 @@ test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产
   const audit = new Pool({ connectionString: url.href })
   const dir = await mkdtemp(join(tmpdir(), 'environment-pg-'))
   const storageConfigFile = join(dir, 'storage.json')
+  const { catalogFile, pair } = await duplicateSeed(dir)
   const hosts = []
   t.after(async () => {
     for (const ctx of hosts) await ctx.fiber.dispose()
@@ -198,8 +236,8 @@ test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产
   async function open() {
     const ctx = new Context()
     hosts.push(ctx)
-    ctx.provide('tunnelFormalContainerDirectory', { containers: [], listContainers: async () => [], hasContainer: async id => id === 'board' })
-    await ctx.plugin(environment, { storageConfigFile }).await()
+    ctx.provide('tunnelFormalContainerDirectory', duplicateDirectory(pair))
+    await ctx.plugin(environment, { storageConfigFile, catalogFile }).await()
     return ctx.tunnelSceneEnvironment
   }
   const [first, second] = await Promise.all([open(), open()])
@@ -207,11 +245,87 @@ test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产
   const seed = await first.readOriginal(defaultId)
   const copy = await second.saveOriginal({ action: 'copy', name: '正式容器环境', id: defaultId, expectRevision: seed.revision })
   await first.saveBinding('formal', 'board', copy.id, 1, false)
-  const [binding] = await second.formalBindings()
+  const binding = (await second.formalBindings()).find(r => r.id === 'board')
   assert.deepEqual(binding, { id: 'board', presetId: copy.id, revision: 2, enabled: false })
   await assert.rejects(second.deleteOriginal(copy.id, 1), { status: 409 })
   await second.saveBinding('formal', 'board', null, 2)
   await assert.rejects(first.saveBinding('formal', 'board', copy.id, 1), { status: 409 })
   assert.deepEqual(await first.deleteOriginal(copy.id, 1), { id: copy.id })
+  await checkDuplicates(first, pair)
+  const { rows } = await audit.query(`SELECT table_name, column_name, data_type, column_default FROM information_schema.columns
+    WHERE table_schema='tunnel_view' AND table_name IN ('environment_instances','environment_container_bindings')`)
+  const column = (table, name) => rows.find(c => c.table_name === 'environment_' + table && c.column_name === name)
+  assert.equal(column('instances', 'config').data_type, 'jsonb')
+  assert.equal(column('instances', 'is_default').column_default, 'false')
+  assert.equal(column('container_bindings', 'enabled').column_default, 'true')
+  for (const table of ['instances', 'container_bindings']) {
+    assert.equal(column(table, 'revision').column_default, '1')
+    assert.match(column(table, 'updated_at').column_default, /CURRENT_TIMESTAMP/i)
+  }
   assert.equal((await audit.query("SELECT to_regclass('tunnel_view.catalog') AS assets")).rows[0].assets, null)
+})
+
+test('无效、离线及缺失环境音频响应不可缓存', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'environment-audio-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ctx = new Context(), routes = new Map()
+  t.after(() => ctx.fiber.dispose())
+  ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
+  const env = ctx.plugin(environment, { stateFile: ':memory:', ambienceAssetsDir: dir })
+  await env.await()
+  async function check(resource, biome, status) {
+    const response = await resource(new Request('http://localhost/?biome=' + biome))
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+  }
+  const { resource } = routes.get('/twin/api/environment-presets/ambient-audio')
+  await check(resource, 'invalid', 400)
+  await check(resource, 'desert', 404)
+  await env.dispose()
+  await check(resource, 'temperate', 503)
+})
+
+test('升级已有 SQLite 环境库，保留实例配置、修订、停用绑定与容器代号', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = await mkdtemp(join(tmpdir(), 'environment-schema-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const stateFile = join(dir, 'environment.sqlite')
+  const catalog = JSON.parse(await readFile(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url)))
+  const preset = catalog.presets.find(p => p.id === catalog.defaultId)
+  const db = new DatabaseSync(stateFile)
+  try {
+    db.exec(`CREATE TABLE environment_instances (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, is_default BOOLEAN NOT NULL DEFAULT FALSE,
+        config TEXT NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE environment_container_bindings (container_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES environment_instances(id) ON DELETE RESTRICT,
+        enabled BOOLEAN NOT NULL, revision INTEGER NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE environment_migrations (id TEXT PRIMARY KEY);
+      INSERT INTO environment_migrations VALUES ('formal');
+      CREATE TABLE environment_binding_versions (container_id TEXT PRIMARY KEY, revision INTEGER NOT NULL);
+      INSERT INTO environment_binding_versions VALUES ('survivor', 8);`)
+    db.prepare('INSERT INTO environment_instances VALUES (?,?,TRUE,?,?,?)').run(preset.id, preset.name, JSON.stringify(preset.config), preset.revision, '2025-01-01')
+    db.prepare('INSERT INTO environment_container_bindings VALUES (?, ?, FALSE, 8, ?)').run('survivor', preset.id, '2025-01-01')
+    db.exec("INSERT INTO environment_binding_versions VALUES ('recreated',8)")
+    db.prepare('INSERT INTO environment_container_bindings VALUES (?, ?, TRUE, 8, ?)').run('recreated', preset.id, '2025-01-01')
+  } finally { db.close() }
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const container = { id: 'survivor', name: '原容器', generation: 'first' }
+  const recreated = { id: 'recreated', name: '重建', generation: 'replacement' }
+  const added = { id: 'added', name: '动态容器', generation: 'new' }
+  ctx.provide('tunnelFormalContainerDirectory', { listContainers: async () => [container, recreated, added], hasContainer: async () => true })
+  await ctx.plugin(environment, { stateFile }).await()
+  const service = ctx.tunnelSceneEnvironment
+  await service.importFormalBindings(async () => ({ revision: 8, containers: [
+    { ...container, legacyEnvironment: true, presetId: null },
+    { ...recreated, historicalOverride: { generation: 'retired', presetId: preset.id }, presetId: null },
+    { ...added, presetId: preset.id },
+  ] }))
+  assert.deepEqual((await service.readOriginal(preset.id)).original, preset.config)
+  const snapshot = await service.readFormalSnapshot()
+  assert.equal(snapshot.revision, 9)
+  assert.deepEqual(snapshot.bindings, [
+    { id: 'added', enabled: true, generation: 'new', revision: 8, presetId: preset.id },
+    { id: 'survivor', enabled: false, generation: 'first', revision: 8, presetId: preset.id },
+  ])
+  await assert.rejects(service.saveBinding('formal', 'recreated', preset.id, 8), { status: 409 })
 })

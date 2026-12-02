@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import * as verification from 'dsh-tunnel-view/scene-verification'
+import { openFormalSceneStore } from '../dist/formal-scene-store.js'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -179,6 +183,18 @@ test('同 id 在线目录存在时不触发被覆盖的离线目录（即使在�
   assert.equal(offlineCalled, true)
 })
 
+test('验证插件自持的在线目录覆盖 legacy 的只读后备文件', async t => {
+  const dir = await temp(t, 'environment-stage-precedence-')
+  const { ctx } = host(t)
+  await ctx.plugin(environment, { stateFile: ':memory:' }).await()
+  await ctx.plugin(verification, { sceneStage: { catalogFile: stageCatalog } }).await()
+  await ctx.plugin(legacyBundle, { modules: { assets: false, formal: false },
+    formalScene: { verificationPresetReferences: { catalogFile: join(dir, 'obsolete.json') } } }).await()
+  const copy = await disposable(ctx, '仅使用在线目录')
+  assert.deepEqual(await ctx.tunnelSceneEnvironment.listReferences(copy.id), [])
+  assert.deepEqual(await ctx.tunnelSceneEnvironment.deleteOriginal(copy.id, 1), { id: copy.id })
+})
+
 test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿清理幂等', async t => {
   const dir = await temp(t, 'environment-autonomy-')
   const editableCatalogFile = join(dir, 'custom.json')
@@ -194,6 +210,10 @@ test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿�
   const first = ctx.plugin(environment, config)
   await first.await()
   const service = ctx.tunnelSceneEnvironment
+  assert.deepEqual(await service.formalBindings(), []) // Wait for the live directory before marking the import complete.
+  ctx.provide('tunnelSceneAssets', {})
+  const formal = ctx.plugin(formalPlugin, { stateFile: ':memory:' })
+  await formal.await()
   assert.deepEqual((await service.readOriginal(preset.id)).original, preset.config)
   assert.equal((await service.readOriginal(preset.id)).name, preset.name)
   assert.equal((await service.formalBindings()).find(row => row.id === 'scene-s0').revision, 7)
@@ -201,6 +221,7 @@ test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿�
   await assert.rejects(service.deleteOriginal(preset.id, preset.revision), { status: 409 })
   assert.equal(await readFile(environmentBindingsFile, 'utf8'), seed)
   await first.dispose()
+  await formal.dispose()
   await rm(environmentBindingsFile)
   await rm(editableCatalogFile)
   await ctx.plugin(environment, config).await()
@@ -215,4 +236,158 @@ test('保留环境 UUID 和历史绑定，重启后种子无需存在，孤儿�
   assert.deepEqual((await save({ action: 'cleanup-orphans' })).body, { orphans: [] })
   assert.deepEqual((await save({ action: 'cleanup-orphans' })).body, { orphans: [] })
   assert.equal((await save({ action: 'delete', id: preset.id, expectRevision: preset.revision })).status, 200)
+})
+
+test('删除清理封住在途首次绑定，并在同编号容器重建后拒绝旧修订', async t => {
+  const { ctx } = host(t)
+  await ctx.plugin(environment, { stateFile: ':memory:' }).await()
+  const service = ctx.tunnelSceneEnvironment
+  const { defaultId } = await service.listOriginals()
+  let generation = 'first'
+  const checked = Promise.withResolvers(), resume = Promise.withResolvers()
+  ctx.provide('tunnelFormalContainerDirectory', {
+    listContainers: async () => generation ? [{ id: 'c', name: '容器', generation }] : [],
+    async hasContainer() { const live = Boolean(generation); checked.resolve(); await resume.promise; return live },
+  })
+  const pending = service.saveBinding('formal', 'c', defaultId, 1)
+  await checked.promise
+  generation = null
+  await service.cleanupContainerBinding('c')
+  resume.resolve()
+  await assert.rejects(pending, { status: 404 })
+  assert.deepEqual(await service.orphanBindings(), [])
+  generation = 'second'
+  const current = async () => (await service.listBindings())[0].revision
+  const second = await current()
+  assert.ok(second > 1)
+  await service.saveBinding('formal', 'c', defaultId, second)
+  const retired = await current()
+  generation = null
+  await service.cleanupContainerBinding('c')
+  await service.cleanupContainerBinding('c')
+  generation = 'third'
+  await service.saveBinding('formal', 'c', defaultId, await current())
+  await assert.rejects(service.saveBinding('formal', 'c', null, retired), { status: 409 })
+  assert.equal((await service.formalBindings())[0].presetId, defaultId)
+})
+
+test('迁移按正式目录代号筛选历史覆盖，解绑修订跨重启，离线期间重建不会继承绑定', async t => {
+  const dir = await temp(t, 'environment-generation-')
+  const { ctx } = host(t)
+  ctx.provide('tunnelSceneAssets', {})
+  const bindingsFile = join(dir, 'seed.json')
+  const formalConfig = { stateFile: join(dir, 'formal.sqlite'), environmentBindingsFile: bindingsFile }
+  const store = await openFormalSceneStore({ stateFile: formalConfig.stateFile }, () => ctx.get('tunnelContainerConfig', false))
+  t.after(store.close)
+  const create = id => store.saveContainer(null, { id, name: id })
+  const removed = await create('removed')
+  await store.deleteContainer(removed.id, { expectRevision: removed.revision })
+  const original = await create('recreated')
+  await store.deleteContainer(original.id, { expectRevision: original.revision })
+  await create(original.id)
+  const dynamic = await create('dynamic')
+  const envConfig = { stateFile: join(dir, 'env.sqlite'), environmentBindingsFile: bindingsFile }
+  const catalog = JSON.parse(await readFile(presetCatalog))
+  const { id, revision } = catalog.presets.find(p => p.id !== catalog.defaultId)
+  const seed = JSON.stringify({ revision: 9, overrides: { removed: id, recreated: id, dynamic: id },
+    generations: { removed: removed.generation, recreated: original.generation, dynamic: dynamic.generation } })
+  await writeFile(bindingsFile, seed)
+  const env = ctx.plugin(environment, envConfig)
+  await env.await()
+  const formal = ctx.plugin(formalPlugin, formalConfig)
+  await formal.await()
+  const publicApi = ctx.tunnelFormalEnvironmentBindings
+  const row = async () => (await ctx.tunnelFormalEnvironmentBindings.read()).containers.find(c => c.id === 'dynamic')
+  const migrated = await publicApi.read()
+  assert.equal(migrated.revision, 9)
+  assert.equal(migrated.containers.some(c => c.id === 'removed'), false)
+  assert.equal(migrated.containers.find(c => c.id === 'recreated').presetId, null)
+  assert.equal((await row()).presetId, id)
+  await publicApi.save('dynamic', null, migrated.revision)
+  const next = await publicApi.read()
+  assert.ok(next.revision > migrated.revision)
+  await publicApi.save('dynamic', id, next.revision)
+  await assert.rejects(publicApi.save('recreated', id, next.revision), { status: 409 })
+  await env.dispose()
+  await assert.rejects(publicApi.save('dynamic', null, 9), { status: 503 })
+  await formal.dispose()
+  await ctx.plugin(formalPlugin, formalConfig).await()
+  await assert.rejects(ctx.tunnelFormalEnvironmentBindings.save('dynamic', null, 9), { status: 503 })
+  await store.deleteContainer(dynamic.id, { expectRevision: dynamic.revision })
+  const replacement = await create(dynamic.id)
+  assert.notEqual(replacement.generation, dynamic.generation)
+  await ctx.plugin(environment, envConfig).await()
+  const service = ctx.tunnelSceneEnvironment
+  assert.equal((await row()).presetId, null)
+  assert.equal((await service.listBindings()).find(r => r.id === dynamic.id).presetId, null)
+  const refs = (await service.listReferences(id)).filter(r => r.id === dynamic.id)
+  assert.deepEqual(refs.map(r => [r.editable, r.generation]), [[false, dynamic.generation]])
+  await assert.rejects(service.deleteOriginal(id, revision), { status: 409 })
+  assert.equal((await service.orphanBindings())[0].id, dynamic.id)
+  await service.cleanupOrphanBindings()
+  assert.deepEqual(await service.orphanBindings(), [])
+  assert.equal(await readFile(bindingsFile, 'utf8'), seed)
+})
+
+test('独立验证插件卸载和环境仓储重开后仍保护验证目录引用', async t => {
+  const dir = await temp(t, 'environment-standalone-stage-')
+  const { ctx, routes } = host(t)
+  const config = { stateFile: join(dir, 'env.sqlite') }
+  const env = ctx.plugin(environment, config)
+  await env.await()
+  const stage = ctx.plugin(verification, { sceneStage: { catalogFile: stageCatalog, editableCatalogFile: join(dir, 'stage.json') } })
+  await stage.await()
+  const copy = await disposable(ctx, '独立验证')
+  const row = (await ctx.tunnelSceneEnvironment.listBindings()).find(r => r.kind === 'stage')
+  await ctx.tunnelSceneEnvironment.saveBinding('stage', row.id, copy.id, row.revision)
+  await stage.dispose()
+  await env.dispose()
+  const reloaded = ctx.plugin(environment, config)
+  await reloaded.await()
+  const save = await poster(t, routes)
+  assert.equal((await save({ action: 'delete', id: copy.id, expectRevision: copy.revision })).status, 409)
+  assert.equal((await ctx.tunnelSceneEnvironment.listReferences(copy.id))[0].editable, false)
+  await reloaded.dispose()
+  await ctx.plugin(verification, { sceneStage: { catalogFile: stageCatalog, editableCatalogFile: join(dir, 'stage.json') } }).await()
+  const offline = ctx.tunnelSceneStageCatalog
+  const revision = (await offline()).revision
+  await assert.rejects(offline.saveEnvironment(row.id, copy.id, revision), { status: 503 })
+  await offline.saveEnvironment(row.id, null, revision)
+  await ctx.plugin(environment, config).await()
+  assert.deepEqual(await ctx.tunnelSceneEnvironment.deleteOriginal(copy.id, copy.revision), { id: copy.id })
+})
+
+test('另一进程在删除的引用快照后保存验证绑定，事务复核保留实例', { timeout: 30000 }, async t => {
+  const dir = await temp(t, 'environment-process-')
+  const { ctx } = host(t)
+  const stateFile = join(dir, 'env.sqlite'), editableCatalogFile = join(dir, 'stage.json')
+  await ctx.plugin(environment, { stateFile }).await()
+  const service = ctx.tunnelSceneEnvironment
+  const copy = await disposable(ctx, '跨进程')
+  const checked = Promise.withResolvers(), resume = Promise.withResolvers()
+  service.registerReferenceProvider({ id: 'stage', offline: true, async listBindings() {
+    checked.resolve(); await resume.promise; return []
+  } })
+  const deletion = service.deleteOriginal(copy.id, copy.revision)
+  await checked.promise
+  const child = `
+    import { Context } from '@deepseek-ai/cordis'
+    import * as environment from 'dsh-tunnel-view/environment'
+    import * as verification from 'dsh-tunnel-view/scene-verification'
+    const [stateFile,catalogFile,editableCatalogFile,presetId] = process.argv.slice(1)
+    const ctx = new Context()
+    try {
+      ctx.provide('webServer', { register() { return () => {} } })
+      await ctx.plugin(environment, { stateFile }).await()
+      await ctx.plugin(verification, { sceneStage: { catalogFile, editableCatalogFile } }).await()
+      const stage = ctx.tunnelSceneStageCatalog
+      const catalog = await stage()
+      await stage.saveEnvironment(catalog.containers[0].id, presetId, catalog.revision)
+    } finally { await ctx.fiber.dispose() }`
+  try {
+    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', child, stateFile, stageCatalog, editableCatalogFile, copy.id])
+  } finally { resume.resolve() }
+  await assert.rejects(deletion, { status: 409 })
+  assert.equal(JSON.parse(await readFile(editableCatalogFile)).containers[0].presetId, copy.id)
+  assert.equal((await service.readOriginal(copy.id)).id, copy.id)
 })

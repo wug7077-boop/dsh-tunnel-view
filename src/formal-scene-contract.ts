@@ -5,6 +5,7 @@ export const formalViewportModuleUrl = '/twin/formal-scene/formal-scene.js'
 
 /** 正式场景目录里对外可见的一个容器。 */
 export interface FormalContainer {
+  generation?: string
   id: string
   name: string
   /** 停用的容器仍在目录里，是否参与装配由使用方决定。 */

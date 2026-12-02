@@ -14,8 +14,6 @@ import { serializeSceneWrite } from './scene-config-write.js'
 import { openEnvironmentStore } from './environment-store.js'
 import { registerEnvironmentPresetAdmin } from './environment-preset-admin.js'
 import { formalContainerDirectoryService } from './formal-scene-contract.js'
-import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
-import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 
 export const name = 'dsh-tunnel-view-environment'
 export { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
@@ -202,21 +200,36 @@ function resolvePreset(raw: Record<string, unknown>, view: SceneEnvironmentView,
 
 export const shadowComparisonId = 'verify-shadow-off'
 
-function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentStore>>, { shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
+function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentStore>>, { environmentBindingsFile, formalCatalogFile, shadowComparison, fogComparison, skyComparison, appearanceComparison, ambienceAssetsDir,
   ambienceComparison, cloudComparison, sunTintComparison }: EnvironmentConfig): SceneEnvironmentService {
   const originals = store.originals
   const directory = () => ctx.get(formalContainerDirectoryService, false)
-  async function formalRows(includeOffline: boolean) {
-    const live = await directory()?.listContainers() ?? []
-    const versions = await store.unboundVersions()
-    const rows = new Map((await store.bindings()).map(row => [row.id, row]))
-    const result: PresetReference[] = live.map(({ id, name }) => {
-      const binding = rows.get(id)
-      rows.delete(id)
-      return { id, name, enabled: true, presetId: null, revision: versions.get(id) ?? 1, ...binding, kind: 'formal', editable: true }
-    })
-    if (includeOffline) for (const row of rows.values()) result.push({ ...row, name: row.id, editable: false, kind: 'formal' })
-    return result
+  async function formalState() {
+    const online = directory()
+    const before = await store.snapshot()
+    const live = await online?.listContainers() ?? []
+    const observed = online && await store.observe(live, before.versions)
+    const snapshot = observed ? await store.snapshot() : before
+    const active = new Map(live.map(row => [row.id, row]))
+    const matches = (row: typeof snapshot.bindings[number]) =>
+      active.has(row.id) && active.get(row.id)?.generation === row.generation
+    const bindings = snapshot.bindings.filter(matches)
+    const byId = new Map(bindings.map(row => [row.id, row]))
+    const rows: PresetReference[] = live.map(({ id, name }) => ({
+      id, name, presetId: null, enabled: true, ...byId.get(id),
+      revision: Number(snapshot.versions.get(id)?.revision ?? 1), kind: 'formal', editable: true,
+    }))
+    const orphans = snapshot.bindings.filter(row => !matches(row))
+      .map(row => ({ ...row, kind: 'formal', name: row.id, editable: false }))
+    return { revision: snapshot.revision, active, bindings, rows, orphans }
+  }
+  async function saveFormal(id: string, preset: string | null, enabled: boolean, expected: unknown, catalogRevision: boolean) {
+    const online = directory()
+    if (!online || !await online.hasContainer(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
+    const { active } = await formalState()
+    const owner = active.get(id)
+    if (!owner || directory() !== online) throw new HttpDomainError(404, '找不到正式场景容器。')
+    return store.bind(id, owner.generation, preset, enabled, expected, catalogRevision)
   }
   // 各插件登记的容器目录。在线与离线目录分开汇总，同一 id 有在线目录时只认在线的。
   const providers: PresetReferenceProvider[] = []
@@ -231,7 +244,12 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
     const online = providers.filter(row => !row.offline)
     const live = new Set(online.map(row => row.id))
     const active = [...online, ...providers.filter(row => row.offline && !live.has(row.id))]
-    return [...await formalRows(true), ...await readProviders(active)]
+    const formal = await formalState()
+    const savedStage = await store.stageReferences()
+    const provided = await readProviders(active)
+    const durable = savedStage.filter(row => !provided.some(p =>
+      p.kind === row.kind && p.id === row.id && p.presetId === row.presetId))
+    return [...formal.rows, ...formal.orphans, ...provided, ...durable]
       .filter(row => presetId === undefined || row.presetId === presetId)
   }
 
@@ -366,20 +384,27 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
       return { ...entry.identity, original: entry.config, resolved: resolvePreset(entry.config, view, {}), view, isDefault: id === defaultId }
     },
     saveOriginal: save,
-    importFormalBindings: store.importBindings,
-    formalBindings: store.bindings,
+    importFormalBindings: read => store.importBindings(() => read(environmentBindingsFile, formalCatalogFile)),
+    readFormalSnapshot: formalState,
+    async formalBindings() {
+      return (await formalState()).bindings.map(({ generation: _, ...row }) => row)
+    },
+    saveFormalBinding: (id, preset, expected) => saveFormal(id, preset, true, expected, true),
+    registerStageSource: store.registerStageSource,
+    withStageWrite: store.withStageWrite,
     cleanupContainerBinding: store.cleanup,
     async cleanupOrphanBindings() {
       const online = directory()
       if (!online) throw new HttpDomainError(503, '正式容器目录未上线。')
       for (const row of await this.orphanBindings()) {
         if (directory() !== online) throw new HttpDomainError(503, '正式容器目录已下线。')
-        if (!await online.hasContainer(row.id)) await store.cleanup(row.id, row.revision)
+        const live = (await online.listContainers()).find(c => c.id === row.id)
+        if (!live || live.generation !== row.generation) await store.cleanup(row.id, row.revision)
       }
     },
     async orphanBindings() {
       if (!directory()) throw new HttpDomainError(503, '正式容器目录未上线。')
-      return (await formalRows(true)).filter(row => !row.editable)
+      return (await formalState()).orphans
     },
     async deleteOriginal(id, revision) {
       return serializeSceneWrite(async () => {
@@ -398,16 +423,13 @@ function service(ctx: Context, store: Awaited<ReturnType<typeof openEnvironmentS
       return () => { const index = providers.indexOf(provider); if (index >= 0) providers.splice(index, 1) }
     },
     async listBindings() {
-      return [...await formalRows(false), ...await readProviders(providers.filter(row => !row.offline))]
+      return [...(await formalState()).rows, ...await readProviders(providers.filter(row => !row.offline))]
     },
     listReferences(presetId?: string) {
       return references(presetId)
     },
     async saveBinding(kind, containerId, presetId, expectRevision, enabled = true) {
-      if (kind === 'formal') {
-        if (!await directory()?.hasContainer(containerId)) throw new HttpDomainError(404, '找不到正式场景容器。')
-        return store.bind(containerId, presetId, enabled, expectRevision)
-      }
+      if (kind === 'formal') return saveFormal(containerId, presetId, enabled, expectRevision, false)
       const provider = providers.find(row => row.id === kind && !row.offline) ?? providers.find(row => row.id === kind)
       if (!provider) throw new HttpDomainError(400, '请选择容器与环境预设。')
       if (!provider.saveBinding) throw new HttpDomainError(503, '该场景容器目录未启用或为只读，无法保存容器绑定。')
@@ -476,10 +498,6 @@ export async function apply(ctx: Context, config: EnvironmentConfig = {}) {
     throw error
   }
   if (ctx.get(environmentService, false)) throw new Error('环境预设插件已在当前作用域装配，请勿重复挂载。')
-  if (config.environmentBindingsFile || config.formalCatalogFile) await store.importBindings(async () => {
-    const defaults = environmentContainers(await loadFormalCatalog(config.formalCatalogFile))
-    return formalEnvironmentBindings(defaults, config.environmentBindingsFile).read()
-  })
   ctx.provide(environmentService, service(ctx, store, config))
   await ctx.inject(['webServer'], scope => registerEnvironmentPresetAdmin(scope)).await()
 }

@@ -185,7 +185,25 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
     await page.locator('#container-list button').filter({ hasText: row.name }).click()
     await button(page, '环境').click()
     await page.getByRole('combobox', { name: '环境实例', exact: true }).selectOption(presetId ?? '')
-    await writeInPage(page, '保存绑定')
+    if (presetId) {
+      await expect(page.getByLabel('环境参数')).toContainText('背景 线性渐变')
+      await writeInPage(page, '保存绑定')
+      return
+    }
+    // Hold the committed response while switching to another tab in the same container.
+    const committed = Promise.withResolvers(), deliver = Promise.withResolvers()
+    await page.route('**' + savePath, async route => {
+      const response = await route.fetch()
+      committed.resolve(response.status())
+      await deliver.promise
+      await route.fulfill({ response })
+    }, { times: 1 })
+    try {
+      await button(page, '保存绑定').click()
+      expect(await committed.promise).toBe(200)
+      await button(page, '空间与模型').click()
+      await expect(page.getByLabel('环境参数')).toHaveCount(0)
+    } finally { deliver.resolve() }
   }
   const remove = button(page, '删除预设')
   const spaces = (await readBindings(baseURL)).containers.find(row => row.id === formalId)
@@ -211,7 +229,8 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
     ])
     await expect(board).toHaveURL(/\/twin\/scene-triple/)
     expect(formal.status()).toBe(200)
-    expect(formalBaseline(await formal.json())?.environmentPreset).toMatchObject(preset)
+    const originalLayout = await formal.json()
+    expect(formalBaseline(originalLayout)?.environmentPreset).toMatchObject(preset)
     const slot = board.locator(`.formal-part[data-container="${formalId}"]`)
     await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^linear-gradient/)
@@ -223,9 +242,31 @@ test('正式与验证容器读取绑定预设，有引用时拒删，解绑后�
     await page.getByTestId('st3-bg-gradient-type').getByText('径向', { exact: true }).click()
     await writeInPage(page, '保存预设')
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^radial-gradient/)
+    expect(await canvas.evaluate(el => el.isConnected)).toBe(true)
+
+    // Deliver an earlier initial layout only after a broadcast has fetched the new preset revision.
+    const loading = Promise.withResolvers(), deliverLayout = Promise.withResolvers()
+    await board.route('**/api/formal-scene?layout=layout-work', async route => {
+      loading.resolve()
+      await deliverLayout.promise
+      await route.fulfill({ json: originalLayout })
+    }, { times: 1 })
+    await board.reload({ waitUntil: 'domcontentloaded' })
+    try {
+      await loading.promise
+      const refresh = board.waitForResponse(response => response.url() === baseURL + formalInstance)
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel('tunnel-environment')
+        channel.postMessage({})
+        channel.close()
+      })
+      expect(formalBaseline(await (await refresh).json()).environmentPreset.revision).toBe(preset.revision + 1)
+    } finally { deliverLayout.resolve() }
+    await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', /^radial-gradient/, { timeout: 60_000 })
+    const refreshedCanvas = await slot.locator('canvas').elementHandle()
     for (const row of targets) await bind(row, null)
     await expect(slot.locator('.formal-viewport')).toHaveCSS('background-image', 'none')
-    expect(await canvas.evaluate(el => el.isConnected)).toBe(true)
+    expect(await refreshedCanvas.evaluate(el => el.isConnected)).toBe(true)
     await board.close()
     await page.goto(editor)
     expect((await list(new URLSearchParams({ id: preset.id, references: '1' }))).references).toEqual([])

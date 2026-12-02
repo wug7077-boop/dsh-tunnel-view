@@ -173,6 +173,8 @@ export async function openFormalSceneStore(config: {
       if (!metaColumns.some(c => c.name === 'schema_version')) {
         await q(`ALTER TABLE ${directoryTable} ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0`)
       }
+      if (!metaColumns.some(c => c.name === 'environment_migrated'))
+        await q(`ALTER TABLE ${directoryTable} ADD COLUMN environment_migrated BOOLEAN NOT NULL DEFAULT FALSE`)
       const [meta] = await q(`SELECT schema_version FROM ${directoryTable} WHERE id=1`)
       if (!meta || Number(meta.schema_version) < 1) {
         for (const row of await q(`SELECT id, slots, grid_template FROM ${layoutsTable}`)) {
@@ -189,12 +191,12 @@ export async function openFormalSceneStore(config: {
       const [counts] = await q(`SELECT (SELECT COUNT(*) FROM ${containersTable}) AS containers,
         (SELECT COUNT(*) FROM ${layoutsTable}) AS layouts`)
       if (Number(counts.containers) || Number(counts.layouts)) {
-        await q(`INSERT INTO ${directoryTable} SELECT 1, COALESCE(MAX(revision), 0) + 1, '[]', 1 FROM ${containersTable}`)
+        await q(`INSERT INTO ${directoryTable} (id,revision,legacy_assets,schema_version) SELECT 1, COALESCE(MAX(revision), 0) + 1, '[]', 1 FROM ${containersTable}`)
         return
       }
       const seed = await loadFormalCatalog(config.catalogFile)
       const spaces = await sceneSpaceBindings(seed.containers.map(c => c.id), config.spaceBindingsFile).read()
-      await q(`INSERT INTO ${directoryTable} VALUES (1, ?, ?, 1)`, [spaces.revision, JSON.stringify(seed.legacyAssets)])
+      await q(`INSERT INTO ${directoryTable} (id,revision,legacy_assets,schema_version) VALUES (1, ?, ?, 1)`, [spaces.revision, JSON.stringify(seed.legacyAssets)])
       for (const [index, c] of seed.containers.entries()) {
         const camera = seed.cameraRules.find(r => r.enabled && r.owner.templateId === c.id)
         await q(`INSERT INTO ${containersTable} (id,name,template_kind,enabled,cameras,asset_selection,definition,revision,sort_order,cleanup_generation,legacy_environment)
@@ -215,6 +217,7 @@ export async function openFormalSceneStore(config: {
   const requireContainer = async (q: Query, id: string) => (await q(`SELECT * FROM ${containersTable} WHERE id = ? AND deleting = FALSE`, [id]))[0]
     ?? fail(404, '找不到正式场景容器。')
   const requireLayout = async (q: Query, id: string) => (await q(`SELECT * FROM ${layoutsTable} WHERE id = ?`, [id]))[0] ?? fail(404, '找不到布局。')
+  const environmentMigrated = async (q: Query) => Boolean((await q(`SELECT environment_migrated FROM ${directoryTable} WHERE id=1`))[0].environment_migrated)
   async function unreferenced(q: Query, id: string) {
     if ((await layouts(q)).some(row => layout(row).slots.some(s => s.containerId === id))) fail(409, '请先更换布局中引用此容器的槽位。')
   }
@@ -264,7 +267,9 @@ export async function openFormalSceneStore(config: {
         if (closed || lost) return false
         if (config.environmentBindingsFile) {
           // 与其它宿主对环境文件的读改写按目录行互斥。
-          await write(async () => { if (!lost && !closed) await removeEnvironmentOverride(config.environmentBindingsFile, job.id) })
+          await write(async q => {
+            if (!lost && !closed && !await environmentMigrated(q)) await removeEnvironmentOverride(config.environmentBindingsFile, job.id)
+          })
         }
         if (closed || lost) return false
         await finish()
@@ -332,7 +337,10 @@ export async function openFormalSceneStore(config: {
       // 已在运行的清理钩子结算后归还独立连接，插件卸载无需等待外部钩子。
       if (!running.size) await closeHandles()
     },
-    withActiveContainer: <T>(id: string, operation: (generation: string) => Promise<T>) => write(async q => {
+    environmentMigrated: () => db.transaction(environmentMigrated, true),
+    claimEnvironment: () => write(async q => { await q(`UPDATE ${directoryTable} SET environment_migrated=TRUE WHERE id=1`) }),
+    withLegacyEnvironment: <T>(id: string, operation: (generation: string) => Promise<T>) => write(async q => {
+      if (await environmentMigrated(q)) fail(503, '环境插件未上线，无法保存容器绑定。')
       const row = await requireContainer(q, id)
       return operation(String(row.cleanup_generation))
     }),

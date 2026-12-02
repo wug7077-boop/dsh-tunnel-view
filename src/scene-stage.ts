@@ -2,10 +2,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { dirname, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline } from './scene-baseline.js'
-import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
+import { openPluginStorage } from './plugin-storage.js'
+import { environmentService } from './scene-environment-contract.js'
 import { checkedCatalog, loadStageCatalog, stageCatalogService, stageSelection, type SceneStageCatalogReader, type SceneStageConfig, type StageCatalog } from './scene-stage-catalog.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
-import { replaceSceneJson, serializeFileWrite, serializeSceneWrite } from './scene-config-write.js'
+import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
 
 export function registerSceneStage(ctx: Context, config?: SceneStageConfig, verificationBaseline?: string) {
   const prefix = '/twin/api/scene-stage'
@@ -17,13 +18,27 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
     if (!config?.catalogFile) throw new VerificationError(503, '当前实例未配置场景目录。')
     return loadStageCatalog(config.catalogFile, config.editableCatalogFile)
   }
+  async function commit<T>(preset: unknown, operation: (current: StageCatalog) => Promise<T>) {
+    if (!config?.editableCatalogFile) throw new VerificationError(503, '验证场景的容器绑定为只读。')
+    const file = config.editableCatalogFile
+    const provider = ctx.get(environmentService, false)
+    if (!provider && preset !== null) throw new VerificationError(503, '环境插件未上线，无法保存预设引用。')
+    // 无环境服务的宿主仍可改布局和解绑。所有宿主共用文件旁的锁，避免旧目录快照重新写回已移除的引用。
+    const update = async () => {
+      const lock = await openPluginStorage({ stateFile: resolve(file) + '.lock.sqlite' })
+      try { return await lock.transaction(async () => operation(await readStage())) }
+      finally { await lock.close() }
+    }
+    if (!provider) return update()
+    await provider.registerStageSource(config)
+    return provider.withStageWrite(preset, update)
+  }
   const stage: SceneStageCatalogReader = Object.assign(readStage, {
     baselineFile, configured: Boolean(config?.catalogFile), editable: Boolean(config?.editableCatalogFile),
     async saveEnvironment(id: string, presetId: string | null, expectRevision: unknown) {
       const target = config?.editableCatalogFile
       if (!target) throw new VerificationError(503, '验证场景的容器绑定为只读。')
-      return serializeFileWrite(target, async () => {
-        const current = await readStage()
+      return commit(presetId, async current => {
         if (current.revision !== expectRevision) throw new VerificationError(409, '容器绑定已更新，请刷新后重试。')
         if (!current.containers.some(row => row.id === id)) throw new VerificationError(404, '找不到验证场景容器。')
         const value = { ...current, revision: current.revision + 1,
@@ -34,7 +49,8 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
   })
   ctx.provide(stageCatalogService, stage)
   // 环境插件早于或晚于本插件装配都一样：等它上线再登记容器引用，验证插件停用时登记随之注销。
-  const references = config?.catalogFile ? ctx.inject([environmentService], scope => {
+  const references = config?.catalogFile ? ctx.inject([environmentService], async scope => {
+    await scope.tunnelSceneEnvironment.registerStageSource(config)
     scope.effect(() => scope.tunnelSceneEnvironment.registerReferenceProvider({
       id: 'stage',
       async listBindings() {
@@ -90,20 +106,13 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
       if (!file) throw new VerificationError(503, '当前实例的场景目录为只读。')
       const input = await readInput(req, 64 * 1024)
       // 保存的容器引用预设，须与预设删除互斥；读改写再按目录文件加锁，次序恒为先全局后文件。
-      const saved = await serializeSceneWrite(() => serializeFileWrite(file, async () => {
-        const current = await readStage()
+      const next = record(input.value)
+      const saved = await serializeSceneWrite(() => commit(input.kind === 'container' ? next.presetId : null, async current => {
         if (input.expectRevision !== current.revision) throw new VerificationError(409, '场景目录已更新，请重新加载后再保存。')
         const container = input.kind === 'container'
         if (!container && input.kind !== 'layout') throw new VerificationError(400, '场景配置类型无效。')
         const key = container ? 'containers' : 'layouts'
-        const next = record(input.value)
         if (!current[key].some(item => item.id === next.id)) throw new VerificationError(404, '找不到待保存的场景配置。')
-        if (container && next.presetId !== null) {
-          const provider = ctx.get(environmentService)
-          if (!provider || !(await provider.listOriginals()).presets.some(item => item.id === next.presetId)) {
-            throw new VerificationError(400, '所选环境预设不存在。')
-          }
-        }
         const value = checkedCatalog({ ...current, revision: current.revision + 1,
           [key]: current[key].map(item => item.id === next.id ? next : item) })
         await replaceSceneJson(file, value)
