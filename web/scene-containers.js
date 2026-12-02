@@ -103,7 +103,7 @@ function formalFields(row) {
   const placements = formal.placements.map(item => {
     const place = item.spaceId === null ? '未归属空间' : spaceNodes.get(item.spaceId)?.name ?? '空间 #' + item.spaceId
     return { id: item.id, name: '#' + item.id + ' ' + item.name + ' · ' + place + (item.placed ? '' : '（未摆放）'),
-      title: (names.get(item.modelId) ?? '模型 #' + item.modelId) + ' · ' + (item.spaceId === null ? '未归属空间' : spacePath(item.spaceId)) }
+      title: item.name + ' · ' + (names.get(item.modelId) ?? '模型 #' + item.modelId) + ' · ' + (item.spaceId === null ? '未归属空间' : spacePath(item.spaceId)) }
   })
   fillMulti(rules.excludePlacementIds, placements, row.excludePlacementIds)
   fillMulti(rules.includePlacementIds, placements, row.includePlacementIds)
@@ -112,6 +112,11 @@ function formalFields(row) {
 }
 
 function syncSpaceField() {
+  for (const node of [rules.excludePlacementIds, rules.includePlacementIds]) {
+    const caption = get(node.id + '-caption')
+    caption.textContent = [...node.selectedOptions].map(option => option.text).join('；')
+    caption.hidden = !caption.textContent
+  }
   spaceChoice.disabled = !formal?.editable || originalChoice.checked
   updateSpaceSave()
 }
@@ -155,12 +160,19 @@ async function refreshPreview() {
   hitIssues.replaceChildren()
   hitIssues.hidden = true
   if (!formal?.containers.some(item => item.id === selectedId)) return
+  const selection = draft()
+  if (selection.spaceIds?.length === 0) {
+    hitSummary.textContent = '请选择空间节点。'
+    draftValid = false
+    updateSpaceSave()
+    return
+  }
   hitSummary.textContent = '正在解析命中的模型…'
   preview = new AbortController()
   const { signal } = preview
   try {
     const result = await request(formalRoute + '/preview', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(draft()), signal })
+      body: JSON.stringify(selection), signal })
     if (signal.aborted) return
     draftValid = true
     renderHit(result)

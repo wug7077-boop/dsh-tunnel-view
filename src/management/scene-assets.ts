@@ -1,3 +1,4 @@
+import { HttpDomainError } from '../domain-error.js'
 import type { TunnelLineSnapshots } from '../line-snapshots-contract.js'
 import type { ResolvedModelSummary, SceneAssetInput, SceneAssetQuery, SceneAssets } from '../scene-assets-contract.js'
 import { inspectGlbStream } from './assets.js'
@@ -67,20 +68,33 @@ async function resolveQuery(state: State, query: SceneAssetQuery, lines?: Tunnel
     if (source !== row.source) row.source = 'mixed'
     summary.set(key, row)
   }
-  const knownPlacements = new Set(state.placements.map(row => row.id))
+  const knownPlacements = new Set<number>()
   const placedModels = new Set(state.placements.map(row => row.modelId))
   for (const place of state.placements) {
+    if (knownPlacements.has(place.id)) {
+      result.issues.push({ modelId: place.modelId, placementId: place.id, message: '摆放编号重复，已忽略后续记录。' })
+      continue
+    }
+    knownPlacements.add(place.id)
     const included = includedModels.has(place.modelId) || includedPlacements.has(place.id)
-    if (!included && query.legacyComponentId !== undefined && place.legacyTagId !== query.legacyComponentId) continue
+    const componentMatches = query.legacyComponentId === undefined || place.legacyTagId === query.legacyComponentId
+    if (!included && !componentMatches) continue
     if (place.spaceId === null) {
       if (included) result.issues.push({ modelId: place.modelId, placementId: place.id, message: '尚未归属空间，无法定位。' })
       continue
     }
-    const path = spaceAncestors(state, place.spaceId)
+    let path
+    try {
+      path = spaceAncestors(state, place.spaceId)
+    } catch (error) {
+      if (!(error instanceof HttpDomainError)) throw error
+      result.issues.push({ modelId: place.modelId, placementId: place.id, message: '空间 #' + place.spaceId + '：' + error.message })
+      continue
+    }
     const scoped = path.some(row => sources.has(row.id)) &&
       (query.requiredAncestorId === undefined || path.some(row => row.id === query.requiredAncestorId))
     const excluded = path.some(row => excludedSpaces.has(row.id)) || excludedModels.has(place.modelId) || excludedPlacements.has(place.id)
-    const fromSpace = scoped && !excluded
+    const fromSpace = componentMatches && scoped && !excluded
     if (!fromSpace && !included) continue
     const positioning = await locateAnchor(lines, place, path)
     if (positioning.status !== 'resolved') {

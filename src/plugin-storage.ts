@@ -131,7 +131,8 @@ function postgresStorage(connectionString: string): PluginStorage {
       try {
         await query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN')
         const result = await operation(query)
-        await query('COMMIT')
+        const commit = await connection.query('COMMIT')
+        if (commit.command !== 'COMMIT') throw new Error('PostgreSQL 事务未提交：' + commit.command)
         return result
       } catch (error) {
         try { await query('ROLLBACK') } catch { discard = true }
@@ -159,13 +160,18 @@ async function sqliteStorage(stateFile: string): Promise<PluginStorage> {
     db.close()
     throw error
   }
-  const query: Query = async (sql, params = []) =>
-    db.prepare(sql).all(...params.map(p => typeof p === 'boolean' ? Number(p) : p))
   return {
     remote: false, localFile: ephemeral ? undefined : queueKey,
     transaction: (operation, readOnly) => serializeFileWrite(queueKey, async () => {
-      db.exec(readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE')
+      const priorQueryOnly = readOnly && db.prepare('PRAGMA query_only').get()?.query_only
+      if (readOnly) db.exec('PRAGMA query_only = ON')
+      let active = true
+      const query: Query = async (sql, params = []) => {
+        if (!active || !db.isTransaction) throw new Error('SQLite 事务已结束。')
+        return db.prepare(sql).all(...params.map(p => typeof p === 'boolean' ? Number(p) : p))
+      }
       try {
+        db.exec(readOnly ? 'BEGIN' : 'BEGIN IMMEDIATE')
         const result = await operation(query)
         db.exec('COMMIT')
         return result
@@ -174,6 +180,9 @@ async function sqliteStorage(stateFile: string): Promise<PluginStorage> {
           try { db.exec('ROLLBACK') } catch { /* 保留最初的事务错误。 */ }
         }
         throw error
+      } finally {
+        active = false
+        if (readOnly) db.exec(priorQueryOnly ? 'PRAGMA query_only = ON' : 'PRAGMA query_only = OFF')
       }
     }),
     close: () => serializeFileWrite(queueKey, async () => { db.close() }),

@@ -151,6 +151,8 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
     if (value === null) await original.check()
     else {
       await original.uncheck()
+      await expect(settings.locator('#container-hit-summary')).toHaveText('请选择空间节点。')
+      await expect(settings.getByRole('button', { name: '保存空间绑定' })).toBeDisabled()
       await nodes.selectOption(value)
     }
     await settings.getByRole('button', { name: '保存空间绑定' }).click()
@@ -213,7 +215,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
   let settings
   try {
     const [right, next] = segments.map(row => row.tagId)
-    const appended = await place(next, '二段摆放', { kind: 'world', position: [214, 70, 270], rotation: [0, 0, 0] })
+    const appended = await place(next, '二段摆放' + '通风设备检修通道'.repeat(5), { kind: 'world', position: [214, 70, 270], rotation: [0, 0, 0] })
     const excluded = await place(leftSegments[0].tagId, '左线摆放', { kind: 'world', position: [-36, 70, 338], rotation: [0, 0, 0] })
     const pending = await place(next, '尚未定位的摆放', null)
     await openBoard(page, '/twin/scene-overview')
@@ -276,6 +278,14 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
       '#' + hitModel.versionId, '2', '空间命中与追加', [right, next].map(pathOf).join('；'), '—'])
     // 手机宽度下，已选了长名称摆放的多选列表和清单都不把页面撑出横向滚动。
     await settings.setViewportSize({ width: 390, height: 844 })
+    for (const [kind, placement] of [['exclude', excluded], ['include', appended]]) {
+      const selector = '#container-' + kind + '-placements'
+      await expect(settings.locator(selector + ' option:checked')).toHaveAttribute('title', new RegExp(placement.name))
+      const caption = settings.locator(selector + '-caption')
+      await expect(caption).toBeVisible()
+      await expect(caption).toContainText(placement.name)
+      expect(await caption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    }
     expect(await settings.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
     await recordShot(testInfo, 'container-hit-list-390', await settings.screenshot({ fullPage: true }))
     await settings.setViewportSize({ width: 1440, height: 900 })

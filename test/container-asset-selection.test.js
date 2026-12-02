@@ -278,3 +278,61 @@ test('容器混合提交返回 400，集合不支持的方法在解析请求体�
   assert.deepEqual(await api(route + '?id=' + id), before)
   for (const path of [route, '/twin/api/formal-scene/layouts']) assert.equal((await api(path, 'OPTIONS')).status, 405)
 })
+
+test('容器预览使用请求的布局与槽位主题', async t => {
+  const { api, board } = await setup(t)
+  assert.equal((await api('/twin/api/formal-scene/layouts', 'POST',
+    { id: 'extra', name: '额外布局', slots: [{ containerId: 'scene-s2' }] })).status, 200)
+  const draft = { id: 'scene-s2', spaceIds: null }
+  for (const [layout, expected] of [['layout-work', []], ['extra', [501, 503]]]) {
+    const slot = (await board(layout)).slots.find(row => row.baseline.container.id === draft.id)
+    assert.deepEqual(drawn(slot)[0], expected)
+    for (const address of [{ layout }, { layout, slot: slot.baseline.slot.id }]) {
+      const preview = await api(route + '/preview', 'POST', { ...draft, ...address })
+      assert.equal(preview.status, 200)
+      assert.deepEqual(ids(preview.models), expected)
+    }
+  }
+  assert.equal((await api(route + '/preview', 'POST', { ...draft, layout: 'layout-work', slot: 'screen-a' })).status, 404)
+})
+
+test('组件主题以外的追加摆放标为追加', async t => {
+  const { api } = await setup(t)
+  const preview = await api(route + '/preview', 'POST',
+    { id: 'scene-s3', layout: 'layout-work', spaceIds: null, includePlacementIds: [501] })
+  assert.equal(preview.status, 200)
+  assert.deepEqual(preview.models.map(row => [row.placementIds, row.source]), [[[501], 'included']])
+})
+
+test('预览与保存均接受千项选择及千项排除', async t => {
+  const { api, files } = await setup(t)
+  const state = assetState()
+  const spaces = Array.from({ length: 2000 }, (_, i) => ({ ...state.spaces[0], id: 100000000 + i }))
+  state.spaces.push(...spaces)
+  await writeFile(files.assets, JSON.stringify(state))
+  const all = spaces.map(row => row.id)
+  const body = { id: 'scene-s1', spaceIds: all.slice(0, 1000), excludeSpaceIds: all.slice(1000) }
+  assert.equal((await api(route + '/preview', 'POST', body)).status, 200)
+  assert.equal((await api(route, 'POST', { ...body, expectRevision: 1 })).status, 200)
+})
+
+test('空间环、缺失父节点与重复摆放均给出诊断，健康几何在预览和大屏各出现一次', async t => {
+  const { api, files, board } = await setup(t)
+  const state = assetState()
+  state.spaces.find(row => row.id === 31).parentId = 31
+  state.spaces.push({ ...state.spaces[0], id: 32, parentId: 999 })
+  state.placements.push(placement(509, 102, 32), placement(501, 103, 21))
+  await writeFile(files.assets, JSON.stringify(state))
+  const draft = { id: 'scene-s1', spaceIds: [21], includePlacementIds: [501] }
+  const preview = await api(route + '/preview', 'POST', draft)
+  assert.equal(preview.status, 200)
+  assert.deepEqual(ids(preview.models), [501, 503])
+  assert.equal((await api(route, 'POST', { ...draft, expectRevision: 1 })).status, 200)
+  const slot = (await board('layout-work')).slots[0]
+  assert.deepEqual(drawn(slot)[0], [501, 503])
+  for (const issues of [slot.issues, preview.issues]) {
+    for (const [id, message] of [[504, /循环/], [509, /找不到空间/], [501, /重复/]]) {
+      assert.match(issues.find(issue => issue.placementId === id)?.message, message)
+    }
+  }
+})
