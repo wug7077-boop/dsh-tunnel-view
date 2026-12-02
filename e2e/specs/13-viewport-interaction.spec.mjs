@@ -367,6 +367,8 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
 
   const settings = await context.newPage()
   let modelId = null
+  let instanceId = null
+  let originalBinding
   let terrainEnabled = false
   const card = settings.locator('[data-plugin="terrain"]')
   try {
@@ -381,11 +383,15 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
       fileName: 'viewport-terrain.glb', fileSize: bytes.length, expectRevision: model.revision,
     })
     must(await call(base, version.uploadUrl, { method: 'PUT', body: bytes, type: 'model/gltf-binary' }), 200, '上传地形')
+    const instance = await data(terrainApiPath + '/instances', 'POST', {
+      name: '视口拾取地形实例', modelId: model.id, position: ground, rotation: [0, 0, 0], bend,
+    })
+    instanceId = instance.id
     const current = await data(terrainApiPath, 'GET')
-    const binding = current.bindings.find(row => row.containerId === 'scene-s0')
+    originalBinding = current.bindings.find(row => row.containerId === 'scene-s0')
     await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
-      enabled: true, modelId: model.id, position: ground, rotation: [0, 0, 0], bend,
-      expectRevision: binding?.revision ?? 0,
+      enabled: true, instanceId,
+      expectRevision: originalBinding?.revision ?? 0,
     })
     await page.bringToFront()
     await setupBoard(page)
@@ -404,19 +410,24 @@ test('AC-T8 无地形与远距弯曲下的工程实例按实际位置拾取、�
     if (terrainEnabled) {
       await runCleanup(async () => {
         const latest = await data(terrainApiPath, 'GET')
-        const targetModelId = modelId ?? latest.models.find(row => row.name === '视口拾取地形')?.id ?? null
         const binding = latest.bindings.find(row => row.containerId === 'scene-s0')
-        if (binding && (binding.enabled || (targetModelId !== null && binding.modelId === targetModelId))) {
-          await data(terrainApiPath + '/containers/scene-s0', 'PUT', {
-            enabled: false, modelId: null, position: binding.position, rotation: binding.rotation, bend: binding.bend,
-            expectRevision: binding.revision,
-          })
-        }
-        if (targetModelId !== null) {
-          const latestModel = (await data(terrainApiPath, 'GET')).models.find(row => row.id === targetModelId)
-          if (latestModel) {
-            await data(`${terrainApiPath}/models/${targetModelId}`, 'DELETE', { expectRevision: latestModel.revision })
+        if (instanceId !== null && binding?.instanceId === instanceId) {
+          const path = terrainApiPath + '/containers/scene-s0'
+          if (originalBinding) {
+            await data(path, 'PUT', {
+              enabled: originalBinding.enabled, instanceId: originalBinding.instanceId, expectRevision: binding.revision,
+            })
+          } else {
+            await data(path, 'DELETE', { expectRevision: binding.revision })
           }
+        }
+        const instance = latest.instances.find(row => row.id === instanceId)
+        if (instance) {
+          await data(`${terrainApiPath}/instances/${instance.id}`, 'DELETE', { expectRevision: instance.revision })
+        }
+        const model = latest.models.find(row => row.id === modelId)
+        if (model) {
+          await data(`${terrainApiPath}/models/${model.id}`, 'DELETE', { expectRevision: model.revision })
         }
       })
       await runCleanup(async () => {
