@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import * as formal from 'dsh-tunnel-view/formal-scene'
 import { ensureContainerConfigRegistry } from '../dist/container-config-registry.js'
@@ -52,7 +53,75 @@ test('布局引用和并发修订在清理前阻止删除，失败墓碑在正�
   await plugin.dispose()
   broken = false
   await ctx.plugin(formal, config).await()
-  assert.equal(row(), undefined)
+  await t.waitFor(() => assert.equal(row(), undefined))
   assert.deepEqual(calls, [c.id, c.id])
   assert.equal(binding, false)
+})
+
+test('双宿主不能同时清理一代墓碑，旧回调结束前不能复用编号', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'formal-cleanup-owner-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const config = { stateFile: join(dir, 'scene.sqlite') }
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let calls = 0, binding = 'old'
+  const registry = { list: () => [{ id: 'test' }], describeBindings: async () => [],
+    async cleanupBindings() { calls++; entered.resolve(); await release.promise; binding = null } }
+  const owner = await openFormalSceneStore(config, () => registry)
+  const peer = await openFormalSceneStore(config, () => registry)
+  t.after(owner.close)
+  t.after(peer.close)
+  const id = 'shared'
+  await owner.saveContainer(null, { id, name: '一代' })
+  const deletion = owner.deleteContainer(id, { expectRevision: 1 })
+  await entered.promise
+  try {
+    assert.equal(await peer.recover(), false)
+    await assert.rejects(peer.saveContainer(null, { id, name: '二代' }), { status: 409 })
+    assert.equal(calls, 1)
+  } finally { release.resolve() }
+  assert.deepEqual(await deletion, { deleted: true })
+  await peer.saveContainer(null, { id, name: '二代' })
+  binding = 'replacement'
+  assert.equal(await owner.recover(), true)
+  assert.equal(binding, 'replacement')
+  assert.equal(calls, 1)
+})
+
+test('确认期间退出的贡献者保留在墓碑的必需清理清单，挂起的钩子不阻塞装卸或提前释放编号', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'formal-pending-hook-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const config = { stateFile: join(dir, 'scene.sqlite') }
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Set()
+  ctx.provide('webServer', { register(route) { routes.add(route.path); return () => routes.delete(route.path) } })
+  ctx.provide('tunnelSceneAssets', {})
+  const registry = ensureContainerConfigRegistry(ctx)
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let calls = 0
+  const slot = { id: 'pending', title: '测试', order: 1,
+    describeContainerBinding: async () => { unregister(); return '待清理' },
+    async cleanupContainerBinding() { calls++; entered.resolve(); await release.promise },
+  }
+  const unregister = registry.register(slot)
+  const store = await openFormalSceneStore(config, () => registry)
+  t.after(store.close)
+  const c = await store.saveContainer(null, { name: '待恢复' })
+  await assert.rejects(store.deleteContainer(c.id, { expectRevision: 1, confirm: true }), { status: 503, message: /pending/ })
+  assert.equal(calls, 0)
+  assert.equal(await store.hasContainer(c.id), false)
+  registry.register(slot)
+  const plugin = await ctx.plugin(formal, config).await()
+  assert.ok(routes.has('/twin/api/formal-scene'))
+  assert.ok(ctx.get('tunnelFormalEnvironmentBindings'))
+  await entered.promise
+  try {
+    await plugin.dispose()
+    assert.ok(!routes.has('/twin/api/formal-scene'))
+    assert.equal(await store.recover(), false)
+    await assert.rejects(store.saveContainer(null, { id: c.id, name: '过早复用' }), { status: 409 })
+  } finally { release.resolve() }
+  await delay(0)
+  await t.waitFor(async () => assert.equal(await store.recover(), true))
+  assert.equal(calls, 2)
 })

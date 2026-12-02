@@ -35,16 +35,6 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
     listContainers, hasContainer: store.hasContainer,
   })
-  // 配置插槽可能晚于正式场景装配，启动时未能补清的墓碑等插槽上线后再试。
-  if (!await store.recover()) {
-    let stopped = false
-    let timer: NodeJS.Timeout
-    const retry = async () => {
-      if (!await store.recover().catch(() => false) && !stopped) timer = setTimeout(retry, 5000)
-    }
-    timer = setTimeout(retry, 5000)
-    ctx.effect(() => () => { stopped = true; clearTimeout(timer) })
-  }
   const bindings = registerFormalScene(ctx, store, config?.environmentBindingsFile)
   ctx.provide(formalEnvironmentBindingsService, bindings)
   await registerAdminPages(ctx, 'formal')
@@ -73,4 +63,14 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       saveBinding: bindings.save,
     }))
   }).await()
+  // 所有服务上线后在后台补清。卸载只停止调度，已进入外部插件的清理由仓储持锁收尾。
+  ctx.effect(() => {
+    let stopped = false
+    const retry = async () => {
+      const finished = await store.recover().catch(() => false)
+      if (!finished && !stopped) timer = setTimeout(retry, 5000)
+    }
+    let timer = setTimeout(retry, 0)
+    return () => { stopped = true; clearTimeout(timer) }
+  })
 }

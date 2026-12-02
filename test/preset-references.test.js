@@ -16,7 +16,7 @@ const presetCatalog = fileURLToPath(new URL('../fixtures/scene-verification/envi
 const stageCatalog = fileURLToPath(new URL('../fixtures/scene-stage/catalog.json', import.meta.url))
 const admin = '/twin/api/environment-presets'
 // 预设管理页与接口由 legacy-bundle 登记；这里停用它自带的资产与正式场景，只用独立入口装配的正式场景。
-const presetAdmin = [legacyBundle, { modules: { assets: false, formal: false } }]
+const presetAdmin = [legacyBundle, { formalScene: { stateFile: ':memory:' }, modules: { assets: false, formal: false } }]
 
 async function temp(t, name) {
   const dir = await mkdtemp(join(tmpdir(), name))
@@ -134,7 +134,7 @@ test('主入口与 legacy-bundle 按原绑定文件登记只读的离线目录�
     const { ctx, routes, get } = host(t)
     await ctx.plugin(environment, { catalogFile: presetCatalog, editableCatalogFile: join(dir, 'presets-' + cases.findIndex(([name]) => name === label) + '.json') }).await()
     await ctx.plugin(plugin, { modules: { formal: false },
-      formalScene: { verificationPresetReferences: { catalogFile: stageCatalog, editableCatalogFile: savedStage } } }).await()
+      formalScene: { stateFile: ':memory:', verificationPresetReferences: { catalogFile: stageCatalog, editableCatalogFile: savedStage } } }).await()
     assert.equal(routes.has('/twin/api/scene-stage'), false, label)
     const save = await poster(t, routes)
     const copy = await disposable(ctx, '离线引用')

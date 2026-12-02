@@ -13,7 +13,8 @@ type Board = { layoutId: string; name: string; path: string }
 type Page = { id: string; board: Board; response: ServerResponse }
 type Target = { page: BoardName; slot?: string }
 type Action = { action: 'select' | 'focus'; object: EngineeringObjectRef }
-type ClientRequest = { kind: 'operate'; command: Action & { viewport: FormalViewportAddress } } |
+type Operation = Action & { viewport: FormalViewportAddress; expectedContainerId: string }
+type ClientRequest = { kind: 'operate'; command: Operation } |
   { kind: 'locate'; object: EngineeringObjectRef }
 type Address = FormalViewportAddress & { path: string; name: string }
 type Destination = { commandId: string; pageId: string; viewport: Address }
@@ -35,7 +36,7 @@ const numbers = (input: unknown): input is number[] =>
 const vector = (input: unknown): input is [number, number, number] =>
   Array.isArray(input) && input.length === 3 && input.every(Number.isFinite)
 
-function readResult(input: unknown, command: Action & { viewport: FormalViewportAddress }): FormalViewportResult | undefined {
+function readResult(input: unknown, command: Operation): FormalViewportResult | undefined {
   const row = asRecord(input)
   const { viewport, action, object } = command
   const reported = asRecord(row.viewport)
@@ -43,10 +44,11 @@ function readResult(input: unknown, command: Action & { viewport: FormalViewport
   if (row.action !== action || ref.kind !== object.kind || ref.id !== object.id ||
       reported.layoutId !== viewport.layoutId || reported.slotId !== viewport.slotId) return
   const { status, containerId, instanceId, message, placementIds, drawnPlacementIds } = row
+  if (containerId !== undefined && containerId !== command.expectedContainerId) return
   const receipt = { viewport, action, object }
   if (status === 'applied') {
     const { position, target } = asRecord(row.camera)
-    if (typeof containerId !== 'string' || !containerId || typeof instanceId !== 'string' || !instanceId ||
+    if (typeof containerId !== 'string' || typeof instanceId !== 'string' || !instanceId ||
         !numbers(placementIds) || !placementIds.length || !numbers(drawnPlacementIds) ||
         !vector(position) || !vector(target)) return
     const selected = new Set(placementIds)
@@ -64,6 +66,7 @@ function readResult(input: unknown, command: Action & { viewport: FormalViewport
 }
 
 export function registerViewportClients(ctx: Context, listLayouts: () => Promise<{ id: string; name: string; slots: Slot[] }[]>): ViewportClients {
+  let disposed = false
   const pages = new Map<string, Page>()
   const pending = new Map<string, { page: Page; receive(result: unknown): boolean; close(): void }>()
   const slotsOf = async (board: Board) => (await listLayouts()).find(layout => layout.id === board.layoutId)?.slots ?? []
@@ -85,6 +88,10 @@ export function registerViewportClients(ctx: Context, listLayouts: () => Promise
 
   async function listen(layoutId: string | null, response: ServerResponse) {
     const layout = (await listLayouts()).find(row => row.id === layoutId)
+    if (disposed || response.destroyed || response.writableEnded) {
+      if (!response.destroyed && !response.writableEnded) response.end()
+      return
+    }
     if (!layout) throw new HttpDomainError(400, '未知的正式大屏布局。')
     const board = Object.values(boards).find(board => board.layoutId === layoutId) ??
       { layoutId: layout.id, name: layout.name, path: '/twin/scene?layout=' + encodeURIComponent(layout.id) }
@@ -128,6 +135,7 @@ export function registerViewportClients(ctx: Context, listLayouts: () => Promise
       for (const page of pages.values()) send(page, 'heartbeat', null)
     }, 15_000)
     return () => {
+      disposed = true
       unregister()
       clearInterval(heartbeat)
       for (const page of pages.values()) forget(page)
@@ -198,7 +206,7 @@ export function registerViewportClients(ctx: Context, listLayouts: () => Promise
         return { status: 'ambiguous-window', message: `已打开多个${board.name}窗口，请只保留要操作的窗口。`, viewport }
       }
       const [page] = matching
-      const command = { ...action, viewport: { layoutId: viewport.layoutId, slotId: viewport.slotId } }
+      const command = { ...action, expectedContainerId: matches[0].initial.templateId, viewport: { layoutId: viewport.layoutId, slotId: viewport.slotId } }
       const { id: commandId, result } = ask(page, { kind: 'operate', command }, signal, value => readResult(value, command))
       const execution = await result
       const destination = { commandId, pageId: page.id, viewport }

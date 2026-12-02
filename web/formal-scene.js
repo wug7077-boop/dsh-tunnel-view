@@ -29,6 +29,10 @@ export async function operateFormalViewport(command, signal) {
   const address = { layoutId: viewport.layoutId, slotId: viewport.slotId }
   const target = action === 'clear' ? null : { kind: object.kind, id: object.id }
   const matches = address.layoutId === layout ? [...slots.values()].filter(slot => slot.id === address.slotId) : []
+  if (matches.length === 1 && 'expectedContainerId' in command && command.expectedContainerId !== matches[0].containerId) {
+    requestScene()
+    return { status: 'unavailable', viewport: address, action, object: target, message: '槽位已换绑，正在刷新大屏。' }
+  }
   if (matches.length === 1) return matches[0].submit(action, target, undefined, signal)
   return { status: 'unavailable', viewport: address, action, object: target,
     message: matches.length ? '此页面有多个同名槽位。' : '此页面没有指定的正式视口。' }
@@ -163,6 +167,9 @@ async function mountSlot(spec, assetBuffer, signal, data) {
   if (layout !== 'layout-overview') {
     title.textContent = spec.name
     title.hidden = false
+  }
+  if (data.gridTemplate === 'custom') {
+    for (const [key, value] of Object.entries(spec.rect)) part.style.setProperty('--slot-' + key, value * 100 + '%')
   }
   board.append(part)
   if (spec.placeholder) {

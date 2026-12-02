@@ -87,13 +87,16 @@ test('实时目录与客户端发现在线创建的布局；历史无效槽位�
     assert.match(slots[0].placeholder, /已停用或不存在/)
     assert.ok(slots.slice(1).every(s => !s.placeholder))
   }
+  const missing = await routes.get('/twin/api/formal-scene').resource(new Request('http://local/?layout=absent'))
+  assert.equal(missing.status, 404)
+  assert.equal(missing.headers.get('cache-control'), 'no-store')
   const directory = ctx.get('tunnelFormalContainerDirectory')
   const store = await openFormalSceneStore(config, () => undefined)
   t.after(store.close)
   const c = await store.saveContainer(null, { name: '实时容器' })
   assert.equal(await directory.hasContainer(c.id), true)
   assert.ok((await directory.listContainers()).some(row => row.id === c.id))
-  await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, null, 1)
+  await ctx.get('tunnelFormalEnvironmentBindings').save(c.id, 'private-to-first-container', 1)
   const l = await store.saveLayout(null, { name: '实时布局', slots: [{ containerId: c.id }] })
   const response = Object.assign(new EventEmitter(), {
     writeHead(status) { assert.equal(status, 200) },
@@ -106,6 +109,10 @@ test('实时目录与客户端发现在线创建的布局；历史无效槽位�
   assert.equal(await directory.hasContainer(c.id), false)
   const survivors = await ctx.get('tunnelFormalEnvironmentBindings').read()
   assert.deepEqual(survivors.containers.map(row => row.id), seed.containers.map(row => row.id))
+  assert.equal(Object.hasOwn(survivors.overrides, c.id), false)
+  await store.saveContainer(null, { id: c.id, name: '新容器' })
+  const restored = await ctx.get('tunnelFormalEnvironmentBindings').read()
+  assert.equal(restored.containers.find(row => row.id === c.id).presetId, null)
 })
 
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
@@ -126,7 +133,14 @@ test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提
   })
   await writeFile(config.storageConfigFile, JSON.stringify({ databaseUrl: url.href,
     objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
-  await Promise.all([1, 2].map(async () => stores.push(await openFormalSceneStore(config, () => undefined))))
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let cleans = 0
+  const plugins = { list: () => [], describeBindings: async () => [], async cleanupBindings() {
+    cleans++
+    entered.resolve()
+    await release.promise
+  } }
+  await Promise.all([1, 2].map(async () => stores.push(await openFormalSceneStore(config, () => plugins))))
   const [a, b] = stores
   const c = await a.saveContainer(null, { name: '竞态测试' })
   assert.deepEqual(await b.getContainer(c.id), c)
@@ -140,6 +154,88 @@ test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提
     assert.equal(results[1].reason.status, 409)
     await b.deleteLayout(first.value.id, first.value.revision)
   } else assert.equal(first.reason.status, 400)
-  await a.deleteContainer(c.id, { expectRevision: (await b.getContainer(c.id)).revision })
+  const deleting = a.deleteContainer(c.id, { expectRevision: (await b.getContainer(c.id)).revision })
+  await entered.promise
+  try {
+    assert.equal(await b.recover(), false)
+    await assert.rejects(b.saveContainer(null, { id: c.id, name: '过早复用' }), { status: 409 })
+  } finally { release.resolve() }
+  await deleting
+  assert.equal(cleans, 1)
   assert.equal(await b.hasContainer(c.id), false)
+})
+
+test('仅有业务行时补齐目录元数据，旧五格保留原始顺序与非均匀矩形', async t => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = await mkdtemp(join(tmpdir(), 'formal-legacy-layout-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const config = { stateFile: join(dir, 'formal.sqlite'), catalogFile: join(dir, 'catalog.json') }
+  const seed = JSON.parse(await readFile(new URL('../fixtures/formal-scene/catalog.json', import.meta.url)))
+  const slot = seed.layouts[0].config.slots[0]
+  const slots = [0.5, 0.3, 0.2, 0.1, 0].map((x, i) => ({ ...slot, id: 's'+i,
+    rect: { x, y: 0, w: i === 0 ? 0.5 : i === 1 ? 0.2 : 0.1, h: 1 } }))
+  seed.layouts.push({ id: 'old-five', name: '五格', revision: 2, config: { slots } })
+  await writeFile(config.catalogFile, JSON.stringify(seed))
+  const first = await openFormalSceneStore(config, () => undefined)
+  assert.equal((await first.getLayout('old-five')).gridTemplate, 'custom')
+  assert.deepEqual((await first.getLayout('old-five')).slots.map(s => s.rect), slots.map(s => s.rect))
+  await assert.rejects(first.saveLayout(null, { name: '新五格', gridTemplate: 'custom', slots }), { status: 400 })
+  await first.close()
+  await rm(config.catalogFile)
+  for (const table of ['scene_layouts', 'scene_containers']) {
+    const raw = new DatabaseSync(config.stateFile)
+    raw.exec('DELETE FROM scene_directory_state')
+    if (table === 'scene_layouts') raw.exec('DELETE FROM scene_containers')
+    else raw.exec("DELETE FROM scene_layouts; INSERT INTO scene_containers(id,name,template_kind,cameras,asset_selection,definition,revision,sort_order) VALUES ('kept','kept','custom','[]','{}','{}',1,0)")
+    raw.close()
+    const reopened = await openFormalSceneStore(config, () => undefined)
+    if (table === 'scene_layouts') {
+      assert.equal((await reopened.getLayout('old-five')).revision, 2)
+      assert.deepEqual(await reopened.listContainers(), [])
+    } else {
+      assert.deepEqual((await reopened.listContainers()).map(c => c.id), ['kept'])
+      assert.deepEqual(await reopened.listLayouts(), [])
+    }
+    await reopened.close()
+  }
+})
+
+test('待处理的布局读取在卸载后结束请求，新绑定拒绝旧容器的成功回执', async t => {
+  const { Readable } = await import('node:stream')
+  const { registerViewportClients } = await import('../dist/formal-viewport-clients.js')
+  const lookup = Promise.withResolvers(), command = Promise.withResolvers()
+  const layout = { id: 'layout-overview', name: '总览', slots: [{ id: 's', name: '单格', initial: { templateId: 'old' } }] }
+  let handler, dispose, paused = false, pageId
+  const ctx = { effect(register) { dispose = register() }, get() { return { register(route) { handler = route.handler; return () => {} } } } }
+  const clients = registerViewportClients(ctx, () => paused ? lookup.promise : Promise.resolve([layout]))
+  t.after(dispose)
+  const req = { method: 'GET', headers: {}, url: '/?layout=layout-overview' }
+  const response = Object.assign(new EventEmitter(), { writeHead() {}, end() {}, write(event) {
+    const data = JSON.parse(event.split('\ndata: ')[1]).data
+    if (event.startsWith('event: connected')) pageId = data.pageId
+    else command.resolve(data)
+    return true
+  } })
+  await handler(req, response)
+  layout.slots[0].initial.templateId = 'replacement'
+  const abort = new AbortController()
+  const outcome = clients.operate({ page: 'overview' }, { action: 'focus', object: { id: 1, kind: 'placement' } }, abort.signal)
+  const sent = await command.promise
+  assert.equal(sent.command.expectedContainerId, 'replacement')
+  const invalid = { ...sent.command, status: 'applied', containerId: 'old', instanceId: 'old', placementIds: [1], drawnPlacementIds: [1],
+    camera: { position: [0,0,1], target: [0,0,0] } }
+  const post = Object.assign(Readable.from([Buffer.from(JSON.stringify({ id: sent.id, pageId, result: invalid }))]),
+    { method: 'POST', headers: { 'content-type': 'application/json' } })
+  const rejected = { setHeader() {}, end() {} }
+  await handler(post, rejected)
+  assert.equal(rejected.statusCode, 400)
+  abort.abort()
+  assert.equal((await outcome).status, 'receipt-unavailable')
+  paused = true
+  let ended = false
+  const pending = handler(req, { writeHead() { assert.fail('disposed') }, write() { assert.fail('disposed') }, end() { ended = true } })
+  dispose()
+  lookup.resolve([layout])
+  await pending
+  assert.equal(ended, true)
 })

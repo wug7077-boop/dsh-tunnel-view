@@ -56,6 +56,15 @@
 .formal-error { margin: 0; font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .formal-card details { overflow: auto; max-height: 20%; font-size: var(--font-size-sm); }
 .formal-shell [hidden] { display: none; }
+@media (min-width: 761px) {
+  .formal-board[data-grid-template="custom"] { position: relative; display: block; }
+  .formal-board[data-grid-template="custom"] .formal-part {
+    position: absolute;
+    box-sizing: border-box;
+    left: var(--slot-x); top: var(--slot-y);
+    width: var(--slot-w); height: var(--slot-h);
+  }
+}
 @media (max-width: 760px) {
   .formal-shell { padding: var(--space-3); }
   .formal-toolbar { padding: var(--space-2); }

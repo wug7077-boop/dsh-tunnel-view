@@ -268,3 +268,13 @@ test('清单标出带植被绑定的模型，绑定引用的版本摘要对不�
   assert.deepEqual(slot.issues.slice(0, 2), preview.issues.slice(0, 2))
   assert.deepEqual(slot.issues.at(-1), preview.issues.at(-1))
 })
+
+test('容器混合提交返回 400，集合不支持的方法在解析请求体前返回 405', async t => {
+  const { api } = await setup(t)
+  const settings = await api(route)
+  const id = settings.containers[0].id
+  const before = await api(route + '?id=' + id)
+  assert.equal((await api(route, 'POST', { id, name: '混合意图', spaceIds: [21], expectRevision: settings.revision })).status, 400)
+  assert.deepEqual(await api(route + '?id=' + id), before)
+  for (const path of [route, '/twin/api/formal-scene/layouts']) assert.equal((await api(path, 'OPTIONS')).status, 405)
+})

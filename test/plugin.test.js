@@ -128,7 +128,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
 
   try {
     assert.equal(plugin.name, 'dsh-tunnel-view')
-    const fiber = ctx.plugin(plugin)
+    const fiber = ctx.plugin(plugin, { formalScene: { stateFile: ':memory:' } })
     await fiber.await()
     for (const path of ['/twin/admin', '/twin/admin/']) {
       const entry = await routes.get(path)(new Request(`http://localhost${path}`))
@@ -363,7 +363,7 @@ test('验证插件先挂载时独立提供页面，主插件挂载和卸载后�
     const page = () => routes.get('/twin/scene-stage')()
     assert.match(await (await page()).text(), /href="\/twin\/scene-verification"[^>]+>返回管理/)
     assert.equal(routes.has('/twin/api/formal-scene'), false)
-    const main = ctx.plugin(plugin)
+    const main = ctx.plugin(plugin, { formalScene: { stateFile: ':memory:' } })
     await main.await()
     assert.match(await (await page()).text(), /href="\/twin\/admin"[^>]+>返回管理/)
     await main.dispose()

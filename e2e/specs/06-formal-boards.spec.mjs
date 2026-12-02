@@ -504,3 +504,29 @@ test('自定义左右双格在窄屏纵向排列，停用容器在自己的格�
     must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除布局')
   }
 })
+
+test('在线槽位已换绑时拒绝操作旧容器并刷新页面内布局 @packed', async ({ page }) => {
+  await ensureModel(base)
+  const path = '/twin/api/formal-scene/layouts'
+  let layout = must(await call(base, path, { method: 'POST', body: {
+    name: '在线换绑', slots: [{ containerId: 'scene-s0' }],
+  } }), 200, '新建单格布局').body
+  try {
+    await openBoard(page, '/twin/scene?layout=' + layout.id)
+    const part = page.locator('.formal-part')
+    await expect(part).toHaveAttribute('data-container', 'scene-s0')
+    await expect(part).toHaveAttribute('data-state', 'ready')
+    layout = must(await call(base, path, { method: 'PATCH', body: {
+      id: layout.id, expectRevision: layout.revision, slots: [{ containerId: 'scene-s1' }],
+    } }), 200, '换绑槽位').body
+    const result = await page.evaluate(async ({ path, layoutId }) => {
+      const { operateFormalViewport } = await import(path)
+      return operateFormalViewport({ viewport: { layoutId, slotId: 'screen-a' }, action: 'focus',
+        expectedContainerId: 'scene-s1', object: { kind: 'placement', id: 1 } })
+    }, { path: formalViewportModuleUrl, layoutId: layout.id })
+    expect(result.status).toBe('unavailable')
+    await expect(part).toHaveAttribute('data-container', 'scene-s1')
+  } finally {
+    must(await call(base, path, { method: 'DELETE', body: { id: layout.id, expectRevision: layout.revision } }), 200, '删除换绑布局')
+  }
+})

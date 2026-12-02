@@ -90,7 +90,7 @@ async function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnTyp
 
 // 旧环境文件可以保留已删除容器的条目。仍用原绑定服务校验文件和串行保存，
 // 只把现存容器交给调用方，并拒绝向已删除的容器写环境绑定。
-async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string) {
+export async function liveEnvironmentBindings(catalog: FormalCatalog, file?: string) {
   const active = environmentContainers(catalog)
   const ids = new Set(active.map(c => c.id))
   const defaults = [...active]
@@ -129,8 +129,10 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   const environmentOf = (catalog: FormalCatalog) => liveEnvironmentBindings(catalog, bindingFile)
   const bindings = {
     read: async () => (await environmentOf((await store.snapshot()).catalog)).read(),
-    save: async (id: string, preset: string | null, expected: unknown) =>
-      (await environmentOf((await store.snapshot()).catalog)).save(id, preset, expected),
+    save: async (id: string, preset: string | null, expected: unknown) => {
+      const source = await environmentOf((await store.snapshot()).catalog)
+      return store.withActiveContainer(id, () => source.save(id, preset, expected))
+    },
   }
   const firstSlot = (catalog: FormalCatalog, containerId: string) =>
     catalog.layouts.flatMap(layout => layout.config.slots).find(slot => slot.initial.templateId === containerId)
@@ -151,16 +153,25 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
       res.end(JSON.stringify({ error: error instanceof HttpDomainError ? error.message : '读取或保存空间绑定失败。' }))
     }
   }
+  function requireWriteMethod(method?: string) {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method ?? '')) throw new HttpDomainError(405, '不支持此操作。')
+  }
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', respond(async req => {
     const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
     if (req.method !== 'GET') {
+      requireWriteMethod(req.method)
       const input = await readInput(req, 64 * 1024)
       if (req.method === 'POST' && 'spaceIds' in input) {
+        const allowed = ['id', 'layout', 'expectRevision', 'spaceIds', ...Object.keys(noRules)]
+        if (Object.keys(input).some(key => !allowed.includes(key))) throw new HttpDomainError(400, '请分别提交空间绑定与容器配置。')
         return store.saveSelection(String(input.id), input.expectRevision, checkedSelection(input, await assetDirectory()))
+      }
+      if (req.method === 'POST' && Object.keys(input).some(key =>
+        !['id', 'name', 'templateKind', 'enabled', 'cameras', 'assetSelection'].includes(key))) {
+        throw new HttpDomainError(400, '新建容器的空间选择须放入 assetSelection。')
       }
       const key = id ?? String(input.id ?? '')
       if (req.method === 'DELETE') return store.deleteContainer(key, input)
-      if (!['POST', 'PUT', 'PATCH'].includes(req.method ?? '')) throw new HttpDomainError(405, '不支持此操作。')
       const draft = asRecord(input.assetSelection)
       const selection = input.assetSelection === undefined ? undefined :
         checkedSelection({ ...draft, spaceIds: draft.usesOriginal === true ? null : draft.spaceIds }, await assetDirectory())
@@ -190,12 +201,12 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/layouts', respond(async req => {
     const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
     if (req.method === 'GET') return id === null ? { layouts: await store.listLayouts() } : store.getLayout(id)
+    requireWriteMethod(req.method)
     const input = await readInput(req, 64 * 1024)
     const key = id ?? String(input.id ?? '')
     if (req.method === 'DELETE') return store.deleteLayout(key, input.expectRevision)
     if (req.method === 'POST') return store.saveLayout(null, input)
-    if (req.method === 'PUT' || req.method === 'PATCH') return store.saveLayout(key, input)
-    throw new HttpDomainError(405, '不支持此操作。')
+    return store.saveLayout(key, input)
   })))
   // 预览与正式大屏共用同一段查询和解析，清单里的摆放与 slots[].geometries 逐项对应；地形由地形插件另行提供，不在清单内。
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers/preview', respond(async req => {
@@ -306,7 +317,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
         { headers: { 'cache-control': 'no-store' } })
     } catch (error) {
       return Response.json({ error: error instanceof HttpDomainError ? error.message : '无法装配原场景，请检查模型库。' },
-        { status: error instanceof HttpDomainError ? error.status : 500 })
+        { status: error instanceof HttpDomainError ? error.status : 500, headers: { 'cache-control': 'no-store' } })
     }
   }))
   return bindings
