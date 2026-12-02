@@ -280,7 +280,7 @@ function mockRemoteTransports(t) {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   t.mock.method(pg.Pool.prototype, 'connect', async () => ({
-    release() {},
+    on() {}, off() {}, release() {},
     async query(sql, params = []) {
       queries.push(sql)
       if (sql.startsWith('CREATE TABLE') && firstDDL) {
@@ -436,8 +436,8 @@ test('a restart finishes failed upload compensation without touching a published
   } finally { await restarted.close() }
 })
 
-async function terrainHttpHost(t) {
-  const home = await isolateHome(t)
+async function terrainHttpHost(t, sharedHome) {
+  const home = sharedHome ?? await isolateHome(t)
   const ctx = new Context()
   const routes = new Map()
   ctx.provide('webServer', { register(route) {
@@ -759,7 +759,22 @@ async function verifyUpgrade(config, mixed = false) {
   try {
     await db.transaction(async q => {
       await q(`DROP TABLE ${table}`)
-      if (!mixed) await q(`DROP TABLE ${prefix}terrain_instances`)
+      if (mixed) {
+        // Simulate a retained table with an FK and a composite unique index, but no uniqueness on name.
+        const instances = prefix + 'terrain_instances'
+        const partial = instances + '_partial'
+        await q(`CREATE TABLE ${partial} (id TEXT PRIMARY KEY, name TEXT NOT NULL, model_id BIGINT REFERENCES ${prefix}terrain_models(id),
+          mesh_pattern TEXT, position ${json} NOT NULL, rotation ${json} NOT NULL, bend ${json} NOT NULL,
+          revision INTEGER NOT NULL DEFAULT 1, updated_at ${db.remote ? 'TIMESTAMPTZ' : 'TEXT'} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+        await q(`INSERT INTO ${partial} SELECT id, name, model_id, mesh_pattern, position, rotation, bend, revision, updated_at FROM ${instances}`)
+        await q(`DROP TABLE ${instances}`)
+        await q(`ALTER TABLE ${partial} RENAME TO terrain_instances`)
+        await q(`CREATE UNIQUE INDEX terrain_instances_unique_name ON ${instances}(name, id)`)
+        await q(`INSERT INTO ${instances} SELECT ?, name, model_id, mesh_pattern, position, rotation, bend, revision, updated_at
+          FROM ${instances} WHERE id = ?`, ['duplicate-name', retained.id])
+      } else {
+        await q(`DROP TABLE ${prefix}terrain_instances`)
+      }
       await q(`CREATE TABLE ${table} (container_id TEXT PRIMARY KEY, model_id BIGINT REFERENCES ${prefix}terrain_models(id),
         enabled BOOLEAN NOT NULL, mesh_pattern TEXT, position ${json}, rotation ${json}, bend ${json}, revision INTEGER, updated_at ${db.remote ? 'TIMESTAMPTZ' : 'TEXT'})`)
       for (const [id, enabled, radius] of [['A', true, 20], ['B', false, 20], ['C', true, 30]]) {
@@ -767,13 +782,28 @@ async function verifyUpgrade(config, mixed = false) {
           JSON.stringify(pose.position), JSON.stringify(pose.rotation), JSON.stringify({ ...bend, radius }), 7, stamp])
       }
     })
+    if (mixed) {
+      await assert.rejects(openTerrainStore(config), /重复实例名称/)
+      await db.transaction(async q => {
+        assert.deepEqual((await q(`SELECT container_id FROM ${table} WHERE model_id = ? ORDER BY container_id`, [model.id]))
+          .map(row => row.container_id), ['A', 'B', 'C'])
+        const duplicates = await q(`SELECT id FROM ${prefix}terrain_instances WHERE name = ?`, [retained.name])
+        assert.deepEqual(duplicates.map(row => row.id).sort(), [retained.id, 'duplicate-name'].sort())
+        await q(`DELETE FROM ${prefix}terrain_instances WHERE id = ?`, ['duplicate-name'])
+      })
+    }
   } finally { await db.close() }
   for (let i = 0; i < 2; i++) {
     const upgraded = await openTerrainStore(config)
     try {
       const { bindings: [a, b, c], instances } = await upgraded.snapshot()
       assert.equal(instances.length, 2 + (mixed ? before.length : 1))
-      if (mixed) assert.deepEqual(instances.find(row => row.id === retained.id), retained)
+      if (mixed) {
+        assert.deepEqual(instances.find(row => row.id === retained.id), retained)
+        await assert.rejects(upgraded.createInstance({ name: retained.name }), failStatus(409))
+        const migrated = instances.find(row => row.id === a.instanceId)
+        await assert.rejects(upgraded.updateInstance(migrated.id, { name: retained.name, expectRevision: migrated.revision }), failStatus(409))
+      }
       assert.equal(a.instanceId, b.instanceId)
       assert.notEqual(a.instanceId, c.instanceId)
       assert.deepEqual([a.enabled, b.enabled, c.enabled], [true, false, true])
@@ -919,6 +949,171 @@ test('在途容器查询与删除交错时拒绝旧 PUT，即便编号已重新�
   await stale
   assert.equal((await api('/containers/A')).data, null)
   await api('/containers/A', 'PUT', selection)
+})
+
+async function sharedTerrainHosts(t, storageConfigFile) {
+  const a = await terrainHttpHost(t)
+  const b = await terrainHttpHost(t, a.home)
+  const config = storageConfigFile ? { storageConfigFile } : { stateFile: join(a.home, 'shared-terrain.sqlite') }
+  for (const host of [a, b]) {
+    await host.ctx.plugin(terrain, config).await()
+    await host.ctx.plugin(vegetation, { stateFile: join(a.home, 'shared-vegetation.sqlite') }).await()
+  }
+  return [a, b]
+}
+
+for (const driver of ['SQLite', 'PostgreSQL']) {
+  const remote = driver === 'PostgreSQL'
+  const options = { skip: remote && !process.env.TERRAIN_TEST_STORAGE_CONFIG }
+  test(driver + ' 双宿主模型锁覆盖异步守卫、目录验证与植被写入，先取得锁的一方生效', options, async t => {
+    const [a, b] = await sharedTerrainHosts(t, remote && process.env.TERRAIN_TEST_STORAGE_CONFIG)
+    const bytes = minimalGlb()
+    const model = (await a.api('/models', 'POST', { name: '跨宿主 ' + randomUUID() })).data
+    const modelPath = '/models/' + model.id
+    const slot = (await a.api(modelPath + '/versions', 'POST', versionInput(bytes, 'v1', model.revision))).data
+    const { revision } = (await a.api(slot.uploadUrl.slice(terrainApiPath.length), 'PUT', bytes)).data.model
+    const service = b.ctx.get(terrainService)
+    const published = (await service.listPublishedModels()).find(row => row.modelId === model.id)
+    const { gltfNodeIndex, gltfMeshIndex, primitiveIndex } = published.meshes[0]
+    const target = { assetSource: 'terrain', modelId: model.id, versionId: published.versionId, sha256: published.sha256,
+      gltfNodeIndex, gltfMeshIndex, primitiveIndex }
+    const url = b.origin + '/twin/api/vegetation/admin'
+    const initial = await (await fetch(url)).json()
+    const preset = initial.presets[0].id
+    let vegetationRevision = initial.revision
+    async function bind(presetId) {
+      const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ operation: 'bind', target, presetId, expectRevision: vegetationRevision }) })
+      const body = await res.json()
+      if (res.ok) vegetationRevision = body.revision
+      return res.status
+    }
+    const guard = a.ctx.get('tunnelSceneVegetation')
+    const entered = Promise.withResolvers(), allowBind = Promise.withResolvers(), deleteRequested = Promise.withResolvers()
+    const fence = service.withModelReferenceFence
+    const holdBind = t.mock.method(service, 'withModelReferenceFence', (id, work) => fence(id, async models => {
+      entered.resolve()
+      await allowBind.promise
+      return work(models)
+    }))
+    const remove = TerrainStore.prototype.deleteModel
+    const traceDelete = t.mock.method(TerrainStore.prototype, 'deleteModel', function (...args) {
+      deleteRequested.resolve()
+      return remove.apply(this, args)
+    })
+    const binding = bind(preset)
+    await entered.promise
+    const blockedDelete = a.api(modelPath, 'DELETE', { expectRevision: revision }, 409)
+    try {
+      await deleteRequested.promise
+      assert.equal(await Promise.race([blockedDelete.then(() => 'deleted'), delay(50, 'waiting')]), 'waiting')
+    } finally { allowBind.resolve() }
+    assert.equal(await binding, 200)
+    assert.match((await blockedDelete).message, /植被绑定/)
+    assert.equal(guard.hasTerrainBindings(model.id), true)
+    holdBind.mock.restore()
+    traceDelete.mock.restore()
+    assert.equal(await bind(null), 200)
+
+    // This guard runs after A's real vegetation guard has already observed no references.
+    const checked = Promise.withResolvers(), allowDelete = Promise.withResolvers(), bindRequested = Promise.withResolvers()
+    a.ctx.get(terrainService).registerReferenceGuard({ id: 'hold-checked-delete', async hasReferences() {
+      checked.resolve()
+      await allowDelete.promise
+      return null
+    } })
+    t.mock.method(service, 'withModelReferenceFence', (id, work) => {
+      bindRequested.resolve()
+      return fence(id, work)
+    })
+    const deletion = a.api(modelPath, 'DELETE', { expectRevision: revision })
+    await checked.promise
+    const blockedBind = bind(preset)
+    try {
+      await bindRequested.promise
+      assert.equal(await Promise.race([blockedBind, delay(50, 'waiting')]), 'waiting')
+    } finally { allowDelete.resolve() }
+    await deletion
+    assert.equal(await blockedBind, 409)
+    assert.equal((await service.listPublishedModels()).some(row => row.modelId === model.id), false)
+    for (const host of [a, b]) assert.equal(host.ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
+  })
+
+  test(driver + ' 双宿主清理从未绑定的容器也会使另一宿主的在途保存失效', options, async t => {
+    const [a, b] = await sharedTerrainHosts(t, remote && process.env.TERRAIN_TEST_STORAGE_CONFIG)
+    const id = 'cross-' + randomUUID()
+    const path = '/containers/' + id
+    const reading = Promise.withResolvers(), resume = Promise.withResolvers()
+    let present = true, calls = 0
+    const listContainers = async () => present ? [{ id, name: id }] : []
+    a.ctx.provide('tunnelFormalContainerDirectory', { listContainers, async hasContainer() {
+      const captured = present
+      if (++calls === 2) {
+        reading.resolve()
+        await resume.promise
+      }
+      return captured
+    } })
+    b.ctx.provide('tunnelFormalContainerDirectory', { listContainers, hasContainer: async () => present })
+    const selection = { instanceId: 'default', enabled: false, expectRevision: 0 }
+    const stale = a.api(path, 'PUT', selection, 409)
+    try {
+      await reading.promise
+      present = false
+      await b.ctx.get('tunnelContainerConfig').cleanupBindings(id)
+    } finally { resume.resolve() }
+    await stale
+    assert.equal((await b.api(path)).data, null)
+    assert.equal((await b.api()).data.orphans.some(row => row.containerId === id), false)
+    present = true
+    assert.ok((await a.api(path, 'PUT', selection)).data.revision > 1)
+    await b.ctx.get('tunnelContainerConfig').cleanupBindings(id)
+  })
+}
+
+test('目录在 hasContainer 或 listContainers 返回前被替换时，保存与孤儿清理丢弃旧答案', async t => {
+  const { ctx, api } = await terrainHttpHost(t)
+  await ctx.plugin(terrain).await()
+  const path = '/containers/C'
+  const selection = { instanceId: 'default', enabled: false, expectRevision: 0 }
+  const valid = { listContainers: async () => [{ id: 'C', name: 'C' }], hasContainer: async () => true }
+  const absent = { listContainers: async () => [], hasContainer: async () => false }
+  const key = 'tunnelFormalContainerDirectory'
+  const reading = Promise.withResolvers(), resume = Promise.withResolvers()
+  let calls = 0
+  const retire = ctx.provide(key, { ...valid, async hasContainer() {
+    if (++calls === 2) {
+      reading.resolve()
+      await resume.promise
+    }
+    return true
+  } })
+  const saving = api(path, 'PUT', selection, 409)
+  await reading.promise
+  await retire()
+  const retireAbsent = ctx.provide(key, absent)
+  resume.resolve()
+  await saving
+  assert.equal((await api(path)).data, null)
+  await retireAbsent()
+  let retireValid = ctx.provide(key, valid)
+  const saved = (await api(path, 'PUT', selection)).data
+  for (const method of ['listContainers', 'hasContainer']) {
+    await retireValid()
+    const entered = Promise.withResolvers(), finish = Promise.withResolvers()
+    const retireStale = ctx.provide(key, { ...absent, async [method]() {
+      entered.resolve()
+      await finish.promise
+      return absent[method]()
+    } })
+    const cleanup = api('/orphans/cleanup', 'POST', {}, 409)
+    await entered.promise
+    await retireStale()
+    retireValid = ctx.provide(key, valid)
+    finish.resolve()
+    await cleanup
+    assert.equal((await api(path)).data.revision, saved.revision)
+  }
 })
 
 test('手动刷新领先首次 GET 返回时，旧响应不替换新表单或清除编辑', async t => {

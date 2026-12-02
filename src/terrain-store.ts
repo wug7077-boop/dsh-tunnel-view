@@ -7,7 +7,7 @@ import { HttpDomainError } from './domain-error.js'
 import { inspectGlbStream, type GlbMesh, type Bounds } from './glb-inspect.js'
 import { terrainApiPath, terrainExtensionModuleUrl, type PublishedTerrainModel, type ResolvedContainerTerrain } from './terrain-contract.js'
 import { normalizeInstanceParameters, type TerrainInstanceParameters } from './terrain-rules.js'
-import { connectTerrainStorage, migrateTerrainBindings, requireTerrainReference, terrainColumns, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
+import { connectTerrainStorage, ensureTerrainInstanceNames, migrateTerrainBindings, requireTerrainReference, terrainColumns, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
 
 export const defaultMaxUploadBytes = 1024 ** 3
 const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] }
@@ -111,6 +111,7 @@ export class TerrainStore {
       if (existing) {
         checkColumns(this.instances, instanceColumns, ['id', 'name', ...parameters, 'revision', 'updated_at'])
         await requireTerrainReference(q, remote, this.instances, 'model_id', this.models)
+        await ensureTerrainInstanceNames(q, remote, this.instances)
       }
       if (bindingColumns.size) {
         if (modern === legacy || (modern && !existing)) throw new Error('地形仓储结构不兼容：无法识别绑定表或其引用的实例表。')
@@ -395,19 +396,34 @@ export class TerrainStore {
     }, true)
   }
 
-  bind(containerId: string, input: Record<string, unknown>) {
+  async bindingRevision(containerId: string) {
+    const [row] = await this.storage.transaction(q => q(`SELECT revision FROM ${this.bindings} WHERE container_id = ?`, [containerId]), true)
+    return Number(row?.revision ?? 0)
+  }
+
+  async cleanupBinding(containerId: string) {
+    await this.storage.transaction(q => q(`INSERT INTO ${this.bindings} (container_id, instance_id, enabled) VALUES (?, NULL, FALSE)
+      ON CONFLICT(container_id) DO UPDATE SET instance_id = NULL, enabled = FALSE, revision = terrain_container_bindings.revision + 1,
+      updated_at = CURRENT_TIMESTAMP`, [containerId]))
+  }
+
+  bind(containerId: string, input: Record<string, unknown>, observed?: number, checkDirectory?: () => void) {
     const expected = revision(input.expectRevision)
+    if (expected && observed !== undefined && expected !== observed) throw conflict()
     const id = label(input.instanceId, '实例标识')
     const enabled = input.enabled
     if (typeof enabled !== 'boolean') throw new HttpDomainError(400, '启用状态须为布尔值。')
     return this.storage.transaction(async q => {
       const selected = await this.getInstance(q, id, ' FOR SHARE')
       if (enabled && selected.modelId === null) throw new HttpDomainError(400, '启用地形须选择已设置模型的实例。')
+      checkDirectory?.()
+      const fence = observed === undefined ? '' : ' AND terrain_container_bindings.revision = ?'
+      const params = observed === undefined ? [enabled, id, containerId] : [enabled, id, containerId, observed]
       const [saved] = expected === 0
         ? await q(`INSERT INTO ${this.bindings} (enabled, instance_id, container_id)
           VALUES (?, ?, ?) ON CONFLICT(container_id) DO UPDATE SET enabled = excluded.enabled, instance_id = excluded.instance_id,
           revision = terrain_container_bindings.revision + 1, updated_at = CURRENT_TIMESTAMP
-          WHERE terrain_container_bindings.instance_id IS NULL RETURNING *`, [enabled, id, containerId])
+          WHERE terrain_container_bindings.instance_id IS NULL${fence} RETURNING *`, params)
         : await q(`UPDATE ${this.bindings} SET enabled = ?, instance_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
           WHERE container_id = ? AND revision = ? AND instance_id IS NOT NULL RETURNING *`, [enabled, id, containerId, expected])
       if (!saved) throw conflict()
@@ -415,8 +431,9 @@ export class TerrainStore {
     })
   }
 
-  async unbind(containerId: string, expected?: number) {
+  async unbind(containerId: string, expected?: number, checkDirectory?: () => void) {
     await this.storage.transaction(async q => {
+      checkDirectory?.()
       const condition = expected === undefined ? '' : ' AND revision = ?'
       const params = expected === undefined ? [containerId] : [containerId, revision(expected)]
       const [deleted] = await q(`UPDATE ${this.bindings} SET enabled = FALSE, instance_id = NULL,
@@ -432,16 +449,20 @@ export class TerrainStore {
     await this.storage.transaction(q => q(`DELETE FROM ${this.models} WHERE id = ? AND deleting`, [id]))
   }
 
-  async deleteModel(id: number, expected: unknown) {
+  async deleteModel(id: number, expected: unknown, checkReferences?: () => Promise<void>) {
     const rev = revision(expected)
-    await this.storage.transaction(async q => {
-      const [row] = await q(`SELECT revision, deleting FROM ${this.models} WHERE id = ?` + (this.storage.remote ? ' FOR UPDATE' : ''), [id])
-      if (!row) throw new HttpDomainError(404, '地形模型不存在。')
-      if (Number(row.revision) !== rev) throw conflict()
-      if (row.deleting) return
-      const [used] = await q(`SELECT name FROM ${this.instances} WHERE model_id = ? LIMIT 1`, [id])
-      if (used) throw new HttpDomainError(409, '地形模型仍被实例引用：' + used.name + '。')
-      await q(`UPDATE ${this.models} SET deleting = TRUE WHERE id = ? AND revision = ?`, [id, rev])
+    await this.storage.withModelFence(id, async transaction => {
+      if (!transaction) throw new HttpDomainError(404, '地形模型不存在。')
+      await checkReferences?.()
+      await transaction(async q => {
+        const [row] = await q(`SELECT revision, deleting FROM ${this.models} WHERE id = ?`, [id])
+        if (!row) throw new HttpDomainError(404, '地形模型不存在。')
+        if (Number(row.revision) !== rev) throw conflict()
+        if (row.deleting) return
+        const [used] = await q(`SELECT name FROM ${this.instances} WHERE model_id = ? LIMIT 1`, [id])
+        if (used) throw new HttpDomainError(409, '地形模型仍被实例引用：' + used.name + '。')
+        await q(`UPDATE ${this.models} SET deleting = TRUE WHERE id = ? AND revision = ?`, [id, rev])
+      })
     })
     await this.purgeModel(id)
   }
@@ -461,17 +482,28 @@ export class TerrainStore {
     }, true)
   }
 
-  listPublishedModels(): Promise<PublishedTerrainModel[]> {
-    return this.storage.transaction(async q => {
-      const rows = await q(`SELECT v.*, m.name FROM ${this.models} m JOIN ${this.versions} v ON v.id = m.current_version_id WHERE NOT m.deleting ORDER BY m.id`)
-      return rows.map(row => {
-        const v = version(row)
-        return {
-          modelId: v.modelId, modelName: String(row.name), versionId: v.id, version: v.version,
-          sha256: v.sha256, filePath: String(row.object_key), fileSize: v.fileSize, glbUrl: assetUrl(v.id),
-          meshes: v.meshes.flatMap(m => m.primitives.map(p => ({ ...p, name: m.name, glbNodePath: m.glbNodePath }))),
-        }
-      })
-    }, true)
+  withModelReferenceFence<T>(id: number, operation: (models: PublishedTerrainModel[]) => Promise<T>) {
+    return this.storage.withModelFence(id, async transaction => {
+      const models = transaction ? await transaction(q => this.publishedModels(q, id), true) : []
+      return operation(models)
+    })
+  }
+
+  listPublishedModels() {
+    return this.storage.transaction(q => this.publishedModels(q), true)
+  }
+
+  private async publishedModels(q: Query, id?: number): Promise<PublishedTerrainModel[]> {
+    const filter = id === undefined ? '' : ' AND m.id = ?'
+    const rows = await q(`SELECT v.*, m.name FROM ${this.models} m JOIN ${this.versions} v ON v.id = m.current_version_id
+      WHERE NOT m.deleting${filter} ORDER BY m.id`, id === undefined ? [] : [id])
+    return rows.map(row => {
+      const v = version(row)
+      return {
+        modelId: v.modelId, modelName: String(row.name), versionId: v.id, version: v.version,
+        sha256: v.sha256, filePath: String(row.object_key), fileSize: v.fileSize, glbUrl: assetUrl(v.id),
+        meshes: v.meshes.flatMap(m => m.primitives.map(p => ({ ...p, name: m.name, glbNodePath: m.glbNodePath }))),
+      }
+    })
   }
 }

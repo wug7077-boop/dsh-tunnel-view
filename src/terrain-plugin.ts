@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream/promises'
 import { HttpDomainError } from './domain-error.js'
-import { formalContainerDirectoryService } from './formal-scene-contract.js'
+import { formalContainerDirectoryService, type FormalContainerDirectoryService } from './formal-scene-contract.js'
 import { ensureContainerConfigRegistry } from './container-config-registry.js'
 import { architectureOf } from './plugin-detail-diagram-specs.js'
 import type { PluginDiagnosticEvent } from './plugin-detail-contract.js'
@@ -103,40 +103,38 @@ export async function apply(ctx: Context, config: Config = {}) {
   checkDuplicate()
 
   function directory() {
-    const online = ctx.get(formalContainerDirectoryService)
+    const online = ctx.get(formalContainerDirectoryService, false)
     if (!online) throw new HttpDomainError(503, '正式容器目录离线。')
     return online
   }
-  async function snapshot() {
+  function checkDirectory(captured: FormalContainerDirectoryService | undefined) {
+    if (ctx.get(formalContainerDirectoryService, false) !== captured) {
+      throw new HttpDomainError(409, '正式容器目录已变更，请刷新后重试。')
+    }
+  }
+  async function snapshot(online = ctx.get(formalContainerDirectoryService, false)) {
     const state = await store.snapshot()
-    const online = ctx.get(formalContainerDirectoryService)
     const containers = online ? (await online.listContainers()).map(({ id, name }) => ({ id, name })) : []
+    checkDirectory(online)
     const ids = new Set(containers.map(row => row.id))
     const orphans = online ? state.bindings.filter(row => !ids.has(row.containerId)) : []
     return { ...state, containers, directoryOnline: Boolean(online), orphans }
   }
   const containerFence = keyedFence<string>()
-  const modelFence = keyedFence<number>()
-  const pendingPuts = new Set<{ id: string; invalidated: boolean }>()
-  function invalidatePuts(id: string) {
-    for (const put of pendingPuts) if (put.id === id) put.invalidated = true
-  }
   async function saveBinding(req: IncomingMessage, param: string) {
     const id = containerId(param)
-    const put = { id, invalidated: false }
-    pendingPuts.add(put)
-    try {
-      const input = await readInput(req)
-      const live = directory()
-      // Cleanup can retire this request while the first directory response is in flight, including on ID reuse.
-      if (!await live.hasContainer(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
-      return await containerFence(id, async () => {
-        if (put.invalidated || live !== directory() || !await live.hasContainer(id)) {
-          throw new HttpDomainError(409, '容器已删除或重新创建，请刷新后重试。')
-        }
-        return store.bind(id, input)
-      })
-    } finally { pendingPuts.delete(put) }
+    const input = await readInput(req)
+    const live = directory()
+    const observed = await store.bindingRevision(id)
+    const exists = await live.hasContainer(id)
+    checkDirectory(live)
+    if (!exists) throw new HttpDomainError(404, '找不到正式场景容器。')
+    return containerFence(id, async () => {
+      const present = await live.hasContainer(id)
+      checkDirectory(live)
+      if (!present) throw new HttpDomainError(409, '容器已删除，请刷新后重试。')
+      return store.bind(id, input, observed, () => checkDirectory(live))
+    })
   }
   const registry = ensureContainerConfigRegistry(ctx)
   ctx.effect(() => registry.register({
@@ -145,16 +143,13 @@ export async function apply(ctx: Context, config: Config = {}) {
       const binding = await store.readBinding(id)
       return binding ? binding.name + (binding.enabled ? '' : '（已停用）') : null
     },
-    cleanupContainerBinding: id => containerFence(id, async () => {
-      invalidatePuts(id)
-      await store.unbind(id)
-    }),
+    cleanupContainerBinding: id => store.cleanupBinding(id),
   }))
   const guards = new Map<string, TerrainReferenceGuard>()
   const service: SceneTerrainService = {
     resolveForContainer: id => store.resolveForContainer(id),
     listPublishedModels: () => store.listPublishedModels(),
-    withModelReferenceFence: modelFence,
+    withModelReferenceFence: (id, operation) => store.withModelReferenceFence(id, operation),
     registerReferenceGuard(guard) {
       if (guards.has(guard.id)) throw new Error('地形引用守卫已登记：' + guard.id)
       guards.set(guard.id, guard)
@@ -169,19 +164,18 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   const telemetry = terrainTelemetry()
   const routes: Route[] = [
-    [/^$/, { GET: snapshot }],
+    [/^$/, { GET: () => snapshot() }],
     [/^\/models$/, { POST: async req => store.createModel((await readInput(req)).name) }],
     [/^\/models\/([^/]+)$/, { DELETE: async (req, param) => {
       const id = positiveId(param)
       const { expectRevision } = await readInput(req)
-      return modelFence(id, async () => {
+      await store.deleteModel(id, expectRevision, async () => {
         const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
         const blocked = reasons.filter(reason => reason !== null)
         if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
-        await store.deleteModel(id, expectRevision)
-        telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
-        return { id }
       })
+      telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
+      return { id }
     } }],
     [/^\/models\/([^/]+)\/versions$/, { POST: async (req, param) => store.reserve(positiveId(param), await readInput(req)) }],
     [/^\/models\/([^/]+)\/current-version$/, { PUT: async (req, param) => {
@@ -222,13 +216,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     [/^\/orphans\/cleanup$/, { POST: async req => {
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0) await readInput(req)
       const online = directory()
-      const { orphans } = await snapshot()
+      const { orphans } = await snapshot(online)
       const removed: string[] = []
       for (const row of orphans) {
         await containerFence(row.containerId, async () => {
-          if (online !== directory() || await online.hasContainer(row.containerId)) return
-          invalidatePuts(row.containerId)
-          await store.unbind(row.containerId, row.revision)
+          const exists = await online.hasContainer(row.containerId)
+          checkDirectory(online)
+          if (exists) return
+          await store.unbind(row.containerId, row.revision, () => checkDirectory(online))
           removed.push(row.containerId)
         })
       }

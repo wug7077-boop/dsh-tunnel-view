@@ -249,8 +249,8 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
             const terrain = ctx.get(terrainService)
             if (!terrain) changed('地形插件未启用，暂不可预览或新建地形绑定。')
             if (!Number.isSafeInteger(modelId)) bad('需要有效的地形模型标识。')
-            result = await terrain.withModelReferenceFence(Number(modelId), async () => {
-              const models = (await terrain.listPublishedModels()).map(model => ({ ...model, assetSource }))
+            result = await terrain.withModelReferenceFence(Number(modelId), async inventory => {
+              const models = inventory.map(model => ({ ...model, assetSource }))
               if (ctx.get(terrainService) !== terrain) changed('地形服务已变更，请刷新后重试。')
               return commit({ assetSource, models })
             })
