@@ -498,3 +498,18 @@ test('正式容器台按序发布在线插槽，注销立即生效', async t => 
   const html = await (await routes.get('/twin/scene-containers').resource(new Request('http://localhost/twin/scene-containers'))).text()
   assert.doesNotMatch(html, /data-verification-enabled|\/twin\/api\/scene-stage|id="container-form"/)
 })
+
+test('矛盾的种子微调规则拒绝初始化，修正后可以初始化同一数据库', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'formal-seed-conflict-'))
+  t.after(() => rm(dir, { force: true, recursive: true }))
+  const config = { stateFile: join(dir, 'scene.sqlite'), spaceBindingsFile: join(dir, 'spaces.json') }
+  const seed = entry => writeFile(config.spaceBindingsFile, JSON.stringify({ revision: 7, byContainer: { 'scene-s0': entry } }))
+  for (const key of ['ModelIds', 'PlacementIds']) {
+    await seed({ usesOriginal: true, spaceIds: [], ['exclude' + key]: [101], ['include' + key]: [101] })
+    await assert.rejects(openFormalSceneStore(config, () => undefined), { status: 503 })
+  }
+  await seed([21])
+  const store = await openFormalSceneStore(config, () => undefined)
+  t.after(store.close)
+  assert.deepEqual((await store.snapshot()).byContainer['scene-s0'].spaceIds, [21])
+})

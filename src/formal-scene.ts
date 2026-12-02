@@ -22,6 +22,7 @@ type Asset = Pick<SceneAsset, 'url' | 'bytes'>
 type Geometry = Omit<SceneAsset, keyof Asset | 'tagId'> & {
   tagId?: number; assetSource?: VegetationAssetSource; meshPattern?: string
 }
+const containerBodyLimit = 64 * 1024
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
 /** 容器的资产查询：沿用原场景范围时取目录里的引用和槽位主题，否则只取改选的空间；微调规则叠加在其上。 */
@@ -205,7 +206,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
     if (req.method !== 'GET') {
       requireWriteMethod(req.method)
-      const input = await readInput(req, 64 * 1024)
+      const input = await readInput(req, containerBodyLimit)
       if (req.method === 'POST' && 'spaceIds' in input) {
         const allowed = ['id', 'layout', 'expectRevision', 'spaceIds', ...Object.keys(noRules)]
         if (Object.keys(input).some(key => !allowed.includes(key))) throw new HttpDomainError(400, '请分别提交空间绑定与容器配置。')
@@ -232,12 +233,11 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     const containers = environment.containers.map(row => {
       const definition = catalog.containers.find(container => container.id === row.id)!.definition
       const subject = firstSlot(catalog, row.id)?.initial.subject
-      const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
-        definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
-      const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
+      const sourceSpaceIds = definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds).filter(id => availableIds.has(id))
+      const defaultSpaceIds = subject?.kind === 'segment' ? [Number(subject.id)].filter(id => availableIds.has(id)) : sourceSpaceIds
       const selection = spaceSettings.byContainer[row.id]
       const usesOriginal = !selection || selection.usesOriginal
-      return { ...spaceSettings.containers.find(c => c.id === row.id), ...row, ...noRules, ...selection, defaultSpaceIds, usesOriginal,
+      return { ...spaceSettings.containers.find(c => c.id === row.id), ...row, ...noRules, ...selection, sourceSpaceIds, defaultSpaceIds, usesOriginal,
         spaceIds: usesOriginal ? defaultSpaceIds : selection!.spaceIds }
     })
     return { revision: spaceSettings.revision, editable: true, containers, spaces: directory,
@@ -256,13 +256,20 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
   // 预览与正式大屏共用同一段查询和解析，清单里的摆放与 slots[].geometries 逐项对应；地形由地形插件另行提供，不在清单内。
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers/preview', respond(async req => {
     if (req.method !== 'POST') throw new HttpDomainError(405, '此接口只支持预览空间绑定。')
-    const input = await readInput(req, 16 * 1024)
+    const input = await readInput(req, containerBodyLimit)
     const { catalog } = await store.snapshot()
     const legacyTerrain = terrainIds(catalog)
     const container = catalog.containers.find(row => row.id === input.id)
     if (!container) throw new HttpDomainError(404, '找不到正式场景容器。')
     const selection = checkedSelection(input, await assetDirectory())
-    const { query } = containerQuery(catalog, container, firstSlot(catalog, container.id)?.initial.subject ?? null, selection, legacyTerrain)
+    const addressed = input.layout !== undefined || input.slot !== undefined
+    const slot = addressed ? catalog.layouts
+      .filter(layout => input.layout === undefined || layout.id === input.layout)
+      .flatMap(layout => layout.config.slots)
+      .find(slot => slot.initial.templateId === container.id && (input.slot === undefined || slot.id === input.slot)) :
+      firstSlot(catalog, container.id)
+    if (addressed && !slot) throw new HttpDomainError(404, '指定布局或槽位中找不到该容器。')
+    const { query } = containerQuery(catalog, container, slot?.initial.subject ?? null, selection, legacyTerrain)
     const [resolved] = await sceneAssets().resolve([query])
     const vegetation = ctx.get(vegetationService)
     const bound = new Set<string>()

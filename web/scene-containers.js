@@ -5,6 +5,7 @@ const state = get('container-status')
 const list = get('container-list')
 const formalForm = get('formal-container-form')
 const spaceChoice = get('container-space')
+const previewSlot = get('preview-slot')
 const originalChoice = get('container-space-original')
 const hit = get('container-hit')
 const hitList = get('container-hit-list')
@@ -103,7 +104,7 @@ function formalFields(row) {
   const placements = formal.placements.map(item => {
     const place = item.spaceId === null ? '未归属空间' : spaceNodes.get(item.spaceId)?.name ?? '空间 #' + item.spaceId
     return { id: item.id, name: '#' + item.id + ' ' + item.name + ' · ' + place + (item.placed ? '' : '（未摆放）'),
-      title: (names.get(item.modelId) ?? '模型 #' + item.modelId) + ' · ' + (item.spaceId === null ? '未归属空间' : spacePath(item.spaceId)) }
+      title: item.name + ' · ' + (names.get(item.modelId) ?? '模型 #' + item.modelId) + ' · ' + (item.spaceId === null ? '未归属空间' : spacePath(item.spaceId)) }
   })
   fillMulti(rules.excludePlacementIds, placements, row.excludePlacementIds)
   fillMulti(rules.includePlacementIds, placements, row.includePlacementIds)
@@ -112,6 +113,11 @@ function formalFields(row) {
 }
 
 function syncSpaceField() {
+  for (const node of [rules.excludePlacementIds, rules.includePlacementIds]) {
+    const caption = get(node.id + '-caption')
+    caption.textContent = [...node.selectedOptions].map(option => option.text).join('；')
+    caption.hidden = !caption.textContent
+  }
   spaceChoice.disabled = !formal?.editable || originalChoice.checked
   updateSpaceSave()
 }
@@ -155,12 +161,19 @@ async function refreshPreview() {
   hitIssues.replaceChildren()
   hitIssues.hidden = true
   if (!formal?.containers.some(item => item.id === selectedId)) return
+  const selection = draft()
+  if (selection.spaceIds?.length === 0) {
+    hitSummary.textContent = '请选择空间节点。'
+    draftValid = false
+    updateSpaceSave()
+    return
+  }
   hitSummary.textContent = '正在解析命中的模型…'
   preview = new AbortController()
   const { signal } = preview
   try {
     const result = await request(formalRoute + '/preview', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(draft()), signal })
+      body: JSON.stringify({ ...selection, ...previewAddress() }), signal })
     if (signal.aborted) return
     draftValid = true
     renderHit(result)
@@ -359,10 +372,32 @@ function renderLayout() {
   layoutSlots()
 }
 
+function previewAddress() {
+  return previewSlot.value ? JSON.parse(previewSlot.value) : {}
+}
+
+function subjectLabel(subject) {
+  if (!subject) return '无主题限定'
+  return subject.kind === 'segment' ? '分段 #' + subject.id : '构件 #' + subject.id
+}
+
+function renderOriginalScope(row) {
+  const address = previewAddress()
+  const subject = layouts.find(layout => layout.id === address.layout)?.slots.find(slot => slot.id === address.slot)?.initial.subject
+  const scope = subject?.kind === 'segment' ? [spacePath(Number(subject.id))] : row.sourceSpaceIds.map(spacePath)
+  if (subject?.kind === 'component') scope.push(subjectLabel(subject))
+  get('container-space-current').textContent = scope.length ? '原场景范围：' + scope.join('；') : '原场景未配置可选空间节点。'
+}
+
 function renderHeader(row) {
   headerBase = row
-  get('container-space-current').textContent = row.defaultSpaceIds.length
-    ? '原场景范围：' + row.defaultSpaceIds.map(spacePath).join('；') : '原场景未配置可选空间节点。'
+  const choices = layouts.flatMap(layout => layout.slots.filter(slot => slot.containerId === row.id)
+    .map(slot => ({ id: JSON.stringify({ layout: layout.id, slot: slot.id }),
+      name: [layout.name, slot.name, subjectLabel(slot.initial.subject)].join(' · ') })))
+  const previous = previewSlot.value
+  fillOptions(previewSlot, choices, choices.some(choice => choice.id === previous) ? previous : undefined)
+  get('preview-slot-field').hidden = !choices.length
+  renderOriginalScope(row)
   get('formal-container-name').textContent = row.name
   get('formal-container-open').hidden = !row.href
   if (row.href) get('formal-container-open').href = row.href
@@ -428,7 +463,7 @@ async function loadCatalog(section, savedId) {
     spaceBase.revision = formal.revision
   }
   // 布局换绑会改变原场景范围。使用当前表单草稿重算命中清单。
-  if (section === 'spaces' || section === 'layout') void refreshPreview()
+  void refreshPreview()
   if (tab.startsWith('plugin/') && (previous.name !== row.name || previous.enabled !== row.enabled)) showTab()
 }
 
@@ -517,12 +552,15 @@ get('add-camera').onclick = () => cameraRow()
 submit('camera-form', async () => {
   await updateContainer(cameraBase, { cameras: [...get('cameras').children].map(row => row.readCamera()) })
 }, '已保存镜头预设。', 'camera')
-formalForm.addEventListener('change', () => {
+formalForm.addEventListener('change', event => {
   clearTimeout(previewTimer)
   preview?.abort()
   draftValid = false
   syncSpaceField()
-  previewTimer = setTimeout(refreshPreview, 200)
+  if (event.target === previewSlot) {
+    renderOriginalScope(selected())
+    void refreshPreview()
+  } else previewTimer = setTimeout(refreshPreview, 200)
 })
 submit('formal-container-form', async () => {
   const selection = draft()

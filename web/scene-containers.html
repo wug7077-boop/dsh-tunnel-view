@@ -78,6 +78,10 @@
                   <input type="checkbox" id="container-space-original">
                   沿用原场景范围
                 </label>
+                <label class="query-field" id="preview-slot-field" hidden>
+                  预览槽位
+                  <select id="preview-slot" class="select" data-control-kind="input"></select>
+                </label>
                 <p id="container-space-current" class="muted"></p>
                 <label class="query-field" for="container-space">
                   空间节点
@@ -94,18 +98,20 @@
                     排除模型
                     <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>
                   </label>
-                  <label class="query-field placement-field" for="container-exclude-placements">
-                    排除摆放
-                    <select id="container-exclude-placements" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
-                  </label>
+                  <div class="query-field placement-field">
+                    <label for="container-exclude-placements">排除摆放</label>
+                    <select id="container-exclude-placements" aria-describedby="container-exclude-placements-caption" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
+                    <small id="container-exclude-placements-caption" class="placement-caption" hidden></small>
+                  </div>
                   <label class="query-field" for="container-include-models">
                     追加模型
                     <select id="container-include-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>
                   </label>
-                  <label class="query-field placement-field" for="container-include-placements">
-                    追加摆放
-                    <select id="container-include-placements" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
-                  </label>
+                  <div class="query-field placement-field">
+                    <label for="container-include-placements">追加摆放</label>
+                    <select id="container-include-placements" aria-describedby="container-include-placements-caption" class="select" data-control-kind="input" multiple size="4" data-missing-label="摆放"></select>
+                    <small id="container-include-placements-caption" class="placement-caption" hidden></small>
+                  </div>
                   <small id="tuning-help">先从空间命中的摆放里扣除排除项，再并入追加项；未摆放或无法定位的摆放不进入场景，只列入下方诊断。</small>
                 </fieldset>
               </fieldset>

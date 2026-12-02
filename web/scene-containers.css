@@ -44,6 +44,7 @@
 .container-space .tuning-field legend { padding-inline: var(--s2); font-weight: 650; }
 .container-space .tuning-field small { grid-column: 1 / -1; margin-top: 0; }
 .container-space .placement-field { grid-column: 1 / -1; }
+.container-space .placement-caption { white-space: normal; overflow-wrap: anywhere; }
 .container-space select[multiple] { padding: var(--s1); }
 .container-space select[multiple]:disabled { background: var(--ice); box-shadow: none; color: var(--muted); }
 .container-space #container-hit .table-scroll { margin-top: var(--s3); }
