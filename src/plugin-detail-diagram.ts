@@ -61,9 +61,11 @@ function node({ id, name, subtitle, description, bounds: [x, y, width, height], 
   </g>`
 }
 
+/** 分组框带顶部标题条，把分区标题与节点区域分开；标题条与分组框同色系。 */
 function group([name, [x, y, width, height]]: readonly [string, DiagramBounds]) {
   return `<g class="diagram-group" aria-hidden="true">
     <rect x="${x}" y="${y}" width="${width}" height="${height}" rx="12"/>
+    <path class="diagram-group-head" d="M${x + 12} ${y} H${x + width - 12} A12 12 0 0 1 ${x + width} ${y + 12} V${y + 32} H${x} V${y + 12} A12 12 0 0 1 ${x + 12} ${y} Z"/>
     <text x="${x + 14}" y="${y + 24}">${escapeHtml(name)}</text>
   </g>`
 }
