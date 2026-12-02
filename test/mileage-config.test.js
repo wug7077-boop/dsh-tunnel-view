@@ -94,18 +94,21 @@ test('模拟 PostgreSQL 连接执行独立 schema、JSONB 行、CAS 与回滚', 
   t.after(() => db.close())
   const commands = []
   t.mock.method(pg.Pool.prototype, 'connect', async () => ({
+    on() {},
+    off() {},
     release() {},
     async query(sql, params = []) {
       commands.push(sql)
-      if (sql.startsWith('SELECT to_regnamespace')) return { rows: [{ existing_schema: false, ready: false }] }
+      const command = sql.trim().split(/\s+/, 1)[0]
+      if (sql.startsWith('SELECT to_regnamespace')) return { command, rows: [{ existing_schema: false, ready: false }] }
       if (sql === 'CREATE SCHEMA IF NOT EXISTS tunnel_view') {
         db.exec("ATTACH DATABASE ':memory:' AS tunnel_view")
-        return { rows: [] }
+        return { command, rows: [] }
       }
       const sqliteSql = sql.startsWith('BEGIN ISOLATION') ? 'BEGIN' : sql.replace(/\$\d+/g, '?')
       const rows = db.prepare(sqliteSql).all(...params)
       for (const row of rows) if (typeof row.calibration === 'string') row.calibration = JSON.parse(row.calibration)
-      return { rows }
+      return { command, rows }
     },
   }))
   const store = await openMileageConfigStore({ storageConfigFile, stateFile: ':memory:' })
