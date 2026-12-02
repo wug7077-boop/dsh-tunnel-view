@@ -21,6 +21,8 @@ export interface PluginDefinition {
   /** 允许首次以默认配置启动，或指明应在 Profile 中先完成的装配。 */
   bootstrap: true | string
   exclusiveWith?: string
+  /** 由单个宿主托管多个可独立命名的逻辑实例，容器插槽按实例 ID 纯引用；未声明即单例。 */
+  multiInstance?: boolean
 }
 
 export const pluginDirectory: readonly PluginDefinition[] = [

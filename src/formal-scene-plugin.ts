@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { registerAdminPages } from './admin-pages.js'
 import { registerFormalDialogueCapabilities } from './formal-dialogue-capabilities.js'
-import { environmentContainers, loadFormalCatalog } from './formal-scene-directory.js'
-import { formalContainerDirectoryService } from './formal-scene-contract.js'
+import { loadFormalCatalog } from './formal-scene-directory.js'
+import { formalContainerDirectoryService, type FormalContainer } from './formal-scene-contract.js'
 import { registerFormalScene } from './formal-scene.js'
 import { registerAssemblyTool } from './formal-scene-tools.js'
 import { registerViewportClients } from './formal-viewport-clients.js'
@@ -27,8 +27,15 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const catalog = await loadFormalCatalog(config?.catalogFile)
   const bindings = registerFormalScene(ctx, catalog, config?.environmentBindingsFile, config?.spaceBindingsFile)
   ctx.provide(formalEnvironmentBindingsService, bindings)
+  // 目录仍取自装配时读到的 catalogFile，容器一律视为启用；listContainers 与 hasContainer 先立好实时接口。
+  const containers: readonly FormalContainer[] = catalog.containers.map(({ id, name, revision, definition }) => ({
+    id, name: name.replace('|', '与'), enabled: true, templateKind: definition.templateKind, revision,
+  }))
+  const ids = new Set(containers.map(({ id }) => id))
   ctx.provide(formalContainerDirectoryService, {
-    containers: environmentContainers(catalog).map(({ id, name }) => ({ id, name })),
+    containers: containers.map(({ id, name }) => ({ id, name })),
+    listContainers: async () => containers,
+    hasContainer: async id => ids.has(id),
   })
   await registerAdminPages(ctx, 'formal')
   // 会话能力登记不依赖 DSH 工具服务是否在线：缺依赖时工作台显示未装配原因。

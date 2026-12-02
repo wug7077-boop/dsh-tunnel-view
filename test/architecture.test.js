@@ -195,6 +195,55 @@ test('五层默认拒绝白名单拦截越层依赖、横向插件互引和未�
   ]) assert.ok(reported.includes(chain), chain)
 })
 
+test('容器插槽契约、登记表与存储基座按层依赖时不报：契约只依赖契约，L2 互相协作，插件使用二者', t => {
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/formal-scene-contract.ts': 'export interface FormalContainer { id: string }',
+    'src/container-config-contract.ts': 'import type { Context } from "@deepseek-ai/cordis"\nimport type { FormalContainer } from "./formal-scene-contract.js"',
+    'src/container-config-registry.ts': 'import { containerConfigRegistryService } from "./container-config-contract.js"',
+    'src/plugin-storage.ts': ['import { DatabaseSync } from "node:sqlite"', 'import pg from "pg"',
+      'import { serializeFileWrite } from "./scene-config-write.js"', 'import { readStorageSettings } from "./storage-settings.js"'].join('\n'),
+    'src/scene-config-write.ts': 'export const serializeFileWrite = 1',
+    'src/storage-settings.ts': 'export const readStorageSettings = 1',
+    'src/formal-scene-plugin.ts': 'import { connect } from "./plugin-storage.js"\nimport { ensure } from "./container-config-registry.js"',
+    'src/terrain-plugin.ts': 'import { registry } from "dsh-tunnel-view/container-config-contract"\nimport { connect } from "./plugin-storage.js"',
+  }), { strictLayers: true })
+  assert.deepEqual(violations, [])
+})
+
+test('容器插槽契约是 L1，不反向依赖 L2、L3 或内置模块；登记表与存储基座是 L2，不依赖插件，插件之间不横向互引', t => {
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/container-config-contract.ts': ['import { registry } from "./container-config-registry.js"',
+      'import { terrain } from "dsh-tunnel-view/terrain"', 'import { readFileSync } from "node:fs"'].join('\n'),
+    'src/formal-scene-contract.ts': 'import { connect } from "./plugin-storage.js"',
+    'src/container-config-registry.ts': 'import { apply } from "./terrain-plugin.js"',
+    'src/plugin-storage.ts': 'import "./image-adjustments-plugin.js"',
+    'src/terrain-plugin.ts': 'import { adjust } from "dsh-tunnel-view/image-adjustments"',
+  }), { strictLayers: true })
+  assert.deepEqual(violations.filter(({ rule }) => rule.startsWith('五层单向依赖约束'))
+    .map(({ chain, rule }) => [chain.join(' '), rule.match(/（([^（）]+)）$/)?.[1] ?? '']).sort(), [
+    ['src/container-config-contract.ts src/container-config-registry.ts', 'L1 → L2'],
+    ['src/container-config-contract.ts src/terrain-plugin.ts', 'L1 → L3:terrain'],
+    ['src/container-config-contract.ts node:fs', ''],
+    ['src/formal-scene-contract.ts src/plugin-storage.ts', 'L1 → L2'],
+    ['src/container-config-registry.ts src/terrain-plugin.ts', 'L2 → L3:terrain'],
+    ['src/plugin-storage.ts src/image-adjustments-plugin.ts', 'L2 → L3:imageAdjustments'],
+    ['src/terrain-plugin.ts src/image-adjustments-plugin.ts', 'L3:terrain → L3:imageAdjustments'],
+  ].sort())
+})
+
+test('包自引用 dsh-tunnel-view/container-config-contract 落到 L1 契约源码，e2e 规格可直接导入', t => {
+  // 夹具里不建契约源码：只有经 moduleId 解析成 src/ 路径，纯规则模块对它的依赖才会按 L0 → L1 报出来。
+  const { violations } = checkArchitecture(fixture(t, {
+    'src/chainage.ts': 'import { service } from "dsh-tunnel-view/container-config-contract"',
+    'e2e/specs/container-slot.spec.mjs': 'import { service } from "dsh-tunnel-view/container-config-contract"',
+  }), { strictLayers: true })
+  const layered = violations.filter(({ rule }) => rule.startsWith('五层单向依赖约束'))
+  assert.equal(layered.length, 1)
+  assert.deepEqual([layered[0].chain.join(' '), layered[0].rule.match(/（([^（）]+)）$/)[1]],
+    ['src/chainage.ts src/container-config-contract.ts', 'L0 → L1'])
+  assert.ok(!violations.some(({ chain }) => chain[0].startsWith('e2e/')))
+})
+
 test('地形仓储、浏览器扩展和公共 GLB 解析遵守双向隔离', t => {
   const { violations } = checkArchitecture(fixture(t, {
     'src/index.ts': 'import "dsh-tunnel-view/terrain"',
@@ -309,6 +358,18 @@ function catalogDetails(t, change) {
 
 test('插件目录与入口自洽时不报：常量标识符、未声明 inject 与重导出都对得上', t => {
   assert.deepEqual(catalogDetails(t), [])
+})
+
+test('契约导出不是插件入口：不必登记目录，目录也不得把它登记为入口', t => {
+  const contract = source => {
+    source.manifest.exports['./container-config-contract'] = './dist/container-config-contract.js'
+    source.entries['src/container-config-contract.ts'] = "export const containerConfigRegistryService = 'tunnelContainerConfig'"
+  }
+  assert.deepEqual(catalogDetails(t, contract), [])
+  assert.deepEqual(catalogDetails(t, source => {
+    contract(source)
+    source.catalog.push({ id: 'container-config', entry: 'dsh-tunnel-view/container-config-contract', runtimeName: 'unused', required: [] })
+  }), ['登记了未导出的插件入口 dsh-tunnel-view/container-config-contract'])
 })
 
 test('两个包导出的插件入口都要登记，目录不得登记未导出、契约或静态导出', t => {
