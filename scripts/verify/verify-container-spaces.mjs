@@ -27,13 +27,19 @@ try {
   await page.goto(setting)
   await page.getByRole('table', { name: '容器列表' }).getByRole('row', { name: /正式/ }).first().waitFor()
   await page.getByRole('row', { name: /验证/ }).first().waitFor()
+  const originalRange = page.getByLabel('沿用原场景范围')
   const nodes = page.getByLabel('空间节点')
+  assert.ok(await originalRange.isChecked())
   assert.match(await nodes.locator('option[value="6830"]').innerText(), /田东隧道.+右线/)
   const invalid = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: [2147483647], expectRevision: savedBefore.revision } })
   assert.equal(invalid.status(), 400)
+  // 不传编号表示恢复原场景范围，否则改为显式选择空间节点。
   const save = async value => {
-    await nodes.selectOption(value)
     const pending = page.waitForResponse(response => response.url() === binding && response.request().method() === 'POST')
+    if (value) {
+      await originalRange.uncheck()
+      await nodes.selectOption(value)
+    } else await originalRange.check()
     await page.getByRole('button', { name: '保存空间绑定' }).click()
     assert.ok((await pending).ok())
     await page.getByText('已保存空间绑定。可打开对应正式场景查看。').waitFor()
@@ -50,11 +56,17 @@ try {
   await save('6830')
   await page.reload()
   await nodes.waitFor()
-  assert.equal(await nodes.inputValue(), '6830')
+  assert.deepEqual(await nodes.evaluate(node => [...node.selectedOptions].map(option => option.value)), ['6830'])
+  assert.equal(await originalRange.isChecked(), false)
+  await page.locator('#container-hit-summary').filter({ hasText: /共 \d+ 个模型/ }).waitFor()
   const changed = selectedSlot(await get(scene))
   assert.ok(changed.geometries.length > 0)
   assert.ok(changed.geometries.every(item => placementIds.has(item.placementId)))
   assert.notDeepEqual(changed.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
+  // 页面清单的摆放数与正式场景实际加载的摆放逐项对得上；原场景的历史资产没有摆放编号，不计入。
+  const counts = await page.locator('#container-hit-list tr td:nth-child(3)').allTextContents()
+  assert.equal(counts.reduce((sum, text) => sum + Number(text.split('（')[0]), 0),
+    changed.geometries.filter(item => item.placementId !== undefined).length)
   const stale = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: null, expectRevision: savedBefore.revision } })
   assert.equal(stale.status(), 409)
   await display.waitForFunction(count => {
@@ -63,7 +75,7 @@ try {
   }, changed.geometries.length, { timeout: 90000 })
   await display.close()
   await page.goto(setting)
-  await save('')
+  await save()
   const restored = selectedSlot(await get(scene))
   assert.deepEqual(restored.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
   const configuration = await get(binding)
@@ -77,7 +89,7 @@ try {
   assert.ok(fixed.every(item => item.assetSource === 'terrain'))
   const revision = (await updated.json()).revision
   assert.ok((await page.request.post(binding, { data: { id: 'scene-s0', spaceIds: null, expectRevision: revision } })).ok())
-  console.log('空间绑定、正式场景快捷入口、已打开的三屏同步及左线范围过滤通过。')
+  console.log('空间绑定、命中清单、正式场景快捷入口、已打开的三屏同步及左线范围过滤通过。')
 } finally {
   await browser.close()
 }

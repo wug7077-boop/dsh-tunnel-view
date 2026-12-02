@@ -1,13 +1,14 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { environmentService, type SceneEnvironmentService } from './scene-environment-contract.js'
 import { imageAdjustmentsService } from './image-adjustments-contract.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
-import { sceneSpaceBindings } from './scene-space-bindings.js'
+import { checkedSelection, noRules, sceneSpaceBindings, type AssetDirectory } from './scene-space-bindings.js'
 import { formalEnvironmentBindings } from './scene-environment-bindings.js'
 import { HttpDomainError } from './domain-error.js'
 import { environmentContainers, type FormalCatalog, type Slot } from './formal-scene-directory.js'
-import { sceneAssetsService, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
+import { sceneAssetsService, type ContainerAssetSelection, type SceneAsset, type SceneAssetQuery, type SceneAssets } from './scene-assets-contract.js'
 import { vegetationModelKey, vegetationService, type VegetationAssetSource, type VegetationView } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { viewportInteractionService } from './viewport-interaction-contract.js'
@@ -19,20 +20,28 @@ type Geometry = Omit<SceneAsset, keyof Asset | 'tagId'> & {
 }
 const defaultCamera = { position: [1.2, 0.85, 0.45], target: [0, 0, 0] } as const
 
-function selectSlot(catalog: FormalCatalog, slot: Slot, spaceOverrides: Record<string, number[]>, legacyTerrain: Set<number>) {
-  const container = catalog.containers.find(row => row.id === slot.initial.templateId)
-  if (!container) throw new HttpDomainError(503, '布局引用的原场景容器不存在。')
-  const selectedSpaces = spaceOverrides[container.id]
-  const subject = selectedSpaces ? null : slot.initial.subject
+/** 容器的资产查询：沿用原场景范围时取目录里的引用和槽位主题，否则只取改选的空间；微调规则叠加在其上。 */
+function containerQuery(catalog: FormalCatalog, container: FormalCatalog['containers'][number], slotSubject: Slot['initial']['subject'],
+  selection: ContainerAssetSelection | undefined, legacyTerrain: Set<number>) {
+  const original = !selection || selection.usesOriginal
+  const subject = original ? slotSubject : null
   const originalSources = container.definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
   const query: SceneAssetQuery = {
-    spaceIds: selectedSpaces ?? originalSources,
-    reportMissingSpaces: Boolean(selectedSpaces),
+    spaceIds: original ? originalSources : selection.spaceIds,
+    reportMissingSpaces: !original,
+    ...(selection ? { rules: selection } : {}),
     requiredAncestorId: subject?.kind === 'segment' ? Number(subject.id) : undefined,
     legacyComponentId: subject?.kind === 'component' ? Number(subject.id) : undefined,
-    legacyAssets: selectedSpaces || slot.initial.subject ? [] : catalog.legacyAssets.filter(item =>
+    legacyAssets: !original || subject ? [] : catalog.legacyAssets.filter(item =>
       originalSources.includes(item.tagId) && !legacyTerrain.has(item.modelId)),
   }
+  return { subject, query }
+}
+
+function selectSlot(catalog: FormalCatalog, slot: Slot, selections: Record<string, ContainerAssetSelection>, legacyTerrain: Set<number>) {
+  const container = catalog.containers.find(row => row.id === slot.initial.templateId)
+  if (!container) throw new HttpDomainError(503, '布局引用的原场景容器不存在。')
+  const { subject, query } = containerQuery(catalog, container, slot.initial.subject, selections[container.id], legacyTerrain)
   return { slot, container, subject, query, legacyTerrain }
 }
 
@@ -89,37 +98,77 @@ export function registerFormalScene(ctx: Context, catalog: FormalCatalog, bindin
   const containers = environmentContainers(catalog)
   const bindings = formalEnvironmentBindings(containers, bindingFile)
   const spaces = sceneSpaceBindings(containers.map(row => row.id), spaceFile)
-  ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', async (req, res) => {
+  const firstSlot = (containerId: string) =>
+    catalog.layouts.flatMap(layout => layout.config.slots).find(slot => slot.initial.templateId === containerId)
+  const assetDirectory = async (): Promise<AssetDirectory> => {
+    const service = sceneAssets()
+    const [directory, models, placements] = await Promise.all([service.listSpaces(),
+      service.listModelDirectory?.() ?? { models: [] }, service.listPlacements?.() ?? []])
+    return { spaces: new Set(directory.map(row => row.id)), models: new Set(models.models.map(row => row.id)),
+      placements: new Set(placements.map(row => row.id)) }
+  }
+  const respond = (run: (req: IncomingMessage) => Promise<unknown>) => async (req: IncomingMessage, res: ServerResponse) => {
     res.setHeader('content-type', 'application/json; charset=utf-8')
     res.setHeader('cache-control', 'no-store')
     try {
-      if (req.method === 'POST') {
-        const input = await readInput(req, 16 * 1024)
-        const saved = await spaces.save(input.id, input.spaceIds, input.expectRevision, async () =>
-          new Set((await sceneAssets().listSpaces()).map(space => space.id)))
-        res.end(JSON.stringify({ revision: saved.revision }))
-        return
-      }
-      if (req.method !== 'GET') throw new HttpDomainError(405, '此接口只支持读取或保存空间绑定。')
-      const [directory, environment, spaceSettings] = await Promise.all([sceneAssets().listSpaces(), bindings.read(), spaces.read()])
-      const availableIds = new Set(directory.map(space => space.id))
-      const containers = environment.containers.map(row => {
-        const definition = catalog.containers.find(container => container.id === row.id)!.definition
-        const subject = catalog.layouts.flatMap(layout => layout.config.slots)
-          .find(slot => slot.initial.templateId === row.id)?.initial.subject
-        const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
-          definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
-        const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
-        return { ...row, defaultSpaceIds, spaceIds: spaceSettings.byContainer[row.id] ?? defaultSpaceIds,
-          usesOriginal: !Object.hasOwn(spaceSettings.byContainer, row.id) }
-      })
-      res.end(JSON.stringify({ revision: spaceSettings.revision, editable: spaces.editable, containers,
-        spaces: directory }))
+      res.end(JSON.stringify(await run(req)))
     } catch (error) {
       res.statusCode = error instanceof HttpDomainError ? error.status : 500
       res.end(JSON.stringify({ error: error instanceof HttpDomainError ? error.message : '读取或保存空间绑定失败。' }))
     }
-  }))
+  }
+  ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', respond(async req => {
+    if (req.method === 'POST') {
+      const input = await readInput(req, 16 * 1024)
+      const saved = await spaces.save(input.id, input, input.expectRevision, assetDirectory)
+      return { revision: saved.revision }
+    }
+    if (req.method !== 'GET') throw new HttpDomainError(405, '此接口只支持读取或保存空间绑定。')
+    const service = sceneAssets()
+    const [directory, environment, spaceSettings, modelDirectory, placements] = await Promise.all([service.listSpaces(),
+      bindings.read(), spaces.read(), service.listModelDirectory?.() ?? { models: [] }, service.listPlacements?.() ?? []])
+    const availableIds = new Set(directory.map(space => space.id))
+    const containers = environment.containers.map(row => {
+      const definition = catalog.containers.find(container => container.id === row.id)!.definition
+      const subject = firstSlot(row.id)?.initial.subject
+      const defaultIds = subject?.kind === 'segment' ? [Number(subject.id)] :
+        definition.assetRefs.tagRefs.flatMap(ref => ref.tagIds)
+      const defaultSpaceIds = defaultIds.filter(id => availableIds.has(id))
+      const selection = spaceSettings.byContainer[row.id]
+      const usesOriginal = !selection || selection.usesOriginal
+      return { ...row, ...noRules, ...selection, defaultSpaceIds, usesOriginal,
+        spaceIds: usesOriginal ? defaultSpaceIds : selection!.spaceIds }
+    })
+    return { revision: spaceSettings.revision, editable: spaces.editable, containers, spaces: directory,
+      models: modelDirectory.models, placements }
+  })))
+  // 预览与正式大屏共用同一段查询和解析，清单里的摆放与 slots[].geometries 逐项对应；地形由地形插件另行提供，不在清单内。
+  ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers/preview', respond(async req => {
+    if (req.method !== 'POST') throw new HttpDomainError(405, '此接口只支持预览空间绑定。')
+    const input = await readInput(req, 16 * 1024)
+    const container = catalog.containers.find(row => row.id === input.id)
+    if (!container) throw new HttpDomainError(404, '找不到正式场景容器。')
+    const selection = checkedSelection(input, await assetDirectory())
+    const { query } = containerQuery(catalog, container, firstSlot(container.id)?.initial.subject ?? null, selection, legacyTerrain)
+    const [resolved] = await sceneAssets().resolve([query])
+    const vegetation = ctx.get(vegetationService)
+    const bound = new Set<string>()
+    const mismatched = new Set<string>()
+    for (const { modelId, versionId, assetKey } of resolved.assets) {
+      const key = modelId + '/' + versionId
+      if (legacyTerrain.has(modelId) || bound.has(key) || mismatched.has(key) ||
+          !vegetation?.hasBindings(modelId, versionId, 'assets')) continue
+      // 与大屏一致：绑定引用的版本摘要对不上时只给诊断，不标成已绑定。
+      if (vegetation.resolve(modelId, versionId, 'assets')?.sha256 === assetKey) bound.add(key)
+      else {
+        mismatched.add(key)
+        resolved.issues.push({ modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
+      }
+    }
+    const models = (resolved.models ?? []).filter(row => !legacyTerrain.has(row.modelId))
+    for (const row of models) if (bound.has(row.modelId + '/' + row.versionId)) row.vegetationBound = true
+    return { models, issues: resolved.issues.filter(row => row.modelId === undefined || !legacyTerrain.has(row.modelId)) }
+  })))
   ctx.effect(() => registerProtectedResource(ctx, '/twin/api/formal-scene', async request => {
     try {
       const id = new URL(request.url).searchParams.get('layout')
