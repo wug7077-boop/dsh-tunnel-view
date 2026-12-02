@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { test } from 'node:test'
+import { databaseUrl, postgresFixture } from './helpers/postgres-store.js'
 import { Context } from '@deepseek-ai/cordis'
 import * as formal from 'dsh-tunnel-view/formal-scene'
 import { openFormalSceneStore } from '../dist/formal-scene-store.js'
@@ -128,28 +129,16 @@ test('实时目录与客户端发现在线创建的布局；历史无效槽位�
   } finally { await local.close() }
 })
 
-const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
-async function postgresFixture(t) {
-  const { Pool } = await import('pg')
-  const admin = new Pool({ connectionString: databaseUrl })
-  const name = 'dsh_formal_test_' + process.pid
-  await admin.query('CREATE DATABASE ' + name)
-  const dir = await mkdtemp(join(tmpdir(), 'formal-pg-'))
-  const url = new URL(databaseUrl)
-  url.pathname = '/' + name
-  const database = new Pool({ connectionString: url.href })
-  const config = { storageConfigFile: join(dir, 'storage.json') }
-  const stores = []
-  t.after(async () => {
-    await Promise.all(stores.map(store => store.close()))
-    await database.end()
-    await rm(dir, { force: true, recursive: true })
-    try { await admin.query('DROP DATABASE ' + name) } finally { await admin.end() }
-  })
-  await writeFile(config.storageConfigFile, JSON.stringify({ databaseUrl: url.href,
-    objectStore: { endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'test', secretKey: 'test', bucket: 'test' } }))
-  return { admin, database, name, stores, config }
-}
+test('PostgreSQL formal scene opens and writes with DML-only runtime grants', { skip: !databaseUrl }, async t => {
+  const { config, stores, runtimeConfig } = await postgresFixture(t)
+  const owner = await openFormalSceneStore(config, () => undefined)
+  await owner.close()
+
+  const runtime = await openFormalSceneStore(await runtimeConfig(), () => undefined)
+  stores.push(runtime)
+  const container = await runtime.saveContainer(null, { name: 'Runtime scene' })
+  assert.deepEqual(await runtime.getContainer(container.id), container)
+})
 
 test('PostgreSQL 双宿主同时初始化，绑定布局与停用容器只能提交一方', { skip: !databaseUrl }, async t => {
   const { stores, config } = await postgresFixture(t)

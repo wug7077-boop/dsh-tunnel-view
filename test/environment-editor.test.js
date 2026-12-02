@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as main from 'dsh-tunnel-view'
 import * as environment from 'dsh-tunnel-view/environment'
+import { databaseUrl as postgres, postgresFixture } from './helpers/postgres-store.js'
 
 test('预设编辑保持源快照，连续保存和复制按修订约束', async t => {
   const catalogFile = fileURLToPath(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url))
@@ -213,7 +214,22 @@ test('SQLite 导入同名历史实例，保留 UUID、名称和绑定', async t 
   await checkDuplicates(ctx.tunnelSceneEnvironment, pair)
 })
 
-const postgres = process.env.TUNNEL_TEST_POSTGRES_URL
+test('PostgreSQL environment opens and writes with DML-only runtime grants', { skip: !postgres }, async t => {
+  const { openEnvironmentStore } = await import('../dist/environment-store.js')
+  const { config, database, stores, runtimeConfig } = await postgresFixture(t)
+  const seed = { defaultId: 'demo', entries: new Map([['demo', { identity: { id: 'demo', name: 'Demo', revision: 1 }, config: {} }]]) }
+  const owner = await openEnvironmentStore(config, async () => seed)
+  await owner.close()
+  assert.equal((await database.query("SELECT id FROM tunnel_view.environment_migrations WHERE id='schema-2'")).rowCount, 1)
+
+  const runtime = await openEnvironmentStore(await runtimeConfig(), () => assert.fail('unexpected reseed'))
+  stores.push(runtime)
+  assert.equal((await runtime.originals()).defaultId, seed.defaultId)
+  const identity = { id: 'runtime', name: 'Runtime preset', revision: 1 }
+  await runtime.save(identity, { exposure: 2 })
+  assert.deepEqual((await runtime.originals()).entries.get(identity.id), { identity, config: { exposure: 2 } })
+})
+
 test('PostgreSQL 环境实例和正式绑定跨宿主持久化并独立于资产目录', { skip: !postgres }, async t => {
   const { Pool } = await import('pg')
   const admin = new Pool({ connectionString: postgres })
