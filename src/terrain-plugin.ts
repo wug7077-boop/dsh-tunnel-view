@@ -87,12 +87,13 @@ export async function apply(ctx: Context, config: Config = {}) {
   const store = await openTerrainStore(config)
   const stopping = new AbortController()
   const requests = new Map<IncomingMessage, Promise<void>>()
+  const referenceWrites = new Set<Promise<unknown>>()
   try {
     ctx.effect(() => async () => {
       stopping.abort()
       // Wake stalled request-body iterators before waiting for their upload compensation and temporary-file cleanup.
       for (const req of requests.keys()) req.destroy()
-      await Promise.allSettled(requests.values())
+      await Promise.allSettled([...requests.values(), ...referenceWrites])
       await store.close()
     })
   } catch (error) {
@@ -143,13 +144,22 @@ export async function apply(ctx: Context, config: Config = {}) {
       const binding = await store.readBinding(id)
       return binding ? binding.name + (binding.enabled ? '' : '（已停用）') : null
     },
-    cleanupContainerBinding: id => store.cleanupBinding(id),
+    cleanupContainerBinding(id) {
+      const online = ctx.get(formalContainerDirectoryService, false)
+      return store.cleanupBinding(id, () => checkDirectory(online))
+    },
   }))
   const guards = new Map<string, TerrainReferenceGuard>()
   const service: SceneTerrainService = {
     resolveForContainer: id => store.resolveForContainer(id),
     listPublishedModels: () => store.listPublishedModels(),
-    withModelReferenceFence: (id, operation) => store.withModelReferenceFence(id, operation),
+    async withModelReferenceFence(id, operation) {
+      if (stopping.signal.aborted) throw new HttpDomainError(503, '地形插件正在停用。')
+      const writing = store.withModelReferenceFence(id, operation)
+      referenceWrites.add(writing)
+      try { return await writing }
+      finally { referenceWrites.delete(writing) }
+    },
     registerReferenceGuard(guard) {
       if (guards.has(guard.id)) throw new Error('地形引用守卫已登记：' + guard.id)
       guards.set(guard.id, guard)

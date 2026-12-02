@@ -249,11 +249,15 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
             const terrain = ctx.get(terrainService)
             if (!terrain) changed('地形插件未启用，暂不可预览或新建地形绑定。')
             if (!Number.isSafeInteger(modelId)) bad('需要有效的地形模型标识。')
-            result = await terrain.withModelReferenceFence(Number(modelId), async inventory => {
+            const applyBinding = (inventory: PublishedSceneModel[]) => {
               const models = inventory.map(model => ({ ...model, assetSource }))
               if (ctx.get(terrainService) !== terrain) changed('地形服务已变更，请刷新后重试。')
               return commit({ assetSource, models })
-            })
+            }
+            // Removing a historical reference must remain possible even after the model was deleted.
+            result = input.operation === 'bind' && input.presetId === null
+              ? applyBinding(await terrain.listPublishedModels())
+              : await terrain.withModelReferenceFence(Number(modelId), async inventory => applyBinding(inventory))
           } else {
             result = commit({ assetSource, models: await published(assetSource) })
           }

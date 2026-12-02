@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { readFile, readlink, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { HttpDomainError } from './domain-error.js'
@@ -14,6 +14,19 @@ const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 
 const assetUrl = (id: number) => terrainApiPath + '/assets/' + id
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 const conflict = () => new HttpDomainError(409, '地形记录已变更，请刷新后重试。')
+
+// A disconnected DB session or an old timestamp does not prove that an external writer has stopped.
+const processNamespace = Promise.all([readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid')])
+  .then(([boot, namespace]) => boot.trim() + '/' + namespace, () => null)
+const settledClaims = new Set<string>()
+
+function reclaimableClaim(token: string, namespace: string | null) {
+  if (settledClaims.has(token)) return true
+  const [origin, pid] = token.split('|')
+  if (!namespace || origin !== namespace || !/^[1-9]\d*$/.test(pid)) return false
+  try { process.kill(Number(pid), 0); return false }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' }
+}
 
 function label(value: unknown, field: string) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 255) throw new HttpDomainError(400, field + '无效。')
@@ -72,6 +85,7 @@ export async function openTerrainStore(config: TerrainStorageConfig = {}) {
 }
 
 export class TerrainStore {
+  private closed = false
   private readonly models: string
   private readonly versions: string
   private readonly instances: string
@@ -98,6 +112,10 @@ export class TerrainStore {
         // A competing installer may finish the upgrade while waiting for the old writers.
         await q(`LOCK TABLE ${this.bindings} IN ACCESS EXCLUSIVE MODE`)
         bindingColumns = await terrainColumns(q, this.bindings, remote)
+      }
+      const modelColumns = await terrainColumns(q, this.models, remote)
+      if (modelColumns.size && !modelColumns.has('pending_claim')) {
+        await q(`ALTER TABLE ${this.models} ADD COLUMN ${remote ? 'IF NOT EXISTS ' : ''}pending_claim TEXT`)
       }
       const instanceColumns = await terrainColumns(q, this.instances, remote)
       const existing = instanceColumns.size > 0
@@ -130,7 +148,7 @@ export class TerrainStore {
         }
       }
       await q(`CREATE TABLE IF NOT EXISTS ${this.models} (id ${pk}, name TEXT NOT NULL UNIQUE, current_version_id BIGINT,
-        revision INTEGER NOT NULL DEFAULT 1, deleting BOOLEAN NOT NULL DEFAULT FALSE,
+        revision INTEGER NOT NULL DEFAULT 1, deleting BOOLEAN NOT NULL DEFAULT FALSE, pending_claim TEXT,
         created_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
       await q(`CREATE TABLE IF NOT EXISTS ${this.versions} (id ${pk}, model_id BIGINT NOT NULL REFERENCES ${this.models}(id) ON DELETE CASCADE,
         version TEXT NOT NULL, file_size BIGINT NOT NULL, sha256 TEXT, object_key TEXT NOT NULL UNIQUE, upload_token TEXT,
@@ -172,12 +190,17 @@ export class TerrainStore {
     // another server may still be streaming it.
     const discarded = await this.storage.transaction(q => q(`SELECT id, object_key FROM ${this.versions} WHERE cleanup_pending`), true)
     for (const row of discarded) await this.discardUpload(Number(row.id), String(row.object_key))
+    const claims = await this.storage.transaction(q => q(`SELECT id, pending_claim FROM ${this.models} WHERE pending_claim IS NOT NULL`), true)
+    const namespace = await processNamespace
+    for (const row of claims) {
+      if (reclaimableClaim(String(row.pending_claim), namespace)) await this.releaseClaim(Number(row.id), String(row.pending_claim))
+    }
     // Finish physical deletion if the previous process stopped after saving the tombstone.
-    const pending = await this.storage.transaction(q => q(`SELECT id FROM ${this.models} WHERE deleting`), true)
+    const pending = await this.storage.transaction(q => q(`SELECT id FROM ${this.models} WHERE deleting AND pending_claim IS NULL`), true)
     for (const row of pending) await this.purgeModel(Number(row.id))
   }
 
-  close() { return this.storage.close() }
+  close() { this.closed = true; return this.storage.close() }
 
   private async liveModel(q: Query, id: number, lock = '') {
     const [row] = await q(`SELECT * FROM ${this.models} WHERE id = ? AND NOT deleting` + (this.storage.remote ? lock : ''), [id])
@@ -401,10 +424,13 @@ export class TerrainStore {
     return Number(row?.revision ?? 0)
   }
 
-  async cleanupBinding(containerId: string) {
-    await this.storage.transaction(q => q(`INSERT INTO ${this.bindings} (container_id, instance_id, enabled) VALUES (?, NULL, FALSE)
-      ON CONFLICT(container_id) DO UPDATE SET instance_id = NULL, enabled = FALSE, revision = terrain_container_bindings.revision + 1,
-      updated_at = CURRENT_TIMESTAMP`, [containerId]))
+  async cleanupBinding(containerId: string, checkDirectory?: () => void) {
+    await this.storage.transaction(async q => {
+      await q(`INSERT INTO ${this.bindings} (container_id, instance_id, enabled) VALUES (?, NULL, FALSE)
+        ON CONFLICT(container_id) DO UPDATE SET instance_id = NULL, enabled = FALSE, revision = terrain_container_bindings.revision + 1,
+        updated_at = CURRENT_TIMESTAMP`, [containerId])
+      checkDirectory?.()
+    })
   }
 
   bind(containerId: string, input: Record<string, unknown>, observed?: number, checkDirectory?: () => void) {
@@ -426,6 +452,7 @@ export class TerrainStore {
           WHERE terrain_container_bindings.instance_id IS NULL${fence} RETURNING *`, params)
         : await q(`UPDATE ${this.bindings} SET enabled = ?, instance_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
           WHERE container_id = ? AND revision = ? AND instance_id IS NOT NULL RETURNING *`, [enabled, id, containerId, expected])
+      checkDirectory?.()
       if (!saved) throw conflict()
       return binding(saved)
     })
@@ -439,31 +466,76 @@ export class TerrainStore {
       const [deleted] = await q(`UPDATE ${this.bindings} SET enabled = FALSE, instance_id = NULL,
         revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE container_id = ? AND instance_id IS NOT NULL${condition}
         RETURNING container_id`, params)
+      checkDirectory?.()
       if (expected !== undefined && !deleted) throw conflict()
     })
+  }
+
+  // The model row is locked only while claiming it. The token survives loss of the database connection.
+  private async acquireClaim(id: number, token: string, deleteRevision?: number) {
+    const namespace = await processNamespace
+    let attempted = false
+    try {
+      return await this.storage.transaction(async q => {
+        const [row] = await q(`SELECT revision, deleting, pending_claim FROM ${this.models} WHERE id = ?`
+          + (this.storage.remote ? ' FOR UPDATE' : ''), [id])
+        if (!row) throw new HttpDomainError(deleteRevision === undefined ? 409 : 404, '地形模型不存在。')
+        if (deleteRevision !== undefined && Number(row.revision) !== deleteRevision) throw conflict()
+        if (row.pending_claim && !reclaimableClaim(String(row.pending_claim), namespace)) {
+          throw new HttpDomainError(409, '地形模型正在处理引用或删除请求，请稍后重试。')
+        }
+        if (row.deleting && !row.pending_claim) {
+          if (deleteRevision !== undefined) return false // Guards already approved this durable tombstone.
+          throw new HttpDomainError(409, '地形模型正在删除。')
+        }
+        if (deleteRevision !== undefined) {
+          const [used] = await q(`SELECT name FROM ${this.instances} WHERE model_id = ? LIMIT 1`, [id])
+          if (used) throw new HttpDomainError(409, '地形模型仍被实例引用：' + used.name + '。')
+        }
+        attempted = true
+        await q(`UPDATE ${this.models} SET pending_claim = ?, deleting = ? WHERE id = ?`, [token, deleteRevision !== undefined, id])
+        return true
+      })
+    } catch (error) {
+      // An interrupted COMMIT can have persisted the token even if the caller received an error.
+      if (attempted) await this.releaseClaim(id, token)
+      throw error
+    }
+  }
+
+  private async releaseClaim(id: number, token: string) {
+    settledClaims.add(token)
+    try {
+      await this.storage.transaction(q => q(`UPDATE ${this.models} SET pending_claim = NULL, deleting = FALSE
+        WHERE id = ? AND pending_claim = ?`, [id, token]))
+      settledClaims.delete(token)
+    } catch {
+      // The external callback has finished. Keep its exact token for retry even across a plugin remount.
+      if (!this.closed) setTimeout(() => {
+        if (!this.closed && settledClaims.has(token)) void this.releaseClaim(id, token)
+      }, 1000).unref()
+    }
   }
 
   private async purgeModel(id: number) {
     const keys = await this.storage.transaction(q => q(`SELECT object_key FROM ${this.versions} WHERE model_id = ?`, [id]), true)
     for (const { object_key } of keys) await this.storage.objects.remove(String(object_key))
-    await this.storage.transaction(q => q(`DELETE FROM ${this.models} WHERE id = ? AND deleting`, [id]))
+    await this.storage.transaction(q => q(`DELETE FROM ${this.models} WHERE id = ? AND deleting AND pending_claim IS NULL`, [id]))
   }
 
   async deleteModel(id: number, expected: unknown, checkReferences?: () => Promise<void>) {
-    const rev = revision(expected)
-    await this.storage.withModelFence(id, async transaction => {
-      if (!transaction) throw new HttpDomainError(404, '地形模型不存在。')
-      await checkReferences?.()
-      await transaction(async q => {
-        const [row] = await q(`SELECT revision, deleting FROM ${this.models} WHERE id = ?`, [id])
-        if (!row) throw new HttpDomainError(404, '地形模型不存在。')
-        if (Number(row.revision) !== rev) throw conflict()
-        if (row.deleting) return
-        const [used] = await q(`SELECT name FROM ${this.instances} WHERE model_id = ? LIMIT 1`, [id])
-        if (used) throw new HttpDomainError(409, '地形模型仍被实例引用：' + used.name + '。')
-        await q(`UPDATE ${this.models} SET deleting = TRUE WHERE id = ? AND revision = ?`, [id, rev])
-      })
-    })
+    const token = await this.claimToken()
+    if (await this.acquireClaim(id, token, revision(expected))) {
+      try {
+        await checkReferences?.()
+        // Only an approved, token-free tombstone may be purged by this host or restart recovery.
+        await this.storage.transaction(async q => {
+          const approved = await q(`UPDATE ${this.models} SET pending_claim = NULL
+            WHERE id = ? AND pending_claim = ? AND deleting RETURNING id`, [id, token])
+          if (!approved.length) throw conflict()
+        })
+      } finally { await this.releaseClaim(id, token) }
+    }
     await this.purgeModel(id)
   }
 
@@ -482,11 +554,17 @@ export class TerrainStore {
     }, true)
   }
 
-  withModelReferenceFence<T>(id: number, operation: (models: PublishedTerrainModel[]) => Promise<T>) {
-    return this.storage.withModelFence(id, async transaction => {
-      const models = transaction ? await transaction(q => this.publishedModels(q, id), true) : []
-      return operation(models)
-    })
+  private async claimToken() {
+    return [await processNamespace, process.pid, randomUUID()].join('|')
+  }
+
+  async withModelReferenceFence<T>(id: number, operation: (models: PublishedTerrainModel[]) => Promise<T>) {
+    const token = await this.claimToken()
+    await this.acquireClaim(id, token)
+    try {
+      const inventory = await this.storage.transaction(q => this.publishedModels(q, id), true)
+      return await operation(inventory)
+    } finally { await this.releaseClaim(id, token) }
   }
 
   listPublishedModels() {

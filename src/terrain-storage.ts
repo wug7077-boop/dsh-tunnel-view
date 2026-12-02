@@ -4,7 +4,6 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Readable } from 'node:stream'
-import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'minio'
 import pg from 'pg'
 import { serializeFileWrite } from './scene-config-write.js'
@@ -26,15 +25,11 @@ interface Objects {
 }
 
 type Transaction = <T>(operation: (query: Query) => Promise<T>, readOnly?: boolean) => Promise<T>
-/** A missing model has no publication to acquire. PostgreSQL work reuses the transaction holding its row lock. */
-type ModelFence = <T>(id: number, operation: (transaction: Transaction | null) => Promise<T>) => Promise<T>
-
 export interface TerrainStorage {
   remote: boolean
   tempDir: string
   objects: Objects
   transaction: Transaction
-  withModelFence: ModelFence
   close(): Promise<void>
 }
 
@@ -96,10 +91,6 @@ export async function connectTerrainStorage(config: TerrainStorageConfig): Promi
         remove: key => client.removeObject(bucket, key),
       },
       transaction,
-      withModelFence: (id, operation) => transaction(async q => {
-        const [model] = await q('SELECT id FROM tunnel_view.terrain_models WHERE id = ? FOR UPDATE', [id])
-        return operation(model ? fn => fn(q) : null)
-      }),
       close: () => pool.end(),
     }
   }
@@ -137,26 +128,6 @@ export async function connectTerrainStorage(config: TerrainStorageConfig): Promi
       remove: key => rm(location(key), { force: true }),
     },
     transaction,
-    async withModelFence(id, operation) {
-      const present = await transaction(q => q('SELECT id FROM terrain_models WHERE id = ?', [id]), true)
-      if (!present.length) return operation(null)
-      const path = queueKey + '.model-lock-' + id
-      if (ephemeral) return serializeFileWrite(path, () => operation(transaction))
-      // Independent SQLite files give different models independent OS locks. Never unlink an inode
-      // while another process may have opened it. Closing the connection also releases the lock on crash.
-      const lock = new DatabaseSync(path)
-      try {
-        lock.exec('PRAGMA busy_timeout = 0')
-        for (;;) {
-          try { lock.exec('BEGIN IMMEDIATE'); break }
-          catch (error) {
-            if ((error as { errcode?: number }).errcode !== 5) throw error
-            await delay(20)
-          }
-        }
-        return await operation(transaction)
-      } finally { lock.close() }
-    },
     close: () => serializeFileWrite(queueKey, async () => {
       db.close()
       if (ephemeral) await rm(tempDir, { recursive: true, force: true })

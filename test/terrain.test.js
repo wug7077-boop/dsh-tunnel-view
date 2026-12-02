@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest } from 'node:http'
@@ -837,6 +839,7 @@ async function verifyPreviousBindingSchema(config) {
   const table = prefix + 'terrain_container_bindings'
   try {
     await db.transaction(async q => {
+      await q(`ALTER TABLE ${prefix}terrain_models DROP COLUMN pending_claim`)
       await q(`DROP TABLE ${table}`)
       await q(`CREATE TABLE ${table} (container_id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL,
         instance_id TEXT NOT NULL REFERENCES ${prefix}terrain_instances(id) ON DELETE RESTRICT,
@@ -878,10 +881,7 @@ test('SQLite 旧库按参数组合迁移绑定，保留版本、修订和停用�
   await verifyUnknownSchema(config)
 })
 
-test('PostgreSQL 旧库按参数组合迁移 JSONB 绑定，重启后仍能解析旧版本', {
-  skip: !process.env.TERRAIN_TEST_STORAGE_CONFIG || !process.env.TUNNEL_TEST_POSTGRES_URL,
-}, async t => {
-  const home = await isolateHome(t)
+async function isolatedTerrainDatabase(t, home) {
   const settings = JSON.parse(await readFile(process.env.TERRAIN_TEST_STORAGE_CONFIG, 'utf8'))
   const pool = new pg.Pool({ connectionString: process.env.TUNNEL_TEST_POSTGRES_URL })
   const database = 'terrain_upgrade_' + randomUUID().replaceAll('-', '')
@@ -893,6 +893,14 @@ test('PostgreSQL 旧库按参数组合迁移 JSONB 绑定，重启后仍能解�
   url.pathname = '/' + database
   const storageConfigFile = join(home, 'upgrade.json')
   await writeFile(storageConfigFile, JSON.stringify({ ...settings, databaseUrl: url.href }))
+  return { storageConfigFile, databaseUrl: url.href }
+}
+
+test('PostgreSQL 旧库按参数组合迁移 JSONB 绑定，重启后仍能解析旧版本', {
+  skip: !process.env.TERRAIN_TEST_STORAGE_CONFIG || !process.env.TUNNEL_TEST_POSTGRES_URL,
+}, async t => {
+  const home = await isolateHome(t)
+  const { storageConfigFile } = await isolatedTerrainDatabase(t, home)
   await verifyUpgrade({ storageConfigFile })
   await verifyUpgrade({ storageConfigFile }, true)
   await verifyPreviousBindingSchema({ storageConfigFile })
@@ -965,7 +973,7 @@ async function sharedTerrainHosts(t, storageConfigFile) {
 for (const driver of ['SQLite', 'PostgreSQL']) {
   const remote = driver === 'PostgreSQL'
   const options = { skip: remote && !process.env.TERRAIN_TEST_STORAGE_CONFIG }
-  test(driver + ' 双宿主模型锁覆盖异步守卫、目录验证与植被写入，先取得锁的一方生效', options, async t => {
+  test(driver + ' 双宿主持久占用保护在途的植被引用与删除守卫', options, async t => {
     const [a, b] = await sharedTerrainHosts(t, remote && process.env.TERRAIN_TEST_STORAGE_CONFIG)
     const bytes = minimalGlb()
     const model = (await a.api('/models', 'POST', { name: '跨宿主 ' + randomUUID() })).data
@@ -989,52 +997,41 @@ for (const driver of ['SQLite', 'PostgreSQL']) {
       return res.status
     }
     const guard = a.ctx.get('tunnelSceneVegetation')
-    const entered = Promise.withResolvers(), allowBind = Promise.withResolvers(), deleteRequested = Promise.withResolvers()
+    const entered = Promise.withResolvers(), allowBind = Promise.withResolvers()
     const fence = service.withModelReferenceFence
     const holdBind = t.mock.method(service, 'withModelReferenceFence', (id, work) => fence(id, async models => {
       entered.resolve()
       await allowBind.promise
       return work(models)
     }))
-    const remove = TerrainStore.prototype.deleteModel
-    const traceDelete = t.mock.method(TerrainStore.prototype, 'deleteModel', function (...args) {
-      deleteRequested.resolve()
-      return remove.apply(this, args)
-    })
     const binding = bind(preset)
     await entered.promise
-    const blockedDelete = a.api(modelPath, 'DELETE', { expectRevision: revision }, 409)
     try {
-      await deleteRequested.promise
-      assert.equal(await Promise.race([blockedDelete.then(() => 'deleted'), delay(50, 'waiting')]), 'waiting')
+      assert.match((await a.api(modelPath, 'DELETE', { expectRevision: revision }, 409)).message, /正在处理引用/)
     } finally { allowBind.resolve() }
     assert.equal(await binding, 200)
-    assert.match((await blockedDelete).message, /植被绑定/)
+    assert.match((await a.api(modelPath, 'DELETE', { expectRevision: revision }, 409)).message, /植被绑定/)
     assert.equal(guard.hasTerrainBindings(model.id), true)
     holdBind.mock.restore()
-    traceDelete.mock.restore()
     assert.equal(await bind(null), 200)
 
     // This guard runs after A's real vegetation guard has already observed no references.
-    const checked = Promise.withResolvers(), allowDelete = Promise.withResolvers(), bindRequested = Promise.withResolvers()
+    const checked = Promise.withResolvers(), allowDelete = Promise.withResolvers()
     a.ctx.get(terrainService).registerReferenceGuard({ id: 'hold-checked-delete', async hasReferences() {
       checked.resolve()
       await allowDelete.promise
       return null
     } })
-    t.mock.method(service, 'withModelReferenceFence', (id, work) => {
-      bindRequested.resolve()
-      return fence(id, work)
-    })
     const deletion = a.api(modelPath, 'DELETE', { expectRevision: revision })
     await checked.promise
-    const blockedBind = bind(preset)
     try {
-      await bindRequested.promise
-      assert.equal(await Promise.race([blockedBind, delay(50, 'waiting')]), 'waiting')
+      // A restart during guard inspection must leave the unapproved deletion alone.
+      const restarting = await openTerrainStore(remote ? { storageConfigFile: process.env.TERRAIN_TEST_STORAGE_CONFIG }
+        : { stateFile: join(a.home, 'shared-terrain.sqlite') })
+      await restarting.close()
+      assert.equal(await bind(preset), 409)
     } finally { allowDelete.resolve() }
     await deletion
-    assert.equal(await blockedBind, 409)
     assert.equal((await service.listPublishedModels()).some(row => row.modelId === model.id), false)
     for (const host of [a, b]) assert.equal(host.ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
   })
@@ -1114,6 +1111,168 @@ test('目录在 hasContainer 或 listContainers 返回前被替换时，保存�
     await cleanup
     assert.equal((await api(path)).data.revision, saved.revision)
   }
+})
+
+async function waitForDatabase(predicate, message) {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    if (await predicate()) return
+    await delay(15)
+  }
+  assert.fail(message)
+}
+
+const postgresIntegration = { skip: !process.env.TERRAIN_TEST_STORAGE_CONFIG || !process.env.TUNNEL_TEST_POSTGRES_URL }
+
+test('PostgreSQL 目录在行锁等待期间被替换时回滚绑定和孤儿清理', postgresIntegration, async t => {
+  const { ctx, api, home } = await terrainHttpHost(t)
+  const { storageConfigFile, databaseUrl } = await isolatedTerrainDatabase(t, home)
+  await ctx.plugin(terrain, { storageConfigFile }).await()
+  const monitor = new pg.Pool({ connectionString: databaseUrl })
+  const locker = await monitor.connect()
+  const id = 'blocked', path = '/containers/' + id
+  const selection = { instanceId: 'default', enabled: false, expectRevision: 0 }
+  const key = 'tunnelFormalContainerDirectory'
+  const live = { listContainers: async () => [{ id, name: id }], hasContainer: async () => true }
+  const gone = { listContainers: async () => [], hasContainer: async () => false }
+  let retire = ctx.provide(key, live)
+  try {
+    await ctx.get('tunnelContainerConfig').cleanupBindings(id)
+    for (const operation of ['save', 'cleanup', 'registry']) {
+      if (operation === 'cleanup') {
+        await retire()
+        retire = ctx.provide(key, live)
+        await api(path, 'PUT', selection)
+        await retire()
+        retire = ctx.provide(key, gone)
+      }
+      const before = (await api(path)).data
+      await locker.query('BEGIN')
+      await locker.query('SELECT 1 FROM tunnel_view.terrain_container_bindings WHERE container_id = $1 FOR UPDATE', [id])
+      const pending = operation === 'registry'
+        ? assert.rejects(ctx.get('tunnelContainerConfig').cleanupBindings(id),
+          error => error.cause[0].id === 'terrain' && error.cause[0].error.status === 409)
+        : operation === 'save' ? api(path, 'PUT', selection, 409) : api('/orphans/cleanup', 'POST', {}, 409)
+      try {
+        await waitForDatabase(async () => (await monitor.query(
+          'SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND query LIKE $2',
+          [locker.processID, '%terrain_container_bindings%'])).rowCount, 'binding SQL never reached the row lock')
+        await retire()
+        retire = ctx.provide(key, operation === 'cleanup' ? live : gone)
+        assert.deepEqual((await api(path)).data, before)
+      } finally { await locker.query('ROLLBACK') }
+      await pending
+      assert.deepEqual((await api(path)).data, before)
+    }
+  } finally {
+    locker.release()
+    await monitor.end()
+  }
+})
+
+async function startVegetationWriter(storageConfigFile, stateFile) {
+  const source = `
+    import { Context } from '@deepseek-ai/cordis'
+    import { createServer } from 'node:http'
+    import * as terrain from 'dsh-tunnel-view/terrain'
+    import * as vegetation from 'dsh-tunnel-view/vegetation'
+    const ctx = new Context(), routes = new Map()
+    ctx.provide('webServer', { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } })
+    await ctx.plugin(terrain, { storageConfigFile: process.argv[1] }).await()
+    await ctx.plugin(vegetation, { stateFile: process.argv[2] }).await()
+    const server = createServer((req, res) => routes.get('/twin/api/vegetation/admin').handler(req, res))
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    process.send(server.address().port)
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source, storageConfigFile, stateFile],
+    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exited = once(child, 'exit')
+  const [port] = await Promise.race([once(child, 'message'), exited.then(([code]) => { throw new Error('writer exited ' + code) })])
+  return { url: 'http://127.0.0.1:' + port, async close() { child.kill(); await exited } }
+}
+
+test('PostgreSQL 两个进程共享地形：SQLite 植被写入等待超过空闲事务时限仍持有可见占用', postgresIntegration, async t => {
+  const { ctx, api, home } = await terrainHttpHost(t)
+  const { storageConfigFile, databaseUrl } = await isolatedTerrainDatabase(t, home)
+  const settings = JSON.parse(await readFile(storageConfigFile, 'utf8'))
+  const writerUrl = new URL(databaseUrl)
+  writerUrl.searchParams.set('options', '-c idle_in_transaction_session_timeout=1500')
+  writerUrl.searchParams.set('application_name', 'terrain-vegetation-writer')
+  const writerConfig = join(home, 'writer.json')
+  await writeFile(writerConfig, JSON.stringify({ ...settings, databaseUrl: writerUrl.href }))
+  const stateFile = join(home, 'shared-vegetation.sqlite')
+  await ctx.plugin(terrain, { storageConfigFile }).await()
+  await ctx.plugin(vegetation, { stateFile }).await()
+  const bytes = minimalGlb()
+  const model = (await api('/models', 'POST', { name: '跨进程地形' })).data
+  const path = '/models/' + model.id
+  const slot = (await api(path + '/versions', 'POST', versionInput(bytes, 'v1', model.revision))).data
+  const { revision: expectRevision } = (await api(slot.uploadUrl.slice(terrainApiPath.length), 'PUT', bytes)).data.model
+
+  const writer = await startVegetationWriter(writerConfig, stateFile)
+  const pool = new pg.Pool({ connectionString: databaseUrl })
+  const sqlite = new DatabaseSync(stateFile)
+  try {
+    const state = await (await fetch(writer.url)).json()
+    const published = state.models.find(row => row.modelId === model.id && row.assetSource === 'terrain')
+    const { gltfNodeIndex, gltfMeshIndex, primitiveIndex } = published.meshes[0]
+    const target = { modelId: model.id, versionId: published.versionId, sha256: published.sha256,
+      assetSource: 'terrain', gltfNodeIndex, gltfMeshIndex, primitiveIndex }
+    const bind = (revision, presetId) => fetch(writer.url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operation: 'bind', expectRevision: revision, target, presetId }) })
+    sqlite.exec('BEGIN IMMEDIATE')
+    const binding = bind(state.revision, state.presets[0].id)
+    try {
+      await waitForDatabase(async () => (await pool.query(
+        'SELECT pending_claim FROM tunnel_view.terrain_models WHERE id = $1', [model.id])).rows[0].pending_claim,
+      'independent PostgreSQL session could not observe the committed claim')
+      await delay(1650)
+      const connections = await pool.query('SELECT pid, state FROM pg_stat_activity WHERE datname = current_database() AND application_name = $1', ['terrain-vegetation-writer'])
+      assert.ok(connections.rowCount > 0)
+      assert.ok(connections.rows.every(row => row.state === 'idle'), 'external SQLite write must run outside a PostgreSQL transaction')
+      // Also discard the actual idle connection. The claim must remain authoritative on a new connection.
+      for (const row of connections.rows) await pool.query('SELECT pg_terminate_backend($1)', [row.pid])
+      assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /正在处理引用/)
+    } finally { sqlite.exec('ROLLBACK') }
+    const response = await binding
+    assert.equal(response.status, 200)
+    const committed = await response.json()
+    const service = ctx.get('tunnelSceneVegetation')
+    assert.equal(service.hasTerrainBindings(model.id), true)
+    await waitForDatabase(async () => (await pool.query(
+      'SELECT pending_claim FROM tunnel_view.terrain_models WHERE id = $1', [model.id])).rows[0].pending_claim === null,
+    'writer did not release the settled claim after reconnecting')
+    assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /植被绑定/)
+    assert.ok((await api()).data.models.some(row => row.id === model.id))
+    assert.equal((await bind(committed.revision, null)).status, 200)
+    await api(path, 'DELETE', { expectRevision })
+    assert.equal(service.hasTerrainBindings(model.id), false)
+    assert.equal((await api()).data.models.some(row => row.id === model.id), false)
+  } finally { sqlite.close(); await writer.close(); await pool.end() }
+})
+
+test('已结算引用的释放操作遇到暂时错误会按原令牌重试', async t => {
+  const home = await isolateHome(t)
+  const storage = await connectTerrainStorage({ stateFile: join(home, 'release.sqlite') })
+  const store = new TerrainStore(storage, defaultMaxUploadBytes)
+  await store.init()
+  try {
+    const model = await store.createModel('重试释放')
+    const transaction = storage.transaction
+    let fail = true
+    t.mock.method(storage, 'transaction', (op, readOnly) => transaction(q => op((sql, params) => {
+      if (fail && sql.includes('SET pending_claim = NULL, deleting = FALSE')) {
+        fail = false
+        throw new Error('transient release failure')
+      }
+      return q(sql, params)
+    }), readOnly))
+    await store.withModelReferenceFence(model.id, async () => {})
+    const claim = async () => (await transaction(q => q('SELECT pending_claim FROM terrain_models WHERE id = ?', [model.id]), true))[0].pending_claim
+    assert.ok(await claim())
+    await waitForDatabase(async () => await claim() === null, 'settled claim was not released after recovery')
+    await store.deleteModel(model.id, model.revision)
+  } finally { await store.close() }
 })
 
 test('手动刷新领先首次 GET 返回时，旧响应不替换新表单或清除编辑', async t => {
