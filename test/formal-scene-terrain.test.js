@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -132,20 +133,36 @@ test('省略 terrainRules 且地形服务在线、容器未绑定时仍自动取
   assert.ok(slot.issues.some(row => row.message.includes('未绑定工程主体且地形未启用')))
 })
 
-test('切换地形实例或修改位姿时同一布局发布新的绑定修订及对应几何', async t => {
+async function verifyRecreatedBinding(t, config) {
   const board = await formalBoard(t)
-  const store = await openTerrainStore({ stateFile: ':memory:' })
-  t.after(() => store.close())
-  board.ctx.provide('tunnelTerrain', store)
-  const model = await store.createModel('共享山体')
+  const store = await openTerrainStore(config)
+  // Each run uses its own physical binding key, even on a shared integration database.
+  const namespace = randomUUID()
+  const key = namespace + '/scene-s0'
+  board.ctx.provide('tunnelTerrain', {
+    async resolveForContainer(id) {
+      const resolved = await store.resolveForContainer(namespace + '/' + id)
+      return resolved && { ...resolved, containerId: id }
+    },
+  })
+  const model = await store.createModel('共享山体 ' + namespace)
+  t.after(async () => {
+    try {
+      await store.unbind(key)
+      const { instances, models } = await store.snapshot()
+      for (const item of instances.filter(row => row.modelId === model.id)) await store.deleteInstance(item.id, item.revision)
+      await store.deleteModel(model.id, models.find(row => row.id === model.id).revision)
+    } finally { await store.close() }
+  })
   const bytes = minimalGlb()
   const upload = await store.reserve(model.id, { expectRevision: 1, fileName: 'mountain.glb', fileSize: bytes.length })
   await store.upload(upload.versionId, upload.uploadToken, [bytes])
-  const near = await store.createInstance({ name: '近景', modelId: model.id })
-  const far = await store.createInstance({ name: '远景', modelId: model.id, position: [10, 20, 30], bend })
-  await store.bind('scene-s0', { instanceId: near.id, enabled: true, expectRevision: 0 })
+  const near = await store.createInstance({ name: '近景 ' + namespace, modelId: model.id, bend })
+  const far = await store.createInstance({ name: '远景 ' + namespace, modelId: model.id, position: [10, 20, 30], bend })
+  await store.bind(key, { instanceId: near.id, enabled: true, expectRevision: 0 })
   const first = await board.read()
-  await store.bind('scene-s0', { instanceId: far.id, enabled: true, expectRevision: 1 })
+  await store.unbind(key, 1)
+  await store.bind(key, { instanceId: far.id, enabled: true, expectRevision: 0 })
   const second = await board.read()
   assert.notDeepEqual(first.terrainState, second.terrainState)
   assert.deepEqual(second.slots[0].geometries[0].position, far.position)
@@ -154,4 +171,11 @@ test('切换地形实例或修改位姿时同一布局发布新的绑定修订�
   const edited = await board.read()
   assert.notDeepEqual(edited.terrainState, second.terrainState)
   assert.deepEqual(edited.slots[0].geometries[0].position, [1, 1, 1])
-})
+}
+
+test('SQLite 重建绑定或修改位姿时，同一布局发布新的绑定修订及对应几何', t =>
+  verifyRecreatedBinding(t, { stateFile: ':memory:' }))
+
+test('PostgreSQL 重建绑定或修改位姿时，同一布局发布新的绑定修订及对应几何', {
+  skip: !process.env.TERRAIN_TEST_STORAGE_CONFIG,
+}, t => verifyRecreatedBinding(t, { storageConfigFile: process.env.TERRAIN_TEST_STORAGE_CONFIG }))

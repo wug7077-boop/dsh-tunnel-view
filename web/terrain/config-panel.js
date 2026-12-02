@@ -112,7 +112,20 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       <button type="button" data-clean ${snapshot.orphans.length ? '' : 'disabled'}>清理孤儿绑定</button>
     </section>`
   }
-  const refresh = async () => { snapshot = await request(api); render() }
+  let generation = 0
+  const refresh = async () => {
+    const current = ++generation
+    try {
+      const data = await request(api)
+      if (current !== generation || active.aborted) return false
+      snapshot = data
+      render()
+      return true
+    } catch (error) {
+      if (current !== generation || active.aborted) return false
+      throw error
+    }
+  }
   const send = (path, method, data) => request(path, { method, body: JSON.stringify(data) })
   const parseVector = text => {
     const parts = text.split(/[,，\s]+/).filter(Boolean).map(Number)
@@ -204,7 +217,7 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     if (button.hasAttribute('data-refresh')) {
       busy = true
       try {
-        await refresh()
+        if (await refresh()) announce('')
       } catch (error) {
         if (!active.aborted) announce(`刷新失败。${error.message}`, true)
       } finally {
@@ -248,6 +261,6 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   }, { signal: active })
   active.addEventListener('abort', () => { upload?.abort(); style.remove(); panel.remove() }, { once: true })
   announce('正在加载地形配置…')
-  refresh().then(() => announce('')).catch(error => { if (!active.aborted) announce(`加载失败。${error.message} 请刷新配置重试。`, true) })
+  refresh().then(applied => { if (applied) announce('') }).catch(error => { if (!active.aborted) announce(`加载失败。${error.message} 请刷新配置重试。`, true) })
   return () => lifetime.abort()
 }

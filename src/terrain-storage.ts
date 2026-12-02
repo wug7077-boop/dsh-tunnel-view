@@ -124,9 +124,32 @@ export async function connectTerrainStorage(config: TerrainStorageConfig): Promi
   }
 }
 
+/** Column names mapped to their nullability, shared by the SQLite and PostgreSQL upgrade paths. */
+export async function terrainColumns(q: Query, table: string, remote: boolean) {
+  const rows = remote
+    ? await q(`SELECT column_name AS name, is_nullable FROM information_schema.columns
+        WHERE table_schema = 'tunnel_view' AND table_name = ?`, [table.split('.')[1]])
+    : await q(`PRAGMA table_info(${table})`)
+  return new Map(rows.map(row => [String(row.name), remote ? row.is_nullable === 'YES' : !row.notnull]))
+}
+
+export async function requireTerrainReference(q: Query, remote: boolean, table: string, column: string, parent: string) {
+  const rows = remote
+    ? await q(`SELECT 1 FROM pg_constraint c
+        JOIN pg_attribute src ON src.attrelid = c.conrelid AND ARRAY[src.attnum] = c.conkey
+        JOIN pg_attribute dst ON dst.attrelid = c.confrelid AND ARRAY[dst.attnum] = c.confkey
+        WHERE c.contype = 'f' AND c.conrelid = to_regclass(?) AND c.confrelid = to_regclass(?)
+          AND src.attname = ? AND dst.attname = 'id' AND c.confdeltype IN ('r', 'a')`, [table, parent, column])
+    : (await q(`PRAGMA foreign_key_list(${table})`)).filter(row => row.from === column && row.to === 'id' && row.table === parent &&
+        (row.on_delete === 'RESTRICT' || row.on_delete === 'NO ACTION'))
+  if (!rows.length) throw new Error(`地形仓储结构不兼容：${table}.${column} 缺少指向 ${parent}.id 的引用约束。`)
+}
+
 /** Called inside the schema transaction while legacy binding writers are excluded. */
 export async function migrateTerrainBindings(q: Query, bindings: string, instances: string, target: string) {
   const migrated = new Map<string, string>()
+  const names = new Set((await q(`SELECT name FROM ${instances}`)).map(row => String(row.name)))
+  let suffix = 1
   const document = (value: unknown) => typeof value === 'string' ? JSON.parse(value) : value
   for (const row of await q(`SELECT * FROM ${bindings} ORDER BY container_id`)) {
     const key = JSON.stringify([row.model_id, row.mesh_pattern, document(row.position), document(row.rotation),
@@ -135,10 +158,11 @@ export async function migrateTerrainBindings(q: Query, bindings: string, instanc
     const containerId = String(row.container_id)
     if (!instanceId) {
       instanceId = randomUUID()
+      while (names.has('迁移地形 ' + suffix)) suffix++
       // Copy directly in SQL to preserve the stored payload and timestamp on both drivers.
       await q(`INSERT INTO ${instances} (id, name, model_id, mesh_pattern, position, rotation, bend, updated_at)
         SELECT ?, ?, model_id, mesh_pattern, position, rotation, bend, updated_at FROM ${bindings} WHERE container_id = ?`,
-      [instanceId, '迁移地形 ' + (migrated.size + 1), containerId])
+      [instanceId, '迁移地形 ' + suffix++, containerId])
       migrated.set(key, instanceId)
     }
     await q(`INSERT INTO ${target} (container_id, instance_id, enabled, revision, updated_at)

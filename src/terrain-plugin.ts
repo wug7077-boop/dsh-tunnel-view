@@ -59,6 +59,17 @@ function containerId(param: string) {
   try { return decodeURIComponent(param) } catch { throw new HttpDomainError(400, '容器标识无效。') }
 }
 
+function keyedFence<K>() {
+  const tails = new Map<K, Promise<void>>()
+  return async function run<T>(key: K, operation: () => Promise<T>) {
+    const current = (tails.get(key) ?? Promise.resolve()).then(operation)
+    const settled = current.then(() => {}, () => {})
+    tails.set(key, settled)
+    try { return await current }
+    finally { if (tails.get(key) === settled) tails.delete(key) }
+  }
+}
+
 type Endpoint = (req: IncomingMessage, param: string, url: URL, res: ServerResponse) => unknown
 type Route = [path: RegExp, methods: Record<string, Endpoint>]
 
@@ -104,6 +115,29 @@ export async function apply(ctx: Context, config: Config = {}) {
     const orphans = online ? state.bindings.filter(row => !ids.has(row.containerId)) : []
     return { ...state, containers, directoryOnline: Boolean(online), orphans }
   }
+  const containerFence = keyedFence<string>()
+  const modelFence = keyedFence<number>()
+  const pendingPuts = new Set<{ id: string; invalidated: boolean }>()
+  function invalidatePuts(id: string) {
+    for (const put of pendingPuts) if (put.id === id) put.invalidated = true
+  }
+  async function saveBinding(req: IncomingMessage, param: string) {
+    const id = containerId(param)
+    const put = { id, invalidated: false }
+    pendingPuts.add(put)
+    try {
+      const input = await readInput(req)
+      const live = directory()
+      // Cleanup can retire this request while the first directory response is in flight, including on ID reuse.
+      if (!await live.hasContainer(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
+      return await containerFence(id, async () => {
+        if (put.invalidated || live !== directory() || !await live.hasContainer(id)) {
+          throw new HttpDomainError(409, '容器已删除或重新创建，请刷新后重试。')
+        }
+        return store.bind(id, input)
+      })
+    } finally { pendingPuts.delete(put) }
+  }
   const registry = ensureContainerConfigRegistry(ctx)
   ctx.effect(() => registry.register({
     id: 'terrain', title: '地形', order: 20, panelModuleUrl: terrainContainerPanelModuleUrl,
@@ -111,12 +145,16 @@ export async function apply(ctx: Context, config: Config = {}) {
       const binding = await store.readBinding(id)
       return binding ? binding.name + (binding.enabled ? '' : '（已停用）') : null
     },
-    cleanupContainerBinding: id => store.unbind(id),
+    cleanupContainerBinding: id => containerFence(id, async () => {
+      invalidatePuts(id)
+      await store.unbind(id)
+    }),
   }))
   const guards = new Map<string, TerrainReferenceGuard>()
   const service: SceneTerrainService = {
     resolveForContainer: id => store.resolveForContainer(id),
     listPublishedModels: () => store.listPublishedModels(),
+    withModelReferenceFence: modelFence,
     registerReferenceGuard(guard) {
       if (guards.has(guard.id)) throw new Error('地形引用守卫已登记：' + guard.id)
       guards.set(guard.id, guard)
@@ -136,12 +174,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     [/^\/models\/([^/]+)$/, { DELETE: async (req, param) => {
       const id = positiveId(param)
       const { expectRevision } = await readInput(req)
-      const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
-      const blocked = reasons.filter(reason => reason !== null)
-      if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
-      await store.deleteModel(id, expectRevision)
-      telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
-      return { id }
+      return modelFence(id, async () => {
+        const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
+        const blocked = reasons.filter(reason => reason !== null)
+        if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
+        await store.deleteModel(id, expectRevision)
+        telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
+        return { id }
+      })
     } }],
     [/^\/models\/([^/]+)\/versions$/, { POST: async (req, param) => store.reserve(positiveId(param), await readInput(req)) }],
     [/^\/models\/([^/]+)\/current-version$/, { PUT: async (req, param) => {
@@ -171,26 +211,26 @@ export async function apply(ctx: Context, config: Config = {}) {
     }],
     [/^\/containers\/([^/]+)$/, {
       GET: (_req, param) => store.readBinding(containerId(param)),
-      PUT: async (req, param) => {
-        const id = containerId(param)
-        const input = await readInput(req)
-        if (!await directory().hasContainer(id)) throw new HttpDomainError(404, '找不到正式场景容器。')
-        return store.bind(id, input)
-      },
+      PUT: saveBinding,
       DELETE: async (req, param) => {
         const { expectRevision } = await readInput(req)
-        await store.unbind(containerId(param), positiveId(expectRevision))
+        const id = containerId(param)
+        await containerFence(id, () => store.unbind(id, positiveId(expectRevision)))
         return {}
       },
     }],
-    [/^\/orphans\/cleanup$/, { POST: async () => {
+    [/^\/orphans\/cleanup$/, { POST: async req => {
+      if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0) await readInput(req)
       const online = directory()
       const { orphans } = await snapshot()
-      const removed = []
+      const removed: string[] = []
       for (const row of orphans) {
-        if (await online.hasContainer(row.containerId)) continue
-        await store.unbind(row.containerId, row.revision)
-        removed.push(row.containerId)
+        await containerFence(row.containerId, async () => {
+          if (online !== directory() || await online.hasContainer(row.containerId)) return
+          invalidatePuts(row.containerId)
+          await store.unbind(row.containerId, row.revision)
+          removed.push(row.containerId)
+        })
       }
       return { removed }
     } }],

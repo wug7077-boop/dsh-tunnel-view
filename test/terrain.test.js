@@ -224,6 +224,20 @@ async function exerciseRepository(store) {
   await assert.rejects(store.bind(id, selection), failStatus(409))
   await assert.rejects(store.deleteModel(modelId, (await model()).revision), failStatus(409))
 
+  await assert.rejects(store.updateInstance(selected.id, { expectRevision: selected.revision, modelId: null }),
+    error => error.status === 409 && error.message.includes(id))
+  const replacement = await store.createInstance({ ...pose, modelId, position: [8, 4, 2], name: '新实例 ' + randomUUID() })
+  await store.unbind(id, binding.revision)
+  const rebound = await store.bind(id, { ...selection, instanceId: replacement.id })
+  const changed = await store.resolveForContainer(id)
+  assert.equal(changed.asset.assetKey, resolved.asset.assetKey)
+  assert.deepEqual(changed.bend, resolved.bend)
+  assert.deepEqual(changed.asset.position, replacement.position)
+  assert.ok(changed.revision > resolved.revision)
+  await assert.rejects(store.bind(id, { ...selection, expectRevision: binding.revision }), failStatus(409))
+  await assert.rejects(store.unbind(id, binding.revision), failStatus(409))
+  assert.equal((await store.readBinding(id)).instanceId, replacement.id)
+
   const second = await store.reserve(modelId, versionInput(source, 'v2', (await model()).revision))
   await store.upload(second.versionId, second.uploadToken, [source])
   const expected = (await model()).revision
@@ -233,9 +247,10 @@ async function exerciseRepository(store) {
   const latest = await store.snapshot()
   assert.deepEqual(latest.versions.filter(v => v.modelId === modelId).map(v => v.id), [first.versionId, second.versionId])
   assert.equal(JSON.stringify(latest).includes(first.uploadToken), false)
-  await store.bind(id, { ...selection, enabled: false, expectRevision: binding.revision })
+  const disabled = await store.bind(id, { ...selection, enabled: false, expectRevision: rebound.revision })
   await assert.rejects(store.deleteInstance(selected.id, selected.revision), failStatus(409))
-  await store.unbind(id, 2)
+  await store.unbind(id, disabled.revision)
+  await store.deleteInstance(replacement.id, replacement.revision)
   await store.deleteInstance(selected.id, selected.revision)
   assert.equal(await store.resolveForContainer(id), null)
   await store.deleteModel(modelId, switched.revision)
@@ -532,7 +547,27 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   const expectRevision = (await api()).data.models[0].revision
   assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /植被绑定/)
   await bind('terrain', null)
-  await api(path, 'DELETE', { expectRevision })
+  const checking = Promise.withResolvers(), resume = Promise.withResolvers(), queued = Promise.withResolvers()
+  const service = ctx.get(terrainService)
+  service.registerReferenceGuard({ id: 'hold-delete', async hasReferences() {
+    checking.resolve()
+    await resume.promise
+    return null
+  } })
+  const fence = service.withModelReferenceFence
+  t.mock.method(service, 'withModelReferenceFence', (id, work) => {
+    const result = fence(id, work)
+    queued.resolve()
+    return result
+  })
+  const deletion = api(path, 'DELETE', { expectRevision })
+  await checking.promise
+  const competingBind = bind('terrain', terrainPreset, 409)
+  try {
+    await Promise.race([queued.promise, competingBind.then(() => assert.fail('地形绑定未进入模型互斥区'))])
+  } finally { resume.resolve() }
+  await Promise.all([deletion, competingBind])
+  assert.equal(ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
   assert.ok(ctx.get('tunnelSceneVegetation').hasBindings(1, 1, 'assets'))
 })
 
@@ -659,6 +694,12 @@ test('protected terrain HTTP endpoints enforce origin, row revisions, online gua
   assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /北山/)
   containers = []
   assert.equal((await api()).data.orphans[0].instanceId, instance.id)
+  await api('/orphans/cleanup', 'POST', { padding: 'x'.repeat(8193) }, 413)
+  const malformed = await fetch(origin + terrainApiPath + '/orphans/cleanup', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{',
+  })
+  assert.equal(malformed.status, 400)
+  assert.equal((await api('/containers/A')).data.instanceId, instance.id)
   assert.deepEqual((await api('/orphans/cleanup', 'POST', {})).data.removed, ['A'])
   await registry.cleanupBindings('A')
   assert.deepEqual(await registry.describeBindings('A'), [])
@@ -700,8 +741,10 @@ test('protected terrain HTTP endpoints enforce origin, row revisions, online gua
   assert.equal(ctx.get(terrainService), undefined)
 })
 
-async function verifyUpgrade(config) {
+async function verifyUpgrade(config, mixed = false) {
   const store = await openTerrainStore(config)
+  const retained = mixed && await store.createInstance({ name: '迁移地形 1' })
+  const before = (await store.snapshot()).instances
   const model = await store.createModel('迁移模型')
   const bytes = glb()
   const slot = await store.reserve(model.id, versionInput(bytes, 'v1', 1))
@@ -716,7 +759,7 @@ async function verifyUpgrade(config) {
   try {
     await db.transaction(async q => {
       await q(`DROP TABLE ${table}`)
-      await q(`DROP TABLE ${prefix}terrain_instances`)
+      if (!mixed) await q(`DROP TABLE ${prefix}terrain_instances`)
       await q(`CREATE TABLE ${table} (container_id TEXT PRIMARY KEY, model_id BIGINT REFERENCES ${prefix}terrain_models(id),
         enabled BOOLEAN NOT NULL, mesh_pattern TEXT, position ${json}, rotation ${json}, bend ${json}, revision INTEGER, updated_at ${db.remote ? 'TIMESTAMPTZ' : 'TEXT'})`)
       for (const [id, enabled, radius] of [['A', true, 20], ['B', false, 20], ['C', true, 30]]) {
@@ -729,7 +772,8 @@ async function verifyUpgrade(config) {
     const upgraded = await openTerrainStore(config)
     try {
       const { bindings: [a, b, c], instances } = await upgraded.snapshot()
-      assert.equal(instances.length, 3)
+      assert.equal(instances.length, 2 + (mixed ? before.length : 1))
+      if (mixed) assert.deepEqual(instances.find(row => row.id === retained.id), retained)
       assert.equal(a.instanceId, b.instanceId)
       assert.notEqual(a.instanceId, c.instanceId)
       assert.deepEqual([a.enabled, b.enabled, c.enabled], [true, false, true])
@@ -751,9 +795,57 @@ async function verifyUpgrade(config) {
   }
 }
 
+async function verifyPreviousBindingSchema(config) {
+  // The first instance-aware release had a NOT NULL FK and no durable unbound state.
+  const before = await openTerrainStore(config)
+  const instance = await before.createInstance({ name: '保留旧绑定' })
+  const selection = { enabled: false, instanceId: instance.id, expectRevision: 0 }
+  const old = await before.bind('prior', selection)
+  await before.close()
+  const db = await connectTerrainStorage(config)
+  const prefix = db.remote ? 'tunnel_view.' : ''
+  const table = prefix + 'terrain_container_bindings'
+  try {
+    await db.transaction(async q => {
+      await q(`DROP TABLE ${table}`)
+      await q(`CREATE TABLE ${table} (container_id TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL,
+        instance_id TEXT NOT NULL REFERENCES ${prefix}terrain_instances(id) ON DELETE RESTRICT,
+        revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+      await q(`INSERT INTO ${table} (container_id, instance_id, enabled, revision) VALUES (?, ?, ?, ?)`,
+        [old.containerId, old.instanceId, old.enabled, old.revision])
+    })
+  } finally { await db.close() }
+  const migrated = await openTerrainStore(config)
+  try {
+    assert.equal((await migrated.readBinding('prior')).revision, old.revision)
+    await migrated.unbind('prior', old.revision)
+  } finally { await migrated.close() }
+  const restarted = await openTerrainStore(config)
+  try {
+    assert.equal(await restarted.readBinding('prior'), null)
+    assert.ok((await restarted.bind('prior', selection)).revision > old.revision)
+    await assert.rejects(restarted.unbind('prior', old.revision), failStatus(409))
+  } finally { await restarted.close() }
+}
+
+async function verifyUnknownSchema(config) {
+  const db = await connectTerrainStorage(config)
+  const table = (db.remote ? 'tunnel_view.' : '') + 'terrain_container_bindings'
+  try {
+    await db.transaction(async q => {
+      await q(`ALTER TABLE ${table} RENAME COLUMN instance_id TO unknown_reference`)
+    })
+  } finally { await db.close() }
+  await assert.rejects(openTerrainStore(config), /地形仓储结构不兼容/)
+}
+
 test('SQLite 旧库按参数组合迁移绑定，保留版本、修订和停用状态', async t => {
   const home = await isolateHome(t)
-  await verifyUpgrade({ stateFile: join(home, 'upgrade.sqlite') })
+  const config = { stateFile: join(home, 'upgrade.sqlite') }
+  await verifyUpgrade(config)
+  await verifyUpgrade(config, true)
+  await verifyPreviousBindingSchema(config)
+  await verifyUnknownSchema(config)
 })
 
 test('PostgreSQL 旧库按参数组合迁移 JSONB 绑定，重启后仍能解析旧版本', {
@@ -772,6 +864,9 @@ test('PostgreSQL 旧库按参数组合迁移 JSONB 绑定，重启后仍能解�
   const storageConfigFile = join(home, 'upgrade.json')
   await writeFile(storageConfigFile, JSON.stringify({ ...settings, databaseUrl: url.href }))
   await verifyUpgrade({ storageConfigFile })
+  await verifyUpgrade({ storageConfigFile }, true)
+  await verifyPreviousBindingSchema({ storageConfigFile })
+  await verifyUnknownSchema({ storageConfigFile })
 })
 
 test('插件停用期间删除容器，重启后只清理目录里已消失的绑定', async t => {
@@ -794,4 +889,64 @@ test('插件停用期间删除容器，重启后只清理目录里已消失的�
   await registry.cleanupBindings('keep')
   await registry.cleanupBindings('keep')
   assert.deepEqual((await api()).data.bindings, [])
+})
+
+test('在途容器查询与删除交错时拒绝旧 PUT，即便编号已重新使用', async t => {
+  const { ctx, api } = await terrainHttpHost(t)
+  const reading = Promise.withResolvers(), resume = Promise.withResolvers()
+  let wait = true, exists = true
+  ctx.provide('tunnelFormalContainerDirectory', {
+    listContainers: async () => exists ? [{ id: 'A', name: '容器' }] : [],
+    async hasContainer() {
+      const observed = exists
+      if (wait) {
+        wait = false
+        reading.resolve()
+        await resume.promise
+      }
+      return observed
+    },
+  })
+  await ctx.plugin(terrain).await()
+  const selection = { instanceId: 'default', expectRevision: 0, enabled: false }
+  const stale = api('/containers/A', 'PUT', selection, 409)
+  await reading.promise
+  exists = false
+  try {
+    await ctx.get('tunnelContainerConfig').cleanupBindings('A')
+    exists = true
+  } finally { resume.resolve() }
+  await stale
+  assert.equal((await api('/containers/A')).data, null)
+  await api('/containers/A', 'PUT', selection)
+})
+
+test('手动刷新领先首次 GET 返回时，旧响应不替换新表单或清除编辑', async t => {
+  const { mountPluginConfigPanel } = await import('../dist/web/terrain/config-panel.js')
+  const reads = [], listeners = {}, content = {}, status = { classList: { toggle() {} } }
+  globalThis.document = { createElement: () => ({ remove() {} }) }
+  t.after(() => { delete globalThis.document })
+  t.mock.method(globalThis, 'fetch', () => {
+    const read = Promise.withResolvers()
+    reads.push(read)
+    return read.promise
+  })
+  const unmount = mountPluginConfigPanel({
+    replaceChildren() {},
+    querySelector: selector => selector === '[data-content]' ? content : status,
+    addEventListener: (event, callback) => { listeners[event] = callback },
+  })
+  t.after(unmount)
+  const refresh = listeners.click({ target: { closest: () => ({ hasAttribute: key => key === 'data-refresh' }) } })
+  const respond = (i, name) => reads[i].resolve(Response.json({ code: 0, data: {
+    models: [{ id: 1, name }], versions: [], instances: [], directoryOnline: true, orphans: [],
+  } }))
+  respond(1, '新目录')
+  await refresh
+  assert.match(content.innerHTML, /新目录/)
+  content.innerHTML += '用户编辑'
+  respond(0, '旧目录')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.match(content.innerHTML, /用户编辑/)
+  assert.doesNotMatch(content.innerHTML, /旧目录/)
 })

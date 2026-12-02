@@ -239,13 +239,27 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
           throw new HttpDomainError(405, '不支持的请求方法。')
         }
         const input = await readInput(req, 1024 * 1024)
-        let inventory: BindingInventory | undefined
+        const commit = (inventory?: BindingInventory) =>
+          store.edit(input.expectRevision, catalog => write(catalog, inventory, input))
+        let result
         if (input.operation === 'bind' || input.operation === 'fork-and-bind') {
-          const { assetSource = 'assets' } = asRecord(input.target)
+          const { assetSource = 'assets', modelId } = asRecord(input.target)
           if (!isVegetationAssetSource(assetSource)) bad('assetSource 须为 assets 或 terrain。')
-          inventory = { assetSource, models: await published(assetSource) }
+          if (assetSource === 'terrain') {
+            const terrain = ctx.get(terrainService)
+            if (!terrain) changed('地形插件未启用，暂不可预览或新建地形绑定。')
+            if (!Number.isSafeInteger(modelId)) bad('需要有效的地形模型标识。')
+            result = await terrain.withModelReferenceFence(Number(modelId), async () => {
+              const models = (await terrain.listPublishedModels()).map(model => ({ ...model, assetSource }))
+              if (ctx.get(terrainService) !== terrain) changed('地形服务已变更，请刷新后重试。')
+              return commit({ assetSource, models })
+            })
+          } else {
+            result = commit({ assetSource, models: await published(assetSource) })
+          }
+        } else {
+          result = commit()
         }
-        const result = store.edit(input.expectRevision, (catalog) => write(catalog, inventory, input))
         res.end(JSON.stringify(result))
       } catch (error) {
         res.statusCode = error instanceof HttpDomainError ? error.status : 500

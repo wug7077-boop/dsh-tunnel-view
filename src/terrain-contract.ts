@@ -45,6 +45,8 @@ export interface TerrainReferenceGuard {
 export interface SceneTerrainService {
   resolveForContainer(containerId: string): Promise<ResolvedContainerTerrain | null>
   listPublishedModels(): Promise<PublishedTerrainModel[]>
+  /** Serialize external reference validation and commit with deletion of the same model. */
+  withModelReferenceFence<T>(modelId: number, operation: () => Promise<T>): Promise<T>
   registerReferenceGuard(guard: TerrainReferenceGuard): () => void
 }
 

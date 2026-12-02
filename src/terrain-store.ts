@@ -7,7 +7,7 @@ import { HttpDomainError } from './domain-error.js'
 import { inspectGlbStream, type GlbMesh, type Bounds } from './glb-inspect.js'
 import { terrainApiPath, terrainExtensionModuleUrl, type PublishedTerrainModel, type ResolvedContainerTerrain } from './terrain-contract.js'
 import { normalizeInstanceParameters, type TerrainInstanceParameters } from './terrain-rules.js'
-import { connectTerrainStorage, migrateTerrainBindings, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
+import { connectTerrainStorage, migrateTerrainBindings, requireTerrainReference, terrainColumns, type Query, type Row, type TerrainStorage, type TerrainStorageConfig } from './terrain-storage.js'
 
 export const defaultMaxUploadBytes = 1024 ** 3
 const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] }
@@ -93,12 +93,40 @@ export class TerrainStore {
     const doc = remote ? 'JSONB' : 'TEXT'
     const timestamp = remote ? 'TIMESTAMPTZ' : 'TEXT'
     return this.storage.transaction(async q => {
+      let bindingColumns = await terrainColumns(q, this.bindings, remote)
+      if (remote && bindingColumns.size && !bindingColumns.get('instance_id')) {
+        // A competing installer may finish the upgrade while waiting for the old writers.
+        await q(`LOCK TABLE ${this.bindings} IN ACCESS EXCLUSIVE MODE`)
+        bindingColumns = await terrainColumns(q, this.bindings, remote)
+      }
+      const instanceColumns = await terrainColumns(q, this.instances, remote)
+      const existing = instanceColumns.size > 0
+      const modern = bindingColumns.has('instance_id')
+      const legacy = bindingColumns.has('model_id')
+      const checkColumns = (table: string, columns: Map<string, boolean>, required: string[]) => {
+        const missing = required.filter(name => !columns.has(name))
+        if (missing.length) throw new Error(`地形仓储结构不兼容：${table} 缺少 ${missing.join(', ')}。`)
+      }
+      const parameters = ['model_id', 'mesh_pattern', 'position', 'rotation', 'bend']
+      if (existing) {
+        checkColumns(this.instances, instanceColumns, ['id', 'name', ...parameters, 'revision', 'updated_at'])
+        await requireTerrainReference(q, remote, this.instances, 'model_id', this.models)
+      }
+      if (bindingColumns.size) {
+        if (modern === legacy || (modern && !existing)) throw new Error('地形仓储结构不兼容：无法识别绑定表或其引用的实例表。')
+        checkColumns(this.bindings, bindingColumns, ['container_id', 'enabled', 'revision', 'updated_at', ...(modern ? ['instance_id'] : parameters)])
+      }
+      if (modern) {
+        await requireTerrainReference(q, remote, this.bindings, 'instance_id', this.instances)
+        if (bindingColumns.get('instance_id')) return
+      }
       if (remote) {
-        const [existing] = await q(`SELECT to_regnamespace('tunnel_view') IS NOT NULL AS schema_exists,
-          to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AND to_regclass(?) IS NOT NULL AS ready`,
-        [this.models, this.versions, this.bindings, this.instances])
-        if (existing.ready) return
-        if (!existing.schema_exists) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+        const [schema] = await q("SELECT to_regnamespace('tunnel_view') IS NOT NULL AS schema_exists")
+        if (!schema.schema_exists) await q('CREATE SCHEMA IF NOT EXISTS tunnel_view')
+        if (modern) {
+          await q(`ALTER TABLE ${this.bindings} ALTER COLUMN instance_id DROP NOT NULL`)
+          return
+        }
       }
       await q(`CREATE TABLE IF NOT EXISTS ${this.models} (id ${pk}, name TEXT NOT NULL UNIQUE, current_version_id BIGINT,
         revision INTEGER NOT NULL DEFAULT 1, deleting BOOLEAN NOT NULL DEFAULT FALSE,
@@ -107,22 +135,24 @@ export class TerrainStore {
         version TEXT NOT NULL, file_size BIGINT NOT NULL, sha256 TEXT, object_key TEXT NOT NULL UNIQUE, upload_token TEXT,
         meshes ${doc} NOT NULL DEFAULT '[]', bounds ${doc}, transform ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
         reserved_revision INTEGER NOT NULL, cleanup_pending BOOLEAN NOT NULL DEFAULT FALSE, notes TEXT, created_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(model_id, version))`)
-      const columns = remote
-        ? await q("SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'tunnel_view' AND table_name = 'terrain_container_bindings'")
-        : await q('PRAGMA table_info(terrain_container_bindings)')
-      if (columns.some(c => c.name === 'instance_id')) return
-      // On upgrade, serialize the snapshot with writes by the previous terrain implementation.
-      const legacy = columns.some(c => c.name === 'model_id')
-      if (legacy && remote) await q(`LOCK TABLE ${this.bindings} IN ACCESS EXCLUSIVE MODE`)
-      await q(`CREATE TABLE ${this.instances} (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+      if (!existing) {
+        await q(`CREATE TABLE ${this.instances} (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
         model_id BIGINT REFERENCES ${this.models}(id) ON DELETE RESTRICT, mesh_pattern TEXT, position ${doc} NOT NULL,
         rotation ${doc} NOT NULL, bend ${doc} NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
-      await this.insertInstance(q, 'default', '默认地形', defaultInstance)
-      const target = legacy ? this.bindings + '_upgrade' : this.bindings
-      await q(`CREATE TABLE ${target} (container_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES ${this.instances}(id) ON DELETE RESTRICT,
+      }
+      if (!existing || (legacy && !(await q(`SELECT id FROM ${this.instances} LIMIT 1`)).length)) {
+        await this.insertInstance(q, 'default', '默认地形', defaultInstance)
+      }
+      const target = bindingColumns.size ? this.bindings + '_revisions' : this.bindings
+      await q(`CREATE TABLE ${target} (container_id TEXT PRIMARY KEY, instance_id TEXT REFERENCES ${this.instances}(id) ON DELETE RESTRICT,
         enabled BOOLEAN NOT NULL, revision INTEGER NOT NULL DEFAULT 1, updated_at ${timestamp} NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
       if (legacy) {
         await migrateTerrainBindings(q, this.bindings, this.instances, target)
+      } else if (modern) {
+        const fields = 'container_id, instance_id, enabled, revision, updated_at'
+        await q(`INSERT INTO ${target} (${fields}) SELECT ${fields} FROM ${this.bindings}`)
+        await q(`DROP TABLE ${this.bindings}`)
+        await q(`ALTER TABLE ${target} RENAME TO terrain_container_bindings`)
       }
     })
   }
@@ -160,7 +190,7 @@ export class TerrainStore {
       const versions = (await q(`SELECT v.* FROM ${this.versions} v JOIN ${this.models} m ON m.id = v.model_id
         WHERE v.sha256 IS NOT NULL AND NOT m.deleting ORDER BY v.id`)).map(version)
       const instances = (await q(`SELECT * FROM ${this.instances} ORDER BY name`)).map(instance)
-      const bindings = (await q(`SELECT * FROM ${this.bindings} ORDER BY container_id`)).map(binding)
+      const bindings = (await q(`SELECT * FROM ${this.bindings} WHERE instance_id IS NOT NULL ORDER BY container_id`)).map(binding)
       // The directory revision also changes on deletion without introducing a shared counter or lock.
       const keys = [models.map(m => [m.id, m.revision]), instances.map(i => [i.id, i.revision]), bindings.map(b => [b.containerId, b.revision])]
       return { models, versions, instances, bindings, revision: createHash('sha256').update(JSON.stringify(keys)).digest('hex') }
@@ -328,6 +358,10 @@ export class TerrainStore {
         const current = await this.getInstance(q, id, ' FOR UPDATE')
         if (current.revision !== revision(input.expectRevision)) throw conflict()
         const name = label(input.name ?? current.name, '实例名称')
+        if (input.modelId === null) {
+          const [used] = await q(`SELECT container_id FROM ${this.bindings} WHERE instance_id = ? AND enabled LIMIT 1`, [id])
+          if (used) throw new HttpDomainError(409, '容器 ' + used.container_id + ' 已启用此地形实例，请先停用或解绑。')
+        }
         const params = await this.instanceParams(q, { ...current, ...input })
         const [row] = await q(`UPDATE ${this.instances} SET name = ?, model_id = ?, mesh_pattern = ?, position = ?, rotation = ?,
           bend = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING *`, [name, ...params, id])
@@ -371,9 +405,11 @@ export class TerrainStore {
       if (enabled && selected.modelId === null) throw new HttpDomainError(400, '启用地形须选择已设置模型的实例。')
       const [saved] = expected === 0
         ? await q(`INSERT INTO ${this.bindings} (enabled, instance_id, container_id)
-          VALUES (?, ?, ?) ON CONFLICT(container_id) DO NOTHING RETURNING *`, [enabled, id, containerId])
+          VALUES (?, ?, ?) ON CONFLICT(container_id) DO UPDATE SET enabled = excluded.enabled, instance_id = excluded.instance_id,
+          revision = terrain_container_bindings.revision + 1, updated_at = CURRENT_TIMESTAMP
+          WHERE terrain_container_bindings.instance_id IS NULL RETURNING *`, [enabled, id, containerId])
         : await q(`UPDATE ${this.bindings} SET enabled = ?, instance_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
-          WHERE container_id = ? AND revision = ? RETURNING *`, [enabled, id, containerId, expected])
+          WHERE container_id = ? AND revision = ? AND instance_id IS NOT NULL RETURNING *`, [enabled, id, containerId, expected])
       if (!saved) throw conflict()
       return binding(saved)
     })
@@ -381,9 +417,11 @@ export class TerrainStore {
 
   async unbind(containerId: string, expected?: number) {
     await this.storage.transaction(async q => {
-      const [deleted] = expected === undefined
-        ? await q(`DELETE FROM ${this.bindings} WHERE container_id = ? RETURNING container_id`, [containerId])
-        : await q(`DELETE FROM ${this.bindings} WHERE container_id = ? AND revision = ? RETURNING container_id`, [containerId, revision(expected)])
+      const condition = expected === undefined ? '' : ' AND revision = ?'
+      const params = expected === undefined ? [containerId] : [containerId, revision(expected)]
+      const [deleted] = await q(`UPDATE ${this.bindings} SET enabled = FALSE, instance_id = NULL,
+        revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE container_id = ? AND instance_id IS NOT NULL${condition}
+        RETURNING container_id`, params)
       if (expected !== undefined && !deleted) throw conflict()
     })
   }
