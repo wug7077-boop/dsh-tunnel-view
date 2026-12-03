@@ -90,8 +90,12 @@ export async function compareScreens(browser, name, page, info) {
       )
       if (name === 'device-linkage') {
         if (width < 840) {
-          await ref.getByRole('button', { name: '单台详情', exact: true }).click()
-          await page.getByRole('button', { name: '单台详情', exact: true }).click()
+          for (const target of [ref, page]) {
+            await target.getByRole('button', { name: '联动台账', exact: true }).click()
+            await expect(target.locator('#ledger')).toBeVisible()
+            await target.getByRole('button', { name: '单台详情', exact: true }).click()
+            await expect(target.locator('#workspace')).toBeVisible()
+          }
         }
         const positions = async (p) =>
           p.evaluate(() => {
@@ -124,6 +128,11 @@ export async function compareScreens(browser, name, page, info) {
           expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
           expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
             .toBe('rgb(242, 247, 252)')
+        }
+        if (name === 'device-linkage') {
+          // Earlier controls can leave the real page scrolled far below its prototype.
+          await target.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }))
+          await expect(target.locator('h1')).toBeInViewport()
         }
         await recordShot(info, name + '-' + surface + '-' + width, await target.screenshot())
       }
