@@ -6,6 +6,7 @@ import {
   type CommandReceipt,
   type CommandStatus,
   type DeviceCommand,
+  type DriverKind,
   type DriverSession,
   type ProfileKey,
 } from '../device-runtime-contract.js'
@@ -15,17 +16,34 @@ export interface CommandTarget {
   profileKey: ProfileKey
   fingerprint: string
   commandMap: Record<string, string>
+  sourceMode: DriverKind
+  sourceInstanceId: string
   sessionEpoch: string
   externalDeviceKey: string
   session?: DriverSession
   diagnostic: string
 }
-export function commandBook(bootId: string, timeoutMs: number, onChange: (row: CommandReceipt) => void) {
+export function commandBook(
+  bootId: string,
+  timeoutMs: number,
+  onChange: (row: CommandReceipt) => void,
+  { retentionMs = 5 * 60_000, capacity = 1024, now = () => performance.now() } = {},
+) {
   const records = new Map<string, CommandReceipt>()
   const requests = new Map<string, { payload: string; row: CommandReceipt }>()
   // Completion order lets expiry leave every live lock and request intact.
-  const terminal = new Map<string, string>()
-  const requestKeys = new Map<string, string>()
+  const terminal = new Map<string, { key: string; expires: number }>()
+  const pending = new Map<string, { key: string; kind: DriverKind; sourceId: string }>()
+  function reserveCapacity() {
+    if (records.size < capacity) return
+    const oldest = terminal.entries().next().value
+    if (!oldest || oldest[1].expires > now())
+      throw new HttpDomainError(503, '命令幂等表繁忙，请稍后重试。')
+    const [id, { key }] = oldest
+    terminal.delete(id)
+    records.delete(id)
+    requests.delete(key)
+  }
   const locks = new Map<string, string>(),
     timers = new Map<string, ReturnType<typeof setTimeout>>()
   function finish(row: CommandReceipt, status: CommandStatus) {
@@ -34,16 +52,10 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
     if (locks.get(row.deviceId) === row.commandId) locks.delete(row.deviceId)
     clearTimeout(timers.get(row.commandId))
     timers.delete(row.commandId)
-    if (!terminal.has(row.commandId)) {
-      terminal.set(row.commandId, requestKeys.get(row.commandId)!)
-      requestKeys.delete(row.commandId)
-      if (terminal.size > 1024) {
-        const [id, key] = terminal.entries().next().value!
-        terminal.delete(id)
-        records.delete(id)
-        requests.delete(key)
-      }
-    }
+    const key = (pending.get(row.commandId) ?? terminal.get(row.commandId))!.key
+    pending.delete(row.commandId)
+    terminal.delete(row.commandId) // A late receipt starts a new retention window.
+    terminal.set(row.commandId, { key, expires: now() + retentionMs })
     onChange(row)
   }
   function busy(id: string) {
@@ -58,6 +70,11 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
   return {
     busy,
     disconnect,
+    sourceBusy(kind: DriverKind, sourceId: string) {
+      for (const command of pending.values())
+        if (command.kind === kind && command.sourceId === sourceId) return true
+      return false
+    },
     submit(input: Record<string, unknown>, resolve: (bindingId: string) => CommandTarget) {
       const key = identifier(input.clientRequestId),
         bindingId = identifier(input.bindingId),
@@ -85,6 +102,7 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
         (target.profileKey !== 'jet_fan' && rpm !== undefined)
       )
         throw new HttpDomainError(400, '该设备不支持此指令。')
+      reserveCapacity()
       const commandId = bootId + '.' + randomUUID()
       const row: CommandReceipt = {
         commandId,
@@ -97,7 +115,7 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
         queryUrl: '/twin/api/device-runtime/commands/' + commandId,
       }
       records.set(commandId, row)
-      requestKeys.set(commandId, key)
+      pending.set(commandId, { key, kind: target.sourceMode, sourceId: target.sourceInstanceId })
       requests.set(key, { payload, row })
       locks.set(row.deviceId, commandId)
       timers.set(

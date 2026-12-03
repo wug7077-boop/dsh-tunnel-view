@@ -230,13 +230,12 @@ export async function apply(ctx: Context, config: Config = {}) {
       const input = await readInput(req)
       const id = identifier(input.id)
       async function change() {
-        if (method === 'PUT' && input.secretRef === '••••') {
-          const old = sources.get(id)
-          if (!old || old.revision !== input.expectRevision || new URL(old.baseUrl).origin !== new URL(baseUrl(input.baseUrl)).origin)
-            invalid('网关来源或修订已改变，请重新填写已授权的凭据引用。')
-          input.secretRef = old.secretRef
-        }
-        const row = await db.mutate('sources', input, method === 'DELETE')
+        const masked = method === 'PUT' && input.secretRef === '••••'
+        const row = await db.mutate('sources', input, method === 'DELETE', masked ? current => {
+          if (!current || new URL(current.baseUrl).origin !== new URL(baseUrl(input.baseUrl)).origin)
+            invalid('网关来源已改变，请重新填写已授权的凭据引用。')
+          return { ...input, secretRef: current.secretRef }
+        } : undefined)
         if (method === 'DELETE') sources.delete(row.id)
         else sources.set(row.id, row)
         log('网关源配置变更')

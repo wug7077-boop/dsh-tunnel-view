@@ -517,6 +517,26 @@ for (const backend of ['SQLite', 'PostgreSQL'])
         assert.deepEqual(race.map((r) => r.status).sort(), [200, 409])
         assert.equal((await f.api(path))[0].revision, 2)
       }
+      // These hosts share the database but have separate source caches.
+      const maskedId = 'masked'
+      const sourcePath = gw + '/sources'
+      const masked = { ...g, id: maskedId, baseUrl: g.baseUrl + '/new-path', secretRef: '••••', expectRevision: 1 }
+      await f.api(sourcePath, 'PUT', { ...g, id: maskedId })
+      assert.equal((await other.api(sourcePath, 'PUT', masked)).revision, 2)
+      await f.api(sourcePath, 'PUT', masked, 409)
+      await f.api(sourcePath, 'PUT', { ...masked, baseUrl: 'https://different.invalid' }, 409)
+      await f.api(sourcePath, 'PUT', { ...masked, expectRevision: 2, baseUrl: 'https://different.invalid' }, 400)
+      await other.api(sourcePath, 'PUT', { ...masked, expectRevision: 2, secretRef: 'rotated' })
+      assert.equal((await f.api(sourcePath, 'PUT', { ...masked, expectRevision: 3 })).revision, 4)
+      if (pg) {
+        const { rows } = await pg.database.query('SELECT secret_ref FROM tunnel_view.dg_sources WHERE id=$1', [maskedId])
+        assert.equal(rows[0].secret_ref, 'rotated')
+      } else {
+        const db = new DatabaseSync(config.stateFile, { readOnly: true })
+        try { assert.equal(db.prepare('SELECT secret_ref FROM dg_sources WHERE id=?').get(maskedId).secret_ref, 'rotated') }
+        finally { db.close() }
+      }
+      await f.api(sourcePath, 'DELETE', { id: maskedId, expectRevision: 4 })
       await f.api(base + '/devices', 'PUT', { ...device, id: 'D2' })
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate', deviceId: 'D2' }, 409)
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate' }, 409)
@@ -765,31 +785,54 @@ test('模拟源修改与命令提交互斥，旧快照不能向新源发送', as
   }
   const change = { ...f.source, expectRevision: 1, scenario: { ...f.source.scenario, receipt: 'drop' } }
   await f.api(sim + '/sources', 'PUT', change)
+  const spare = { ...f.source, id: 'spare' }
+  await f.api(sim + '/sources', 'PUT', spare)
+  await f.api(base + '/endpoints', 'PUT', { ...endpoint, id: 'backup', sourceInstanceId: spare.id })
+  await f.api(base + '/bindings', 'PUT', { ...binding, id: 'inactive', enabled: false, activeEndpointId: 'backup' })
   const cmd = { bindingId: 'B', clientRequestId: 'dropped', action: 'stop', fingerprint: (await f.detail()).fingerprint }
-  await f.api(base + '/commands', 'POST', cmd, 202)
+  const sent = await f.api(base + '/commands', 'POST', cmd, 202)
+  await until(() => f.api(sent.queryUrl), c => c.status === 'awaiting-execution')
+  assert.equal((await f.api(sim + '/sources', 'PUT', { ...spare, enabled: false, expectRevision: 1 })).revision, 2)
+  assert.equal((await f.api(sent.queryUrl)).status, 'awaiting-execution')
   await f.api(sim + '/sources', 'PUT', { ...change, expectRevision: 2, enabled: false }, 409)
   await f.api(sim + '/sources', 'DELETE', { id: f.source.id, expectRevision: 2 }, 409)
   assert.equal((await f.detail()).fingerprint, cmd.fingerprint)
 })
 
-test('终态记录和幂等键共同淘汰，在途命令保留锁和查询能力', async t => {
-  const book = commandBook('boot', 30000, () => {})
+test('跨设备流量达硬上限时保留幂等窗口，过期后释放容量并保留在途锁', async t => {
+  let clock = 0
+  const sends = new Map()
+  const book = commandBook('boot', 30000, () => {}, { retentionMs: 50, now: () => clock })
   t.after(() => book.dispose())
   const resolve = id => ({
     fingerprint: 'fp', diagnostic: 'bound', bindingId: id, deviceId: id, profileKey: 'jet_fan',
-    commandMap: {}, sessionEpoch: id, externalDeviceKey: id, session: { send: async () => ({ accepted: true }) },
+    commandMap: {}, sessionEpoch: id, externalDeviceKey: id, sourceMode: 'gateway', sourceInstanceId: id,
+    session: { async send() { sends.set(id, (sends.get(id) ?? 0) + 1); return { accepted: true } } },
   })
   const post = (id, key) => book.submit({ bindingId: id, action: 'stop', fingerprint: 'fp', clientRequestId: key }, resolve)
-  const live = post('busy', 'hold')
-  let first
-  for (let i = 0; i < 1025; i++) {
-    const row = post('free', String(i))
-    first ??= row
+  async function complete(id, key) {
+    const row = post(id, key)
     await Promise.resolve()
-    book.receipt(row.commandId, 'free', 'free', true)
+    book.receipt(row.commandId, id, id, true)
+    return row.commandId
   }
-  assert.throws(() => book.get(first.commandId), { status: 404 })
-  assert.notEqual(post('free', '0').commandId, first.commandId)
+  const live = post('busy', 'hold')
+  const first = await complete('A', 'retry')
+  clock = 49
+  for (let i = 0; i < 1022; i++) await complete('B', String(i))
+  assert.throws(() => post('B', 'overflow'), { status: 503 })
+  assert.equal(post('A', 'retry').commandId, first)
+  await Promise.resolve()
+  assert.equal(sends.get('A'), 1)
+  assert.equal(book.get(first).status, 'executed')
+
+  clock = 50
+  await complete('B', 'overflow')
+  assert.throws(() => book.get(first), { status: 404 })
+  assert.throws(() => post('A', 'retry'), { status: 503 })
+  clock = 99
+  assert.notEqual(await complete('A', 'retry'), first)
+  assert.equal(sends.get('A'), 2)
   assert.equal(post('busy', 'hold').commandId, live.commandId)
   assert.equal(book.busy('busy'), true)
   assert.equal(book.get(live.commandId).status, 'awaiting-execution')

@@ -195,10 +195,7 @@ export function createRuntime(
       writing++
       return serial(async () => {
         try {
-          for (const binding of bindings.values()) {
-            if (binding.sourceMode === kind && binding.sourceInstanceId === id && commands.busy(binding.deviceId))
-              throw new HttpDomainError(409, '存在在途指令。')
-          }
+          if (commands.sourceBusy(kind, id)) throw new HttpDomainError(409, '存在在途指令。')
           const result = await change()
           reconnect(kind, id)
           return result

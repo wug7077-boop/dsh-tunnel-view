@@ -103,14 +103,23 @@ export async function openRevisionTables<T extends RowMap<T>>(
   function revision(v: unknown) {
     return Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : invalid('缺少有效 expectRevision。')
   }
-  async function mutate<K extends keyof T>(key: K, body: Record<string, unknown>, remove = false) {
+  async function mutate<K extends keyof T>(
+    key: K, body: Record<string, unknown>, remove = false,
+    prepare?: (current: T[K] | undefined) => Record<string, unknown>,
+  ) {
     const id = identifier(body.id),
       rev = revision(body.expectRevision),
       { fields, sql } = table(key)
     const cols = Object.values(fields).map((f) => f.column)
-    const values = remove ? [] : Object.entries(fields).map(([key, f]) => f.parse(body[key]))
     try {
       return await db.transaction(async (q) => {
+        let input = body
+        if (prepare) {
+          const [row] = await q('SELECT * FROM ' + sql + ' WHERE id=?' + (db.remote ? ' FOR UPDATE' : ''), [id])
+          if ((row ? Number(row.revision) : 0) !== rev) throw new HttpDomainError(409, '修订已变更。')
+          input = prepare(row && decode<K>(row, fields))
+        }
+        const values = remove ? [] : Object.entries(fields).map(([key, f]) => f.parse(input[key]))
         const rows = remove
           ? await q('DELETE FROM ' + sql + ' WHERE id=? AND revision=? RETURNING *', [id, rev])
           : rev === 0

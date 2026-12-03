@@ -597,7 +597,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 网关使用 Bearer 鉴权，GET `{baseUrl}/events?sessionEpoch=…&externalDeviceKey=…` 接收 SSE。点位事件携带 type=points、会话地址、seq、ts、online 和 points，独立设备执行事件携带 type=deviceExecutionReceipt、会话地址、commandId 和布尔 success。POST `{baseUrl}/commands` 返回 202 和 JSON 对象（commandId、gatewayAcceptance）。受理后按原 commandId 等待设备回执，超时与断连禁止自动重发。过期判定按必需测点的本地单调接收时间，SSE 心跳不刷新点位。
 
-六张修订表在本地 SQLite 或 PostgreSQL 的 tunnel_view 模式中独立持久化。遥测、指令串行锁与执行记录位于进程内存。正式场景读取元模型模块与当前发布版本，按角色继承和单台参数覆写解析动作。每个布局共用一条实时流，风机按带符号 rad/s 积分，车道指示器按正反面四灯面矩阵显示。
+六张修订表在本地 SQLite 或 PostgreSQL 的 tunnel_view 模式中独立持久化。遥测、指令串行锁与执行记录位于进程内存。同一运行期内，相同 clientRequestId 和载荷的重试返回原执行记录。幂等键在命令进入终态后至少保留 5 分钟，晚到回执更新终态时重新计时。每个运行期最多同时保留 1024 条命令记录；满额且没有可淘汰的终态时，新命令返回 503。正式场景读取元模型模块与当前发布版本，按角色继承和单台参数覆写解析动作。每个布局共用一条实时流，风机按带符号 rad/s 积分，车道指示器按正反面四灯面矩阵显示。
 
 从早期试验库升级时，可以保留旧库作核对。旧绑定只有业务实例、物理编号、点名和网格规则。实施人员需按当前装配确认预期摆放及类型，在新台账建立逻辑设备和端点，再在已发布模型上复核角色。旧库中的标识本身不足以确定应启用哪一个网关或模拟端点。
 
