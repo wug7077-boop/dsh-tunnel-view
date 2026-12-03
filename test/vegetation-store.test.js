@@ -61,6 +61,31 @@ for (const remote of [false, true]) {
     assert.equal((await (await open()).getInstance('default')).name, '更新过的方案')
   })
 
+  test(driver + ' 修订与目录位置超出 int32 时回滚', { skip: remote && !databaseUrl }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'vegetation-int32-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const pg = remote && await postgresFixture(t)
+    const stateFile = join(dir, 'state.sqlite')
+    const store = await openVegetationStore({ ...pg.config, stateFile }, fixture)
+    if (pg) pg.stores.push(store)
+    else t.after(() => store.close())
+    const local = !remote && new DatabaseSync(stateFile)
+    if (local) t.after(() => local.close())
+    const update = (table, assignment) => {
+      const sql = 'UPDATE ' + (pg ? 'tunnel_view.' : '') + 'vegetation_' + table + ' SET ' + assignment
+      return pg ? pg.database.query(sql) : local.exec(sql)
+    }
+    const { catalog, revision } = await store.read()
+    const recipe = { name: '修订上限', config: catalog.presets[0].config }
+    await assert.rejects(store.edit(revision, c => { c.containerRevision = 2147483648 }), { status: 400 })
+    await update('presets', 'position=2147483647')
+    await assert.rejects(store.createPreset(recipe), { status: 400 })
+    assert.equal((await store.read()).revision, revision)
+    await update('directory', 'revision=2147483647')
+    await assert.rejects(store.createInstance('超过修订上限'), { status: 409 })
+    assert.equal((await store.read()).revision, 2147483647)
+  })
+
   test(driver + ' 独立连接的实例和容器绑定、保护、迁移与事务回滚', { skip: remote && !databaseUrl }, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'vegetation-hosts-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
@@ -174,6 +199,62 @@ test('PostgreSQL 优先导入已升级的 SQLite 六表状态', { skip: !databas
   assert.deepEqual(await readAll(remote, id), expected)
   const [model] = expected.models
   assert.deepEqual((await remote.resolveForContainer('A', model.modelId, model.versionId, 'terrain', 'g')).meshes, model.meshes)
+})
+
+test('SQLite 与 PostgreSQL 在迁移前后均完整保留网格安全整数', { skip: !databaseUrl }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vegetation-mesh-bounds-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const stateFile = join(dir, 'state.sqlite')
+  const local = await openVegetationStore({ stateFile }, fixture)
+  const values = [2147483647, 2147483648, Number.MAX_SAFE_INTEGER]
+  const { catalog } = await local.read()
+  const model = catalog.models[0]
+  const meshes = values.map(value => ({
+    ...model.meshes[0], meshNodeId: value, gltfNodeIndex: value, gltfMeshIndex: value,
+    primitiveIndex: value, vertexCount: value, triangleCount: value,
+  }))
+  async function checkWrites(store, name) {
+    const { id } = await store.createInstance(name)
+    for (const mesh of meshes) await store.setInstanceMeshBinding(id, model, mesh)
+    for (const field of ['meshNodeId', 'gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex', 'vertexCount', 'triangleCount']) {
+      await assert.rejects(store.setInstanceMeshBinding(id, model, {
+        ...meshes[0], [field]: Number.MAX_SAFE_INTEGER + 1,
+      }), { status: 400 })
+    }
+    assert.deepEqual((await store.listInstanceModels(id))[0].meshes, meshes)
+    return id
+  }
+  let localId
+  try { localId = await checkWrites(local, '本地边界') } finally { await local.close() }
+
+  const pg = await postgresFixture(t)
+  const remote = await openVegetationStore({ ...pg.config, stateFile }, fixture)
+  pg.stores.push(remote)
+  assert.deepEqual((await remote.listInstanceModels(localId))[0].meshes, meshes)
+  await checkWrites(remote, '远程边界')
+  await pg.database.query('UPDATE tunnel_view.vegetation_instance_mesh_bindings SET vertex_count=9007199254740993 WHERE instance_id=$1', [localId])
+  await assert.rejects(remote.listInstanceModels(localId), /vertex_count.*safe integer/)
+})
+
+test('PostgreSQL 旧网格列的运行账户可读写，所有者扩容后可重试越界绑定', { skip: !databaseUrl }, async t => {
+  const pg = await postgresFixture(t)
+  const config = { ...pg.config, stateFile: ':memory:' }
+  const seed = await openVegetationStore(config, fixture)
+  await seed.close()
+  const table = 'tunnel_view.vegetation_instance_mesh_bindings'
+  await pg.database.query('ALTER TABLE ' + table + ' ALTER COLUMN mesh_node_id TYPE INTEGER')
+  const runtime = await openVegetationStore({ ...config, ...await pg.runtimeConfig() }, fixture)
+  pg.stores.push(runtime)
+  const { catalog } = await runtime.read()
+  const model = catalog.models[0]
+  const id = (await runtime.createInstance('扩容')).id
+  const bind = meshNodeId => runtime.setInstanceMeshBinding(id, model, { ...model.meshes[0], meshNodeId })
+  await bind(2147483647)
+  await assert.rejects(bind(2147483648), { status: 503 })
+  assert.equal((await runtime.listInstanceModels(id))[0].meshes[0].meshNodeId, 2147483647)
+  await pg.database.query('ALTER TABLE ' + table + ' ALTER COLUMN mesh_node_id TYPE BIGINT')
+  await bind(2147483648)
+  assert.equal((await runtime.listInstanceModels(id))[0].meshes[0].meshNodeId, 2147483648)
 })
 
 test('默认编辑不能覆盖其他实例单独引用的模型摘要', async t => {

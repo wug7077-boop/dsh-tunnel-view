@@ -31,11 +31,14 @@ import {
   directoryLayout,
   readDirectoryLayout,
   safeInt,
+  int32,
+  maxInt32,
   decodeCatalog,
   decodeMesh,
   decodeModel,
   decodePreset,
   meshIdentity,
+  meshWriteError,
   modelIdentity,
   putMesh,
   putModel,
@@ -89,10 +92,9 @@ function validate(catalog: VegetationCatalog) {
       ids = new Set<number>()
     for (const mesh of model.meshes) {
       const slot = mesh.gltfNodeIndex + '/' + mesh.primitiveIndex
-      assert.ok(Number.isSafeInteger(mesh.meshNodeId) && mesh.meshNodeId > 0 && !ids.has(mesh.meshNodeId))
-      assert.ok(
-        [mesh.gltfNodeIndex, mesh.gltfMeshIndex, mesh.primitiveIndex].every((i) => Number.isSafeInteger(i) && i >= 0)
-      )
+      validateMeshInput(mesh)
+      if (mesh.meshNodeId === undefined) fail(400, '缺少 meshNodeId。')
+      assert.ok(!ids.has(mesh.meshNodeId))
       assert.ok(!slots.has(slot))
       slots.add(slot)
       ids.add(mesh.meshNodeId)
@@ -159,12 +161,15 @@ async function importNormalized(q: Query, tables: typeof localTables, source: Im
       const identifiers = columns.map(name => '"' + name.replaceAll('"', '""') + '"')
       const values = columns.map(name => {
         const value = row[name]
-        if (name === 'model_id' || name === 'version_id') return safeInt(value, name, 1)
-        if (name === 'file_size') return safeInt(value, name)
+        if (['model_id', 'version_id', 'mesh_node_id'].includes(name)) return safeInt(value, name, 1)
+        if (['file_size', 'gltf_node_index', 'gltf_mesh_index', 'primitive_index', 'vertex_count', 'triangle_count'].includes(name)) return safeInt(value, name)
+        if (['revision', 'container_revision', 'position', 'schema_version'].includes(name)) return int32(value, name)
         if (typeof value === 'number' || typeof value === 'string' || value === null) return value
         throw new Error('Unsupported SQLite value in ' + tables[key] + '.' + name)
       })
-      await q(`INSERT INTO ${tables[key]} (${identifiers.join(',')}) VALUES (${columns.map(() => '?').join(',')})`, values)
+      const insert = q(`INSERT INTO ${tables[key]} (${identifiers.join(',')}) VALUES (${columns.map(() => '?').join(',')})`, values)
+      if (key === 'meshes') await insert.catch(meshWriteError)
+      else await insert
     }
   }
 }
@@ -179,7 +184,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const instance = (r: Row): VegetationInstance => ({
   id: String(r.id),
   name: String(r.name),
-  revision: Number(r.revision),
+  revision: int32(r.revision, 'revision'),
   createdAt: String(r.created_at),
   updatedAt: String(r.updated_at),
 })
@@ -187,7 +192,7 @@ const binding = (r: Row): VegetationContainerBinding => ({
   containerId: String(r.container_id),
   instanceId: String(r.instance_id),
   enabled: Boolean(r.enabled),
-  revision: Number(r.revision),
+  revision: int32(r.revision, 'revision'),
   updatedAt: String(r.updated_at),
   containerGeneration: r.container_generation as string | null,
 })
@@ -195,8 +200,9 @@ type MeshInput = Omit<VegetationMesh, 'meshNodeId'> & { meshNodeId?: number }
 function validateMeshInput(mesh: MeshInput) {
   if (mesh.meshNodeId !== undefined && !(Number.isSafeInteger(mesh.meshNodeId) && mesh.meshNodeId > 0))
     fail(400, 'meshNodeId 必须是正的安全整数。')
-  if (!meshIdentity(mesh).every(i => Number.isSafeInteger(i) && i >= 0))
-    fail(400, '图元索引必须是非负安全整数。')
+  if (![mesh.gltfNodeIndex, mesh.gltfMeshIndex, mesh.primitiveIndex, mesh.vertexCount, mesh.triangleCount]
+    .every(i => Number.isSafeInteger(i) && i >= 0))
+    fail(400, '图元索引、顶点数和三角形数必须是非负安全整数。')
 }
 type Recipe = Pick<VegetationPreset, 'name' | 'config'>
 type ModelKey = Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>
@@ -245,7 +251,7 @@ export async function openVegetationStore(
         const catalog: VegetationCatalog = legacy ? JSON.parse(String(legacy.catalog)) : origin
         validate(origin)
         validate(catalog)
-        const revision = Number(legacy?.revision ?? 1)
+        const revision = int32(legacy?.revision ?? 1, 'revision')
         const now = new Date().toISOString()
         const digest = hash(original)
         const sourceHashes = new Map(
@@ -265,7 +271,7 @@ export async function openVegetationStore(
             shape.schemaVersion,
             catalog.source,
             catalog.containerId,
-            catalog.containerRevision,
+            int32(catalog.containerRevision, 'container_revision'),
             digest,
             JSON.stringify(catalog.assetRefs),
             JSON.stringify(catalog.placements),
@@ -298,11 +304,13 @@ export async function openVegetationStore(
 
   const readOnly = <T>(work: (q: Query) => Promise<T>) => db.transaction(work, true)
   // All writers serialize at the directory row, including edits from a second host.
+  async function advanceRevision(q: Query) {
+    const [row] = await q(`UPDATE ${t.directory} SET revision=revision+1 WHERE id=1 AND revision<? RETURNING revision`, [maxInt32])
+    if (!row) fail(409, '植被目录修订号已达到上限。')
+    return int32(row.revision, 'revision')
+  }
   const change = <T>(work: (q: Query, revision: number) => Promise<T>) =>
-    db.transaction(async (q) => {
-      const [row] = await q(`UPDATE ${t.directory} SET revision=revision+1 WHERE id=1 RETURNING revision`)
-      return work(q, Number(row.revision))
-    })
+    db.transaction(async (q) => work(q, await advanceRevision(q)))
   const getInstance = async (q: Query, id: string) => (await q(`SELECT * FROM ${t.instances} WHERE id=?`, [id]))[0]
   const requireInstance = async (q: Query, id: string) => (await getInstance(q, id)) ?? fail(404, '植被实例不存在。')
   const getPreset = async (q: Query, id: string) =>
@@ -325,7 +333,7 @@ export async function openVegetationStore(
       const key = rowKey(r)
       if (!groups.has(key)) groups.set(key, [])
       const mesh = decodeMesh(r)
-      positions.set(mesh, Number(r.position))
+      positions.set(mesh, int32(r.position, 'position'))
       groups.get(key)!.push(mesh)
     }
     const models = []
@@ -334,13 +342,13 @@ export async function openVegetationStore(
       const key = rowKey(r)
       if (!groups.has(key) && !(id === 'default' && r.default_model)) continue
       const model = decodeModel(r, groups.get(key) ?? [])
-      positions.set(model, Number(r.position))
+      positions.set(model, int32(r.position, 'position'))
       models.push(model)
       hashes.set(key, String(r.source_sha256 ?? r.sha256))
     }
     const presets = (await loadPresets(q)).map(r => {
       const preset = decodePreset(r)
-      positions.set(preset, Number(r.position))
+      positions.set(preset, int32(r.position, 'position'))
       return preset
     })
     return { row, hashes, positions, catalog: decodeCatalog(row, presets, models) }
@@ -422,10 +430,13 @@ export async function openVegetationStore(
       await putModel(q, t, model, Number(last.pos ?? -1) + 1, model.sha256, id === 'default')
     }
     const siblings = await q(`SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter}`, [id, ...modelIdentity(model)])
-    const current = siblings.find(r => r.gltf_node_index === mesh.gltfNodeIndex && r.primitive_index === mesh.primitiveIndex)
-    if (current && current.gltf_mesh_index !== mesh.gltfMeshIndex) fail(409, '节点的图元已绑定到其他网格。')
-    const used = new Set(siblings.filter(row => row !== current).map(row => Number(row.mesh_node_id)))
-    let meshNodeId = mesh.meshNodeId ?? Number(current?.mesh_node_id ?? 1)
+    const current = siblings.find(row =>
+      safeInt(row.gltf_node_index, 'gltf_node_index') === mesh.gltfNodeIndex &&
+      safeInt(row.primitive_index, 'primitive_index') === mesh.primitiveIndex)
+    if (current && safeInt(current.gltf_mesh_index, 'gltf_mesh_index') !== mesh.gltfMeshIndex)
+      fail(409, '节点的图元已绑定到其他网格。')
+    const used = new Set(siblings.filter(row => row !== current).map(row => safeInt(row.mesh_node_id, 'mesh_node_id', 1)))
+    let meshNodeId = mesh.meshNodeId ?? safeInt(current?.mesh_node_id ?? 1, 'mesh_node_id', 1)
     if (mesh.meshNodeId === undefined && !current) {
       while (used.has(meshNodeId)) meshNodeId++
     }
@@ -462,10 +473,10 @@ export async function openVegetationStore(
     return db.transaction(async (q) => {
       await q(`SELECT revision FROM ${t.directory} WHERE id=1${db.remote ? ' FOR UPDATE' : ''}`)
       const row = await getBinding(q, id)
-      checkRevision(Number(row?.revision ?? 0), expected)
+      checkRevision(int32(row?.revision ?? 0, 'revision'), expected)
       if (!row || (generation !== undefined && generation !== row.container_generation)) return
       await q(`DELETE FROM ${t.bindings} WHERE container_id=?`, [id])
-      await q(`UPDATE ${t.directory} SET revision=revision+1 WHERE id=1`)
+      await advanceRevision(q)
     })
   }
   return {
@@ -511,7 +522,7 @@ export async function openVegetationStore(
       readOnly(async (q) => {
         await requireInstance(q, id)
         const { row, catalog } = await state(q, id)
-        return { revision: Number(row.revision), catalog }
+        return { revision: int32(row.revision, 'revision'), catalog }
       }),
     edit: (expected: unknown, mutate: (catalog: VegetationCatalog) => string | undefined) =>
       change(async (q, revision) => {
@@ -547,7 +558,7 @@ export async function openVegetationStore(
           [
             after.source,
             after.containerId,
-            after.containerRevision,
+            int32(after.containerRevision, 'container_revision'),
             JSON.stringify(after.assetRefs),
             JSON.stringify(after.placements),
             directoryLayout(after, readDirectoryLayout(row).defaultEdited || !same(before, after)),
@@ -557,20 +568,20 @@ export async function openVegetationStore(
         return { revision, ...(presetId ? { presetId } : {}) }
       }),
     listPresets: () =>
-      readOnly(async (q) => (await loadPresets(q)).map((r) => ({ ...decodePreset(r), revision: Number(r.revision) }))),
+      readOnly(async (q) => (await loadPresets(q)).map((r) => ({ ...decodePreset(r), revision: int32(r.revision, 'revision') }))),
     createPreset: (input: Recipe) => change((q, rev) => createRecipe(q, input, rev)),
     updatePreset: (id: string, input: Recipe, expected?: number) =>
       change(async (q, rev) => {
         const r = await getPreset(q, id)
-        checkRevision(Number(r.revision), expected)
+        checkRevision(int32(r.revision, 'revision'), expected)
         const p = { ...decodePreset(r), name: input.name, config: input.config }
-        await putPreset(q, t, p, Number(r.position), rev)
+        await putPreset(q, t, p, int32(r.position, 'position'), rev)
         if (!same(decodePreset(r), p)) await markDefaultEdited(q)
         return { ...p, revision: rev }
       }),
     deletePreset: (id: string, expected?: number) =>
       change(async (q) => {
-        checkRevision(Number((await getPreset(q, id)).revision), expected)
+        checkRevision(int32((await getPreset(q, id)).revision, 'revision'), expected)
         await deletePreset(q, id)
       }),
     listInstances: () =>
@@ -596,7 +607,7 @@ export async function openVegetationStore(
       }),
     updateInstance: (id: string, name: string, expected?: number) =>
       change(async (q, rev) => {
-        checkRevision(Number((await requireInstance(q, id)).revision), expected)
+        checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
         await checkName(q, id, name)
         return instance(
           (
@@ -611,7 +622,7 @@ export async function openVegetationStore(
       }),
     deleteInstance: (id: string, expected?: number) =>
       change(async (q) => {
-        checkRevision(Number((await requireInstance(q, id)).revision), expected)
+        checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
         if (id === 'default') fail(409, '默认植被方案不可删除。')
         const refs = await q(`SELECT container_id FROM ${t.bindings} WHERE instance_id=? ORDER BY container_id`, [id])
         if (refs.length) fail(409, '植被实例仍被容器引用：' + refs.map((r) => r.container_id).join('、'))
@@ -631,9 +642,11 @@ export async function openVegetationStore(
           `SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND gltf_node_index=? AND gltf_mesh_index=? AND primitive_index=?`,
           [id, ...modelIdentity(model), ...meshIdentity(mesh)]
         )
-        if (!r || (mesh.meshNodeId !== undefined && mesh.meshNodeId !== r.mesh_node_id) || !mesh.presetId || r.preset_id !== mesh.presetId) fail(409, '此面的原绑定已变化。')
+        const current = r && decodeMesh(r)
+        if (!current || !mesh.presetId || current.presetId !== mesh.presetId ||
+            (mesh.meshNodeId !== undefined && mesh.meshNodeId !== current.meshNodeId))
+          fail(409, '此面的原绑定已变化。')
         const fork = await createRecipe(q, input, rev)
-        const current = decodeMesh(r)
         if (!current.materialPresetId || current.materialPresetId === current.presetId) {
           current.bindingSource = 'direct'
           current.materialPresetId = fork.id
@@ -650,17 +663,17 @@ export async function openVegetationStore(
       }),
     saveContainerBinding: (id: string, input: Parameters<typeof saveBinding>[2], expected?: number) =>
       change(async (q, rev) => {
-        checkRevision(Number((await getBinding(q, id))?.revision ?? 0), expected)
+        checkRevision(int32((await getBinding(q, id))?.revision ?? 0, 'revision'), expected)
         return saveBinding(q, id, input, rev)
       }),
     removeContainerBinding: (id: string, expected?: number) => removeBinding(id, expected),
     cleanupContainerBinding: (id: string, generation?: string) => removeBinding(id, undefined, generation),
     migrateInitialContainerBindings: (containers: readonly { id: string; generation?: string }[]) =>
       db.transaction(async (q) => {
-        const [row] = await q(`UPDATE ${t.directory} SET revision=revision+1,migrated_containers=TRUE
+        const [row] = await q(`UPDATE ${t.directory} SET migrated_containers=TRUE
         WHERE id=1 AND migrated_containers=FALSE RETURNING revision`)
         if (!row) return
-        const rev = Number(row.revision)
+        const rev = await advanceRevision(q)
         for (const c of containers)
           if (!(await getBinding(q, c.id)))
             await saveBinding(q, c.id, { instanceId: 'default', enabled: true, containerGeneration: c.generation }, rev)

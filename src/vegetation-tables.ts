@@ -32,9 +32,9 @@ export async function createVegetationTables(q: Query, t: Tables, remote: boolea
   await q(`CREATE TABLE IF NOT EXISTS ${t.meshes} (
     instance_id TEXT NOT NULL REFERENCES ${t.instances}(id) ON DELETE CASCADE,
     asset_source TEXT NOT NULL, model_id BIGINT NOT NULL, version_id BIGINT NOT NULL,
-    gltf_node_index INTEGER NOT NULL, gltf_mesh_index INTEGER NOT NULL, primitive_index INTEGER NOT NULL,
-    mesh_node_id INTEGER NOT NULL, name TEXT NOT NULL, glb_node_path TEXT NOT NULL, vertex_count INTEGER NOT NULL,
-    triangle_count INTEGER NOT NULL, material_preset_id TEXT, binding_source TEXT NOT NULL,
+    gltf_node_index BIGINT NOT NULL, gltf_mesh_index BIGINT NOT NULL, primitive_index BIGINT NOT NULL,
+    mesh_node_id BIGINT NOT NULL, name TEXT NOT NULL, glb_node_path TEXT NOT NULL, vertex_count BIGINT NOT NULL,
+    triangle_count BIGINT NOT NULL, material_preset_id TEXT, binding_source TEXT NOT NULL,
     preset_id TEXT REFERENCES ${t.presets}(id) ON DELETE RESTRICT, revision INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL, position INTEGER NOT NULL, layout TEXT NOT NULL,
     PRIMARY KEY(instance_id,asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index),
@@ -91,7 +91,7 @@ const dirFields = [
 type DirectoryLayout = { members: Member[]; defaultEdited: boolean }
 export function readDirectoryLayout(row: Row): DirectoryLayout {
   const stored = JSON.parse(String(row.layout))
-  return Array.isArray(stored) ? { members: stored, defaultEdited: Number(row.revision) !== 1 } : stored
+  return Array.isArray(stored) ? { members: stored, defaultEdited: int32(row.revision, 'revision') !== 1 } : stored
 }
 export const directoryLayout = (c: VegetationCatalog, defaultEdited: boolean) =>
   JSON.stringify({ members: JSON.parse(layout(c, dirFields, ['assetRefs', 'placements'])), defaultEdited })
@@ -100,7 +100,7 @@ export function decodeCatalog(row: Row, presets: VegetationPreset[], models: Cat
     schemaVersion: 2,
     source: row.source,
     containerId: row.container_id,
-    containerRevision: row.container_revision,
+    containerRevision: int32(row.container_revision, 'container_revision'),
     assetRefs: json(row.asset_refs),
     placements: json(row.placements),
     presets,
@@ -129,15 +129,18 @@ const modelFields = [
   'meshPattern',
   'meshes',
 ]
-export function safeInt(value: unknown, column: string, min = 0): number {
+export function safeInt(value: unknown, column: string, min = 0, max = Number.MAX_SAFE_INTEGER): number {
   if (typeof value === 'bigint' || (typeof value === 'string' && /^\d+$/.test(value))) {
     const integer = BigInt(value)
-    if (integer >= BigInt(min) && integer <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(integer)
-  } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= min) {
+    if (integer >= BigInt(min) && integer <= BigInt(max)) return Number(integer)
+  } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max) {
     return value
   }
-  throw new RangeError(column + ' must be a safe integer in [' + min + ', ' + Number.MAX_SAFE_INTEGER + ']')
+  throw new HttpDomainError(400, column + ' must be a safe integer in [' + min + ', ' + max + ']')
 }
+export const maxInt32 = 2 ** 31 - 1
+export const int32 = (value: unknown, column: string) => safeInt(value, column, 0, maxInt32)
+
 export function decodeModel(row: Row, meshes: VegetationMesh[]): CatalogModel {
   return restore(row, {
     assetSource: row.asset_source,
@@ -167,14 +170,14 @@ const meshFields = [
 ]
 export function decodeMesh(row: Row): VegetationMesh {
   return restore(row, {
-    meshNodeId: row.mesh_node_id,
+    meshNodeId: safeInt(row.mesh_node_id, 'mesh_node_id', 1),
     name: row.name,
     glbNodePath: row.glb_node_path,
-    gltfNodeIndex: row.gltf_node_index,
-    gltfMeshIndex: row.gltf_mesh_index,
-    primitiveIndex: row.primitive_index,
-    vertexCount: row.vertex_count,
-    triangleCount: row.triangle_count,
+    gltfNodeIndex: safeInt(row.gltf_node_index, 'gltf_node_index'),
+    gltfMeshIndex: safeInt(row.gltf_mesh_index, 'gltf_mesh_index'),
+    primitiveIndex: safeInt(row.primitive_index, 'primitive_index'),
+    vertexCount: safeInt(row.vertex_count, 'vertex_count'),
+    triangleCount: safeInt(row.triangle_count, 'triangle_count'),
     materialPresetId: row.material_preset_id,
     bindingSource: row.binding_source,
     presetId: row.preset_id,
@@ -186,7 +189,11 @@ export const modelIdentity = (m: Pick<CatalogModel, 'assetSource' | 'modelId' | 
   safeInt(m.modelId, 'model_id', 1),
   safeInt(m.versionId, 'version_id', 1),
 ]
-export const meshIdentity = (m: Pick<VegetationMesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) => [m.gltfNodeIndex, m.gltfMeshIndex, m.primitiveIndex]
+export const meshIdentity = (m: Pick<VegetationMesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) => [
+  safeInt(m.gltfNodeIndex, 'gltf_node_index'),
+  safeInt(m.gltfMeshIndex, 'gltf_mesh_index'),
+  safeInt(m.primitiveIndex, 'primitive_index'),
+]
 export async function putPreset(q: Query, t: Tables, p: VegetationPreset, position: number, revision: number) {
   await q(
     `INSERT INTO ${t.presets}(id,name,is_builtin,config,revision,created_at,updated_at,position,layout)
@@ -201,7 +208,7 @@ export async function putPreset(q: Query, t: Tables, p: VegetationPreset, positi
       revision,
       p.createdAt,
       new Date().toISOString(),
-      position,
+      int32(position, 'position'),
       layout(p, presetFields, ['config']),
     ]
   )
@@ -229,7 +236,7 @@ export async function putModel(
       safeInt(m.fileSize, 'file_size'),
       m.sha256,
       m.meshPattern ?? null,
-      position,
+      int32(position, 'position'),
       sourceHash,
       layout(m, modelFields),
       isDefault,
@@ -237,6 +244,13 @@ export async function putModel(
   )
   if (!rows.length) throw new HttpDomainError(409, '发布版本或 GLB 已变化，请刷新模型目录。')
 }
+// Pre-BIGINT PostgreSQL tables can still serve int32 writes under a DML-only role.
+export function meshWriteError(error: unknown): never {
+  if (error instanceof Error && 'code' in error && error.code === '22003')
+    throw new HttpDomainError(503, '请由表所有者将 vegetation_instance_mesh_bindings 的六个网格整数字段升级为 BIGINT。')
+  throw error
+}
+
 export async function putMesh(
   q: Query,
   t: Tables,
@@ -258,18 +272,18 @@ export async function putMesh(
       id,
       ...modelIdentity(m),
       ...meshIdentity(mesh),
-      mesh.meshNodeId,
+      safeInt(mesh.meshNodeId, 'mesh_node_id', 1),
       mesh.name,
       mesh.glbNodePath,
-      mesh.vertexCount,
-      mesh.triangleCount,
+      safeInt(mesh.vertexCount, 'vertex_count'),
+      safeInt(mesh.triangleCount, 'triangle_count'),
       mesh.materialPresetId,
       mesh.bindingSource,
       mesh.presetId,
       revision,
       new Date().toISOString(),
-      position,
+      int32(position, 'position'),
       layout(mesh, meshFields),
     ]
-  )
+  ).catch(meshWriteError)
 }

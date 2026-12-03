@@ -150,6 +150,18 @@
 
 植被插件使用共享存储配置（可显式指定 `storageConfigFile`）连接 PostgreSQL，否则使用 `stateFile` 指定的本地 SQLite 库。首次初始化优先迁入旧 SQLite 目录及其修订，没有旧目录时读取 `snapshotFile` 或随包快照。预设全局共享，每个实例独立保存逐面绑定，容器按实例、启用状态与代次解析。正式大屏和旧管理接口使用 `default` 实例。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。
 
+若曾用旧版在 PostgreSQL 建立 `vegetation_instance_mesh_bindings`，表所有者须在导入或写入超过 2147483647 的网格编号、图元索引或计数前执行一次列扩容。运行账户沿用原有读写权限。
+
+```sql
+ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
+  ALTER COLUMN mesh_node_id TYPE BIGINT,
+  ALTER COLUMN gltf_node_index TYPE BIGINT,
+  ALTER COLUMN gltf_mesh_index TYPE BIGINT,
+  ALTER COLUMN primitive_index TYPE BIGINT,
+  ALTER COLUMN vertex_count TYPE BIGINT,
+  ALTER COLUMN triangle_count TYPE BIGINT;
+```
+
 地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
 
 ## 正式场景装配
