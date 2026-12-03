@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { registerLegacyVegetationRoutes } from './vegetation-renderer.js'
 import { registerAdminPages } from './admin-pages.js'
 import { registerFormalDialogueCapabilities } from './formal-dialogue-capabilities.js'
 import { openFormalSceneStore } from './formal-scene-store.js'
@@ -31,11 +32,12 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => store.close)
   const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision, generation }) =>
     ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))
+  const { bindings, resolveContainerModels } = registerFormalScene(ctx, store, config?.environmentBindingsFile)
   ctx.provide(formalContainerDirectoryService, {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
-    listContainers, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
+    listContainers, resolveContainerModels, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
   })
-  const bindings = registerFormalScene(ctx, store, config?.environmentBindingsFile)
+  registerLegacyVegetationRoutes(ctx, '/twin/formal-scene/assets/')
   ctx.provide(formalEnvironmentBindingsService, bindings)
   await registerAdminPages(ctx, 'formal')
   // 会话能力登记不依赖 DSH 工具服务是否在线：缺依赖时工作台显示未装配原因。

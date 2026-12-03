@@ -6,7 +6,6 @@ import { dictionariesPage } from './dictionaries-contract.js'
 import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
 import { formalViewportModuleUrl } from './formal-scene-contract.js'
 import { ensureWorkspaceShell } from './workspace-shell.js'
-import { registerLegacyVegetationRoutes } from './vegetation-renderer.js'
 import { registerProtectedResource } from './web-resource.js'
 
 interface Page extends WorkspaceMenuEntry {
@@ -188,7 +187,6 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
       })))
     }
   }
-  if (scope === 'formal') registerLegacyVegetationRoutes(ctx, prefix)
   const pageRoutes = scope === 'formal'
     ? [...pages, { ...pages.find(page => page.file === 'formal-scene.html')!, path: '/twin/scene', title: '场景大屏' }]
     : pages

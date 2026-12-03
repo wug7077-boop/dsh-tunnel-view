@@ -11,7 +11,7 @@ test('旧单模型快照的绑定、覆盖摘要和独立路由生命周期兼�
   const routes = new Map()
   ctx.provide('webServer', { register(route) {
     assert.equal(route.auth, 'required')
-    assert.equal(route.kind, 'exact')
+    assert.equal(route.kind, /^\/twin\/api\/vegetation\/(overview|presets|instances|containers|orphans)$/.test(route.path) ? 'prefix' : 'exact')
     assert.ok(!routes.has(route.path))
     routes.set(route.path, route.resource)
     return () => routes.delete(route.path)

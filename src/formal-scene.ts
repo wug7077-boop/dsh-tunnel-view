@@ -1,3 +1,4 @@
+import type { FormalContainerModelRef } from './formal-scene-contract.js'
 import { containerConfigRegistryService } from './container-config-contract.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -75,6 +76,7 @@ function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnType<type
   const modelName = container.name.replace('|', '与')
   return {
     id: randomUUID(), name: slot.name, rect: slot.rect, geometries, issues, subject, cameras,
+    vegetationInputs: {} as Record<string, VegetationView>,
     contributions, terrain: asRecord(terrain?.data).bend ?? null, terrainModuleUrl: terrain?.extensionModuleUrl,
     autoFrame: !terrain?.data || !cameras.length,
     baseline: {
@@ -205,7 +207,15 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     return Response.json({ slots }, { headers })
   }))
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/containers', respond(async req => {
-    const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const suffix = url.pathname.slice('/twin/api/formal-scene/containers'.length)
+    if (suffix) {
+      if (!/^\/[^/]+$/.test(suffix) || req.method !== 'DELETE') throw new HttpDomainError(404, '找不到容器操作。')
+      let id: string
+      try { id = decodeURIComponent(suffix.slice(1)) } catch { throw new HttpDomainError(400, '容器标识编码无效。') }
+      return store.deleteContainer(id, await readInput(req, containerBodyLimit))
+    }
+    const id = url.searchParams.get('id')
     if (req.method !== 'GET') {
       requireWriteMethod(req.method)
       const input = await readInput(req, containerBodyLimit)
@@ -244,7 +254,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     })
     return { revision: spaceSettings.revision, editable: true, containers, spaces: directory,
       models: modelDirectory.models, placements }
-  })))
+  }), 'prefix'))
   ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/formal-scene/layouts', respond(async req => {
     const id = new URL(req.url ?? '/', 'http://localhost').searchParams.get('id')
     if (req.method === 'GET') return id === null ? { layouts: await store.listLayouts() } : store.getLayout(id)
@@ -279,9 +289,13 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     for (const { modelId, versionId, assetKey } of resolved.assets) {
       const key = modelId + '/' + versionId
       if (legacyTerrain.has(modelId) || bound.has(key) || mismatched.has(key) ||
-          !vegetation || !await vegetation.hasBindings(modelId, versionId, 'assets')) continue
+          !vegetation || !(await (vegetation.hasBindingsForContainer
+            ? vegetation.hasBindingsForContainer(container.id, modelId, versionId, 'assets', container.generation)
+            : vegetation.hasBindings(modelId, versionId, 'assets')))) continue
       // 与大屏一致：绑定引用的版本摘要对不上时只给诊断，不标成已绑定。
-      if ((await vegetation.resolve(modelId, versionId, 'assets'))?.sha256 === assetKey) bound.add(key)
+      if ((await (vegetation.resolveForContainer
+        ? vegetation.resolveForContainer(container.id, modelId, versionId, 'assets', container.generation)
+        : vegetation.resolve(modelId, versionId, 'assets')))?.sha256 === assetKey) bound.add(key)
       else {
         mismatched.add(key)
         resolved.issues.push({ modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
@@ -323,24 +337,31 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
       const vegetationInputs: Record<string, VegetationView> = {}
       const surfacePresets = new Map<string, { id: string; name: string; type: string; config: unknown }>()
       if (vegetation) {
-        const inputs = new Map<string, VegetationView | null>()
-        const enabled = new Set<string>()
         for (const slot of slots) {
+          const inputs = new Map<string, VegetationView | null>()
+          const enabled = new Set<string>()
+          const container = slot.baseline.container
           const mismatches = new Set<string>()
           for (const geometry of slot.geometries) {
             const { modelId, versionId, assetSource = 'assets' } = geometry
             if (assetSource !== 'assets' && assetSource !== 'terrain') continue
-            if (!await vegetation.hasBindings(modelId, versionId, assetSource)) continue
             const key = vegetationModelKey({ modelId, versionId, assetSource })
             if (!inputs.has(key)) {
-              const value = await vegetation.resolve(modelId, versionId, assetSource)
+              let value: VegetationView | null = null
+              if (vegetation.resolveForContainer) {
+                const resolved = await vegetation.resolveForContainer(container.id, modelId, versionId, assetSource, container.generation)
+                if (resolved?.meshes.some(mesh => mesh.presetId)) value = resolved
+              } else if (await vegetation.hasBindings(modelId, versionId, assetSource)) {
+                value = await vegetation.resolve(modelId, versionId, assetSource)
+              }
               inputs.set(key, value)
               if (value?.presets.some(preset => preset.config.enabled && value.meshes.some(mesh => mesh.presetId === preset.id))) enabled.add(key)
             }
             const input = inputs.get(key)
             if (!input) continue
             if (input.sha256 === geometry.assetKey) {
-              vegetationInputs[key] = input
+              slot.vegetationInputs[key] = input
+              vegetationInputs[key] ??= input
               const surfaces = (input as VegetationView & {
                 surfacePresets?: { id: string; name: string; type: string; config: unknown }[]
               }).surfacePresets
@@ -368,5 +389,27 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
         { status: error instanceof HttpDomainError ? error.status : 500, headers: { 'cache-control': 'no-store' } })
     }
   }))
-  return bindings
+  async function resolveContainerModels(containerId: string) {
+    const { catalog, byContainer } = await store.snapshot()
+    const container = catalog.containers.find(c => c.id === containerId)
+    if (!container) return null
+    const legacy = terrainIds(catalog)
+    const subjects = catalog.layouts.flatMap(l => l.config.slots)
+      .filter(slot => slot.initial.templateId === containerId).map(slot => slot.initial.subject)
+    const queries = (subjects.length ? subjects : [null]).map(subject =>
+      containerQuery(catalog, container, subject, byContainer[containerId], legacy).query)
+    const terrain = ctx.get(sceneSlotContributorService, false)?.list().find(row => row.key === 'terrain')
+    const context = { containers: new Map([[containerId, { id: containerId, generation: container.generation ?? '',
+      templateKind: container.definition.templateKind }]]) }
+    const [resolved, contribution] = await Promise.all([sceneAssets().resolve(queries), terrain?.resolveForLayout([containerId], context)])
+    const models = new Map<string, FormalContainerModelRef>()
+    function add(assetSource: FormalContainerModelRef['assetSource'], { modelId, versionId, assetKey }: SlotGeometry) {
+      const ref = { assetSource, modelId, versionId, sha256: assetKey }
+      models.set(vegetationModelKey(ref), ref)
+    }
+    for (const row of resolved) for (const asset of row.assets) if (!legacy.has(asset.modelId)) add('assets', asset)
+    for (const geometry of contribution?.byContainer[containerId]?.geometries ?? []) add('terrain', geometry)
+    return { containerId, generation: container.generation, models: [...models.values()] }
+  }
+  return { bindings, resolveContainerModels }
 }

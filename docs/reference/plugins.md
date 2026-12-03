@@ -138,7 +138,7 @@
 
 ## 植被配置插件
 
-`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按来源异步调用 `hasBindings(modelId, versionId, assetSource?)` 与 `resolve(modelId, versionId, assetSource?)`。
+`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按容器代次调用 `resolveForContainer`，每个槽位持有自己的植被输入。`tunnel-vegetation` 广播触发大屏重新核对各槽的绑定及实例指纹。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -146,6 +146,10 @@
 | `GET /twin/api/vegetation/admin` | 已保存的预设、修订、模型版本及各个 primitive 的绑定、可用渲染描述。 |
 | `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定目标含可选的 assetSource，以及 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
+| `GET /twin/api/vegetation/overview` | 目录修订、预设及其引用、实例、容器与孤儿绑定。以下写接口均传此目录的 `expectRevision`，冲突返回 409。 |
+| `/twin/api/vegetation/presets`、`/twin/api/vegetation/instances` | GET 列表、POST 创建、PUT 或 DELETE 指定 ID。创建实例可传 `copyFromInstanceId` 同时复制逐面绑定。 |
+| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型。PUT 单条或批量绑定，POST 派生预设并绑定。 |
+| `/twin/api/vegetation/containers/:id`、`/twin/api/vegetation/orphans/cleanup` | GET、PUT、DELETE 容器绑定。POST 清理已消失或代次失效的绑定。首次装配时，已有正式容器绑定默认实例，新容器手动绑定。 |
 | `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 
 植被插件使用共享存储配置（可显式指定 `storageConfigFile`）连接 PostgreSQL，否则使用 `stateFile` 指定的本地 SQLite 库。首次初始化优先迁入旧 SQLite 目录及其修订，没有旧目录时读取 `snapshotFile` 或随包快照。预设全局共享，每个实例独立保存逐面绑定，容器按实例、启用状态与代次解析。正式大屏和旧管理接口使用 `default` 实例。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。

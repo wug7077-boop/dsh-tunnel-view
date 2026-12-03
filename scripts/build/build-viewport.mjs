@@ -27,6 +27,8 @@ await build({
   entryPoints: { 'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
     'viewport-interaction/config-panel': 'web/viewport-interaction/config-panel.js',
     'viewport-interaction/container-panel': 'web/viewport-interaction/container-panel.js',
+    'vegetation/config-panel': 'web/vegetation/config-panel.js',
+    'vegetation/container-panel': 'web/vegetation/container-panel.js',
     'image-adjustments/config-panel': 'web/image-adjustments/config-panel.js',
     'image-adjustments/container-panel': 'web/image-adjustments/container-panel.js' },
   outdir: 'dist/web', bundle: true, minify: true, format: 'esm', target: 'es2022',

@@ -19,6 +19,7 @@ import { vegetationSurfacePreset } from './vegetation-vocabulary.js'
 
 import {
   initializePluginTables,
+  joinPluginTransaction,
   openPluginStorage,
   resolvePluginStorage,
   type PluginStorageConfig,
@@ -310,7 +311,7 @@ export async function openVegetationStore(
     throw error
   }
 
-  const readOnly = <T>(work: (q: Query) => Promise<T>) => db.transaction(work, true)
+  const readOnly = <T>(work: (q: Query) => Promise<T>) => joinPluginTransaction(db, work, true)
   // All writers serialize at the directory row, including edits from a second host.
   async function advanceRevision(q: Query) {
     const [row] = await q(`UPDATE ${t.directory} SET revision=revision+1 WHERE id=1 AND revision<? RETURNING revision`, [maxInt32])
@@ -487,6 +488,116 @@ export async function openVegetationStore(
       await advanceRevision(q)
     })
   }
+  function operations(expectedDirectoryRevision?: number) {
+    const change = <T>(work: (q: Query, revision: number) => Promise<T>) =>
+      joinPluginTransaction(db, async q => {
+        const revision = await advanceRevision(q)
+        checkRevision(revision - 1, expectedDirectoryRevision)
+        return work(q, revision)
+      })
+    return {
+      createPreset: (input: Recipe) => change((q, rev) => createRecipe(q, input, rev)),
+      updatePreset: (id: string, input: Recipe, expected?: number) =>
+        change(async (q, rev) => {
+          const r = await getPreset(q, id)
+          checkRevision(int32(r.revision, 'revision'), expected)
+          const p = { ...decodePreset(r), name: input.name, config: input.config }
+          await putPreset(q, t, p, int32(r.position, 'position'), rev)
+          if (!same(decodePreset(r), p)) await markDefaultEdited(q)
+          return { ...p, revision: rev }
+        }),
+      deletePreset: (id: string, expected?: number) =>
+        change(async (q) => {
+          checkRevision(int32((await getPreset(q, id)).revision, 'revision'), expected)
+          await deletePreset(q, id)
+        }),
+      createInstance: (name: string, copyFrom?: string) =>
+        change(async (q, rev) => {
+          const id = randomUUID(),
+            now = new Date().toISOString()
+          await checkName(q, id, name)
+          const created = instance(
+            (
+              await q(
+                `INSERT INTO ${t.instances}(id,name,revision,created_at,updated_at) VALUES(?,?,?,?,?) RETURNING *`,
+                [id, name.trim(), rev, now, now]
+              )
+            )[0]
+          )
+          if (copyFrom !== undefined) {
+            await requireInstance(q, copyFrom)
+            const columns = 'asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index,mesh_node_id,name,glb_node_path,vertex_count,triangle_count,material_preset_id,binding_source,preset_id,position,layout'
+            await q(`INSERT INTO ${t.meshes}(instance_id,revision,updated_at,${columns})
+              SELECT ?,?,?,${columns} FROM ${t.meshes} WHERE instance_id=?`, [id, rev, now, copyFrom])
+          }
+          return created
+        }),
+      updateInstance: (id: string, name: string, expected?: number) =>
+        change(async (q, rev) => {
+          checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
+          await checkName(q, id, name)
+          return instance(
+            (
+              await q(`UPDATE ${t.instances} SET name=?,updated_at=?,revision=? WHERE id=? RETURNING *`, [
+                name.trim(),
+                new Date().toISOString(),
+                rev,
+                id,
+              ])
+            )[0]
+          )
+        }),
+      deleteInstance: (id: string, expected?: number) =>
+        change(async (q) => {
+          checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
+          if (id === 'default') fail(409, '默认植被方案不可删除。')
+          const refs = await q(`SELECT container_id FROM ${t.bindings} WHERE instance_id=? ORDER BY container_id`, [id])
+          if (refs.length) fail(409, '植被实例仍被容器引用：' + refs.map((r) => r.container_id).join('、'))
+          await q(`DELETE FROM ${t.instances} WHERE id=?`, [id])
+        }),
+      setBindings: (id: string, rows: { model: CatalogModel; mesh: MeshInput }[]) =>
+        change(async (q, revision) => {
+          await requireInstance(q, id)
+          for (const { model, mesh } of rows) await setMesh(q, id, model, mesh, revision)
+          return { revision }
+        }),
+      deleteBindings: (ids: string[]) =>
+        change(async (q, revision) => {
+          let removed = 0
+          for (const id of ids) {
+            const rows = await q(`DELETE FROM ${t.bindings} WHERE container_id=? RETURNING container_id`, [id])
+            removed += rows.length
+          }
+          return { revision, removed }
+        }),
+      setInstanceMeshBinding: (id: string, model: CatalogModel, mesh: MeshInput) =>
+        change((q, rev) => setMesh(q, id, model, mesh, rev)),
+      forkPresetAndBind: (id: string, model: CatalogModel, mesh: MeshInput, input: Recipe) =>
+        change(async (q, rev) => {
+          validateMeshInput(mesh)
+          const [r] = await q(
+            `SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND ${meshKeyFilter}`,
+            [id, ...modelIdentity(model), ...meshIdentity(mesh)]
+          )
+          const current = r && decodeMesh(r)
+          if (!current || !mesh.presetId || current.presetId !== mesh.presetId ||
+              (mesh.meshNodeId !== undefined && mesh.meshNodeId !== current.meshNodeId))
+            fail(409, '此面的原绑定已变化。')
+          const fork = await createRecipe(q, input, rev)
+          if (!current.materialPresetId || current.materialPresetId === current.presetId) {
+            current.bindingSource = 'direct'
+            current.materialPresetId = fork.id
+          }
+          await setMesh(q, id, model, { ...current, presetId: fork.id }, rev)
+          return fork
+        }),
+      saveContainerBinding: (id: string, input: Parameters<typeof saveBinding>[2], expected?: number) =>
+        change(async (q, rev) => {
+          checkRevision(int32((await getBinding(q, id))?.revision ?? 0, 'revision'), expected)
+          return saveBinding(q, id, input, rev)
+        }),
+    }
+  }
   return {
     close: db.close,
     hasBindings: (modelId: number, versionId: number, assetSource?: VegetationAssetSource, id = 'default') =>
@@ -572,26 +683,27 @@ export async function openVegetationStore(
             directoryLayout(after, readDirectoryLayout(row).defaultEdited || !same(before, after)),
           ]
         )
-        await touchInstance(q, 'default', revision)
+        if (!same(before.models, after.models)) await touchInstance(q, 'default', revision)
         return { revision, ...(presetId ? { presetId } : {}) }
       }),
+    summary: () => readOnly(async q => {
+      const revision = int32((await directory(q)).revision, 'revision')
+      const counts = await q(`SELECT instance_id,preset_id,COUNT(*) AS n FROM ${t.meshes}
+        WHERE preset_id IS NOT NULL GROUP BY instance_id,preset_id ORDER BY instance_id,preset_id`)
+      const instances = (await q(`SELECT * FROM ${t.instances} ORDER BY name,id`)).map(instance)
+      const presets = (await loadPresets(q)).map(r => {
+        const refs = counts.filter(row => row.preset_id === r.id)
+        return { ...decodePreset(r), revision: int32(r.revision, 'revision'),
+          boundMeshCount: refs.reduce((sum, row) => sum + Number(row.n), 0),
+          boundInstances: refs.map(row => ({ id: String(row.instance_id),
+            name: instances.find(i => i.id === row.instance_id)!.name, boundMeshCount: Number(row.n) })) }
+      })
+      return { revision, presets, instances: instances.map(i => ({ ...i,
+        boundMeshCount: counts.filter(row => row.instance_id === i.id).reduce((sum, row) => sum + Number(row.n), 0) })),
+        containerBindings: (await q(`SELECT * FROM ${t.bindings} ORDER BY container_id`)).map(binding) }
+    }),
     listPresets: () =>
       readOnly(async (q) => (await loadPresets(q)).map((r) => ({ ...decodePreset(r), revision: int32(r.revision, 'revision') }))),
-    createPreset: (input: Recipe) => change((q, rev) => createRecipe(q, input, rev)),
-    updatePreset: (id: string, input: Recipe, expected?: number) =>
-      change(async (q, rev) => {
-        const r = await getPreset(q, id)
-        checkRevision(int32(r.revision, 'revision'), expected)
-        const p = { ...decodePreset(r), name: input.name, config: input.config }
-        await putPreset(q, t, p, int32(r.position, 'position'), rev)
-        if (!same(decodePreset(r), p)) await markDefaultEdited(q)
-        return { ...p, revision: rev }
-      }),
-    deletePreset: (id: string, expected?: number) =>
-      change(async (q) => {
-        checkRevision(int32((await getPreset(q, id)).revision, 'revision'), expected)
-        await deletePreset(q, id)
-      }),
     listInstances: () =>
       readOnly(async (q) => (await q(`SELECT * FROM ${t.instances} ORDER BY name,id`)).map(instance)),
     getInstance: (id: string) =>
@@ -599,68 +711,10 @@ export async function openVegetationStore(
         const r = await getInstance(q, id)
         return r ? instance(r) : null
       }),
-    createInstance: (name: string) =>
-      change(async (q, rev) => {
-        const id = randomUUID(),
-          now = new Date().toISOString()
-        await checkName(q, id, name)
-        return instance(
-          (
-            await q(
-              `INSERT INTO ${t.instances}(id,name,revision,created_at,updated_at) VALUES(?,?,?,?,?) RETURNING *`,
-              [id, name.trim(), rev, now, now]
-            )
-          )[0]
-        )
-      }),
-    updateInstance: (id: string, name: string, expected?: number) =>
-      change(async (q, rev) => {
-        checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
-        await checkName(q, id, name)
-        return instance(
-          (
-            await q(`UPDATE ${t.instances} SET name=?,updated_at=?,revision=? WHERE id=? RETURNING *`, [
-              name.trim(),
-              new Date().toISOString(),
-              rev,
-              id,
-            ])
-          )[0]
-        )
-      }),
-    deleteInstance: (id: string, expected?: number) =>
-      change(async (q) => {
-        checkRevision(int32((await requireInstance(q, id)).revision, 'revision'), expected)
-        if (id === 'default') fail(409, '默认植被方案不可删除。')
-        const refs = await q(`SELECT container_id FROM ${t.bindings} WHERE instance_id=? ORDER BY container_id`, [id])
-        if (refs.length) fail(409, '植被实例仍被容器引用：' + refs.map((r) => r.container_id).join('、'))
-        await q(`DELETE FROM ${t.instances} WHERE id=?`, [id])
-      }),
     listInstanceModels: (id: string) =>
       readOnly(async (q) => {
         await requireInstance(q, id)
         return (await state(q, id)).catalog.models
-      }),
-    setInstanceMeshBinding: (id: string, model: CatalogModel, mesh: MeshInput) =>
-      change((q, rev) => setMesh(q, id, model, mesh, rev)),
-    forkPresetAndBind: (id: string, model: CatalogModel, mesh: MeshInput, input: Recipe) =>
-      change(async (q, rev) => {
-        validateMeshInput(mesh)
-        const [r] = await q(
-          `SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND ${meshKeyFilter}`,
-          [id, ...modelIdentity(model), ...meshIdentity(mesh)]
-        )
-        const current = r && decodeMesh(r)
-        if (!current || !mesh.presetId || current.presetId !== mesh.presetId ||
-            (mesh.meshNodeId !== undefined && mesh.meshNodeId !== current.meshNodeId))
-          fail(409, '此面的原绑定已变化。')
-        const fork = await createRecipe(q, input, rev)
-        if (!current.materialPresetId || current.materialPresetId === current.presetId) {
-          current.bindingSource = 'direct'
-          current.materialPresetId = fork.id
-        }
-        await setMesh(q, id, model, { ...current, presetId: fork.id }, rev)
-        return fork
       }),
     listContainerBindings: () =>
       readOnly(async (q) => (await q(`SELECT * FROM ${t.bindings} ORDER BY container_id`)).map(binding)),
@@ -669,15 +723,16 @@ export async function openVegetationStore(
         const r = await getBinding(q, id)
         return r ? binding(r) : null
       }),
-    saveContainerBinding: (id: string, input: Parameters<typeof saveBinding>[2], expected?: number) =>
-      change(async (q, rev) => {
-        checkRevision(int32((await getBinding(q, id))?.revision ?? 0, 'revision'), expected)
-        return saveBinding(q, id, input, rev)
-      }),
     removeContainerBinding: (id: string, expected?: number) => removeBinding(id, expected),
     cleanupContainerBinding: (id: string, generation?: string) => removeBinding(id, undefined, generation),
+    ...operations(),
+    atRevision(expected: unknown) {
+      if (typeof expected !== 'number' || !Number.isSafeInteger(expected) || expected < 1)
+        fail(400, '需要有效的 expectRevision。')
+      return operations(expected)
+    },
     migrateInitialContainerBindings: (containers: readonly { id: string; generation?: string }[]) =>
-      db.transaction(async (q) => {
+      joinPluginTransaction(db, async (q) => {
         const [row] = await q(`UPDATE ${t.directory} SET migrated_containers=TRUE
         WHERE id=1 AND migrated_containers=FALSE RETURNING revision`)
         if (!row) return
