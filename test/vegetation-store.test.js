@@ -61,6 +61,37 @@ for (const remote of [false, true]) {
     assert.equal((await (await open()).getInstance('default')).name, '更新过的方案')
   })
 
+  test(driver + ' 同级实例替换默认模型摘要后，生效摘要匹配实际目录与快照', { skip: remote && !databaseUrl }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'vegetation-replacement-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const seed = JSON.parse(await readFile(fixture, 'utf8'))
+    const model = seed.models[0]
+    const presetId = model.meshes.find(mesh => mesh.presetId).presetId
+    for (const mesh of model.meshes) {
+      if (mesh.materialPresetId === mesh.presetId) {
+        mesh.materialPresetId = null
+        mesh.bindingSource = 'default'
+      }
+      mesh.presetId = null
+    }
+    const snapshotFile = join(dir, 'snapshot.json')
+    await writeFile(snapshotFile, JSON.stringify(seed, null, 2) + '\n')
+    const pg = remote && await postgresFixture(t)
+    const store = await openVegetationStore({ ...pg.config, stateFile: ':memory:' }, snapshotFile)
+    if (pg) pg.stores.push(store)
+    else t.after(() => store.close())
+
+    const { id } = await store.createInstance('同级实例')
+    const replacement = { ...model, sha256: 'a'.repeat(64) }
+    await store.setInstanceMeshBinding(id, replacement, { ...model.meshes[0], presetId })
+    const { provenance, surfacePresets, ...snapshot } = await store.resolve(model.modelId, model.versionId, model.assetSource)
+    const { catalog } = await store.read()
+    assert.equal(snapshot.sha256, replacement.sha256)
+    assert.deepEqual(snapshot.meshes, [])
+    assert.equal(provenance.catalogEffectiveSha256, hash(catalog))
+    assert.equal(provenance.effectiveSha256, hash(snapshot))
+  })
+
   test(driver + ' 修订与目录位置超出 int32 时回滚', { skip: remote && !databaseUrl }, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'vegetation-int32-'))
     t.after(() => rm(dir, { recursive: true, force: true }))

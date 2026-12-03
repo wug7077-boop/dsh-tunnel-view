@@ -436,6 +436,9 @@ export async function openVegetationStore(
     if (stored) {
       const active = await q(`SELECT 1 FROM ${t.meshes} WHERE ${keyFilter} AND preset_id IS NOT NULL LIMIT 1`, identity)
       if (active.length) fail(409, '请先清理各实例中旧摘要的历史绑定。')
+      const visibleToDefault = stored.default_model ||
+        (await q(`SELECT 1 FROM ${t.meshes} WHERE instance_id='default' AND ${keyFilter} LIMIT 1`, identity)).length > 0
+      if (visibleToDefault) await markDefaultEdited(q)
       // Unbound primitives describe the old GLB. Cascade them before inserting the new geometry.
       await q(`DELETE FROM ${t.models} WHERE ${keyFilter}`, identity)
     }
