@@ -212,3 +212,39 @@ dialog::backdrop { background:#19223570; }
   .notice { position:sticky; bottom:var(--space-3); margin-top:var(--space-3); }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { transition:none !important; } }
+
+.library-tools { margin-bottom:var(--space-3); }
+.library-tools .check { flex-basis:100%; }
+.advanced { margin-top:var(--space-4); border:1px solid var(--border); border-radius:var(--radius-md); }
+summary { padding:var(--space-2) var(--space-3); color:var(--fg-2); font-size:var(--text-sm); font-weight:510; cursor:pointer; }
+summary .badge { margin-inline-start:var(--space-1); }
+#advanced-fields { padding:0 var(--space-3) var(--space-2); }
+#advanced-fields details { border-top:1px solid var(--border-soft); }
+#advanced-fields summary { padding-inline:0; }
+.advanced-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--space-3); padding-block:var(--space-1) var(--space-3); }
+.parameter { display:flex; align-items:end; gap:var(--space-1); min-width:0; }
+.parameter .field { flex:1; }
+.parameter button { flex:none; min-height:36px; padding-inline:var(--space-2); font-size:var(--text-xs); }
+.parameter input[type=checkbox] { align-self:center; }
+#bindings th:nth-child(2) { width:21%; }
+#bindings th:nth-child(3) { width:8%; }
+#bindings th:nth-child(4) { width:23%; }
+#bindings th:nth-child(5) { width:16%; }
+#bindings th:last-child { width:auto; }
+#bindings td { vertical-align:top; }
+.row-actions button { padding-inline:var(--space-2); }
+#bindings td .badge { white-space:normal; }
+[data-status="已退役"],[data-status="离线"],[data-status="孤立预设"],[data-status="孤立容器"] { color:var(--danger); }
+@media (max-width:1050px) {
+  .advanced-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:680px) {
+  .advanced-grid { grid-template-columns:minmax(0,1fr); }
+  .params { grid-template-columns:minmax(0,1fr); }
+  .parameter button,.row-actions button { min-height:44px; }
+  #bindings tbody td:first-child { grid-row:1 / span 5; }
+  #bindings tbody td[data-label] > * { min-width:0; }
+  #bindings tbody td[data-label] > .od-field { flex:1; }
+  #bindings th:first-child { width:100%; }
+  #bindings thead th:not(:first-child) { width:1px; }
+}
