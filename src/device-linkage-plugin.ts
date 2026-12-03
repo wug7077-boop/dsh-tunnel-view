@@ -1,4 +1,6 @@
+import { registerAdminPages } from './admin-pages.js'
 import type { Context } from '@deepseek-ai/cordis'
+import { stateLabels } from './device-state-rules.js'
 import { deviceProfiles, deviceDriverService } from './device-runtime-contract.js'
 import { deviceRoutes, diagnostics, storageFor, streaming } from './device-plugin-support.js'
 import { identifier, openRevisionTables } from './revision-table.js'
@@ -87,18 +89,22 @@ export async function apply(ctx: Context, config: Config = {}) {
         return {
           title: '物理实时状态',
           badge: row.state,
+          badgeLabel: stateLabels[row.state],
+          tone: row.state === 'fault' ? 'danger' : row.quality === 'good' ? 'success' : 'warning',
+          linkLabel: '去设备联动配置 / 控制',
           sourceMode: row.sourceMode,
           deviceId: row.deviceId,
           quality: row.quality,
           sampleAt: row.sampleAt,
           asOf: row.asOf,
           fields: [
-            { label: '逻辑设备', value: row.deviceId },
+            { label: '物理设备 ID', value: row.externalDeviceKey },
             { label: '端点', value: row.activeEndpointId },
-            { label: '来源', value: row.sourceMode },
+            { label: '来源', value: row.sourceMode === 'simulator' ? '模拟端点' : '平台网关端点' },
+            { label: '采样时间', value: row.sampleAt ? new Date(row.sampleAt).toISOString() : '尚无采样' },
             { label: '质量', value: row.quality },
           ],
-          href: '/twin/device-runtime?bindingId=' + encodeURIComponent(row.id),
+          href: '/twin/device-linkage?businessId=' + encodeURIComponent(id),
         }
       },
     }),
@@ -148,6 +154,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       },
     }),
   )
+  await registerAdminPages(ctx, 'deviceLinkage')
   await registerInstanceAssets(ctx, 'device-linkage', ['viewport-extension.js'])
   deviceRoutes(ctx, base, async (method, path, params, req, res) => {
     const key = path.slice(1)
@@ -157,6 +164,13 @@ export async function apply(ctx: Context, config: Config = {}) {
       return streaming
     }
     if (method === 'GET' && key === 'snapshot') return streams.snapshot(params)
+    if (method === 'GET' && key === 'module-snapshot') {
+      const id = Number(params.get('metaModelId'))
+      if (!Number.isSafeInteger(id) || id < 1) throw new HttpDomainError(400, '元模型 ID 无效。')
+      const assets = ctx.get(sceneAssetsService, false)
+      if (!assets?.readModuleSnapshots) throw new HttpDomainError(503, '资产服务不可验证。')
+      return (await assets.readModuleSnapshots([id]))[0] ?? null
+    }
     if (method === 'POST' && key === 'commands') return runtime.submit(await readInput(req))
     if (method === 'GET' && key.startsWith('commands/')) return runtime.getCommand(identifier(key.slice(9)))
     if (method === 'POST' && key === 'role-maps/confirm') {

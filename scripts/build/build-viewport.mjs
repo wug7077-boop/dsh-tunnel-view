@@ -24,7 +24,9 @@ for (const entry of ['scene-viewport', 'verification-viewport']) {
 
 // 独立插件模块随包发布，浏览器按需加载并复用服务端的契约和纯规则。
 await build({
-  entryPoints: { 'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
+  entryPoints: { 'device-gateway/config-panel': 'web/device-gateway/config-panel.js',
+    'device-simulator/config-panel': 'web/device-simulator/config-panel.js',
+    'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
     'viewport-interaction/config-panel': 'web/viewport-interaction/config-panel.js',
     'viewport-interaction/container-panel': 'web/viewport-interaction/container-panel.js',
     'vegetation/config-panel': 'web/vegetation/config-panel.js',

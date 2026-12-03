@@ -593,6 +593,15 @@ async function loadScene(signal, snapshot) {
         if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
       }
       await Promise.all(mounts)
+      const target = Number(new URL(location.href).searchParams.get('focusPlacement'))
+      if (!signal.aborted && Number.isSafeInteger(target) && target > 0) {
+        const slot = [...slots.values()].find(row => row.canSelect([target]))
+        if (slot) await slot.submit('focus', { kind: 'placement', id: target }, undefined, signal)
+        else {
+          status.hidden = false
+          status.textContent = '此布局不含所选摆放。'
+        }
+      }
       if (addedChannels && !signal.aborted) void refreshContributors()
     } finally { assetBuffer.clear() }
   } catch (error) {

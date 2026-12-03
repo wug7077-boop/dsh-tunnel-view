@@ -1,3 +1,5 @@
+import { setTimeout as wait } from 'node:timers/promises'
+import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { deviceDriverService, type DeviceDriverFactory, type DeviceSample } from './device-runtime-contract.js'
 import { SimulatedDeviceAdapter, requireProfile } from './device-simulator-engine.js'
@@ -32,9 +34,10 @@ function scenario(v: unknown) {
     engine.register(seed.id, seed.profileKey, seed.points ?? {})
   }
   const receipt = input.receipt ?? 'success',
-    delayMs = input.delayMs ?? 20
+    delayMs = input.delayMs ?? 20, acceptanceDelayMs = Number(input.acceptanceDelayMs ?? 0)
   if (
     !['success', 'failure', 'drop', 'late', 'delayed'].includes(String(receipt)) ||
+    !Number.isSafeInteger(acceptanceDelayMs) || acceptanceDelayMs < 0 || acceptanceDelayMs > 300000 ||
     !Number.isSafeInteger(delayMs) ||
     Number(delayMs) < 0 ||
     Number(delayMs) > 300000
@@ -48,7 +51,7 @@ function scenario(v: unknown) {
       profileKey: s.profileKey,
       points: Object.fromEntries(Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }])),
     }))
-  return { devices, receipt: String(receipt), delayMs: Number(delayMs), gatewayAcceptance: input.gatewayAcceptance !== false }
+  return { devices, acceptanceDelayMs, receipt: String(receipt), delayMs: Number(delayMs), gatewayAcceptance: input.gatewayAcceptance !== false }
 }
 interface SimulatorSource extends RevisionRow {
   name: string
@@ -70,9 +73,10 @@ export async function apply(ctx: Context, config: Config = {}) {
   })
   ctx.effect(() => () => db.close())
   const sources = new Map<string, { engine: SimulatedDeviceAdapter; scenario: ReturnType<typeof scenario> }>()
+  await registerInstanceAssets(ctx, 'device-simulator', ['config-panel.js'])
   const log = diagnostics(ctx, 'device-simulator', async () => ({ tickMs,
     sources: (await db.list('sources')).map(({ id, name, enabled, revision, scenario }) => ({ id, name, enabled, revision, scenario })),
-  }))
+  }), '/twin/device-simulator/assets/config-panel.js')
   function load(row: Awaited<ReturnType<typeof db.mutate>>) {
     sources.delete(row.id)
     if (!row.enabled) return
@@ -87,6 +91,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       if (!source) throw new HttpDomainError(503, '模拟源不可用。')
       const { externalDeviceKey: id, sessionEpoch } = address,
         tag = { externalDeviceKey: id, sessionEpoch }
+      const session = new AbortController()
       const timers = new Set<ReturnType<typeof setTimeout>>()
       const previous = new Map<string, string>()
       function sample(row: DeviceSample, initial = false) {
@@ -105,10 +110,12 @@ export async function apply(ctx: Context, config: Config = {}) {
       for (const row of source.engine.list()) sample(row, true)
       return {
         close() {
+          session.abort()
           off()
           for (const timer of timers) clearTimeout(timer)
         },
         async send(command) {
+          if (source.scenario.acceptanceDelayMs) await wait(source.scenario.acceptanceDelayMs, undefined, { signal: session.signal })
           if (!source.scenario.gatewayAcceptance) return { accepted: false }
           const timer = setTimeout(
             async () => {

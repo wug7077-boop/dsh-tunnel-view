@@ -115,7 +115,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     id: 'device-linkage', name: '设备联动', entry: 'dsh-tunnel-view/device-linkage', runtimeName: 'dsh-tunnel-device-linkage', layer: '可选',
     summary: '动作映射、设备绑定、设备执行回执与正式场景投影。',
     services: ['tunnelDeviceDrivers'], required: ['webServer'], optional: ['tunnelEngineeringBusiness', 'tunnelEngineeringObjects', 'tunnelSceneAssets', 'tunnelFormalContainerDirectory'],
-    pages: [], api: ['/twin/api/device-runtime'], configuration: '独立设备仓储、遥测过期与命令等待时限。', bootstrap: true,
+    pages: [{ title: '设备联动', path: '/twin/device-linkage' }], api: ['/twin/api/device-runtime'], configuration: '独立设备仓储、遥测过期与命令等待时限。', bootstrap: true,
   },
   {
     id: 'device-simulator', name: '设备模拟源', entry: 'dsh-tunnel-view/device-simulator', runtimeName: 'dsh-tunnel-device-simulator', layer: '可选',

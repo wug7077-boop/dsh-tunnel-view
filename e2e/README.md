@@ -109,7 +109,7 @@ DSH_HOME=<临时根>/dsh-home dsh plugin --profile e2e-a add \
 | `specs/12-dictionaries.spec.mjs` | 仅装配数据字典时的类别与条目维护、内置保护和输入校验；与资产联动时的类型候选、停用条目与已定型摆放、经插件管理停用后的降级与恢复；1440×1000、390×844、320×844 三个尺寸的原型对照 |
 | `specs/13-viewport-interaction.spec.mjs` | 默认 bundle 和浏览器模块实包比对、装饰与规则过滤、三档高亮、待归属回退、双击聚焦和真实工具打断。经插件管理验证专属双图、配置冲突和双屏就地生效、调试过滤与清空、停用与一键启用，以及 1440×900、390×844 原型对照 |
 | `specs/14-terrain.spec.mjs` | 从插件管理启用地形并上传两个 GLB 版本，切回历史版本、保存绑定，核对删除守卫、启停广播与双尺寸配置面板 |
-| `specs/16-device-runtime.spec.mjs` | 三插件实包、独立模拟端点、设备执行回执、SSE 切色和旋转、卸载后的画布身份 |
+| `specs/16-device-runtime.spec.mjs` | 三插件配置、工作台绑定/控制与修订冲突、装配卡轮询和人工草稿、SSE 切色/旋转与卸载后画布身份；两份底稿与实包的三尺寸截图 |
 | `specs/15-mileage-calibration.spec.mjs` | 里程标定页零落库试算预览、1440×900 与 390×844 Open Design 原型对照、保存与联查段布局/线路诊断、并发 409 保留草稿、显式无标定、恢复快照默认与真实宿主重启持久化 |
 
 `@cross-page` 与 `@webgl` 只作标注，不参与选集。架构检查默认拒绝 `e2e/` 的其它导入：只许 `node:*`、`playwright`、`playwright/test`、e2e 内模块和两个包的公开导出。

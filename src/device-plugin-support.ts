@@ -14,12 +14,12 @@ export function storageFor(plugin: string, config: { stateFile?: string; storage
       join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'data', plugin + '.sqlite'),
   }
 }
-export function diagnostics(ctx: Context, pluginId: string, values: () => PluginDetailJson | Promise<PluginDetailJson>) {
+export function diagnostics(ctx: Context, pluginId: string, values: () => PluginDetailJson | Promise<PluginDetailJson>, panelModuleUrl?: string) {
   const events: PluginDiagnosticEvent[] = []
   ctx.effect(() =>
     ensurePluginDetailRegistry(ctx).register({
       pluginId,
-      runtimeConfig: async () => ({ values: await values() }),
+      runtimeConfig: async () => ({ values: await values(), panelModuleUrl }),
       diagnostics: () => ({ events: [...events] }),
       clearDiagnostics: () => {
         events.length = 0

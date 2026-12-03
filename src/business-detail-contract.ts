@@ -2,6 +2,9 @@ export const businessDetailService = 'tunnelBusinessDetailContributions'
 export interface BusinessStatusCard {
   title: string
   badge: string
+  badgeLabel?: string
+  tone?: 'neutral' | 'success' | 'warning' | 'danger'
+  linkLabel?: string
   asOf: number
   fields: { label: string; value: string }[]
   href: string

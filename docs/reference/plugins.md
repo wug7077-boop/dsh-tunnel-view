@@ -384,3 +384,9 @@ RETURNING revision, body
 6. **高频新域独立建表。** `tunnel_view.catalog` 与它的全局咨询锁只服务现有资产与空间目录；新增高频实体在 `tunnel_view.<domain>_*` 建独立表，用行级 `revision` 乐观锁写入，冲突返回 409。详见[新域存储](#新域存储)。
 7. **通过双包公开入口运行实包 E2E。** 在隔离 DSH 实例中安装主包 `dsh-tunnel-view` 和渲染包 `dsh-seedthree-renderer` 的 tarball，使用各自的公开插件入口装配，再经公开 HTTP 接口和浏览器页面验证行为。用例及测试辅助代码禁止导入任一包的私有源码。运行方法见 [实包 E2E 运行指南](../../e2e/README.md)。
 8. **插件目录与入口同源。** [`src/plugin-manager-catalog.ts`](../../src/plugin-manager-catalog.ts) 的 `pluginDirectory` 是插件管理页的单一事实源，由 `check:architecture` 联动校验。目录与主包、渲染包 `exports` 中的插件入口一一对应，契约和静态文件导出不算入口。条目的 `runtimeName`、`required` 与入口源码导出的 `name`、`inject` 逐项同序一致；入口不声明 `inject` 即无必需依赖，`inject` 引用的服务名须是字符串常量。主包入口须登记五层架构表、`publicExports` 与 `moduleId`，渲染包入口须进 `rendererEntries`。`id`、`entry`、`runtimeName` 唯一，`exclusiveWith` 指向目录中的另一个插件且双向对称。校验只读取字面量，不执行源码，遇到其它表达式按违规报告。[联动测试](../../test/architecture.test.js)
+
+### 设备联动工作台与来源配置
+
+核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
+模拟源和平台网关分别在自己的插件配置项管理来源与修订。网关仅接受凭据引用，读取时遮罩。模拟种子随源持久化，手动注册的调试设备存在于当前模拟会话。
+装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。

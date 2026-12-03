@@ -260,6 +260,27 @@ async function events(url) {
     },
   }
 }
+test('工作台、只读卡、模块预览和两个来源配置面板跟随插件生命周期', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const shell = f.ctx.get('tunnelWorkspaceShell')
+  assert.equal(shell.hasPage('/twin/device-linkage'), true)
+  for (const route of ['/twin/device-linkage', '/twin/device-linkage/assets/device-linkage.js',
+    '/twin/device-linkage/assets/device-linkage.css', '/twin/device-simulator/assets/config-panel.js',
+    '/twin/device-gateway/assets/config-panel.js']) assert.equal(f.routes.get(route)?.auth, 'required', route)
+  const card = (await f.api('/twin/api/business-detail-contributions?businessId=I'))[0]
+  assert.equal(card.href, '/twin/device-linkage?businessId=I')
+  assert.equal(card.badgeLabel, '已停机')
+  assert.equal(card.fields.find(f => f.label === '物理设备 ID').value, 'F')
+  const snapshot = await f.api(base + '/module-snapshot?metaModelId=1')
+  assert.equal(snapshot.published.sha256, 'published')
+  await f.core.dispose()
+  assert.equal(shell.hasPage('/twin/device-linkage'), false)
+  assert.equal(f.routes.has('/twin/device-linkage'), false)
+  assert.deepEqual(await f.api('/twin/api/business-detail-contributions?businessId=I'), [])
+  assert.ok(f.routes.has('/twin/device-gateway/assets/config-panel.js'))
+})
+
 test('独立插件、SSE 水位、执行回执、切源保护、模块继承和装配漂移', { timeout: 15000 }, async (t) => {
   const f = await fixture(t)
   await f.seed()

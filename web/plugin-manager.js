@@ -206,7 +206,7 @@ async function change(plugin, button) {
     if (typeof BroadcastChannel !== 'undefined' &&
         ((plugin.action === 'enable' && next?.status === 'running') ||
          (plugin.action === 'disable' && next?.status === 'disabled'))) {
-      const names = ['tunnel-scene-contributors']
+      const names = ['tunnel-scene-contributors', 'tunnel-workspace-navigation']
       if (plugin.id === 'terrain') names.push('tunnel-terrain')
       for (const name of names) {
         const channel = new BroadcastChannel(name)

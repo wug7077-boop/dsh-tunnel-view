@@ -11,6 +11,11 @@ export const deviceProfiles = {
     commandParameters: { rpm: { type: 'nonnegative-number', required: false } },
   },
 } as const
+export const stateLabels: Record<string, string> = {
+  running_forward: '正转运行', running_reverse: '反转运行', stopped: '已停机', fault: '故障告警',
+  offline: '离线', stale: '数据过期', 'invalid-input': '输入无效', green_arrow: '正向通行', forward: '正向通行',
+  reverse: '反向通行', red_cross: '双面禁行', prohibited: '双面禁行', off: '已关闭',
+}
 export type ProfileKey = keyof typeof deviceProfiles
 export type PointValue = string | number | boolean
 export interface Point {

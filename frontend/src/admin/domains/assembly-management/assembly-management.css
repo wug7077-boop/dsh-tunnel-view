@@ -312,3 +312,11 @@
     margin-block-end: 8px;
   }
 }
+.assembly-contribution { background:#f5f8fb; border:1px solid #d6e0eb; border-radius:9px; padding:14px; overflow-wrap:anywhere }
+.assembly-contribution dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:10px }
+.assembly-contribution dt { color:#516579; font-size:.85em }
+.assembly-contribution dd { margin:3px 0 }
+.contribution-badge { background:#e8eef4; color:#344c63; padding:3px 9px; border-radius:20px }
+.contribution-badge[data-tone=success] { color:#126350; background:#dff3e9 }
+.contribution-badge[data-tone=warning] { color:#82500a; background:#fff0ce }
+.contribution-badge[data-tone=danger] { color:#9b3040; background:#ffe6e9 }
