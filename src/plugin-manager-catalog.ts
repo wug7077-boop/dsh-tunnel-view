@@ -112,6 +112,22 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     multiInstance: true, configuration: '在插件配置项管理实例、位姿和远距弯曲，在场景容器选择实例。storageConfigFile 指定远端仓储，stateFile 指定本地 SQLite 文件，maxUploadBytes 调整单文件上限。', bootstrap: true,
   },
   {
+    id: 'device-linkage', name: '设备联动', entry: 'dsh-tunnel-view/device-linkage', runtimeName: 'dsh-tunnel-device-linkage', layer: '可选',
+    summary: '动作映射、设备绑定、设备执行回执与正式场景投影。',
+    services: ['tunnelDeviceDrivers'], required: ['webServer'], optional: ['tunnelEngineeringBusiness', 'tunnelEngineeringObjects', 'tunnelSceneAssets', 'tunnelFormalContainerDirectory'],
+    pages: [{ title: '设备联动', path: '/twin/device-linkage' }], api: ['/twin/api/device-runtime'], configuration: '独立设备仓储、遥测过期与命令等待时限。', bootstrap: true,
+  },
+  {
+    id: 'device-simulator', name: '设备模拟源', entry: 'dsh-tunnel-view/device-simulator', runtimeName: 'dsh-tunnel-device-simulator', layer: '可选',
+    summary: '模拟测点、网关受理与延迟设备执行回执。', services: [], required: ['webServer'], optional: ['tunnelDeviceDrivers'],
+    pages: [], api: ['/twin/api/device-simulator'], configuration: '模拟场景、设备种子与采样周期。', bootstrap: true,
+  },
+  {
+    id: 'device-gateway', name: '平台网关', entry: 'dsh-tunnel-view/device-gateway', runtimeName: 'dsh-tunnel-device-gateway', layer: '可选',
+    summary: '通过认证的 HTTP 与 SSE 接入平台网关。', services: [], required: ['webServer'], optional: ['tunnelDeviceDrivers'],
+    pages: [], api: ['/twin/api/device-gateway'], configuration: '网关地址与凭据引用。', bootstrap: true,
+  },
+  {
     id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',
     runtimeName: 'dsh-tunnel-viewport-interaction', multiInstance: true, layer: '可选',
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',

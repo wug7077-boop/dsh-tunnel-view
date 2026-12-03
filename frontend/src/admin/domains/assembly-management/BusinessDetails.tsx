@@ -1,3 +1,4 @@
+import BusinessDetailContributions from './BusinessDetailContributions'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
@@ -145,6 +146,7 @@ function Instance({ record, standalone, selectObject }: {
           <p className="assembly-message">更新于 <time dateTime={status.updatedAt}>{new Date(status.updatedAt).toLocaleString('zh-CN')}</time></p>
         </> : <p className="assembly-message">等待状态登记。</p>}
       </section>
+      <BusinessDetailContributions businessId={record.id} />
       <section aria-label="资料">
         <div className="assembly-object-head">
           <h3>资料</h3>

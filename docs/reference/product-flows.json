@@ -224,5 +224,17 @@
       "scripts/tools/verify-storage-objects.mjs",
       "scripts/tools/migrate-legacy-storage.mjs"
     ]
+  },
+  {
+    "id": "FLOW-DEVICE-01",
+    "title": "三尺寸联动工作台、源配置、装配只读状态卡、设备执行回执与正式摆放动画",
+    "L1": [
+      "test/device-runtime.test.js",
+      "test/device-viewport.test.js"
+    ],
+    "L2": [
+      "e2e/specs/16-device-runtime.spec.mjs"
+    ],
+    "L3": []
   }
 ]

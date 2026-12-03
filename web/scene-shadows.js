@@ -64,6 +64,7 @@ export function createSceneShadows(renderer, scene) {
 
   return {
     registerModel,
+    unregisterModel(root) { root.traverse(node => meshes.delete(node)) },
     updateBounds,
     configure(shadow, sunlight, bounds) {
       const casts = Boolean(shadow?.canvasEnabled && shadow.castEnabled && sunlight)

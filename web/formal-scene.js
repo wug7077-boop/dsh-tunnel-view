@@ -118,6 +118,38 @@ function rebuildState(slot, data) {
     slot.terrainModuleUrl, data.terrainState?.containers?.[slot.baseline.container.id], contributions, data.vegetationRenderer])
 }
 
+async function loadModelExtensions(contributions, signal) {
+  const entries = Object.values(contributions ?? {}).filter(row => row.modelExtension && row.extensionModuleUrl)
+  const loaded = await Promise.all(entries.map(async row => {
+    try {
+      const module = await import(row.extensionModuleUrl)
+      signal.throwIfAborted()
+      return module.createModelExtension(row.data, refreshContributors)
+    } catch (error) {
+      signal.throwIfAborted()
+      console.warn('模型视口扩展暂不可用。', error)
+    }
+  }))
+  const extensions = loaded.filter(Boolean)
+  if (!extensions.length) return
+  return {
+    entries, extensions,
+    canUpdate(next) { return next?.extensions.length === extensions.length && entries.every((row, i) =>
+      row.extensionModuleUrl === next.entries[i]?.extensionModuleUrl && extensions[i]?.canUpdate?.(next.entries[i].data)) },
+    update(next, assets) {
+      next.entries.forEach((row, i) => extensions[i].update(row.data, assets))
+      this.placementIds = next.placementIds
+    },
+    placementIds: new Set(extensions.flatMap(ext => [...ext.placementIds])),
+    onInit(core) { for (const ext of extensions) ext.onInit?.(core) },
+    attach(asset) { for (const ext of extensions) ext.attach?.(asset) },
+    beforeDraw(frame) { for (const ext of extensions) ext.beforeDraw?.(frame) },
+    onContextLost() { for (const ext of extensions) ext.onContextLost?.() },
+    onContextRestored() { for (const ext of extensions) ext.onContextRestored?.() },
+    dispose() { for (const ext of [...extensions].reverse()) ext.dispose?.() },
+  }
+}
+
 async function applyHotUpdates(previous, fresh, signal) {
   const metadata = new Map([...(previous.contributors ?? []), ...(fresh.contributors ?? [])].map(row => [row.key, row]))
   for (const { key, reloadMode } of metadata.values()) {
@@ -126,12 +158,21 @@ async function applyHotUpdates(previous, fresh, signal) {
     if (key === 'image-adjustments' || key === 'viewport-interaction') {
       await updateWatcher(key, nextState, signal)
     }
-    for (const [instance, slot] of slots) {
+    for (const [instance, slot] of [...slots]) {
       signal.throwIfAborted()
       const next = fresh.slots.find(row => row.baseline.slot.id === slot.id)
       if (next?.baseline.container.id !== slot.containerId || next.baseline.container.generation !== slot.containerGeneration) continue
       const contribution = next.contributions?.[key]
       if (JSON.stringify(slot.contributions[key]) === JSON.stringify(contribution)) continue
+      if (contribution?.modelExtension || slot.contributions[key]?.modelExtension) {
+        if (await instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
+          const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
+          const buffers = createBufferLoader(fresh.assets, lifetime)
+          try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh, { preserveCamera: key === 'device-linkage' }) }
+          finally { buffers.clear() }
+          continue
+        }
+      }
       if (key === 'environment') await instance.setEnvironment(next.baseline)
       if (contribution) slot.contributions[key] = contribution
       else delete slot.contributions[key]
@@ -267,13 +308,15 @@ function addCameraSelect(spec, slotId, before) {
   return select
 }
 
-async function mountSlot(spec, assetBuffer, lifetime, data) {
+async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = false } = {}) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
   const issues = part.querySelector('details')
   const { container, slot } = spec.baseline
+  let instance
   const previous = mountedSlots.get(slot.id)
+  const preservedCamera = preserveCamera && previous?.containerId === container.id ? previous.camera() : undefined
   previous?.controller.abort()
   const controller = new AbortController()
   const signal = AbortSignal.any([lifetime, controller.signal])
@@ -282,10 +325,11 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   const index = data.slots.indexOf(spec)
   const nextField = data.slots.slice(index + 1).map(row => mountedSlots.get(row.baseline.slot.id)?.field).find(Boolean)
   const cameras = addCameraSelect(spec, slot.id, previous?.field ?? nextField ?? null)
+  if (preservedCamera && cameras && previous.select) cameras.value = previous.select.value
   previous?.field?.remove()
   let serverIssues = spec.issues
   const runtimeIssues = []
-  mountedSlots.set(slot.id, { part, controller, field: cameras?.parentElement, setServerIssues(issues) {
+  mountedSlots.set(slot.id, { part, controller, containerId: container.id, select: cameras, camera: () => instance?.currentCamera?.(), field: cameras?.parentElement, setServerIssues(issues) {
     serverIssues = issues
     renderIssues()
   } })
@@ -339,7 +383,6 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     return
   }
 
-  let instance
   let settled = false
   let queued = Promise.resolve()
   function submit(action, object, pick, callerSignal) {
@@ -409,8 +452,10 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     instance = undefined
   }
   try {
+    const modelExtension = await loadModelExtensions(spec.contributions, signal)
     instance = createSceneContainerInstance(host, {
       ...spec,
+      modelExtension,
       vegetationInputs: spec.vegetationInputs ?? data.vegetationInputs,
       vegetationRenderer: data.vegetationRenderer,
       imageAdjustments: imageSettingsFor(data.imageAdjustments, container.id),
@@ -446,6 +491,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     cameras?.addEventListener('change', onCameraChange)
     interactionWatcher?.installSlot?.(instance, container.id)
     const mounted = await instance.mount()
+    if (preservedCamera && !signal.aborted) instance.setCamera(preservedCamera)
     signal.throwIfAborted()
     report(mounted.failures)
     settled = true
@@ -548,6 +594,15 @@ async function loadScene(signal, snapshot) {
         if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
       }
       await Promise.all(mounts)
+      const target = Number(new URL(location.href).searchParams.get('focusPlacement'))
+      if (!signal.aborted && Number.isSafeInteger(target) && target > 0) {
+        const slot = [...slots.values()].find(row => row.canSelect([target]))
+        if (slot) await slot.submit('focus', { kind: 'placement', id: target }, undefined, signal)
+        else {
+          status.hidden = false
+          status.textContent = '此布局不含所选摆放。'
+        }
+      }
       if (addedChannels && !signal.aborted) void refreshContributors()
     } finally { assetBuffer.clear() }
   } catch (error) {

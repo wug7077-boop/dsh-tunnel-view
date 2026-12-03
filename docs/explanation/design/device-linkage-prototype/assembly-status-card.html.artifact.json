@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 装配管理 · 只读物理实时状态",
+  "entry": "docs/explanation/design/device-linkage-prototype/assembly-status-card.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "createdAt": "2026-12-03T14:32:14.451Z",
+  "updatedAt": "2026-12-03T14:32:14.451Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "collectionId": "dsh-device-linkage",
+  "collectionName": "DSH 设备联动",
+  "screenRole": "DSH 装配管理 · 只读物理实时状态",
+  "screenIndex": 2,
+  "sources": [
+    {
+      "path": "docs/adr/0005-device-linkage-architecture.md",
+      "sha256": "9d16bab47594e19fab8de19c1e040aaa119f007880f4358f00a2087f1c0d3793"
+    }
+  ],
+  "metadata": {
+    "brief": {
+      "text": "资源管理 → 装配管理。按 ADR 0005，复用同一 DSH 白瓷工作台顶栏、五分组侧栏和窄屏抽屉。业务实例射流风机 FAN-012 的人工业务状态、编辑与资料；中性声明式只读 BusinessDetailContributions 提供物理状态、来源、ID、截至时间、可见时五秒刷新与联动直达链接。顶部演示切换正常、故障、过期、连接中断保留截至时间、未绑定/插件停用整体隐藏；人工编辑独立。三个指定尺寸离线可用。"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { Box3, Euler, Group, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three'
+import { Box3, Euler, Group, InstancedMesh, Mesh, Matrix4, Quaternion, Vector3 } from 'three'
 import { clone } from 'three/addons/utils/SkeletonUtils.js'
 import { gltfPrimitiveOf } from './gltf-primitive-identity.js'
 
@@ -40,6 +40,7 @@ function grouped(values) {
   return [...groups.values()]
 }
 
+const unbentMeshBases = new WeakMap()
 function mountAsset(parent, parsed, items) {
   const asset = new Group()
   const first = items[0]
@@ -61,10 +62,12 @@ function mountAsset(parent, parsed, items) {
     for (const source of meshes) {
       const mesh = new InstancedMesh(source.geometry, source.material, items.length)
       mesh.name = source.name
+      mesh.userData.meshPath = source.userData.meshPath
       const primitive = gltfPrimitiveOf(source.userData)
       if (primitive !== undefined) {
         mesh.userData.gltfPrimitive = primitive
       }
+      unbentMeshBases.set(mesh, source.matrixWorld.clone())
       mesh.userData.placements = items
       for (let i = 0; i < items.length; i++) {
         mesh.setMatrixAt(i, new Matrix4().multiplyMatrices(targetMatrices[i], source.matrixWorld))
@@ -73,29 +76,146 @@ function mountAsset(parent, parsed, items) {
       mesh.computeBoundingSphere()
       asset.add(mesh)
     }
-  } else {
-    for (let i = 0; i < items.length; i++) {
-      const group = new Group()
-      group.matrixAutoUpdate = false
-      group.matrix.copy(targetMatrices[i])
-      const copy = i === items.length - 1 ? parsed : clone(parsed)
-      copy.traverse(mesh => {
-        if (!mesh.isMesh) return
-        const primitive = gltfPrimitiveOf(mesh.userData)
-        if (primitive !== undefined) {
-          mesh.userData.gltfPrimitive = primitive
-        }
-        delete mesh.userData.seedthreePrimitive
-        mesh.userData.placements = [items[i]]
-      })
-      group.add(copy)
-      asset.add(group)
-    }
+  }
+  for (let i = canInstance ? items.length : 0; i < items.length; i++) {
+    const group = new Group()
+    group.userData.placementId = items[i].placementId
+    group.matrixAutoUpdate = false
+    group.matrix.copy(targetMatrices[i])
+    const copy = i === items.length - 1 ? parsed : clone(parsed)
+    copy.traverse(mesh => {
+      if (!mesh.isMesh) return
+      const primitive = gltfPrimitiveOf(mesh.userData)
+      if (primitive !== undefined) {
+        mesh.userData.gltfPrimitive = primitive
+      }
+      delete mesh.userData.seedthreePrimitive
+      mesh.userData.placements = [items[i]]
+    })
+    group.add(copy)
+    asset.add(group)
   }
   parent.add(asset)
   asset.updateWorldMatrix(true, true)
   return asset
 }
+
+// Keep immutable, unbent source transforms. Replacement GPU buffers are built
+// off-scene and committed together on a granted viewport frame.
+const assetBatches = new WeakMap()
+const assetBounds = new WeakMap()
+const loadReports = new WeakMap()
+
+export function refreshFormalBounds(parent) {
+  const report = loadReports.get(parent)
+  if (!report) return
+  report.loadedBounds.makeEmpty()
+  report.focusBounds.makeEmpty()
+  for (const asset of parent.children) {
+    const box = assetBounds.get(asset)
+    if (!box) continue
+    report.loadedBounds.union(box)
+    if (asset.userData.assetSource !== 'terrain') report.focusBounds.union(box)
+  }
+  return report
+}
+
+function captureBatches(asset, terrain) {
+  const templates = asset.children.filter(mesh => mesh.isInstancedMesh).map(mesh => ({
+    name: mesh.name, geometry: mesh.geometry, material: mesh.material, data: mesh.userData,
+    local: unbentMeshBases.get(mesh),
+  }))
+  let requiresReload = asset.userData.vegetationBound === true
+  asset.traverse(mesh => { if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length || mesh.isInstancedMesh && mesh.parent !== asset) requiresReload = true })
+  const members = new Set(templates.length ? templates[0].data.placements.map(p => p.placementId) :
+    asset.children.map(node => node.userData.placementId).filter(Boolean))
+  assetBatches.set(asset, { templates, terrain, requiresReload, members, isolated: new Set() })
+}
+function* buildReplacement(asset, ids = new Set(), hot = false) {
+  const state = assetBatches.get(asset)
+  if (!state) return
+  const { templates, terrain } = state
+  const next = new Set([...ids].filter(id => state.members.has(id)))
+  if (next.size === state.isolated.size && [...next].every(id => state.isolated.has(id))) return
+  if (hot && state.requiresReload) return { asset, requiresReload: true }
+  yield
+  let processed = 0
+  const copies = new Map(), pending = new Group()
+  pending.matrixAutoUpdate = false
+  pending.matrix.copy(asset.matrixWorld)
+  for (const t of templates) {
+    const fixed = t.data.placements.filter(place => !next.has(place.placementId))
+    const batch = fixed.length ? new InstancedMesh(t.geometry, t.material, fixed.length) : undefined
+    let count = 0
+    for (const place of t.data.placements) {
+      if (++processed % 256 === 0) yield
+      const base = placementMatrix(place).multiply(t.local)
+      if (!next.has(place.placementId)) { batch.setMatrixAt(count++, base); continue }
+      let group = copies.get(place.placementId)
+      if (!group) {
+        group = new Group()
+        group.userData.dynamicPlacementId = place.placementId
+        group.userData.splitPlacement = true
+        group.matrixAutoUpdate = false
+        group.matrix.copy(placementMatrix(place))
+        copies.set(place.placementId, group)
+        pending.add(group)
+      }
+      const mesh = new Mesh(t.geometry, t.material)
+      mesh.name = t.name
+      mesh.userData = { ...t.data, placements: [place] }
+      mesh.matrixAutoUpdate = false
+      mesh.matrix.copy(group.matrix).invert().multiply(base)
+      group.add(mesh)
+    }
+    if (batch) {
+      batch.name = t.name; batch.userData = { ...t.data, placements: fixed }
+      batch.instanceMatrix.needsUpdate = true
+      pending.add(batch)
+      terrain?.bendInstanced(batch)
+      batch.computeBoundingBox(); batch.computeBoundingSphere()
+    }
+  }
+  for (const group of copies.values()) terrain?.bendObject(group)
+  const box = templates.length ? new Box3().setFromObject(pending) : undefined
+  return { asset, cancel() { for (const child of pending.children) if (child.isInstancedMesh) child.dispose() }, commit() {
+    for (const child of [...asset.children]) {
+      if (child.isInstancedMesh || child.userData.splitPlacement) {
+        child.removeFromParent()
+        if (child.isInstancedMesh) child.dispose()
+      } else if (child.userData.placementId) child.userData.dynamicPlacementId = next.has(child.userData.placementId) ? child.userData.placementId : undefined
+    }
+    for (const child of [...pending.children]) asset.add(child)
+    if (box) assetBounds.set(asset, box)
+    state.isolated = next
+    asset.updateWorldMatrix(true, true)
+  } }
+}
+export function prepareDynamicPlacements(asset, ids, hot) {
+  const work = buildReplacement(asset, ids, hot)
+  let result = work.next()
+  while (!result.done) result = work.next()
+  return result.value
+}
+
+function backgroundTurn(signal) {
+  if (globalThis.scheduler?.postTask) return globalThis.scheduler.postTask(() => {}, { priority: 'background', signal })
+  return new Promise(resolve => setTimeout(resolve, 0))
+}
+
+export async function stageDynamicPlacements(asset, ids, signal, yieldWork = backgroundTurn) {
+  const work = buildReplacement(asset, ids, true)
+  let result = work.next()
+  try {
+    while (!result.done) {
+      await yieldWork(signal)
+      signal.throwIfAborted()
+      result = work.next()
+    }
+    return result.value
+  } finally { work.return() }
+}
+export function setDynamicPlacements(asset, ids) { prepareDynamicPlacements(asset, ids)?.commit() }
 
 function loadPriority(items) {
   const first = items[0]
@@ -104,9 +224,10 @@ function loadPriority(items) {
   return 2
 }
 
-export async function loadFormalModels(parent, entries, load, signal, release, onMounted, terrainExtension) {
+export async function loadFormalModels(parent, entries, load, signal, release, onMounted, terrainExtension, dynamicIds) {
   const assets = grouped(entries).sort((a, b) => loadPriority(a) - loadPriority(b))
   const report = { count: 0, loadedBounds: new Box3(), focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
+  loadReports.set(parent, report)
   let cursor = 0
 
   async function mountNext() {
@@ -127,6 +248,7 @@ export async function loadFormalModels(parent, entries, load, signal, release, o
     }
     let terrainMeshes = 0
     const isTerrainAsset = items[0].assetSource === 'terrain'
+    if (!isTerrainAsset) captureBatches(asset, terrainExtension)
     if (isTerrainAsset) {
       terrainExtension?.attach(asset)
       asset.traverse(mesh => {
@@ -148,7 +270,9 @@ export async function loadFormalModels(parent, entries, load, signal, release, o
         }
       }
     }
+    setDynamicPlacements(asset, dynamicIds)
     const bounds = new Box3().setFromObject(asset)
+    assetBounds.set(asset, bounds)
     report.loadedBounds.union(bounds)
     if (!isTerrainAsset) report.focusBounds.union(bounds)
     report.count += items.length

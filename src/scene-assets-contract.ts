@@ -52,7 +52,13 @@ export interface SceneAsset {
   vegetationEnabled?: boolean
 }
 
+export interface ModuleSnapshot {
+  metaModelId: number
+  published: { modelId: number; versionId: number; sha256: string; primitives: (PublishedScenePrimitive & { meshPath: string })[] } | null
+  modules: { moduleKey: string; meshPaths: string[]; pivot: SceneVector | null; axis: SceneVector | null; revision: number; resourceVersionId: number | null }[]
+}
 export interface SceneAssets {
+  readModuleSnapshots?(metaModelIds: readonly number[]): Promise<ModuleSnapshot[]>
   listSpaces(): Promise<{ id: number; name: string; parentId: number | null }[]>
   resolve(queries: SceneAssetQuery[]): Promise<{
     assets: SceneAsset[]
@@ -84,6 +90,7 @@ export interface ResolvedModelSummary {
 }
 
 export interface ScenePlacementDirectory {
+  metaModelId?: number
   id: number
   name: string
   modelId: number

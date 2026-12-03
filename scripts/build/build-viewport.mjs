@@ -24,7 +24,9 @@ for (const entry of ['scene-viewport', 'verification-viewport']) {
 
 // 独立插件模块随包发布，浏览器按需加载并复用服务端的契约和纯规则。
 await build({
-  entryPoints: { 'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
+  entryPoints: { 'device-gateway/config-panel': 'web/device-gateway/config-panel.js',
+    'device-simulator/config-panel': 'web/device-simulator/config-panel.js',
+    'viewport-interaction/viewport-extension': 'web/viewport-extension.js',
     'viewport-interaction/config-panel': 'web/viewport-interaction/config-panel.js',
     'viewport-interaction/container-panel': 'web/viewport-interaction/container-panel.js',
     'image-adjustments/config-panel': 'web/image-adjustments/config-panel.js',
@@ -47,4 +49,12 @@ await build({
   entryPoints: ['web/environment/config-panel.js', 'web/environment/container-panel.js'],
   outdir: 'dist/web/environment', bundle: true, minify: true, format: 'esm', target: 'es2022',
   loader: { '.html': 'text', '.css': 'text' }, external: ['/twin/environment/assets/environment-editor.js'],
+})
+
+await build({
+  entryPoints: ['web/device-linkage/viewport-extension.js'], outfile: 'dist/web/device-linkage/viewport-extension.js',
+  bundle: true, minify: true, format: 'esm', target: 'es2022',
+  plugins: [{ name: 'formal-three', setup(build) {
+    build.onResolve({ filter: /^three$/ }, () => ({ path: '/twin/formal-scene/assets/three.module.min.js', external: true }))
+  } }],
 })

@@ -349,6 +349,24 @@
     margin-block-end: 8px;
   }
 }
+.assembly-business-panels > .assembly-contribution {
+  grid-column: 1 / -1;
+  background: #f2f7fc;
+  border: 1px solid #cfdeec;
+  border-radius: 8px;
+  padding: 13px 15px;
+  overflow-wrap: anywhere;
+}
+.assembly-contribution dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+@media (max-width: 767px) {
+  .assembly-contribution dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+.assembly-contribution dt { color:#516579; font-size:.85em }
+.assembly-contribution dd { margin:3px 0 }
+.contribution-badge { background:#e8eef4; color:#344c63; padding:3px 9px; border-radius:20px }
+.contribution-badge[data-tone=success] { color:#126350; background:#dff3e9 }
+.contribution-badge[data-tone=warning] { color:#82500a; background:#fff0ce }
+.contribution-badge[data-tone=danger] { color:#9b3040; background:#ffe6e9 }
 
 /* ── 装配分组弹窗：桌面双栏各自滚动，窄屏全屏单列 ──
    antd 6 把弹窗类名加在 .ant-modal 自身，标题、正文与按钮区包在 .ant-modal-container 里。 */

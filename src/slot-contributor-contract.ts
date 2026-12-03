@@ -9,6 +9,8 @@ export interface SceneSlotContainerInfo {
   templateKind: string
 }
 export interface SceneSlotResolveContext {
+  layoutId?: string
+  placementIds?(containerId: string): Promise<ReadonlySet<number>>
   containers: ReadonlyMap<string, SceneSlotContainerInfo>
 }
 export type SlotGeometry = Omit<SceneAsset, 'url' | 'bytes' | 'tagId'> & {
@@ -19,6 +21,8 @@ export type SlotGeometry = Omit<SceneAsset, 'url' | 'bytes' | 'tagId'> & {
 
 export interface SceneSlotContribution {
   data?: unknown
+  /** The module exports createModelExtension(data, requestLayoutRefresh) for formal placement updates. */
+  modelExtension?: true
   extensionModuleUrl?: string | null
   assets?: Record<string, Pick<SceneAsset, 'url' | 'bytes'>>
   geometries?: SlotGeometry[]

@@ -1,9 +1,9 @@
 import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
-import { loadFormalModels } from './formal-scene-models.js'
+import { loadFormalModels, stageDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
-import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
+import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalOutline, placementAt } from './formal-scene-selection.js'
 
@@ -28,6 +28,14 @@ function defaultPicking({ canvas, signal, isInteractive, raycast, select }) {
 export function createSceneContainerInstance(host, run, onContextLost) {
   const { baseline } = run
   let model
+  let modelExtension = run.modelExtension, pendingModelUpdate
+  const modelLifecycle = {
+    onInit(viewport) { modelExtension?.onInit(viewport) },
+    beforeDraw(frame) { const update = pendingModelUpdate; pendingModelUpdate = undefined; update?.commit(); modelExtension?.beforeDraw(frame) },
+    onContextLost() { modelExtension?.onContextLost() },
+    onContextRestored() { modelExtension?.onContextRestored() },
+    dispose() { pendingModelUpdate?.cancel(); pendingModelUpdate = undefined; modelExtension?.dispose() },
+  }
   let terrain
   let backgroundFrame
   let interactive = false
@@ -142,7 +150,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     let witness
     const restore = []
     asset.traverse(mesh => {
-      if (!mesh.isMesh) return
+      if (!mesh.isMesh || !mesh.userData.placements) return
       const previous = mesh.onAfterRender
       mesh.onAfterRender = function (...args) {
         previous.apply(this, args)
@@ -161,6 +169,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   async function attachFormalAsset(asset, report, terrainMeshes, signal) {
+    setDynamicPlacements(asset, (pendingModelUpdate ? pendingModelUpdate.next : modelExtension)?.placementIds)
+    modelExtension?.attach(asset)
     core.registerModel(asset)
     // 位移已落在模型矩阵上。远裁剪包含地形，主体取景始终只看工程摆放。
     focusExpanded ||= !core.bounds.equals(report.focusBounds)
@@ -232,10 +242,11 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       const bytes = await run.assetBuffer(key, current)
       return parseGlb(bytes, phaseSignal(), gltf => {
         if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
+        tagGltfMeshPaths(gltf)
         run.onGltfParsed?.(gltf)
       })
     }, signal, disposeModel, (asset, current, terrainMeshes) =>
-      attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain)
+      attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain, modelExtension?.placementIds)
     if (!report.count) {
       const failure = report.failures[0]
       throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
@@ -403,7 +414,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
+    extensions: [modelLifecycle, imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
   })
   core.controls.enabled = false
   // 先恢复轨道控制，再让 OrbitControls 的同一次输入接管镜头。
@@ -417,6 +428,52 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   return {
     mount: core.mount,
+    currentCamera,
+    async setModelExtension(next) {
+      if (core.signal.aborted) return
+      const updates = []
+      const cancel = () => { for (const update of updates) update.cancel?.() }
+      pendingModelUpdate?.cancel()
+      pendingModelUpdate = undefined
+      try {
+        for (const asset of model?.children ?? []) {
+          const update = await stageDynamicPlacements(asset, next?.placementIds, core.signal)
+          if (update?.requiresReload) { cancel(); return false }
+          if (update) updates.push(update)
+        }
+        core.signal.throwIfAborted()
+      } catch (error) { cancel(); throw error }
+      pendingModelUpdate = { cancel, next, commit() {
+        const assets = [...model?.children ?? []]
+        for (const { asset } of updates) core.shadows.unregisterModel(asset)
+        if (modelExtension?.canUpdate?.(next)) {
+          for (const update of updates) update.commit()
+          modelExtension.update(next, assets)
+        } else {
+          next?.onInit(core)
+          modelExtension?.dispose()
+          modelExtension = next
+          for (const update of updates) update.commit()
+          for (const asset of assets) next?.attach(asset)
+        }
+        for (const { asset } of updates) core.registerModel(asset)
+        if (updates.length) {
+          const report = refreshFormalBounds(model)
+          core.setBounds(report.focusBounds, report.loadedBounds)
+          core.shadows.updateBounds(core.bounds)
+          core.recordBounds()
+        }
+        if (updates.length && outline) {
+          const ids = outline.placementIds
+          outline.dispose()
+          outline = createFormalOutline(model, ids, core.camera)
+          core.scene.add(outline.root)
+        }
+      } }
+      core.draw()
+      void core.finishDeferredDraw(core.signal).catch(() => {})
+      return true
+    },
     setImageAdjustments(settings) {
       if (core.signal.aborted) return
       imageSettings = settings
