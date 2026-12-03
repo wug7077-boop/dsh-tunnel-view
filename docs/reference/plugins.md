@@ -138,7 +138,7 @@
 
 ## 植被配置插件
 
-`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按来源调用 `hasBindings(modelId, versionId, assetSource?)` 与 `resolve(modelId, versionId, assetSource?)`。
+`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按来源异步调用 `hasBindings(modelId, versionId, assetSource?)` 与 `resolve(modelId, versionId, assetSource?)`。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -148,7 +148,7 @@
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
 | `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 
-在植被插件的 profile 条目用 `stateFile` 指定可写 SQLite 文件的绝对路径。初次启动从 `snapshotFile` 或随包目录初始化；重启读取已保存的修订。多个独立 profile 应各自指定数据库。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。
+植被插件使用共享存储配置（可显式指定 `storageConfigFile`）连接 PostgreSQL，否则使用 `stateFile` 指定的本地 SQLite 库。首次初始化优先迁入旧 SQLite 目录及其修订，没有旧目录时读取 `snapshotFile` 或随包快照。预设全局共享，每个实例独立保存逐面绑定，容器按实例、启用状态与代次解析。正式大屏和旧管理接口使用 `default` 实例。验收配置 `acceptanceEnablePresetIds` 仅覆盖正式读取视图，管理目录、导出和持久化保留保存时的开关。修改引用中的预设前可先列出受影响的面。编辑冲突、已变化的发布身份或删除仍有引用的预设返回 HTTP 409。
 
 地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
 

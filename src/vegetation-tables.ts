@@ -1,0 +1,256 @@
+import type { Query, Row } from './plugin-storage.js'
+import type { VegetationCatalog, VegetationMesh, VegetationPreset } from './vegetation-contract.js'
+
+export type CatalogModel = VegetationCatalog['models'][number]
+export function vegetationTables(remote: boolean) {
+  const prefix = remote ? 'tunnel_view.vegetation_' : 'vegetation_'
+  return {
+    presets: prefix + 'presets',
+    instances: prefix + 'instances',
+    models: prefix + 'models',
+    meshes: prefix + 'instance_mesh_bindings',
+    bindings: prefix + 'container_bindings',
+    directory: prefix + 'directory',
+  }
+}
+type Tables = ReturnType<typeof vegetationTables>
+
+export async function createVegetationTables(q: Query, t: Tables, remote: boolean) {
+  const json = remote ? 'JSONB' : 'TEXT'
+  await q(`CREATE TABLE IF NOT EXISTS ${t.presets} (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, is_builtin BOOLEAN NOT NULL DEFAULT FALSE, config ${json} NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    position INTEGER NOT NULL, layout TEXT NOT NULL)`)
+  await q(`CREATE TABLE IF NOT EXISTS ${t.instances} (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+  await q(`CREATE TABLE IF NOT EXISTS ${t.models} (
+    asset_source TEXT NOT NULL, model_id BIGINT NOT NULL, version_id BIGINT NOT NULL, model_name TEXT NOT NULL,
+    version TEXT NOT NULL, file_path TEXT NOT NULL, file_size BIGINT NOT NULL, sha256 TEXT NOT NULL,
+    mesh_pattern TEXT, source_sha256 TEXT, position INTEGER NOT NULL, layout TEXT NOT NULL, default_model BOOLEAN NOT NULL,
+    PRIMARY KEY(asset_source,model_id,version_id))`)
+  await q(`CREATE TABLE IF NOT EXISTS ${t.meshes} (
+    instance_id TEXT NOT NULL REFERENCES ${t.instances}(id) ON DELETE CASCADE,
+    asset_source TEXT NOT NULL, model_id BIGINT NOT NULL, version_id BIGINT NOT NULL,
+    gltf_node_index INTEGER NOT NULL, gltf_mesh_index INTEGER NOT NULL, primitive_index INTEGER NOT NULL,
+    mesh_node_id INTEGER NOT NULL, name TEXT NOT NULL, glb_node_path TEXT NOT NULL, vertex_count INTEGER NOT NULL,
+    triangle_count INTEGER NOT NULL, material_preset_id TEXT, binding_source TEXT NOT NULL,
+    preset_id TEXT REFERENCES ${t.presets}(id) ON DELETE RESTRICT, revision INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL, position INTEGER NOT NULL, layout TEXT NOT NULL,
+    PRIMARY KEY(instance_id,asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index),
+    FOREIGN KEY(asset_source,model_id,version_id) REFERENCES ${t.models}(asset_source,model_id,version_id) ON DELETE CASCADE)`)
+  await q(`CREATE TABLE IF NOT EXISTS ${t.bindings} (
+    container_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL REFERENCES ${t.instances}(id) ON DELETE RESTRICT,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE, revision INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL, container_generation TEXT)`)
+  await q(`CREATE TABLE IF NOT EXISTS ${t.directory} (
+    id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, schema_version INTEGER NOT NULL, source TEXT NOT NULL,
+    container_id TEXT NOT NULL, container_revision INTEGER NOT NULL, catalog_source_sha256 TEXT NOT NULL,
+    asset_refs ${json} NOT NULL, placements ${json} NOT NULL, migrated_containers BOOLEAN NOT NULL DEFAULT FALSE,
+    layout TEXT NOT NULL, original_bound_presets TEXT NOT NULL)`)
+}
+
+// JSONB normalizes object keys. Record member order (and unknown extension fields) so the legacy
+// byte-level hashes remain reproducible while normalized SQL columns own the editable values.
+type Shape = null | { keys: [string, Shape][] } | { items: Shape[] }
+function shape(value: unknown): Shape {
+  if (Array.isArray(value)) return { items: value.map(shape) }
+  if (value && typeof value === 'object') return { keys: Object.entries(value).map(([k, v]) => [k, shape(v)]) }
+  return null
+}
+function ordered(value: unknown, format: Shape): unknown {
+  if (!format) return value
+  if ('items' in format) return format.items.map((s, i) => ordered((value as unknown[])[i], s))
+  return Object.fromEntries(format.keys.map(([k, s]) => [k, ordered((value as Row)[k], s)]))
+}
+type Member = [string, Shape, unknown?]
+function layout(value: object, fields: readonly string[], nested: string[] = []) {
+  return JSON.stringify(
+    Object.entries(value).map(
+      ([k, v]): Member => (fields.includes(k) ? [k, nested.includes(k) ? shape(v) : null] : [k, null, v])
+    )
+  )
+}
+function restore<T>(row: Row, fields: Row): T {
+  const members: Member[] = JSON.parse(String(row.layout))
+  return Object.fromEntries(
+    members.map(([k, s, extra]) => [k, Object.hasOwn(fields, k) ? ordered(fields[k], s) : extra])
+  ) as T
+}
+const json = (value: unknown) => (typeof value === 'string' ? JSON.parse(value) : value)
+const dirFields = [
+  'schemaVersion',
+  'source',
+  'containerId',
+  'containerRevision',
+  'assetRefs',
+  'placements',
+  'presets',
+  'models',
+]
+export const directoryLayout = (c: VegetationCatalog) => layout(c, dirFields, ['assetRefs', 'placements'])
+export function decodeCatalog(row: Row, presets: VegetationPreset[], models: CatalogModel[]): VegetationCatalog {
+  return restore(row, {
+    schemaVersion: 2,
+    source: row.source,
+    containerId: row.container_id,
+    containerRevision: row.container_revision,
+    assetRefs: json(row.asset_refs),
+    placements: json(row.placements),
+    presets,
+    models,
+  })
+}
+const presetFields = ['id', 'name', 'config', 'createdAt', 'isBuiltin']
+export function decodePreset(row: Row): VegetationPreset {
+  return restore(row, {
+    id: row.id,
+    name: row.name,
+    config: json(row.config),
+    createdAt: row.created_at,
+    isBuiltin: Boolean(row.is_builtin),
+  })
+}
+const modelFields = [
+  'assetSource',
+  'modelId',
+  'versionId',
+  'modelName',
+  'version',
+  'filePath',
+  'fileSize',
+  'sha256',
+  'meshPattern',
+  'meshes',
+]
+export function decodeModel(row: Row, meshes: VegetationMesh[]): CatalogModel {
+  return restore(row, {
+    assetSource: row.asset_source,
+    modelId: Number(row.model_id),
+    versionId: Number(row.version_id),
+    modelName: row.model_name,
+    version: row.version,
+    filePath: row.file_path,
+    fileSize: Number(row.file_size),
+    sha256: row.sha256,
+    meshPattern: row.mesh_pattern,
+    meshes,
+  })
+}
+const meshFields = [
+  'meshNodeId',
+  'name',
+  'glbNodePath',
+  'gltfNodeIndex',
+  'gltfMeshIndex',
+  'primitiveIndex',
+  'vertexCount',
+  'triangleCount',
+  'materialPresetId',
+  'bindingSource',
+  'presetId',
+]
+export function decodeMesh(row: Row): VegetationMesh {
+  return restore(row, {
+    meshNodeId: row.mesh_node_id,
+    name: row.name,
+    glbNodePath: row.glb_node_path,
+    gltfNodeIndex: row.gltf_node_index,
+    gltfMeshIndex: row.gltf_mesh_index,
+    primitiveIndex: row.primitive_index,
+    vertexCount: row.vertex_count,
+    triangleCount: row.triangle_count,
+    materialPresetId: row.material_preset_id,
+    bindingSource: row.binding_source,
+    presetId: row.preset_id,
+  })
+}
+
+export const modelIdentity = (m: Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>) => [
+  m.assetSource ?? 'assets',
+  m.modelId,
+  m.versionId,
+]
+export const meshIdentity = (m: VegetationMesh) => [m.gltfNodeIndex, m.gltfMeshIndex, m.primitiveIndex]
+export async function putPreset(q: Query, t: Tables, p: VegetationPreset, position: number, revision: number) {
+  await q(
+    `INSERT INTO ${t.presets}(id,name,is_builtin,config,revision,created_at,updated_at,position,layout)
+    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,is_builtin=excluded.is_builtin,
+    config=excluded.config,revision=excluded.revision,created_at=excluded.created_at,updated_at=excluded.updated_at,
+    position=excluded.position,layout=excluded.layout`,
+    [
+      p.id,
+      p.name,
+      p.isBuiltin,
+      JSON.stringify(p.config),
+      revision,
+      p.createdAt,
+      new Date().toISOString(),
+      position,
+      layout(p, presetFields, ['config']),
+    ]
+  )
+}
+export async function putModel(
+  q: Query,
+  t: Tables,
+  m: CatalogModel,
+  position: number,
+  sourceHash: string,
+  isDefault: boolean
+) {
+  await q(
+    `INSERT INTO ${t.models}(asset_source,model_id,version_id,model_name,version,file_path,file_size,sha256,
+    mesh_pattern,position,source_sha256,layout,default_model) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(asset_source,model_id,version_id) DO UPDATE SET model_name=excluded.model_name,version=excluded.version,
+    file_path=excluded.file_path,file_size=excluded.file_size,sha256=excluded.sha256,mesh_pattern=excluded.mesh_pattern,
+    position=excluded.position,layout=excluded.layout,default_model=excluded.default_model`,
+    [
+      ...modelIdentity(m),
+      m.modelName,
+      m.version,
+      m.filePath,
+      m.fileSize,
+      m.sha256,
+      m.meshPattern ?? null,
+      position,
+      sourceHash,
+      layout(m, modelFields),
+      isDefault,
+    ]
+  )
+}
+export async function putMesh(
+  q: Query,
+  t: Tables,
+  id: string,
+  m: CatalogModel,
+  mesh: VegetationMesh,
+  position: number,
+  revision: number
+) {
+  await q(
+    `INSERT INTO ${t.meshes}(instance_id,asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index,
+    mesh_node_id,name,glb_node_path,vertex_count,triangle_count,material_preset_id,binding_source,preset_id,revision,updated_at,position,layout)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(instance_id,asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index)
+    DO UPDATE SET mesh_node_id=excluded.mesh_node_id,name=excluded.name,glb_node_path=excluded.glb_node_path,
+    vertex_count=excluded.vertex_count,triangle_count=excluded.triangle_count,material_preset_id=excluded.material_preset_id,
+    binding_source=excluded.binding_source,preset_id=excluded.preset_id,revision=excluded.revision,updated_at=excluded.updated_at,
+    position=excluded.position,layout=excluded.layout`,
+    [
+      id,
+      ...modelIdentity(m),
+      ...meshIdentity(mesh),
+      mesh.meshNodeId,
+      mesh.name,
+      mesh.glbNodePath,
+      mesh.vertexCount,
+      mesh.triangleCount,
+      mesh.materialPresetId,
+      mesh.bindingSource,
+      mesh.presetId,
+      revision,
+      new Date().toISOString(),
+      position,
+      layout(mesh, meshFields),
+    ]
+  )
+}

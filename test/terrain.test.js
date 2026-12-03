@@ -517,8 +517,8 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   await bind(undefined, assetPreset)
   await bind('terrain', terrainPreset)
   const bindings = ctx.get('tunnelSceneVegetation')
-  assert.equal(bindings.resolve(1, 1).meshes[0].presetId, assetPreset)
-  assert.equal(bindings.resolve(1, 1, 'terrain').meshes[0].presetId, terrainPreset)
+  assert.equal((await bindings.resolve(1, 1)).meshes[0].presetId, assetPreset)
+  assert.equal((await bindings.resolve(1, 1, 'terrain')).meshes[0].presetId, terrainPreset)
   for (const [query, preset] of [['', assetPreset], ['&source=assets', assetPreset], ['&source=terrain', terrainPreset]]) {
     const response = await routes.get(vegetationPath).resource(new Request(origin + vegetationPath + '?modelId=1&versionId=1' + query))
     assert.equal(response.status, 200)
@@ -526,7 +526,7 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   }
 
   const v2 = await upload('v2')
-  assert.equal(bindings.hasBindings(1, v2, 'terrain'), false)
+  assert.equal(await bindings.hasBindings(1, v2, 'terrain'), false)
   assert.match((await api(path, 'DELETE', { expectRevision: model.revision }, 409)).message, /植被绑定/)
   await api(path + '/current-version', 'PUT', { versionId: v1, expectRevision: model.revision })
   await ground.dispose()
@@ -534,8 +534,8 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   assert.equal(historical.glbUrl, null)
   assert.equal(historical.meshes[0].presetId, terrainPreset)
   await bind('terrain', null, 409)
-  assert.ok(bindings.hasBindings(9757, 9764))
-  assert.ok(bindings.resolve(9757, 9764).meshes.some(mesh => mesh.presetId))
+  assert.ok(await bindings.hasBindings(9757, 9764))
+  assert.ok((await bindings.resolve(9757, 9764)).meshes.some(mesh => mesh.presetId))
 
   // Reload both plugins from their own SQLite files, with the dependency mounted first this time.
   await veg.dispose()
@@ -569,8 +569,8 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
     await Promise.race([queued.promise, competingBind.then(() => assert.fail('地形绑定未进入模型互斥区'))])
   } finally { resume.resolve() }
   await Promise.all([deletion, competingBind])
-  assert.equal(ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
-  assert.ok(ctx.get('tunnelSceneVegetation').hasBindings(1, 1, 'assets'))
+  assert.equal(await ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
+  assert.ok(await ctx.get('tunnelSceneVegetation').hasBindings(1, 1, 'assets'))
 })
 
 test('地形在线时可解绑已切换版本或植被离线期间被删地形的悬空绑定，并暴露 terrainOnline 状态', async t => {
@@ -1011,7 +1011,7 @@ for (const driver of ['SQLite', 'PostgreSQL']) {
     } finally { allowBind.resolve() }
     assert.equal(await binding, 200)
     assert.match((await a.api(modelPath, 'DELETE', { expectRevision: revision }, 409)).message, /植被绑定/)
-    assert.equal(guard.hasTerrainBindings(model.id), true)
+    assert.equal(await guard.hasTerrainBindings(model.id), true)
     holdBind.mock.restore()
     assert.equal(await bind(null), 200)
 
@@ -1033,7 +1033,7 @@ for (const driver of ['SQLite', 'PostgreSQL']) {
     } finally { allowDelete.resolve() }
     await deletion
     assert.equal((await service.listPublishedModels()).some(row => row.modelId === model.id), false)
-    for (const host of [a, b]) assert.equal(host.ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
+    for (const host of [a, b]) assert.equal(await host.ctx.get('tunnelSceneVegetation').hasTerrainBindings(model.id), false)
   })
 
   test(driver + ' 双宿主清理从未绑定的容器也会使另一宿主的在途保存失效', options, async t => {
@@ -1238,7 +1238,7 @@ test('PostgreSQL 两个进程共享地形：SQLite 植被写入等待超过空�
     assert.equal(response.status, 200)
     const committed = await response.json()
     const service = ctx.get('tunnelSceneVegetation')
-    assert.equal(service.hasTerrainBindings(model.id), true)
+    assert.equal(await service.hasTerrainBindings(model.id), true)
     await waitForDatabase(async () => (await pool.query(
       'SELECT pending_claim FROM tunnel_view.terrain_models WHERE id = $1', [model.id])).rows[0].pending_claim === null,
     'writer did not release the settled claim after reconnecting')
@@ -1246,7 +1246,7 @@ test('PostgreSQL 两个进程共享地形：SQLite 植被写入等待超过空�
     assert.ok((await api()).data.models.some(row => row.id === model.id))
     assert.equal((await bind(committed.revision, null)).status, 200)
     await api(path, 'DELETE', { expectRevision })
-    assert.equal(service.hasTerrainBindings(model.id), false)
+    assert.equal(await service.hasTerrainBindings(model.id), false)
     assert.equal((await api()).data.models.some(row => row.id === model.id), false)
   } finally { sqlite.close(); await writer.close(); await pool.end() }
 })

@@ -95,7 +95,7 @@ test('正式场景按实际版本和内容摘要装配普通林带模型', async
     ({ modelId: input.modelId, versionId: input.versionId, assetKey, url: '/test', bytes: 100 }))
   ctx.provide(sceneAssetsService, { resolve: async () => [{ assets: rows, issues: [] }] })
   let reads = 0
-  ctx.provide(vegetationService, { hasBindings: () => true, resolve() { reads++; return input } })
+  ctx.provide(vegetationService, { hasBindings: async () => true, async resolve() { reads++; return input } })
   await ctx.plugin(formalPlugin, { stateFile: ':memory:' }).await()
   const response = await routes.get('/twin/api/formal-scene').resource(new Request('http://localhost/twin/api/formal-scene?layout=layout-overview'))
   assert.equal(response.status, 200)

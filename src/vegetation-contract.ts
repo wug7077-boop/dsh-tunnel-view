@@ -91,10 +91,29 @@ export interface VegetationView extends VegetationSnapshot {
   }
 }
 
+export interface VegetationInstance {
+  id: string
+  name: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface VegetationContainerBinding {
+  containerId: string
+  instanceId: string
+  enabled: boolean
+  revision: number
+  updatedAt: string
+  containerGeneration: string | null
+}
+
 export interface SceneVegetationService {
-  hasBindings(modelId: number, versionId: number, assetSource?: VegetationAssetSource): boolean
-  /** IDs belong to the selected directory. Omitted source selects the asset library. */
-  resolve(modelId: number, versionId: number, assetSource?: VegetationAssetSource): VegetationView | null
+  hasBindings(modelId: number, versionId: number, assetSource?: VegetationAssetSource, instanceId?: string): Promise<boolean>
+  resolve(modelId: number, versionId: number, assetSource?: VegetationAssetSource, instanceId?: string): Promise<VegetationView | null>
+  hasBindingsForContainer(containerId: string, modelId: number, versionId: number, assetSource?: VegetationAssetSource, containerGeneration?: string): Promise<boolean>
+  resolveForContainer(containerId: string, modelId: number, versionId: number, assetSource?: VegetationAssetSource, containerGeneration?: string): Promise<VegetationView | null>
+  hasTerrainBindings(modelId: number): Promise<boolean>
 }
 
 // 植被插件提供；正式大屏与植被管理按需读取，未装配时为 undefined。

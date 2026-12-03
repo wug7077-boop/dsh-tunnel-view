@@ -16,6 +16,7 @@ export const inject = ['webServer']
 export interface Config {
   snapshotFile?: string
   acceptanceEnablePresetIds?: string[]
+  storageConfigFile?: string
   stateFile?: string
 }
 
@@ -26,7 +27,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const defaultName = config?.snapshotFile ? 'vegetation-' + createHash('sha256').update(config.snapshotFile).digest('hex').slice(0,16) + '.sqlite' : 'vegetation.sqlite'
   const stateFile = config?.stateFile ?? join(defaultRoot, 'data', defaultName)
   if (stateFile !== ':memory:' && !isAbsolute(stateFile)) throw new Error('vegetation.stateFile 需要绝对路径。')
-  const service = await openVegetationStore(stateFile, file, config?.acceptanceEnablePresetIds ?? [])
+  const service = await openVegetationStore({ storageConfigFile: config?.storageConfigFile, stateFile }, file, config?.acceptanceEnablePresetIds ?? [])
   ctx.effect(() => service.close)
   registerVegetationAdminPages(ctx)
   registerVegetationVocabulary(ctx)
@@ -36,7 +37,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     scope.effect(() => scope.tunnelTerrain.registerReferenceGuard({
       id: 'vegetation',
       async hasReferences(modelId) {
-        return service.hasTerrainBindings(modelId) ? '地形模型仍有植被绑定，请先解除绑定。' : null
+        return await service.hasTerrainBindings(modelId) ? '地形模型仍有植被绑定，请先解除绑定。' : null
       },
     }))
   }).await()
@@ -51,7 +52,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
     const assetSource = query.get('source') ?? 'assets'
     if (query.getAll('source').length > 1 || !isVegetationAssetSource(assetSource))
       return Response.json({ error: 'source 须为 assets 或 terrain。' }, { status: 400 })
-    const result = service.resolve(ids[0], ids[1], assetSource)
+    const result = await service.resolve(ids[0], ids[1], assetSource)
     if (!result) return Response.json({ error: '该模型版本没有植被快照。' }, { status: 404 })
     return Response.json(result, { headers: { 'cache-control': 'no-store' } })
   }))
