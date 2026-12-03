@@ -44,7 +44,7 @@ test('管理事务按修订和发布面核对，重启后保留草稿字段和�
   assert.equal(state.models.flatMap(m => m.meshes).filter(m => m.presetId).length, 7)
   const reference = state.presets.find(row => row.id === right.presetId)
   assert.equal(reference.config.enabled, false)
-  assert.equal(ctx.get('tunnelSceneVegetation').resolve(model.modelId, model.versionId).presets.find(p => p.id === right.presetId).config.enabled, true)
+  assert.equal((await ctx.get('tunnelSceneVegetation').resolve(model.modelId, model.versionId)).presets.find(p => p.id === right.presetId).config.enabled, true)
   const config = structuredClone(reference.config)
   config.trees.controls = { futureControl: 0.125 }
   config.futureExtension = { custom: [1, '叶片'] }
@@ -72,7 +72,7 @@ test('管理事务按修订和发布面核对，重启后保留草稿字段和�
   const restarted = await read()
   assert.equal(restarted.revision, 4)
   assert.deepEqual(restarted.presets.find(p => p.id === copied.presetId).config, config)
-  const live = ctx.get('tunnelSceneVegetation').resolve(model.modelId, model.versionId)
+  const live = await ctx.get('tunnelSceneVegetation').resolve(model.modelId, model.versionId)
   assert.equal(live.presets.find(p => p.id === right.presetId).config.enabled, false)
   assert.deepEqual(live.meshes.filter(m => m.gltfNodeIndex === 71).map(m => m.presetId), [id, copied.presetId])
   assert.equal((await post(4, { ...bind, presetId: null })).revision, 5)

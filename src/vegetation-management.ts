@@ -215,7 +215,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
   }
   const snapshot = async () => {
     const [assets, terrain] = await Promise.all([published('assets'), published('terrain')])
-    const { revision, catalog } = store.read()
+    const { revision, catalog } = await store.read()
     return {
       revision,
       presets: catalog.presets,
@@ -256,13 +256,13 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
             }
             // Removing a historical reference must remain possible even after the model was deleted.
             result = input.operation === 'bind' && input.presetId === null
-              ? applyBinding(await terrain.listPublishedModels())
+              ? await applyBinding(await terrain.listPublishedModels())
               : await terrain.withModelReferenceFence(Number(modelId), async inventory => applyBinding(inventory))
           } else {
-            result = commit({ assetSource, models: await published(assetSource) })
+            result = await commit({ assetSource, models: await published(assetSource) })
           }
         } else {
-          result = commit()
+          result = await commit()
         }
         res.end(JSON.stringify(result))
       } catch (error) {
@@ -278,7 +278,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
   ctx.effect(() =>
     registerProtectedResource(ctx, adminPath + '/export', async (req) => {
       if (req.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } })
-      const { revision, catalog } = store.read()
+      const { revision, catalog } = await store.read()
       return Response.json(
         {
           kind: 'dsh.vegetation-config-export',

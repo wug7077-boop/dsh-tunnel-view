@@ -279,9 +279,9 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     for (const { modelId, versionId, assetKey } of resolved.assets) {
       const key = modelId + '/' + versionId
       if (legacyTerrain.has(modelId) || bound.has(key) || mismatched.has(key) ||
-          !vegetation?.hasBindings(modelId, versionId, 'assets')) continue
+          !vegetation || !await vegetation.hasBindings(modelId, versionId, 'assets')) continue
       // 与大屏一致：绑定引用的版本摘要对不上时只给诊断，不标成已绑定。
-      if (vegetation.resolve(modelId, versionId, 'assets')?.sha256 === assetKey) bound.add(key)
+      if ((await vegetation.resolve(modelId, versionId, 'assets'))?.sha256 === assetKey) bound.add(key)
       else {
         mismatched.add(key)
         resolved.issues.push({ modelId, message: '植被绑定引用的模型摘要与当前资产不一致。' })
@@ -330,10 +330,10 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
           for (const geometry of slot.geometries) {
             const { modelId, versionId, assetSource = 'assets' } = geometry
             if (assetSource !== 'assets' && assetSource !== 'terrain') continue
-            if (!vegetation.hasBindings(modelId, versionId, assetSource)) continue
+            if (!await vegetation.hasBindings(modelId, versionId, assetSource)) continue
             const key = vegetationModelKey({ modelId, versionId, assetSource })
             if (!inputs.has(key)) {
-              const value = vegetation.resolve(modelId, versionId, assetSource)
+              const value = await vegetation.resolve(modelId, versionId, assetSource)
               inputs.set(key, value)
               if (value?.presets.some(preset => preset.config.enabled && value.meshes.some(mesh => mesh.presetId === preset.id))) enabled.add(key)
             }

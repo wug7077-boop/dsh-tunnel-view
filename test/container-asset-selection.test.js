@@ -255,8 +255,8 @@ test('清单标出带植被绑定的模型，绑定引用的版本摘要对不�
   const { api, board, ctx } = await setup(t)
   // 闸机与装饰灯都有绑定，但只有装饰灯的绑定指向当前生效的版本。
   ctx.provide(vegetationService, {
-    hasBindings: (modelId, versionId) => versionId === modelId + 900,
-    resolve: modelId => ({ sha256: modelId === 103 ? String(modelId).padStart(64, '0') : 'stale', meshes: [], presets: [] }),
+    hasBindings: async (modelId, versionId) => versionId === modelId + 900,
+    resolve: async modelId => ({ sha256: modelId === 103 ? String(modelId).padStart(64, '0') : 'stale', meshes: [], presets: [] }),
   })
   const preview = await api(route + '/preview', 'POST', { id: 'scene-s1', spaceIds: null })
   assert.deepEqual(preview.models.map(row => [row.modelId, row.vegetationBound]), [[101, undefined], [103, true]])

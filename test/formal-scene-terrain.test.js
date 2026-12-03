@@ -92,8 +92,8 @@ test('同号工程与地形来自各自的服务，地形版本、位姿、网�
   registerTerrainContributor(board.ctx, { async resolveForContainer(id) { assert.equal(id, 'scene-s0'); return current } })
   const lookups = []
   board.ctx.provide('tunnelSceneVegetation', {
-    hasBindings(...ids) { lookups.push(ids); return true },
-    resolve(modelId, versionId, assetSource) {
+    async hasBindings(...ids) { lookups.push(ids); return true },
+    async resolve(modelId, versionId, assetSource) {
       return { modelId, versionId, assetSource, sha256: assetSource === 'terrain' ? sha256 : 'model-5',
         meshes: [{ presetId: assetSource }], presets: [{ id: assetSource, config: { enabled: assetSource === 'terrain' } }] }
     },

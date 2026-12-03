@@ -16,7 +16,7 @@ const terrainPrivate = [terrain, 'src/terrain-store.ts', 'src/terrain-storage.ts
 const vegetation = 'src/vegetation-plugin.ts'
 const pluginManager = 'src/plugin-manager-plugin.ts'
 const dictionaries = 'src/dictionaries-plugin.ts'
-const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
+const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-tables.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
 const viewportInteractionPrivate = [viewportInteraction, 'src/viewport-interaction-store.ts', 'src/viewport-interaction-detail-diagrams.ts']
 const lineRules = ['chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
@@ -39,7 +39,7 @@ const srcLayers = new Map([
   ...[formal, 'src/formal-scene.ts', 'src/formal-scene-store.ts', 'src/scene-space-bindings.ts', 'src/assembly-target.ts',
     'src/formal-scene-tools.ts', 'src/formal-viewport-clients.ts', 'src/formal-dialogue-capabilities.ts'].map(m => [m, 'L3:formal']),
   ...[verification, 'src/scene-verification.ts', 'src/scene-stage.ts', 'src/scene-presets.ts'].map(m => [m, 'L3:verification']),
-  ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
+  ...[vegetation, 'src/vegetation-store.ts', 'src/vegetation-tables.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts', 'src/vegetation-vocabulary.ts']
     .map(m => [m, 'L3:vegetation']),
   [imageAdjustments, 'L3:imageAdjustments'],
   ['src/image-adjustments-store.ts', 'L3:imageAdjustments'],
