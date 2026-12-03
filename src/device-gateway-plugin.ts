@@ -94,7 +94,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   })
   ctx.effect(() => () => db.close())
   const sources = new Map((await db.list('sources')).map((row) => [row.id, row]))
-  const log = diagnostics(ctx, 'device-gateway', () => ({ sources: sources.size }))
+  const log = diagnostics(ctx, 'device-gateway', () => ({ sources: [...sources.values()].map(publicSource) }))
   const request = config.fetch ?? fetch
   const factory: DeviceDriverFactory = {
     open(address, emit) {

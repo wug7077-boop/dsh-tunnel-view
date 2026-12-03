@@ -48,7 +48,7 @@ function scenario(v: unknown) {
       profileKey: s.profileKey,
       points: Object.fromEntries(Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }])),
     }))
-  return { devices, receipt, delayMs, gatewayAcceptance: input.gatewayAcceptance ?? true }
+  return { devices, receipt: String(receipt), delayMs: Number(delayMs), gatewayAcceptance: input.gatewayAcceptance !== false }
 }
 interface SimulatorSource extends RevisionRow {
   name: string
@@ -70,7 +70,9 @@ export async function apply(ctx: Context, config: Config = {}) {
   })
   ctx.effect(() => () => db.close())
   const sources = new Map<string, { engine: SimulatedDeviceAdapter; scenario: ReturnType<typeof scenario> }>()
-  const log = diagnostics(ctx, 'device-simulator', () => ({ enabledSources: sources.size, tickMs }))
+  const log = diagnostics(ctx, 'device-simulator', async () => ({ tickMs,
+    sources: (await db.list('sources')).map(({ id, name, enabled, revision, scenario }) => ({ id, name, enabled, revision, scenario })),
+  }))
   function load(row: Awaited<ReturnType<typeof db.mutate>>) {
     sources.delete(row.id)
     if (!row.enabled) return
@@ -118,6 +120,7 @@ export async function apply(ctx: Context, config: Config = {}) {
                 } catch {
                   success = false
                 }
+              log('模拟设备执行' + (success ? '成功' : '失败') + '，回执模式 ' + source.scenario.receipt)
               if (source.scenario.receipt !== 'drop')
                 emit({ ...tag, type: 'receipt', commandId: command.commandId, success })
             },

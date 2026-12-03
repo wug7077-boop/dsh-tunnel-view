@@ -42,7 +42,9 @@ test('published asset service exposes exact primitive identities from stored GLB
   const now = new Date().toISOString()
   await writeFile(join(dataDir, 'catalog.json'), JSON.stringify({
     schemaVersion: 1, nextId: 100,
-    templates: [], placements: [], spaces: [],
+    templates: [{ id: 6, modelId: 1, name: 'Test canopy', createdAt: now, codePrefix: null, isDecorative: false,
+      modules: [{ moduleKey: 'leaf', name: 'Canopy', meshNodeIds: [31], meshPaths: ['Canopy'], resourceVersionId: 11,
+        pivot: [1,2,3], axis: [0,0,1], capabilities: [], revision: 3 }] }], placements: [], spaces: [],
     models: [
       { id: 1, name: 'Oak', enabled: false, tagIds: [], createdAt: now, currentVersionId: 11, revision: 1 },
       { id: 2, name: 'Unpublished', enabled: true, tagIds: [], createdAt: now, currentVersionId: null, revision: 1 },
@@ -62,6 +64,12 @@ test('published asset service exposes exact primitive identities from stored GLB
   assert.deepEqual(second, inventory)
   assert.equal(opens, 1)
   assert.equal(inventory.length, 1)
+  const [snapshot] = await service.readModuleSnapshots([6, 404])
+  assert.deepEqual(snapshot.modules, [{ moduleKey: 'leaf', meshPaths: ['Canopy'], resourceVersionId: 11, pivot: [1,2,3], axis: [0,0,1], revision: 3 }])
+  assert.equal(snapshot.published.sha256, 'confirmed-sha')
+  assert.deepEqual(snapshot.published.primitives.map(p => [p.meshPath, p.gltfNodeIndex, p.gltfMeshIndex, p.primitiveIndex]),
+    [['Canopy',3,4,0], ['Canopy',3,4,1], ['Canopy',3,4,2]])
+  assert.equal(opens, 1)
   assert.deepEqual(inventory[0], {
     modelId: 1, modelName: 'Oak', versionId: 11, version: 'v2', sha256: 'confirmed-sha',
     filePath: 'glb/11', fileSize: bytes.length, glbUrl: '/twin/api/model-versions/assets/11',
