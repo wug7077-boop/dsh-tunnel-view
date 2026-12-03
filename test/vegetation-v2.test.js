@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { Client } from 'minio'
 import { Context } from '@deepseek-ai/cordis'
 import { databaseUrl, postgresFixture } from './helpers/postgres-store.js'
 import * as formal from 'dsh-tunnel-view/formal-scene'
@@ -276,13 +277,18 @@ test('等待复制锁时来源绑定被解除，过期复制回滚', { timeout: 
   assert.equal(after.revision, revision + 1)
 })
 
-test('PostgreSQL 和 MinIO 上传新版地形后拒绝复制旧绑定', {
-  skip: !databaseUrl || !process.env.TERRAIN_TEST_STORAGE_CONFIG,
-}, async t => {
-  const { config } = await postgresFixture(t)
+const remoteTerrain = { skip: !databaseUrl || !process.env.TERRAIN_TEST_STORAGE_CONFIG }
+
+async function terrainCopyFixture(t) {
+  const { config, database } = await postgresFixture(t)
   const settings = JSON.parse(await readFile(config.storageConfigFile))
   settings.objectStore = JSON.parse(await readFile(process.env.TERRAIN_TEST_STORAGE_CONFIG)).objectStore
   await writeFile(config.storageConfigFile, JSON.stringify(settings))
+  return { config, database, objectStore: settings.objectStore }
+}
+
+test('PostgreSQL 和 MinIO 上传新版地形后拒绝复制旧绑定', remoteTerrain, async t => {
+  const { config } = await terrainCopyFixture(t)
   await t.test('地形复制事务', async child => {
     const terrain = await openTerrainStore(config)
     child.after(async () => {
@@ -302,6 +308,75 @@ test('PostgreSQL 和 MinIO 上传新版地形后拒绝复制旧绑定', {
       const model = (await terrain.snapshot()).models.find(m => m.id === low.modelId)
       await upload(model, 'v2')
     })
+  })
+})
+
+test('复制持有 A 的引用锁并等待 B 时，另一连接无法发布或切换 A 的版本', remoteTerrain, async t => {
+  const { config, database, objectStore } = await terrainCopyFixture(t)
+  await t.test('两次读取的当前版本必须同时有效', async child => {
+    const reader = await openTerrainStore(config)
+    child.after(() => reader.close())
+    const writer = await openTerrainStore(config)
+    child.after(async () => {
+      try {
+        for (const model of (await writer.snapshot()).models) await writer.deleteModel(model.id, model.revision)
+      } finally { await writer.close() }
+    })
+    const { ctx, get, write } = await host(child, { formalOnline: false, storage: config })
+    const service = ctx.get('tunnelTerrain')
+    service.withModelReferenceFence = (id, run) => reader.withModelReferenceFence(id, run)
+    const bytes = minimalGlb()
+    const reserve = (model, version) => writer.reserve(model.id, {
+      version, fileName: 'ground.glb', fileSize: bytes.length, expectRevision: model.revision,
+    })
+    const upload = slot => writer.upload(slot.versionId, slot.uploadToken, [bytes])
+    const a0 = await upload(await reserve(await writer.createModel('A'), 'v0'))
+    const a1 = await upload(await reserve(a0.model, 'v1'))
+    const b1 = await upload(await reserve(await writer.createModel('B'), 'v1'))
+    const presetId = (await get('/presets')).presets[0].id
+    const source = await write('/instances', 'POST', { name: 'source' })
+    const bindings = (await reader.listPublishedModels()).map(m => ({
+      target: target({ ...m, assetSource: 'terrain' }, m.meshes[0]), presetId,
+    }))
+    await write('/instances/' + source.id + '/bindings', 'PUT', { bindings })
+    const b2 = await upload(await reserve(b1.model, 'v2'))
+    const a2 = await reserve(a1.model, 'v2')
+    const slot = () => database.query('SELECT object_key FROM tunnel_view.terrain_versions WHERE id = $1', [a2.versionId])
+    const [{ object_key: failedKey }] = (await slot()).rows
+    const currentVersions = async () => (await writer.snapshot()).models.map(m => m.currentVersionId)
+    assert.deepEqual(await currentVersions(), [a1.versionId, b2.versionId])
+
+    const claims = []
+    const versionsAtClaim = []
+    let publication, versionSwitch
+    service.withModelReferenceFence = (id, run) => reader.withModelReferenceFence(id, async inventory => {
+      claims.push(id)
+      if (id === a1.model.id) {
+        // Perform both competing writes after copy reads A and before it acquires B.
+        publication = await upload(a2).then(() => 'published', error => error.status)
+        versionSwitch = await writer.switchVersion(id, a0.versionId, a2.revision)
+          .then(() => 'switched', error => error.status)
+        versionsAtClaim.push(await currentVersions())
+        await writer.switchVersion(b1.model.id, b1.versionId, b2.model.revision)
+      } else {
+        versionsAtClaim.push(await currentVersions())
+      }
+      return run(inventory)
+    })
+    const copy = await write('/instances', 'POST', { name: 'copy', copyFromInstanceId: source.id })
+    assert.equal(publication, 409)
+    assert.equal(versionSwitch, 409)
+    assert.deepEqual(claims, [a1.model.id, b1.model.id])
+    assert.deepEqual(versionsAtClaim, [[a1.versionId, b2.versionId], [a1.versionId, b1.versionId]])
+    const refs = await ctx.get('tunnelSceneVegetation').activeTerrainBindings(copy.id)
+    assert.deepEqual(refs.map(ref => ref.versionId), [a1.versionId, b1.versionId])
+
+    assert.equal((await slot()).rowCount, 0)
+    await assert.rejects(new Client(objectStore).statObject(objectStore.bucket, failedKey), { code: 'NotFound' })
+    await assert.rejects(upload(a2), { status: 404 })
+    const retry = await reserve({ ...a1.model, revision: a2.revision }, 'v2')
+    await upload(retry)
+    assert.deepEqual(await currentVersions(), [retry.versionId, b1.versionId])
   })
 })
 
