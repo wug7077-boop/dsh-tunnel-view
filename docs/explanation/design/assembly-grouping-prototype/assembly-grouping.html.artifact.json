@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "装配分组",
+  "entry": "assembly-grouping.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "workbench.css",
+    "assembly-management.css",
+    "assembly-grouping.css"
+  ],
+  "createdAt": "2026-12-03T12:19:52.121Z",
+  "updatedAt": "2026-12-03T12:19:52.121Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "metadata": {
+    "brief": {
+      "text": "在装配管理页增加可变装配分组：左面板分组下拉与管理入口、分组管理弹窗、编辑分组弹窗（自定义层级、节点树、手动勾选设备）",
+      "assumptions": [
+        "沿用现有装配管理页壳层与样式，workbench.css 与 assembly-management.css 原样复用",
+        "分组弹窗桌面为宽弹窗，窄屏全屏",
+        "层级最后一层是设备层，设备勾到倒数第二层的节点下",
+        "合成数据：一台单体、两条线路、每线三个段、每线六台风机"
+      ]
+    }
+  }
+}

@@ -106,6 +106,8 @@
 
 业务对象类型目录可选并入[数据字典](#数据字典插件)：设备类型与设施与构件类型里启用的条目各对应一条类型行，排在自定义类型之前。
 
+动态装配分组保存在独立的 `management.dataDir/assembly-groupings.json`（本地）或 `tunnel_view.assembly_groupings`（PostgreSQL，单行 `id = 1`，行级 `revision` 乐观锁）；不并入资产目录 JSONB，也不复用其咨询锁。每个分组自带层数与每层名称、节点树和按摆放 ID 勾选的设备；最后一层是设备层，设备只能挂在倒数第二层的节点下。受保护接口 `/twin/api/assembly-groupings` 提供列表、详情、新建、按修订更新和删除；详情把设备 ID 解析为摆放名称，已删除的摆放标记 `missing`，不静默丢弃。写操作按 `assembly-groupings.json` 的目录串行写入或 PG 行级修订冲突返回 409，成功后通过装配事件流发布 `{ kind: 'grouping' }`。数据库后端需要建表权限，或由部署先建表并授予读写权限。 [装配管理界面](../../README.md#装配管理) · [动态分组底稿](../../docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html)
+
 ## 数据字典插件
 
 `dsh-tunnel-view/dictionaries` 依赖 `webServer`，按 profile 显式装配，拥有菜单页 `/twin/dictionaries`（「系统管理 → 数据字典」）。它不需要资产、线路域或其它业务插件，可以单独装配，也可在插件管理页启停。主包的 `cordis.patch.yml` 随 bundle 装配，条目 ID 为 `tunnel-dictionaries`；自定义装配的 Profile 可加入下面的条目。

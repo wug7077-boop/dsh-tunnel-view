@@ -59,7 +59,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
       { title: '网格目录', path: '/twin/models#/mesh-manager' },
     ],
     api: ['/twin/api/meta-models', '/twin/api/models', '/twin/api/model-versions', '/twin/api/tags',
-      '/twin/api/spaces', '/twin/api/engineering-objects', '/twin/api/business-objects'],
+      '/twin/api/spaces', '/twin/api/engineering-objects', '/twin/api/business-objects', '/twin/api/assembly-groupings'],
     configuration: 'dataDir 指定数据目录，storageConfigFile 指定对象存储与数据库，spaceSeed 可初始化空间。',
     bootstrap: '请在 Profile 中指定资产数据目录，并核对主插件的 modules.assets，避免重复装配。',
   },
