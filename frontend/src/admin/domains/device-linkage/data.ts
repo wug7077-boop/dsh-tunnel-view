@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { apiClient, resolveApiUrl } from '@shared/api/client'
-import { engineeringBusinessApi, subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
+import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
 import type {
   BusinessInstanceSummary,
   EngineeringObjectDetail,
@@ -108,7 +108,7 @@ export function useProjection(scope: string) {
       seq = -1
       receivedStream = true
       commit('配置已变更，等待新快照')
-      if (scope === 'view=summary') void client.invalidateQueries({ queryKey: ['linkage', 'config'] })
+      if (scope === 'view=summary') void client.invalidateQueries({ queryKey: ['linkage'] })
     })
     stream.addEventListener('disabled', () => {
       stream.close()
@@ -191,14 +191,14 @@ async function list(signal: AbortSignal): Promise<Entry[]> {
   return entries
 }
 export function useDirectory() {
-  const client = useQueryClient()
-  const directory = useQuery({ queryKey: ['linkage', 'directory'], queryFn: ({ signal }) => list(signal) })
+  // Keep HTTP/1.1 connections available for the formal board and assembly detail
+  // when operators open all three. Only hot summary/detail views need SSE.
+  const directory = useQuery({
+    queryKey: ['linkage', 'directory'],
+    queryFn: ({ signal }) => list(signal),
+    refetchInterval: 30000,
+    refetchIntervalInBackground: false,
+  })
   const settings = useQuery({ queryKey: ['linkage', 'config'], queryFn: ({ signal }) => config(signal) })
-  useEffect(() => {
-    const refresh = () => {
-      void client.invalidateQueries({ queryKey: ['linkage'] })
-    }
-    return subscribeEngineeringAssembly(refresh, refresh)
-  }, [client])
   return { directory, settings }
 }
