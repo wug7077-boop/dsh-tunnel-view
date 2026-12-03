@@ -27,6 +27,7 @@ import {
 } from './plugin-storage.js'
 import {
   createVegetationTables,
+  sqliteVegetationColumns,
   vegetationTables,
   directoryLayout,
   readDirectoryLayout,
@@ -144,7 +145,10 @@ async function readCutoverSource(file: string): Promise<CutoverSource | undefine
     const directoryExists = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(localTables.directory)
     if (directoryExists && sqlite.prepare(`SELECT 1 FROM ${localTables.directory} WHERE id=1`).get()) {
       const keys = Object.keys(localTables) as (keyof typeof localTables)[]
-      return { normalized: keys.map(key => ({ key, rows: sqlite.prepare(`SELECT * FROM ${localTables[key]}`).all() })) }
+      return { normalized: keys.map(key => {
+        const columns = key === 'models' || key === 'meshes' ? sqliteVegetationColumns[key] : '*'
+        return { key, rows: sqlite.prepare(`SELECT ${columns} FROM ${localTables[key]}`).all() }
+      }) }
     }
     return { legacy: sqlite.prepare(legacyTable).get() && sqlite.prepare(legacyState).get() }
   } finally {
@@ -206,6 +210,8 @@ function validateMeshInput(mesh: MeshInput) {
 }
 type Recipe = Pick<VegetationPreset, 'name' | 'config'>
 type ModelKey = Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>
+// Type the parameters explicitly so legacy PostgreSQL INTEGER columns can compare the full input range.
+const meshKeyFilter = 'gltf_node_index=CAST(? AS BIGINT) AND gltf_mesh_index=CAST(? AS BIGINT) AND primitive_index=CAST(? AS BIGINT)'
 const keyFilter = 'asset_source=? AND model_id=? AND version_id=?'
 
 export async function openVegetationStore(
@@ -215,6 +221,8 @@ export async function openVegetationStore(
 ) {
   const db = await openPluginStorage(await resolvePluginStorage(config))
   const t = vegetationTables(db.remote)
+  const meshColumns = db.remote ? '*' : sqliteVegetationColumns.meshes
+  const modelColumns = db.remote ? '*' : sqliteVegetationColumns.models
   const enabled = [...new Set(enabledPresetIds)]
   const directory = async (q: Query) => (await q(`SELECT * FROM ${t.directory} WHERE id=1`))[0]
   try {
@@ -320,7 +328,7 @@ export async function openVegetationStore(
   const loadPresets = (q: Query) => q(`SELECT * FROM ${t.presets} ORDER BY position,id`)
   async function state(q: Query, id: string) {
     const row = await directory(q)
-    const meshRows = await q(`SELECT * FROM ${t.meshes} WHERE instance_id=? ORDER BY position,mesh_node_id`, [id])
+    const meshRows = await q(`SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? ORDER BY position,${t.meshes}.mesh_node_id`, [id])
     const positions = new WeakMap<object, number>()
     const groups = new Map<string, VegetationMesh[]>()
     const rowKey = (r: Row) =>
@@ -338,7 +346,7 @@ export async function openVegetationStore(
     }
     const models = []
     const hashes = new Map<string, string>()
-    for (const r of await q(`SELECT * FROM ${t.models} ORDER BY position,asset_source,model_id,version_id`)) {
+    for (const r of await q(`SELECT ${modelColumns} FROM ${t.models} ORDER BY position,asset_source,${t.models}.model_id,${t.models}.version_id`)) {
       const key = rowKey(r)
       if (!groups.has(key) && !(id === 'default' && r.default_model)) continue
       const model = decodeModel(r, groups.get(key) ?? [])
@@ -429,7 +437,7 @@ export async function openVegetationStore(
       const [last] = await q(`SELECT MAX(position) AS pos FROM ${t.models}`)
       await putModel(q, t, model, Number(last.pos ?? -1) + 1, model.sha256, id === 'default')
     }
-    const siblings = await q(`SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter}`, [id, ...modelIdentity(model)])
+    const siblings = await q(`SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter}`, [id, ...modelIdentity(model)])
     const current = siblings.find(row =>
       safeInt(row.gltf_node_index, 'gltf_node_index') === mesh.gltfNodeIndex &&
       safeInt(row.primitive_index, 'primitive_index') === mesh.primitiveIndex)
@@ -541,7 +549,7 @@ export async function openVegetationStore(
           for (const mesh of old.meshes)
             if (!remaining.has(meshIdentity(mesh).join('/')))
               await q(
-                `DELETE FROM ${t.meshes} WHERE instance_id='default' AND ${keyFilter} AND gltf_node_index=? AND gltf_mesh_index=? AND primitive_index=?`,
+                `DELETE FROM ${t.meshes} WHERE instance_id='default' AND ${keyFilter} AND ${meshKeyFilter}`,
                 [...modelIdentity(old), ...meshIdentity(mesh)]
               )
         }
@@ -639,7 +647,7 @@ export async function openVegetationStore(
       change(async (q, rev) => {
         validateMeshInput(mesh)
         const [r] = await q(
-          `SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND gltf_node_index=? AND gltf_mesh_index=? AND primitive_index=?`,
+          `SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND ${meshKeyFilter}`,
           [id, ...modelIdentity(model), ...meshIdentity(mesh)]
         )
         const current = r && decodeMesh(r)

@@ -16,6 +16,17 @@ export function vegetationTables(remote: boolean) {
 }
 type Tables = ReturnType<typeof vegetationTables>
 
+// node:sqlite otherwise converts INTEGER to Number before the domain range check can run.
+const integerText = (columns: string[]) => columns.map(c => `CAST(${c} AS TEXT) AS ${c}`).join(',')
+const modelIds = integerText(['model_id', 'version_id'])
+export const sqliteVegetationColumns = {
+  models: `asset_source,${modelIds},model_name,version,file_path,${integerText(['file_size'])},sha256,
+    mesh_pattern,source_sha256,position,layout,default_model`,
+  meshes: `instance_id,asset_source,${modelIds},${integerText(['gltf_node_index', 'gltf_mesh_index', 'primitive_index',
+    'mesh_node_id', 'vertex_count', 'triangle_count'])},name,glb_node_path,material_preset_id,
+    binding_source,preset_id,revision,updated_at,position,layout`,
+}
+
 export async function createVegetationTables(q: Query, t: Tables, remote: boolean) {
   const json = remote ? 'JSONB' : 'TEXT'
   await q(`CREATE TABLE IF NOT EXISTS ${t.presets} (

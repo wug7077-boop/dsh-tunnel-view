@@ -236,13 +236,61 @@ test('SQLite 与 PostgreSQL 在迁移前后均完整保留网格安全整数', {
   await assert.rejects(remote.listInstanceModels(localId), /vertex_count.*safe integer/)
 })
 
+const meshIntegerColumns = ['mesh_node_id', 'gltf_node_index', 'gltf_mesh_index', 'primitive_index', 'vertex_count', 'triangle_count']
+
+test('SQLite 读取持久化的越界整数时报告列名，修正后可重读', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vegetation-unsafe-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const stateFile = join(dir, 'state.sqlite')
+  const store = await openVegetationStore({ stateFile }, fixture)
+  const sqlite = new DatabaseSync(stateFile)
+  try {
+    const expected = await store.read()
+    for (const column of [...meshIntegerColumns, 'file_size']) {
+      const table = column === 'file_size' ? 'vegetation_models' : 'vegetation_instance_mesh_bindings'
+      const row = sqlite.prepare(`SELECT rowid, ${column} AS original FROM ${table} LIMIT 1`).get()
+      const update = sqlite.prepare(`UPDATE ${table} SET ${column}=? WHERE rowid=?`)
+      update.run(9007199254740992n, row.rowid)
+      await assert.rejects(store.read(), { status: 400, message: new RegExp('^' + column + ' must be a safe integer') })
+      update.run(row.original, row.rowid)
+    }
+    assert.deepEqual(await store.read(), expected)
+  } finally {
+    sqlite.close()
+    await store.close()
+  }
+})
+
+test('SQLite 持久化的越界网格计数阻止 PostgreSQL 迁移，修正后可重试', { skip: !databaseUrl }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vegetation-unsafe-cutover-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const stateFile = join(dir, 'state.sqlite')
+  const local = await openVegetationStore({ stateFile }, fixture)
+  let expected
+  try { expected = await local.read() } finally { await local.close() }
+  const pg = await postgresFixture(t)
+  const open = () => openVegetationStore({ ...pg.config, stateFile }, join(dir, 'missing.json'))
+  const sqlite = new DatabaseSync(stateFile)
+  try {
+    const row = sqlite.prepare('SELECT rowid, vertex_count FROM vegetation_instance_mesh_bindings LIMIT 1').get()
+    const update = sqlite.prepare('UPDATE vegetation_instance_mesh_bindings SET vertex_count=? WHERE rowid=?')
+    update.run(9007199254740992n, row.rowid)
+    await assert.rejects(open(), { status: 400, message: /^vertex_count must be a safe integer/ })
+    update.run(row.vertex_count, row.rowid)
+  } finally { sqlite.close() }
+  const remote = await open()
+  pg.stores.push(remote)
+  assert.deepEqual(await remote.read(), expected)
+})
+
 test('PostgreSQL 旧网格列的运行账户可读写，所有者扩容后可重试越界绑定', { skip: !databaseUrl }, async t => {
   const pg = await postgresFixture(t)
   const config = { ...pg.config, stateFile: ':memory:' }
   const seed = await openVegetationStore(config, fixture)
   await seed.close()
   const table = 'tunnel_view.vegetation_instance_mesh_bindings'
-  await pg.database.query('ALTER TABLE ' + table + ' ALTER COLUMN mesh_node_id TYPE INTEGER')
+  const resize = type => pg.database.query('ALTER TABLE ' + table + ' ' + meshIntegerColumns.map(c => `ALTER COLUMN ${c} TYPE ${type}`).join(', '))
+  await resize('INTEGER')
   const runtime = await openVegetationStore({ ...config, ...await pg.runtimeConfig() }, fixture)
   pg.stores.push(runtime)
   const { catalog } = await runtime.read()
@@ -250,9 +298,14 @@ test('PostgreSQL 旧网格列的运行账户可读写，所有者扩容后可重
   const id = (await runtime.createInstance('扩容')).id
   const bind = meshNodeId => runtime.setInstanceMeshBinding(id, model, { ...model.meshes[0], meshNodeId })
   await bind(2147483647)
+  for (const field of ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']) {
+    await assert.rejects(runtime.forkPresetAndBind(id, model, {
+      ...model.meshes[0], [field]: 2147483648,
+    }, catalog.presets[0]), { status: 409, message: '此面的原绑定已变化。' })
+  }
   await assert.rejects(bind(2147483648), { status: 503 })
   assert.equal((await runtime.listInstanceModels(id))[0].meshes[0].meshNodeId, 2147483647)
-  await pg.database.query('ALTER TABLE ' + table + ' ALTER COLUMN mesh_node_id TYPE BIGINT')
+  await resize('BIGINT')
   await bind(2147483648)
   assert.equal((await runtime.listInstanceModels(id))[0].meshes[0].meshNodeId, 2147483648)
 })
