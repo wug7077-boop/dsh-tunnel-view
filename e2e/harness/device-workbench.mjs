@@ -120,7 +120,15 @@ export async function compareScreens(browser, work, assembly, info) {
           measurements.push({ name, surface, width, height, ...metrics })
           const card =
             target === ref ? target.locator('.phys') : target.getByRole('region', { name: '物理实时状态' })
-          if (name === 'assembly-status-card') await card.scrollIntoViewIfNeeded()
+          if (name === 'assembly-status-card') {
+            await card.scrollIntoViewIfNeeded()
+            const manual = target === ref ? target.locator('.manual') : target.getByRole('region', { name: '业务状态', exact: true })
+            const above = await manual.boundingBox()
+            const below = await card.boundingBox()
+            expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
+            expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
+              .toBe('rgb(242, 247, 252)')
+          }
           await recordShot(info, name + '-' + surface + '-' + width, await target.screenshot())
         }
       }
