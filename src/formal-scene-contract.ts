@@ -27,6 +27,7 @@ export interface FormalContainerModelRef {
 
 /** 正式场景插件发布的只读容器目录；依赖它的插件经此取容器，不读取正式场景的目录文件。 */
 export interface FormalContainerDirectoryService {
+  resolvePlacementIds?(containerId: string): Promise<number[] | null>
   resolveContainerModels?(containerId: string): Promise<{ containerId: string; generation?: string; models: FormalContainerModelRef[] } | null>
   /** 写入正式绑定期间，与所有宿主的容器删除和重建互斥。 */
   withBindingWrite?(save: () => Promise<void>): Promise<void>

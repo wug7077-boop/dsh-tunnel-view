@@ -44,3 +44,11 @@ await build({
   outdir: 'dist/web/environment', bundle: true, minify: true, format: 'esm', target: 'es2022',
   loader: { '.html': 'text', '.css': 'text' }, external: ['/twin/environment/assets/environment-editor.js'],
 })
+
+await build({
+  entryPoints: ['web/device-runtime/viewport-extension.js'], outfile: 'dist/web/device-runtime/viewport-extension.js',
+  bundle: true, minify: true, format: 'esm', target: 'es2022',
+  plugins: [{ name: 'formal-three', setup(build) {
+    build.onResolve({ filter: /^three$/ }, () => ({ path: '/twin/formal-scene/assets/three.module.min.js', external: true }))
+  } }],
+})

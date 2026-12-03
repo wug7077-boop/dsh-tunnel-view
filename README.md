@@ -575,3 +575,21 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | AI 中枢、用户驾驶舱、行业适配（10 个注册入口） | AI 中枢管理工具、审批和诊断，用户驾驶舱承载交互与操作回执，行业适配把孪生能力组合成行业查询或界面。 | 等隧道核心读链稳定后，按实际用户场景重审，通过公开接口消费隧道能力。 |
 
 旧前端构建产物、归档、工作记录、部署数据和历史工作流保留在旧仓作参考。
+
+## 装配设备实时联动
+
+装配 `dsh-tunnel-view/assets`、`dsh-tunnel-view/formal-scene` 和可选的 `dsh-tunnel-view/device-runtime` 后，在装配管理中选择已绑定到摆放的业务实例。正式容器的空间选择须包含该摆放。以下调用使用同源已认证会话，写入请求使用 JSON。路径相对 `/twin/api/device-runtime`。
+
+| 方法与路径 | 输入或结果 |
+| --- | --- |
+| GET /profiles、GET /devices | 逻辑点位与动作定义、当前物理设备及带质量和时间戳的点位 |
+| POST /devices | 例如 `{"deviceId":"fan-01","profileKey":"jet_fan"}`。可加初始 `points` |
+| PUT /bindings | `{"businessInstanceId":"17","physicalDeviceId":"fan-01","profileKey":"jet_fan","expectRevision":0,"pointMappings":{},"rule":{"meshPaths":["Fan/Impeller"],"axis":[0,0,1]}}`。替换示例实例号和模型目录路径。首次写入用 0，更新用上次读到的修订 |
+| GET /bindings、DELETE /bindings | 可按 businessInstanceId 或 placementId 查询。删除体给出 businessInstanceId、expectRevision，修订过期返回 409 |
+| POST /commands | 例如 `{"deviceId":"fan-01","action":"reverse","rpm":900}`。回执含 deviceId、seq、ts |
+| POST /points | 例如 `{"deviceId":"fan-01","points":{"fault":true}}`。点值也可写为 `{"value":false,"quality":"bad"}`；用布尔字段 online 模拟断线或恢复 |
+| GET /snapshot、GET /stream | 均接受 containerId、逗号分隔的 placementIds，两个条件取交集。SSE 首包和重连首包为 snapshot，后续 patch 携带 seq、ts 和变化的 states，heartbeat 间隔 15 秒 |
+
+默认模拟采样周期为 1000 毫秒，`tickMs: 0` 关闭自动采样。点位在 `staleMs`（默认 15000 毫秒）后过期。绑定持久化在独立 SQLite 文件或 PostgreSQL 的 `tunnel_view.device_bindings`；模拟设备和实时状态随进程重启清空。重新注册相同设备 ID 后现有绑定恢复联动。程序化装配可以通过 `adapter` 注入实现公开 `DeviceSourceAdapter` 契约的采集源。
+
+`pointMappings` 从逻辑点名映射到物理点名，省略时同名匹配。旋转规则使用模型局部坐标；默认轴为 +Z，默认轴心取目标网格联合包围盒中心。`meshPaths` 为空时选择整个摆放。实际风机应选择叶轮路径，以保持外壳静止。车道指示器优先按正反面箭头和叉号切换显隐；简化模型用材质颜色和自发光呈现状态。停机保留角度，故障闪烁，离线呈灰色。

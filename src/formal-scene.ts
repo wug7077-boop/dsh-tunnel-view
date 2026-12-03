@@ -65,7 +65,7 @@ function assemble(catalog: FormalCatalog, selection: NonNullable<ReturnType<type
     const json = JSON.stringify(value, (_, entry) => entry && typeof entry === 'object' && !Array.isArray(entry)
       ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]])) : entry)
     const fingerprint = createHash('sha256').update(json).digest('hex')
-    return [[key, { fingerprint, data: value.data, extensionModuleUrl: value.extensionModuleUrl }]]
+    return [[key, { fingerprint, data: value.data, ...(value.modelExtension ? { modelExtension: true } : {}), extensionModuleUrl: value.extensionModuleUrl }]]
   }))
   const extraBaseline = Object.assign({}, ...contributors.map(row => row.byContainer[container.id]?.baseline))
   if (!geometries.length) issues.push({ message: '当前容器未绑定工程主体且地形未启用。' })
@@ -318,9 +318,15 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
       const selection = selected.filter(row => row !== null)
       const containers = new Map(selection.map(({ container: { id, generation, definition } }) =>
         [id, { id, generation: generation ?? '', templateKind: definition.templateKind }]))
-      const [resolved, contributions] = await Promise.all([
-        selection.length ? sceneAssets().resolve(selection.map(row => row.query)) : [],
-        resolveSceneSlotContributors(ctx.get(sceneSlotContributorService, false), [...containers.keys()], { containers }),
+      const resolving = selection.length ? sceneAssets().resolve(selection.map(row => row.query)) : Promise.resolve([])
+      // Model extensions and the slot assembler must see the same asset revision.
+      const placementIds = async (id: string) => {
+        const rows = await resolving
+        return new Set(selection.flatMap(({ container }, index) => container.id === id
+          ? rows[index].assets.flatMap(asset => asset.placementId && !legacyTerrain.has(asset.modelId) ? [asset.placementId] : []) : []))
+      }
+      const [resolved, contributions] = await Promise.all([resolving,
+        resolveSceneSlotContributors(ctx.get(sceneSlotContributorService, false), [...containers.keys()], { containers, placementIds }),
       ])
       const contributors = contributions.map(({ byContainer, ...metadata }) => metadata)
       const states = new Map(contributors.map(row => [row.key, row.layoutState]))
@@ -389,7 +395,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
         { status: error instanceof HttpDomainError ? error.status : 500, headers: { 'cache-control': 'no-store' } })
     }
   }))
-  async function resolveContainerModels(containerId: string) {
+  async function containerAssets(containerId: string) {
     const { catalog, byContainer } = await store.snapshot()
     const container = catalog.containers.find(c => c.id === containerId)
     if (!container) return null
@@ -398,10 +404,22 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
       .filter(slot => slot.initial.templateId === containerId).map(slot => slot.initial.subject)
     const queries = (subjects.length ? subjects : [null]).map(subject =>
       containerQuery(catalog, container, subject, byContainer[containerId], legacy).query)
+    return { container, legacy, resolved: await sceneAssets().resolve(queries) }
+  }
+  async function resolvePlacementIds(id: string) {
+    const result = await containerAssets(id)
+    if (!result) return null
+    return [...new Set(result.resolved.flatMap(row => row.assets.flatMap(asset =>
+      !result.legacy.has(asset.modelId) && asset.placementId ? [asset.placementId] : [])))]
+  }
+  async function resolveContainerModels(containerId: string) {
+    const result = await containerAssets(containerId)
+    if (!result) return null
+    const { container, legacy, resolved } = result
     const terrain = ctx.get(sceneSlotContributorService, false)?.list().find(row => row.key === 'terrain')
     const context = { containers: new Map([[containerId, { id: containerId, generation: container.generation ?? '',
       templateKind: container.definition.templateKind }]]) }
-    const [resolved, contribution] = await Promise.all([sceneAssets().resolve(queries), terrain?.resolveForLayout([containerId], context)])
+    const contribution = await terrain?.resolveForLayout([containerId], context)
     const models = new Map<string, FormalContainerModelRef>()
     function add(assetSource: FormalContainerModelRef['assetSource'], { modelId, versionId, assetKey }: SlotGeometry) {
       const ref = { assetSource, modelId, versionId, sha256: assetKey }
@@ -411,5 +429,5 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     for (const geometry of contribution?.byContainer[containerId]?.geometries ?? []) add('terrain', geometry)
     return { containerId, generation: container.generation, models: [...models.values()] }
   }
-  return { bindings, resolveContainerModels }
+  return { bindings, resolveContainerModels, resolvePlacementIds }
 }

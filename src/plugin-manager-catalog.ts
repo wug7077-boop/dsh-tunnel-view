@@ -112,6 +112,15 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     multiInstance: true, configuration: '在插件配置项管理实例、位姿和远距弯曲，在场景容器选择实例。storageConfigFile 指定远端仓储，stateFile 指定本地 SQLite 文件，maxUploadBytes 调整单文件上限。', bootstrap: true,
   },
   {
+    id: 'device-runtime', name: '设备实时联动', entry: 'dsh-tunnel-view/device-runtime',
+    runtimeName: 'dsh-tunnel-device-runtime', layer: '可选',
+    summary: '将车道指示器与射流风机的物理点位绑定到装配实例，并向正式场景推送运行态。',
+    services: ['tunnelDeviceRuntime'], required: ['webServer', 'tunnelEngineeringBusiness'], optional: ['tunnelFormalContainerDirectory'],
+    pages: [], api: ['/twin/api/device-runtime/profiles', '/twin/api/device-runtime/devices', '/twin/api/device-runtime/bindings',
+      '/twin/api/device-runtime/snapshot', '/twin/api/device-runtime/stream', '/twin/api/device-runtime/points', '/twin/api/device-runtime/commands'],
+    configuration: 'stateFile 与 storageConfigFile 指定绑定仓储。tickMs 控制模拟采样，staleMs 控制点位过期。', bootstrap: true,
+  },
+  {
     id: 'viewport-interaction', name: '视口交互', entry: 'dsh-tunnel-view/viewport-interaction',
     runtimeName: 'dsh-tunnel-viewport-interaction', multiInstance: true, layer: '可选',
     summary: '维护正式视口的拾取策略、选中颗粒度与双击聚焦规则，并保留最近 200 条交互调试记录。',

@@ -67,6 +67,14 @@
       "types": "./dist/scene-assets-contract.d.ts",
       "default": "./dist/scene-assets-contract.js"
     },
+    "./device-runtime": {
+      "types": "./dist/device-runtime-plugin.d.ts",
+      "default": "./dist/device-runtime-plugin.js"
+    },
+    "./device-runtime-contract": {
+      "types": "./dist/device-runtime-contract.d.ts",
+      "default": "./dist/device-runtime-contract.js"
+    },
     "./engineering-objects-contract": {
       "types": "./dist/engineering-objects-contract.d.ts",
       "default": "./dist/engineering-objects-contract.js"
@@ -128,6 +136,7 @@
     "!web/viewport-extension.js",
     "!web/viewport-interaction",
     "!web/image-adjustments",
+    "!web/device-runtime",
     "!web/plugin-instance-panels.js",
     "!web/terrain",
     "!web/environment",

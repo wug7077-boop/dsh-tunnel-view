@@ -118,6 +118,31 @@ function rebuildState(slot, data) {
     slot.terrainModuleUrl, data.terrainState?.containers?.[slot.baseline.container.id], contributions, data.vegetationRenderer])
 }
 
+async function loadModelExtensions(contributions, signal) {
+  const entries = Object.values(contributions ?? {}).filter(row => row.modelExtension && row.extensionModuleUrl)
+  const loaded = await Promise.all(entries.map(async row => {
+    try {
+      const module = await import(row.extensionModuleUrl)
+      signal.throwIfAborted()
+      return module.createModelExtension(row.data, refreshContributors)
+    } catch (error) {
+      signal.throwIfAborted()
+      console.warn('模型视口扩展暂不可用。', error)
+    }
+  }))
+  const extensions = loaded.filter(Boolean)
+  if (!extensions.length) return
+  return {
+    placementIds: new Set(extensions.flatMap(ext => [...ext.placementIds])),
+    onInit(core) { for (const ext of extensions) ext.onInit?.(core) },
+    attach(asset) { for (const ext of extensions) ext.attach?.(asset) },
+    beforeDraw(frame) { for (const ext of extensions) ext.beforeDraw?.(frame) },
+    onContextLost() { for (const ext of extensions) ext.onContextLost?.() },
+    onContextRestored() { for (const ext of extensions) ext.onContextRestored?.() },
+    dispose() { for (const ext of [...extensions].reverse()) ext.dispose?.() },
+  }
+}
+
 async function applyHotUpdates(previous, fresh, signal) {
   const metadata = new Map([...(previous.contributors ?? []), ...(fresh.contributors ?? [])].map(row => [row.key, row]))
   for (const { key, reloadMode } of metadata.values()) {
@@ -132,6 +157,9 @@ async function applyHotUpdates(previous, fresh, signal) {
       if (next?.baseline.container.id !== slot.containerId || next.baseline.container.generation !== slot.containerGeneration) continue
       const contribution = next.contributions?.[key]
       if (JSON.stringify(slot.contributions[key]) === JSON.stringify(contribution)) continue
+      if (contribution?.modelExtension || slot.contributions[key]?.modelExtension) {
+        instance.setModelExtension(await loadModelExtensions(next.contributions, signal))
+      }
       if (key === 'environment') await instance.setEnvironment(next.baseline)
       if (contribution) slot.contributions[key] = contribution
       else delete slot.contributions[key]
@@ -409,8 +437,10 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     instance = undefined
   }
   try {
+    const modelExtension = await loadModelExtensions(spec.contributions, signal)
     instance = createSceneContainerInstance(host, {
       ...spec,
+      modelExtension,
       vegetationInputs: spec.vegetationInputs ?? data.vegetationInputs,
       vegetationRenderer: data.vegetationRenderer,
       imageAdjustments: imageSettingsFor(data.imageAdjustments, container.id),
