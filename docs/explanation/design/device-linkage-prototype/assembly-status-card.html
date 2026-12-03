@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>装配管理 · DSH 隧道孪生工作台</title>
+<style>:root{--ice:#edf2f7;--paper:#fff;--wash:#f5f8fb;--ink:#182c40;--muted:#516579;--line:#d6e0eb;--blue:#1759a7;--soft:#e5effc;--green:#126350;--amber:#82500a;--red:#9b3040;font:14px/1.5 "Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--ice);font-synthesis:none}
+*{box-sizing:border-box}body{margin:0}a{color:var(--blue);text-underline-offset:3px}button,select,input{font:inherit;color:inherit}button,select,input:not([type=checkbox]){min-height:36px;border:1px solid #bbcad9;border-radius:6px;background:white;padding:6px 10px;max-width:100%}button,select,summary,a{cursor:pointer}button:hover:not(:disabled),summary:hover{color:var(--blue);border-color:var(--blue)}button:disabled{cursor:not-allowed;opacity:.5}button[aria-pressed=true],.primary{background:var(--blue);border-color:var(--blue);color:white}button.primary:hover:not(:disabled),button[aria-pressed=true]:hover:not(:disabled){background:#104785;color:white}input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid #348aff;outline-offset:2px}button{text-align:center}h1,h2,h3,p{margin:0}h1{font-size:29px;line-height:1.3;letter-spacing:-.035em}h2{font-size:18px;letter-spacing:-.02em}h3{font-size:15px}small,.small{font-size:12px;color:var(--muted)}code,time,.number,.mono{font-family:"IBM Plex Mono","Liberation Mono",monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}a,button,input,select{touch-action:manipulation}[hidden]{display:none!important}.muted{color:var(--muted)}.bar{height:57px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 22px;position:sticky;top:0;z-index:5}.brand{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:700}.brand b{color:white;background:#153d69;border-radius:5px;padding:4px 6px;font:700 15px/1.2 monospace;letter-spacing:.04em}.env{margin-left:auto;color:var(--muted);font-size:12px}.env:before,.led:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#378579;margin-right:6px;vertical-align:middle}.menubtn{display:none}.shell{display:grid;grid-template-columns:174px minmax(0,1fr);min-height:calc(100vh - 57px)}aside{background:#f8fafc;border-right:1px solid var(--line);padding:16px 12px}.navgroup{margin:10px 0 19px}.navgroup b{display:block;font-size:12px;color:#5c7288;margin:0 10px 5px}.navgroup span,.navgroup a{display:block;padding:5px 11px;border-radius:5px;text-decoration:none;color:#435b72;font-size:13px}.navgroup a:hover{background:#edf3fa}.navgroup .sel{background:#dfebfa;color:#154e8e;font-weight:700;border-left:3px solid var(--blue);padding-left:8px}.navgroup span{color:#546a80}.content{padding:19px clamp(16px,2.1vw,34px) 48px;min-width:0}.crumb{font-size:12px;color:var(--muted);margin-bottom:8px}.pagehead,.heading,.actions,.between,.tags{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.pagehead,.between{justify-content:space-between}.pagehead{margin-bottom:18px}.pagehead p{color:var(--muted);margin-top:5px}.contextlink{font-size:13px;font-weight:600;text-decoration:none;border-bottom:1px solid #a4bdd8}.panel{border:1px solid var(--line);border-radius:10px;background:var(--paper);min-width:0;box-shadow:0 2px 5px #1c3e5d06}.pad{padding:17px 19px}.panelhead{padding:14px 17px;border-bottom:1px solid var(--line)}.stack{display:grid;gap:13px}.stack>*{min-width:0}.tag,.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;line-height:1.55;border-radius:5px;padding:2px 7px;background:#eff3f7;color:#4b6076}.good{background:#e0f3eb;color:var(--green)}.bad{background:#fbe7e9;color:var(--red)}.warn{background:#fff0d8;color:var(--amber)}.info{background:var(--soft);color:var(--blue)}.dim{background:#e9eef4;color:#4c6073}.notice{border-left:3px solid #b57918;background:#fff5e3;color:#684508;padding:9px 12px;border-radius:3px;font-size:13px}.notice.info{border-color:#4580b8;background:#edf4fc;color:#264d76}.notice.good{border-color:#42856e;background:#e8f5ed;color:#235c48}.notice.bad{border-color:#ae4151;background:#fff0f2;color:#852a37}.subsection{padding:14px 17px;border-top:1px solid var(--line)}summary{font-weight:650;min-height:38px;padding:8px 0}details>summary::marker{color:#466b97}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}.fields label,.field{display:grid;gap:4px;color:var(--muted);font-size:13px}.fields select,.fields input{width:100%;font-size:14px}.formnote{margin-top:9px}.actions{margin:8px 0}.textbtn{color:var(--blue)}.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.kv{background:var(--wash);border-radius:6px;padding:8px 10px}.kv small{display:block}.kv b{display:block;font-weight:600}.sheet::backdrop,.drawer::backdrop{background:#102b4580}.sheet,.drawer{border:1px solid var(--line);color:var(--ink);background:var(--paper)}.sheet{width:min(470px,calc(100% - 24px));max-height:85dvh;overflow:auto;padding:20px;border-radius:12px;box-shadow:0 20px 80px #182c4035}.sheet h2{margin-bottom:10px}.sheet .actions{justify-content:flex-end}.drawer{margin:0;min-height:100dvh;max-height:100dvh;width:min(280px,88vw);overflow:auto;padding:16px}.drawer .between{position:sticky;top:-16px;background:white;padding:8px 0}.smallbtn{min-height:30px;font-size:12px}.wrap{overflow-wrap:anywhere}.statusline{min-height:1.5em;font-size:13px;color:var(--blue)}.statusline:empty{display:none}.mobileonly{display:none}.previewcanvas{width:100%;display:block;background:#173651;border-radius:6px}.block-title{margin-bottom:8px}
+@media(max-width:1100px){.shell{grid-template-columns:144px minmax(0,1fr)}.content{padding:16px}.bar{padding:0 16px}}
+@media(max-width:840px){.shell{display:block}.shell>aside{display:none}.menubtn{display:block;min-height:36px;padding:3px 9px}.bar{gap:9px}.brand{gap:7px}.mobileonly{display:block}.desktoponly{display:none!important}.pagehead{gap:6px}}
+@media(max-width:560px){.bar{height:51px;padding:0 10px}.brand{font-size:14px}.env{font-size:11px}.content{padding:13px 10px 28px}.pagehead{margin-bottom:12px}.pagehead p{font-size:13px}.pagehead a{font-size:12px}h1{font-size:24px}.pad,.subsection,.panelhead{padding:12px}.sheet{padding:16px}button,select,input:not([type=checkbox]){min-height:40px}.pair{gap:6px}.env:before{display:none}.smallbtn{min-height:34px}.crumb{font-size:12px}.actions{gap:6px}}
+.scenarios{margin-bottom:14px}.scenarios .actions{margin-bottom:0}.scenarios button{font-size:13px}.assembly-grid{display:grid;grid-template-columns:minmax(205px,.52fr) minmax(0,1.6fr);gap:15px;align-items:start}.tree{padding:12px}.tree details{margin-left:8px;color:var(--muted)}.tree summary{font-size:13px;min-height:32px}.node{display:block;width:100%;text-align:left;font-size:13px;border:0;background:transparent;padding-left:12px;color:var(--ink)}.node[aria-current=true]{background:var(--soft);color:var(--blue);font-weight:650;border-left:2px solid var(--blue)}.assettitle{display:flex;align-items:center;justify-content:space-between;gap:8px}.assettitle h2{font-size:23px}.manual{border-left:3px solid #6a8197;padding:2px 12px;margin:12px 0 0}.manual strong{font-size:20px;overflow-wrap:anywhere}.manual p{margin-top:4px}.phys{margin:0 17px 17px;background:#f2f7fc;border:1px solid #cfdeec;border-radius:8px;padding:13px 15px}.phys .status{display:flex;align-items:center;gap:9px;margin:9px 0;flex-wrap:wrap}.phys .status b{font-size:22px}.physgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:10px 0}.physgrid dt{font-size:12px;color:var(--muted)}.physgrid dd{margin:3px 0 0;overflow-wrap:anywhere}.phys footer{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap;border-top:1px solid #cedcea;padding-top:10px}.docrow{padding:12px 16px;display:flex;align-items:center;gap:11px}.docrow+.docrow{border-top:1px solid var(--line)}.filemark{width:36px;height:42px;border-radius:5px;border:1px solid #bad0e1;display:grid;place-items:center;background:#edf4fa;color:var(--blue);font:700 11px monospace}.docrow h3{font-size:14px}.docrow button{margin-left:auto}.manual+form{margin-top:10px}
+@media(max-width:840px){.assembly-grid{display:block}.browse{margin-bottom:10px}.browse .panelhead{display:none}.tree{padding:5px 10px}.tree>details:not([open]){margin:0}.tree summary{min-height:38px}.scenarios{margin-bottom:10px}}
+@media(max-width:560px){.phys{margin:0 10px 12px;padding:11px}.physgrid{grid-template-columns:1fr 1fr}.assettitle h2{font-size:18px}.scenarios .actions{gap:5px}.scenarios button{min-height:36px;padding:4px 7px;font-size:12px}.docrow{padding:10px;gap:7px}.filemark{width:29px;height:35px}.docrow h3{font-size:13px}.manual strong{font-size:18px}}
+</style></head><body>
+<header class="bar"><button class="menubtn" aria-label="打开工作台导航" onclick="drawer.showModal()">☰</button><div class="brand"><b>DSH</b>隧道孪生工作台</div><span class="env">合成数据</span></header>
+<div class="shell"><aside><nav aria-label="工作台导航"><div class="navgroup"><b>线路工程</b><span>线路与桩号查询</span><span>段布局查看</span><span>里程标定查看</span><span>线路诊断</span></div><div class="navgroup"><b>场景运维</b><span>场景验证</span><span>场景容器</span><span>植被配置</span><a href="device-linkage.html">设备联动</a></div><div class="navgroup"><b>资源管理</b><span>元模型管理</span><span>模型管理</span><span>空间与对象</span><a href="assembly-status-card.html" class="sel" aria-current="page">装配管理</a></div><div class="navgroup"><b>系统管理</b><span>插件管理</span><span>数据字典</span></div><div class="navgroup"><b>可视化大屏</b><span>场景大屏</span><span>全线大屏</span><span>作业三屏</span></div></nav></aside><main class="content"><div class="crumb">资源管理　/　装配管理</div><header class="pagehead"><div><h1>装配管理</h1><p>工程摆放、业务实例与运行资料</p></div><a class="contextlink" href="device-linkage.html">打开联动台账 ↗</a></header>
+<section class="panel scenarios pad" aria-label="状态卡演示"><div class="between"><h2>状态卡预览</h2><span class="small">切换合成场景</span></div><div class="actions" id="scenarios"></div></section>
+<div class="assembly-grid"><section class="panel browse"><div class="panelhead"><h2>工程对象</h2></div><div class="tree" id="tree" aria-label="工程对象目录"></div></section>
+<div class="stack"><section class="panel"><header class="panelhead assettitle"><div><div class="small" id="position"></div><h2 id="assetName"></h2></div><span class="tag info">业务实例</span></header>
+<section class="pad"><div class="between block-title"><h3>业务状态 <small>人工登记</small></h3><button class="smallbtn" id="edit">编辑状态</button></div><div class="manual"><strong id="manualText"></strong><p class="small" id="manualMeta"></p></div>
+<form id="manualEdit" hidden><label class="field">业务状态<input id="newText" maxlength="80" required></label><div class="actions"><button type="submit" class="primary">保存人工状态</button><button type="button" id="cancelEdit">取消</button></div></form></section>
+<div id="contributions" aria-live="polite"></div>
+</section><section class="panel"><div class="panelhead between"><h2>业务资料</h2><span class="small">2 份资料</span></div><div class="docs" id="docs"></div></section></div></div>
+</main></div>
+<dialog id="drawer" class="drawer" aria-label="工作台导航"><div class="between"><b>工作台导航</b><button onclick="drawer.close()">关闭</button></div><nav><div class="navgroup"><b>线路工程</b><span>线路与桩号查询</span><span>段布局查看</span><span>里程标定查看</span><span>线路诊断</span></div><div class="navgroup"><b>场景运维</b><span>场景验证</span><span>场景容器</span><span>植被配置</span><a href="device-linkage.html">设备联动</a></div><div class="navgroup"><b>资源管理</b><span>元模型管理</span><span>模型管理</span><span>空间与对象</span><a href="assembly-status-card.html" class="sel" aria-current="page">装配管理</a></div><div class="navgroup"><b>系统管理</b><span>插件管理</span><span>数据字典</span></div><div class="navgroup"><b>可视化大屏</b><span>场景大屏</span><span>全线大屏</span><span>作业三屏</span></div></nav></dialog>
+<dialog id="sheet" class="sheet" aria-labelledby="sheetTitle"><h2 id="sheetTitle"></h2><div id="sheetBody"></div><div class="actions" id="sheetActions"></div></dialog>
+<script>
+const $ = id => document.getElementById(id)
+const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const stamp = () => new Date().toLocaleTimeString('zh-CN',{hour12:false})
+function modal(title,html,ok,confirm) {
+  $('sheetTitle').textContent=title; $('sheetBody').innerHTML=html
+  $('sheetActions').innerHTML='<button id="sheetClose">'+(ok?'取消':'关闭')+'</button>'+(ok?'<button class="primary" id="sheetOk">'+esc(ok)+'</button>':'')
+  $('sheetClose').onclick=()=>$('sheet').close()
+  if(ok) $('sheetOk').onclick=()=>{if(confirm()!==false) $('sheet').close()}
+  if(!$('sheet').open) $('sheet').showModal()
+}
+const entries=[
+ ['FAN-012','右线','YK8+005','模拟端点','例行检修中',0],['FAN-018','左线','ZK7+420','平台网关端点','等待检修',1],
+ ['LCS-005','右线','YK8+120','平台网关端点','已验收',0],['LCS-009','左线','ZK8+055','平台网关端点','模型待复核',0],
+ ['FAN-023','右线','YK9+230','平台网关端点','等待现场巡检',2],['LCS-014','右线','YK9+305','模拟端点','待调试',4],
+ ['FAN-031','左线','ZK9+080','平台网关端点','装配待复核',4],['FAN-037','左线','ZK9+640','模拟端点','已验收',0]]
+const states=['正常在线','故障告警','过期 / 离线','连接中断','未绑定 / 插件停用']
+const name=r=>(r[0].startsWith('FAN')?'射流风机':'车道指示器')+' '+r[0]
+const manualStates=new Map(entries.map(r=>[r[0],{value:r[4],at:'2026-12-03 08:45'}]))
+const parameters=new URLSearchParams(location.search)
+let asset=entries.find(r=>r[0]===parameters.get('instance'))||entries[0],scenario=asset[5],asOf=stamp()
+const snapshots=new Map(entries.map(r=>[r[0],{physical:'PHY-'+r[0],state:r[0].startsWith('FAN')?(r[0]==='FAN-037'?'已停机':'正转运行'):'正向通行',rpm:r[0]==='FAN-037'?0:860,diag:r[0]==='LCS-009'?'换版待复核':''}]))
+if(parameters.get('instance')===asset[0]&&parameters.has('state')){
+ const snap=snapshots.get(asset[0]),state=parameters.get('state'),physical=parameters.get('physical')
+ if(['模拟端点','平台网关端点'].includes(parameters.get('src')))asset[3]=parameters.get('src')
+ if(physical==='PHY-'+asset[0]||['SPARE-FAN','SPARE-LANE'].includes(physical))snap.physical=physical
+ if(['正转运行','反转运行','已停机','正向通行','反向通行','双向禁行','灯面关闭'].includes(state))snap.state=state
+ if(['装配失效','换版待复核',''].includes(parameters.get('diag')))snap.diag=parameters.get('diag')
+ scenario=!physical||snap.diag==='装配失效'?4:state==='设备故障'?1:['设备离线','等待采样'].includes(state)?2:0
+ asset[5]=scenario
+ const rpm=Number(parameters.get('rpm'))
+ if(Number.isFinite(rpm)&&rpm>=0&&rpm<=6000)snap.rpm=rpm
+ if(/^\d{2}:\d{2}:\d{2}$/.test(parameters.get('ts')))asOf=parameters.get('ts')
+}
+function scenarios(){$('scenarios').innerHTML=states.map((s,i)=>'<button data-scenario="'+i+'" aria-pressed="'+(i===scenario)+'">'+s+'</button>').join('')}
+function tree(){
+ $('tree').innerHTML='<details '+(matchMedia('(min-width:841px)').matches?'open':'')+'><summary>隧道机电工程 · 8 个实例</summary>'+['右线','左线'].map(line=>'<details '+(asset[1]===line?'open':'')+'><summary>'+line+' · 机电设备</summary>'+entries.filter(r=>r[1]===line).map(r=>'<button class="node" data-id="'+r[0]+'" aria-current="'+(r===asset)+'">'+name(r)+'</button>').join('')+'</details>').join('')+'</details>'
+}
+function human(){const m=manualStates.get(asset[0]);$('manualText').textContent=m.value;$('manualMeta').textContent='运维班组 · 更新于 '+m.at}
+// The assembly host renders a small field-list contract. Producers supply values and links.
+function renderContributions(host, cards){
+ host.innerHTML=cards.map(c=>'<section class="phys" data-contribution="'+esc(c.id)+'"><div class="between"><h3>'+esc(c.title)+'</h3><span class="small">只读快照</span></div><div class="status"><span class="tag '+c.tone+'">'+esc(c.badge)+'</span><b>'+esc(c.value)+'</b></div>'+(c.notice?'<p class="notice">'+esc(c.notice)+'</p>':'')+
+ '<dl class="physgrid">'+c.fields.map(([k,v],i)=>'<div><dt>'+esc(k)+'</dt><dd class="'+(i?'mono':'')+'">'+esc(v)+'</dd></div>').join('')+'</dl><footer><small>'+esc(c.refresh)+'</small><a class="contextlink" href="'+esc(c.href)+'">'+esc(c.link)+'</a></footer></section>').join('')
+}
+function renderCard(){
+ const snap=snapshots.get(asset[0])
+ const state=[snap.state,'设备故障','设备离线','连接中断'][scenario]
+ const query=new URLSearchParams({instance:asset[0],src:asset[3],physical:snap.physical,state:scenario===3?(snap.lastKnown||snap.state):state,rpm:String(scenario===0?snap.rpm:0),diag:snap.diag,ts:asOf})
+ renderContributions($('contributions'),scenario===4?[]:[{
+   id:'physical-runtime',title:'物理实时状态',value:state,badge:states[scenario],tone:['good','bad','warn','dim'][scenario],
+   notice:scenario===2?'必需点已过期，显示最后一次有效采样。':scenario===3?'快照连接中断，保留最近数据截至时间。恢复连接后继续刷新。':'',
+   fields:[['来源模式',asset[3]],['物理设备 ID',snap.physical],['数据截至',asOf]],refresh:'每 5 秒自动刷新（页面可见时）',
+   href:'device-linkage.html?'+query,link:'去设备联动配置 / 控制 ↗'
+ }])
+}
+const documents=['检修记录','安装与验收单']
+function all(){
+ $('assetName').textContent=name(asset);$('position').textContent=asset[1]+' · '+asset[2]+'　/　摆放 '+(101+entries.indexOf(asset))
+ $('manualEdit').hidden=true;$('edit').disabled=false;human();scenarios();renderCard();tree()
+ $('docs').innerHTML=documents.map((d,i)=>'<article class="docrow"><span class="filemark">PDF</span><div><h3>'+asset[0]+' '+d+'</h3><small>运维班组 · '+(i?'11 月 27 日':'12 月 03 日')+'</small></div><button data-doc="'+i+'" class="smallbtn">预览</button></article>').join('')
+}
+$('scenarios').onclick=e=>{const b=e.target.closest('[data-scenario]');if(!b)return;const next=Number(b.dataset.scenario)
+ if(next===3&&scenario!==3)snapshots.get(asset[0]).lastKnown=[snapshots.get(asset[0]).state,'设备故障','设备离线'][scenario]||snapshots.get(asset[0]).state
+ if(next===2&&scenario!==2)asOf=new Date(Date.now()-45000).toLocaleTimeString('zh-CN',{hour12:false})
+ if(next<2)asOf=stamp();scenario=next;scenarios();renderCard();$('scenarios').querySelector('[data-scenario="'+next+'"]').focus()
+}
+$('tree').onclick=e=>{const b=e.target.closest('[data-id]');if(!b)return;asset=entries.find(r=>r[0]===b.dataset.id);scenario=asset[5];asOf=stamp();all()}
+$('edit').onclick=()=>{$('newText').value=manualStates.get(asset[0]).value;$('manualEdit').hidden=false;$('edit').disabled=true;$('newText').focus()}
+$('cancelEdit').onclick=()=>{$('manualEdit').hidden=true;$('edit').disabled=false;$('edit').focus()}
+$('manualEdit').onsubmit=e=>{e.preventDefault();const value=$('newText').value.trim();if(!value)return;$('manualEdit').hidden=true;$('edit').disabled=false;manualStates.set(asset[0],{value,at:stamp()});human();$('edit').focus()}
+$('docs').onclick=e=>{const b=e.target.closest('[data-doc]');if(b)modal(documents[Number(b.dataset.doc)],'<p>'+name(asset)+' · '+asset[1]+' '+asset[2]+'</p><p class="notice info formnote">'+(Number(b.dataset.doc)?'机电安装位置、摆放编号和设备标识已核对。':'运维班组已登记巡检任务，现场记录待更新。')+'</p>')}
+let timer
+function polling(){clearInterval(timer);if(!document.hidden)timer=setInterval(()=>{if(scenario<2){asOf=stamp();renderCard()}},5000)}
+document.addEventListener('visibilitychange',polling);window.addEventListener('pagehide',()=>clearInterval(timer));window.addEventListener('pageshow',polling)
+all();polling()
+
+</script></body></html>
