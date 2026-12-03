@@ -4,6 +4,7 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
   const controller = new AbortController()
   const signal = AbortSignal.any([parentSignal, controller.signal])
   const request = client('vegetation', signal)
+  const write = client('vegetation')
   const path = '/containers/' + encodeURIComponent(containerId)
   host.innerHTML = `<style>
     .vegetation-slot { min-width:0; padding:16px; border:1px solid #d9dee6; border-radius:10px }
@@ -22,6 +23,7 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
   const status = bar.querySelector('output')
   async function refresh() {
     const state = await request('/overview')
+    signal.throwIfAborted()
     const binding = state.containerBindings.find(b => b.containerId === containerId && !b.orphan)
     select.replaceChildren(new Option('未绑定', ''), ...state.instances.map(i => new Option(i.name, i.id)))
     select.value = binding?.instanceId ?? ''
@@ -39,17 +41,19 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
   }
   bar.disabled = true
   let revision = await refresh()
+  signal.throwIfAborted()
   bar.disabled = editable === false
   bar.querySelector('button').addEventListener('click', async () => {
     bar.disabled = true
     try {
-      const saved = await request(path, select.value ? 'PUT' : 'DELETE', { expectRevision: revision,
+      const saved = await write(path, select.value ? 'PUT' : 'DELETE', { expectRevision: revision,
         instanceId: select.value, enabled: enabled.checked })
       revision = saved.revision
       announce('vegetation', revision)
+      if (signal.aborted) return
       notifyChanged?.()
       revision = await refresh()
-      status.textContent = '绑定已保存。'
+      if (!signal.aborted) status.textContent = '绑定已保存。'
     } catch (error) {
       if (signal.aborted) return
       status.textContent = error.message
@@ -58,7 +62,7 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
       } catch (recoveryError) {
         if (!signal.aborted) status.textContent = error.message + ' 刷新失败：' + recoveryError.message
       }
-    } finally { bar.disabled = editable === false }
+    } finally { if (!signal.aborted) bar.disabled = editable === false }
   }, { signal })
   return () => controller.abort()
 }

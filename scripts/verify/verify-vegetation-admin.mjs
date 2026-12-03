@@ -29,7 +29,7 @@ await page.route('http://editor.test/**', async route => {
   if (path === '/twin/api/vegetation/vocabulary') return route.fulfill({ json: { species, schemasBySpecies, shaders: [{ id: 'surface-b', name: '词表着色器', type: 'tron', config: { glow: 42 } }, { id: 'surface-a', name: '旧定义', type: 'tron', config: { glow: 1 } }] } })
   if (path.endsWith('/overview')) return route.fulfill({ json: { ...catalog,
     containers: [], containerBindings: [], instances: [{ id: 'default', name: '默认' }] } })
-  if (path.endsWith('/meshes')) return route.fulfill({ json: { models: catalog.models } })
+  if (path.endsWith('/meshes')) return route.fulfill({ json: { revision: catalog.revision, models: catalog.models } })
   if (path.startsWith('/twin/api/vegetation/')) {
     const body = request.postDataJSON()
     body.operation = path.endsWith('/fork') ? 'fork-and-bind' : path.endsWith('/bindings') ? 'bind'

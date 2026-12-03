@@ -37,7 +37,7 @@ async function host(t, { directory, formalOnline = true, storage = {} } = {}) {
     resolve: async queries => queries.map(() => ({ assets: [geometry, geometry], issues: [],
       models: [{ modelId: asset.modelId, versionId: asset.versionId }] })),
   })
-  ctx.provide('tunnelTerrain', {
+  const removeTerrain = ctx.provide('tunnelTerrain', {
     listPublishedModels: async () => [published(ground)], registerReferenceGuard: () => () => {},
     async withModelReferenceFence(id, work) {
       claims.push(['enter', id])
@@ -73,7 +73,7 @@ async function host(t, { directory, formalOnline = true, storage = {} } = {}) {
   const get = (path, status) => request(root + path, 'GET', undefined, status)
   const write = async (path, method, body = {}, status = 200) => request(root + path, method,
     { expectRevision: (await get('/overview')).revision, ...body }, status)
-  return { ctx, claims, request, get, write, url: 'http://127.0.0.1:' + server.address().port }
+  return { ctx, claims, removeTerrain, request, get, write, url: 'http://127.0.0.1:' + server.address().port }
 }
 
 test('按容器反查工程与地形，三屏同模型独立装配，预设与绑定变更仅影响对应槽', async t => {
@@ -421,8 +421,30 @@ test('管理路由在解析请求体前返回 405 和完整的 Allow', async t =
   }
 })
 
+test('地形离线后只允许按已存身份与修订清理实例绑定', async t => {
+  const { get, write, removeTerrain } = await host(t)
+  const path = '/instances/default/bindings'
+  const config = (await get('/presets')).presets[0].config
+  const preset = await write('/presets', 'POST', { name: '历史引用', config })
+  const row = { target: target(ground, ground.meshes[0]), presetId: preset.id }
+  const { revision } = await write(path, 'PUT', row)
+  await removeTerrain()
+  assert.equal((await get('/overview')).terrainOnline, false)
+  await write(path, 'PUT', row, 409)
+  await write(path + '/fork', 'POST', { ...row, name: '无效', config }, 409)
+  await write(path, 'PUT', { ...row, presetId: null, expectRevision: revision - 1 }, 409)
+  await write(path, 'PUT', { target: { ...row.target, sha256: 'b'.repeat(64) }, presetId: null }, 409)
+  await write(path + '/batch', 'POST', { bindings: [{ ...row, presetId: null }] })
+  await write('/presets/' + preset.id, 'DELETE')
+})
+
 test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', async t => {
-  const { ctx, get } = await host(t)
+  const { ctx, get, write } = await host(t)
+  const preset = await write('/presets', 'POST', { name: '待清理', config: fixture.presets[0].config })
+  const mesh = asset.meshes.find(m => m.presetId)
+  const identity = target(asset, mesh)
+  const path = '/instances/default/bindings'
+  await write(path, 'PUT', { target: identity, presetId: preset.id })
   const publisher = ctx.get('tunnelSceneAssets')
   const sha256 = 'f'.repeat(64), glbUrl = '/changed.glb'
   const primitive = { ...asset.meshes[0], primitiveIndex: 123 }
@@ -435,7 +457,13 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
     [sha256, glbUrl, [[123, null]]])
   assert.equal(staleBindings.length, 1)
   assert.equal(staleBindings[0].sha256, asset.sha256)
-  assert.deepEqual(staleBindings[0].meshes, asset.meshes.filter(m => m.presetId !== null))
+  assert.ok(staleBindings[0].meshes.some(m => m.presetId === preset.id))
+  assert.equal((await get('/instances/default/meshes')).staleBindings[0].sha256, asset.sha256)
+  await write('/presets/' + preset.id, 'DELETE', {}, 409)
+  await write(path, 'PUT', { target: identity, presetId: preset.id }, 409)
+  await write(path + '/fork', 'POST', { target: identity, presetId: preset.id, name: '无效', config: preset.config }, 409)
+  await write(path, 'PUT', { target: identity, presetId: null })
+  await write('/presets/' + preset.id, 'DELETE')
 })
 
 test('容器植被插槽 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {

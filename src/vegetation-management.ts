@@ -144,10 +144,12 @@ function targetMesh(
     m.primitiveIndex === target.primitiveIndex
   let stored = catalog.models.find(matches)
   const published = models?.find(matches)
-  const unbindingTerrain = assetSource === 'terrain' && input.operation === 'bind' && input.presetId === null
-  if (!models && assetSource === 'terrain') changed('地形插件未启用，暂不可预览或新建地形绑定。')
+  const storedMesh = stored?.meshes.find(matchesMesh)
+  if (input.operation === 'bind' && input.presetId === null && storedMesh?.presetId &&
+    stored?.sha256 === target.sha256 && (assetSource === 'terrain' || published)) return storedMesh
+  if (!models) changed(assetSource === 'terrain' ? '地形插件未启用，暂不可预览或新建地形绑定。' : '工程资产目录离线。')
   if (
-    (models && !published && !(unbindingTerrain && stored)) ||
+    (models && !published) ||
     (published && published.sha256 !== target.sha256) ||
     (stored && stored.sha256 !== target.sha256)
   )
@@ -256,7 +258,9 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         if (input.operation === 'bind' || input.operation === 'fork-and-bind') {
           const { assetSource = 'assets', modelId } = asRecord(input.target)
           if (!isVegetationAssetSource(assetSource)) bad('assetSource 须为 assets 或 terrain。')
-          if (assetSource === 'terrain') {
+          if (assetSource === 'terrain' && input.operation === 'bind' && input.presetId === null) {
+            result = await commit({ assetSource })
+          } else if (assetSource === 'terrain') {
             const terrain = ctx.get(terrainService)
             if (!terrain) changed('地形插件未启用，暂不可预览或新建地形绑定。')
             if (!Number.isSafeInteger(modelId)) bad('需要有效的地形模型标识。')
@@ -265,10 +269,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
               if (ctx.get(terrainService) !== terrain) changed('地形服务已变更，请刷新后重试。')
               return commit({ assetSource, models })
             }
-            // Removing a historical reference must remain possible even after the model was deleted.
-            result = input.operation === 'bind' && input.presetId === null
-              ? await applyBinding(await terrain.listPublishedModels())
-              : await terrain.withModelReferenceFence(Number(modelId), async inventory => applyBinding(inventory))
+            result = await terrain.withModelReferenceFence(Number(modelId), async inventory => applyBinding(inventory))
           } else {
             result = await commit({ assetSource, models: await published(assetSource) })
           }
@@ -380,15 +381,13 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
     const assets = rows.some(r => r.source === 'assets') ? await published('assets') : undefined
     const terrain = ctx.get(terrainService)
     const terrainRows = rows.filter(r => r.source === 'terrain')
-    if (terrainRows.length && !terrain) changed('地形插件未启用。')
-    const ids = terrainRows.filter(r => r.item.presetId !== null).map(r => r.modelId)
-    const historical = terrainRows.some(r => r.item.presetId === null) ? await published('terrain') : undefined
+    const ids = terrainRows.filter(r => fork || r.item.presetId !== null).map(r => r.modelId)
     return withTerrainFences(ids, async terrainModels => {
-      if (terrainRows.length && terrain !== ctx.get(terrainService)) changed('地形服务已变更。')
+      if (ids.length && terrain !== ctx.get(terrainService)) changed('地形服务已变更。')
       const { catalog, revision } = await store.read(id)
       if (revision !== input.expectRevision) changed('植被目录已更新。')
       const changes = rows.map(({ item, source, modelId, identity }) => {
-        const models = source === 'assets' ? assets : terrainModels.get(modelId) ?? historical
+        const models = source === 'assets' ? assets : terrainModels.get(modelId)
         const mesh = targetMesh(catalog, { assetSource: source, models }, { ...item, operation: fork ? 'fork-and-bind' : 'bind' }, identity)
         const model = catalog.models.find(m => m.meshes.includes(mesh))!
         const presetId = item.presetId === null ? null : savedPreset(catalog, item.presetId).id
@@ -439,11 +438,12 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         }
         const [assets, terrain] = await Promise.all([published('assets'), published('terrain')])
         const live = [...assets ?? [], ...terrain ?? []]
-        if (!digests) return { revision, models: adminModels(catalog, live) }
-        const matches = (m: CatalogModel | PublishedModel) => digests.get(vegetationModelKey(m)) === m.sha256
-        const staleBindings = catalog.models.filter(m => digests.has(vegetationModelKey(m)) && !matches(m))
+        const currentDigests = digests ?? new Map(live.map(m => [vegetationModelKey(m), m.sha256]))
+        const matches = (m: CatalogModel | PublishedModel) => currentDigests.get(vegetationModelKey(m)) === m.sha256
+        const visible = (m: CatalogModel | PublishedModel) => matches(m) || (!digests && !currentDigests.has(vegetationModelKey(m)))
+        const staleBindings = catalog.models.filter(m => currentDigests.has(vegetationModelKey(m)) && !matches(m))
           .map(m => ({ ...m, meshes: m.meshes.filter(mesh => mesh.presetId !== null) })).filter(m => m.meshes.length)
-        return { revision, models: adminModels({ ...catalog, models: catalog.models.filter(matches) }, live.filter(matches)),
+        return { revision, models: adminModels({ ...catalog, models: catalog.models.filter(visible) }, live.filter(visible)),
           staleBindings }
       }
       const state = await overview()

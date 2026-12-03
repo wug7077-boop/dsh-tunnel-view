@@ -50,10 +50,21 @@ try {
           await target.getByRole('button', { name }).click()
           const geometry = await target.locator(selector).evaluate(el => {
             const [left, right] = [...el.children].map(child => child.getBoundingClientRect())
-            return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+            const controls = [...el.querySelectorAll('input,select,button,summary,a[href],textarea')].filter(node =>
+              node.checkVisibility() && !node.closest('details:not([open]) > :not(summary)'))
+            const overlaps = controls.flatMap((node, i) => controls.slice(i + 1).filter(other =>
+              !node.contains(other) && !other.contains(node) && [...node.getClientRects()].some(a =>
+                [...other.getClientRects()].some(b => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+                  Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1))).map(other => [node.id || node.textContent, other.id || other.textContent]))
+            return { overlaps, width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
               stacked: right.top >= left.bottom, overlap: left.right > right.left && left.bottom > right.top }
           })
+          if (target === page && selector === '#presetWorkspace') {
+            assert.equal(await target.locator('#config header').evaluate(node => getComputedStyle(node).display), 'flex')
+            if (width === 390) assert.equal(await target.locator('#copy').evaluate(node => getComputedStyle(node).minHeight), '44px')
+          }
           assert.ok(geometry.scrollWidth <= width, JSON.stringify(geometry))
+          assert.deepEqual(geometry.overlaps, [])
           assert.equal(geometry.overlap, false)
           assert.equal(geometry.stacked, width === 390)
           console.log(name, label, JSON.stringify(geometry))

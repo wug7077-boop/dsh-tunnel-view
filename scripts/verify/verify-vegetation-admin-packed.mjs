@@ -46,7 +46,7 @@ const number = (p, path) => field(p, path).getByRole('spinbutton')
 const nameInput = p => p.getByLabel('预设名称', { exact: true })
 const click = async (p, selector) => {
   if (selector === '[data-tab="config"]') await p.locator('[data-work="presets"]').click()
-  await p.locator(selector).click()
+  await p.locator('.veg-workspace').locator(selector).click()
 }
 const group = (p, key) => click(p, 'button[data-group="' + key + '"]')
 const topic = (p, key) => click(p, 'button[data-topic="' + key + '"]')

@@ -24,9 +24,16 @@ async function confirmWrite(page, action, confirmation) {
   return response.json()
 }
 
-test('植被配置页的 ESM 命名导出提供十个编辑器方法且没有全局变量 @packed @smoke', async ({ page }, testInfo) => {
+test('植被配置页的 ESM 命名导出提供十个编辑器方法且没有全局变量 @packed @smoke', async ({ page, monitor }, testInfo) => {
+  await page.goto('/twin/plugins')
+  await expect(page.locator('[data-plugin="vegetation"]').first()).toBeVisible()
+  expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/^data:image\/svg/)
+  expect(monitor.state.consoleErrors).toEqual([])
   expect((await page.goto(editorPath)).status()).toBe(200)
   await expect(nameInput(page)).toBeVisible()
+  expect(await page.locator('[data-tab="config"]').count()).toBe(2)
+  await page.locator('.veg-workspace').locator('[data-tab="config"]').click()
+  await expect(page.locator('#config')).toBeVisible()
   const contract = await page.evaluate(async path => {
     const { vegEditor } = await import(path)
     return {
@@ -130,7 +137,7 @@ test('390px 工作台可新建、选择、编辑和删除植被预设，每次�
     expect(deletedPreset).toBeNull()
   })
 
-test('同号植被模型按来源选择绑定并保留离线地形只读状态 @packed', async ({ page, baseURL }, testInfo) => {
+test('同号植被模型按来源选择绑定并支持离线地形解绑 @packed', async ({ page, baseURL }, testInfo) => {
   const catalog = await read(baseURL)
   const { defaultConfig } = await read(baseURL, '/twin/api/vegetation/vocabulary')
   const presetId = 'e2e-source-preset'
@@ -144,21 +151,41 @@ test('同号植被模型按来源选择绑定并保留离线地形只读状态 @
   const writes = []
   const overview = await read(baseURL, '/twin/api/vegetation/overview')
   await page.route('**/vegetation/overview', route => route.fulfill({ json: { ...overview, presets: mock.presets, terrainOnline: mock.terrainOnline } }))
-  await page.route('**/instances/default/meshes', route => route.fulfill({ json: mock }))
+  const historical = { ...model, modelName: '旧摘要模型', modelId: 3, sha256: 'c'.repeat(64) }
+  await page.route('**/instances/default/meshes', route => route.fulfill({ json: { ...mock, staleBindings: [historical] } }))
+  const batches = []
+  await page.route('**/bindings/batch', route => {
+    batches.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: mock.revision + 1 } })
+  })
   await page.route('**/instances/default/bindings', route => {
     writes.push(route.request().postDataJSON())
     return route.fulfill({ json: { revision: mock.revision + 1 } })
   })
   await page.goto(`${editorPath}&assetSource=terrain&modelId=1&versionId=2&gltfNodeIndex=0&gltfMeshIndex=0&primitiveIndex=0`)
   await expect(page.locator('#allTargets')).toHaveValue(/"assetSource":"terrain"/)
-  await expect(page.locator('#bindingAvailability')).toHaveText('地形插件未启用，暂不可预览或新建地形绑定')
+  await expect(page.locator('#bindingAvailability')).toHaveText('地形插件未启用，可解绑清理历史绑定')
+  const staleRow = page.locator('.veg-mesh').filter({ hasText: '旧摘要模型' })
+  const offlineRow = page.locator('.veg-mesh').filter({ hasText: '地形模型' })
+  for (const row of [staleRow, offlineRow]) {
+    await expect(row.getByRole('combobox')).toBeDisabled()
+    await row.getByRole('checkbox').check()
+  }
+  await expect(page.locator('#batchBind')).toBeDisabled()
+  await page.locator('#batchUnbind').click()
+  await expect.poll(() => batches.length).toBe(1)
+  expect(batches[0].bindings).toEqual(expect.arrayContaining([model, historical].map(m =>
+    expect.objectContaining({ target: expect.objectContaining({ sha256: m.sha256 }), presetId: null }))))
   await expect(page.locator('#bind')).toBeDisabled()
-  await expect(page.locator('#unbind')).toBeDisabled()
+  await expect(page.locator('#unbind')).toBeEnabled()
+  await page.locator('#unbind').click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes.shift()).toMatchObject({ presetId: null, target: { assetSource: 'terrain', sha256: model.sha256 } })
   await expect(page.locator('#refs .ref').filter({ hasText: '地形模型' }).getByRole('button')).toBeDisabled()
   await page.getByRole('button', { name: '预设库与 3D 预览' }).click()
   await page.getByRole('button', { name: '真实预览' }).click()
   await page.locator('#targets').selectOption(await page.locator('#targets option').filter({ hasText: '地形 · 地形模型' }).getAttribute('value'))
-  await expect(page.locator('#previewAvailability')).toHaveText('地形插件未启用，暂不可预览或新建地形绑定')
+  await expect(page.locator('#previewAvailability')).toHaveText('地形插件未启用，可解绑清理历史绑定')
   await expect(page.locator('#openPreview')).toBeDisabled()
   await recordShot(testInfo, 'offline-terrain-preview', await page.screenshot())
   await page.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
@@ -177,7 +204,7 @@ test('同号植被模型按来源选择绑定并保留离线地形只读状态 @
   await page.locator('#bind').click()
   await expect.poll(() => writes.length).toBe(2)
   expect(writes[1].target).toMatchObject({ assetSource: 'terrain', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
-  await record(testInfo, '双来源同号选择', { offlineTerrainReadOnly: true, postedTargets: writes.map(write => write.target) })
+  await record(testInfo, '双来源同号选择', { offlineTerrainCleanup: true, postedTargets: writes.map(write => write.target) })
   await recordShot(testInfo, 'same-id-source-selection', await page.screenshot())
 })
 
@@ -219,6 +246,14 @@ test('预设保存冲突保留草稿，标签切换中止目录恢复请求 @pac
 
 test('旧深链保留容器筛选，具名植被实例可新建、改名和删除 @packed', async ({ page, baseURL }) => {
   const path = '/twin/vegetation-config/?source=mesh&container=scene-s2&instance=default&plugin=other&tab=debug'
+  for (const redirectPath of ['/twin/vegetation-config', '/twin/vegetation-config/']) {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+      const denied = await page.request.fetch(redirectPath, { method })
+      expect(denied.status()).toBe(405)
+      expect(denied.headers()).toMatchObject({ 'cache-control': 'no-store', allow: 'GET, HEAD' })
+      expect(await denied.text()).toBe('')
+    }
+  }
   const redirect = await page.request.get(path, { maxRedirects: 0 })
   expect(redirect.status()).toBe(302)
   await page.goto(path)
@@ -227,6 +262,12 @@ test('旧深链保留容器筛选，具名植被实例可新建、改名和删�
   await expect(workspace).toBeVisible()
   await expect(workspace.getByLabel('容器筛选')).toHaveValue('scene-s2')
   await expect(workspace.getByRole('button', { name: '删除实例' })).toBeDisabled()
+  await workspace.getByLabel('容器筛选').selectOption('scene-s1')
+  await expect(page).toHaveURL(/container=scene-s1/)
+  await page.getByRole('tab', { name: '拓扑', exact: false }).click()
+  expect(new URL(page.url()).searchParams.has('container')).toBe(false)
+  await page.getByRole('tab', { name: '插件配置项' }).click()
+  await expect(workspace.getByLabel('容器筛选')).toHaveValue('scene-s1')
   const name = 'E2E 实例 ' + randomUUID()
   const selected = workspace.getByLabel('已有方案')
   await workspace.getByLabel('方案名称').fill(name)
@@ -239,4 +280,124 @@ test('旧深链保留容器筛选，具名植被实例可新建、改名和删�
   await workspace.getByRole('button', { name: '删除实例' }).click()
   await expect(selected).toHaveValue('default')
   await expect(selected.getByRole('option', { name: name + ' 改名' })).toHaveCount(0)
+})
+
+test('初次读取失败后可重试，加载期间编辑控件不可操作 @packed', async ({ page, monitor }) => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const path = '/twin/api/vegetation/overview'
+  monitor.expectStatus('GET', path, 503)
+  await page.route('**' + path, async route => {
+    started.resolve()
+    await release.promise
+    await route.fulfill({ status: 503, json: { message: '目录暂不可用' } })
+  }, { times: 1 })
+  await page.goto(editorPath)
+  await started.promise
+  await expect(page.locator('.veg-workspace')).toHaveJSProperty('inert', true)
+  release.resolve()
+  await page.getByRole('button', { name: '重新加载植被配置' }).click()
+  await expect(page.locator('.veg-workspace')).toHaveJSProperty('inert', false)
+  await page.locator('#create').click()
+  await expect(nameInput(page)).toHaveValue('')
+})
+
+test('关闭模板后容器切换保留新目录，实例切换失败保留原写入身份 @packed', async ({ page, baseURL, monitor }) => {
+  const overview = await read(baseURL, '/twin/api/vegetation/overview')
+  const { models } = await read(baseURL, '/twin/api/vegetation/instances/default/meshes')
+  const row = models.find(m => m.meshes.length)
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const path = '/twin/api/vegetation/instances/'
+  let hold = false, fail = false
+  await page.route('**/vegetation/overview', route => route.fulfill({ json: {
+    ...overview, instances: [...overview.instances, { id: 'second', name: '第二实例' }],
+  } }))
+  await page.route('**/instances/*/meshes*', async route => {
+    const url = new URL(route.request().url())
+    if (hold) {
+      hold = false
+      started.resolve()
+      await release.promise
+    }
+    if (fail) {
+      monitor.expectStatus('GET', url.pathname + url.search, 503)
+      return route.fulfill({ status: 503, json: { message: '读取失败' } })
+    }
+    const modelName = url.searchParams.get('containerId')
+    return route.fulfill({ json: { revision: overview.revision, models: [{ ...row, glbUrl: '/fixture.glb', modelName }] } })
+  })
+  await page.goto(editorPath + '&container=scene-s2')
+  await expect(nameInput(page)).toBeVisible()
+  hold = true
+  await page.locator('#templates').click()
+  await started.promise
+  await page.locator('#closeTemplates').click()
+  await page.locator('[data-work="meshes"]').click()
+  await page.locator('#container').selectOption('scene-s1')
+  await expect(page.locator('.veg-mesh').first()).toContainText('scene-s1')
+  release.resolve()
+  await expect(page.locator('.veg-mesh').first()).toContainText('scene-s1')
+  const pick = page.locator('.veg-mesh input').first()
+  await pick.check()
+  fail = true
+  await page.locator('#instance').selectOption('second')
+  await expect(page.locator('#instanceStatus')).toContainText('刷新失败')
+  await expect(page.locator('#instance')).toHaveValue('default')
+  fail = false
+  await page.route('**/bindings/batch', route => route.fulfill({ json: { revision: overview.revision + 1 } }))
+  const sent = page.waitForRequest(req => req.url().endsWith('/bindings/batch'))
+  await page.locator('#batchBind').click()
+  const write = await sent
+  expect(new URL(write.url()).pathname).toBe(path + 'default/bindings/batch')
+  expect(write.postDataJSON().expectRevision).toBe(overview.revision)
+})
+
+test('模板刷新卸载后不更新已移除的列表，已提交写入在卸载后广播修订 @packed', async ({ page, baseURL }) => {
+  await page.goto(editorPath)
+  await expect(nameInput(page)).toBeVisible()
+  const pending = Promise.withResolvers(), release = Promise.withResolvers()
+  await page.route('**/instances/default/meshes', async route => {
+    pending.resolve()
+    await release.promise
+    await route.abort().catch(() => {})
+  }, { times: 1 })
+  await page.locator('#templates').click()
+  await pending.promise
+  const detached = await page.locator('#templateList').elementHandle()
+  const before = await detached.textContent()
+  // The modal blocks direct pointer navigation. Browser history can still leave the panel.
+  await page.evaluate(() => {
+    history.pushState(null, '', '/twin/plugins?plugin=vegetation&tab=topology')
+    dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await expect(page.locator('.veg-workspace')).toHaveCount(0)
+  release.resolve()
+  await page.getByRole('tab', { name: '插件配置项' }).click()
+  await expect(nameInput(page)).toBeVisible()
+  expect(await detached.textContent()).toBe(before)
+  const committed = Promise.withResolvers(), deliver = Promise.withResolvers()
+  await page.route('**/vegetation/instances', async route => {
+    const response = await route.fetch()
+    committed.resolve(await response.json())
+    await deliver.promise
+    await route.fulfill({ response })
+  })
+  await page.evaluate(() => {
+    window.revisions = []
+    window.revisionListener = new BroadcastChannel('tunnel-vegetation')
+    window.revisionListener.onmessage = e => window.revisions.push(e.data.revision)
+  })
+  await page.locator('[data-work="meshes"]').click()
+  await page.locator('#instanceName').fill('延迟确认 ' + randomUUID())
+  await page.locator('[data-op="create"]').click()
+  const saved = await committed.promise
+  try {
+    await page.getByRole('tab', { name: '拓扑', exact: false }).click()
+    await expect(page.locator('.veg-workspace')).toHaveCount(0)
+    deliver.resolve()
+    await expect.poll(() => page.evaluate(() => window.revisions)).toEqual([saved.revision])
+  } finally {
+    deliver.resolve()
+    must(await call(baseURL, '/twin/api/vegetation/instances/' + saved.id,
+      { method: 'DELETE', body: { expectRevision: saved.revision } }), 200, '清理延迟写入的实例')
+  }
 })

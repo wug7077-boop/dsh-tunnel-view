@@ -10,8 +10,8 @@ export function pluginUrl(id, tab = 'topology', large = false) {
   if (!id) return page
   const params = new URLSearchParams({ plugin: id, tab })
   const current = new URLSearchParams(location.search)
-  if (id === 'vegetation' && current.get('plugin') === id) {
-    for (const [key, value] of current) {
+  if (id === 'vegetation' && tab === 'config' && current.get('plugin') === id) {
+    for (const [key, value] of (current.get('tab') === 'config' ? current : new URLSearchParams(history.state?.vegetationConfig))) {
       if (!['plugin', 'tab', 'diagram'].includes(key)) params.append(key, value)
     }
   }

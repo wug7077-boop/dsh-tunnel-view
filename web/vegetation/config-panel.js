@@ -9,17 +9,22 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   const controller = new AbortController()
   const signal = AbortSignal.any([parentSignal, controller.signal])
   const host = document.createElement('section')
-  host.className = 'veg-workspace dsh'
+  host.className = 'veg-workspace'
+  host.inert = true
   containerHost.replaceChildren(host)
-  host.innerHTML = markup
+  const workspace = document.createElement('div')
+  workspace.className = 'dsh'
+  workspace.innerHTML = markup
+  host.append(workspace)
   const sheet = document.createElement('style')
   sheet.textContent = '@scope (.veg-workspace) {' + panelStyle + layoutStyle + '}' + style
   host.prepend(sheet)
   const $ = id => host.querySelector('#' + id)
-  const request = client('vegetation', signal)
+  const write = client('vegetation')
+  let generation = 0, templateRead, displayed
   const q = new URLSearchParams(location.search)
   let instance = q.get('instance') || 'default', container = q.get('container') || ''
-  const instancePath = () => '/instances/' + encodeURIComponent(instance)
+  const instancePath = (id = instance) => '/instances/' + encodeURIComponent(id)
   const clone = structuredClone
   let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false
   let targetFilter = () => true, showAssetCandidates = false, restrictBindingActions = false
@@ -47,14 +52,13 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   const source = x => x.model.assetSource ?? 'assets'
   const unavailable = x => !x.model.glbUrl || (source(x) === 'terrain' && !catalog.terrainOnline)
   const offlineTerrain = x => source(x) === 'terrain' && catalog?.terrainOnline !== true
-  const stale = x => catalog.staleBindings.some(model =>
-    (model.assetSource ?? 'assets') === source(x) && model.modelId === x.model.modelId && model.versionId === x.model.versionId)
-  const cannotBind = x => unavailable(x) || stale(x)
-  const cannotUnbind = x => offlineTerrain(x) || stale(x) || (source(x) === 'assets' && unavailable(x))
-  const unavailableMessage = x => !unavailable(x) ? '' : source(x) !== 'terrain'
+  const cannotBind = x => unavailable(x) || x.historical
+  const unavailableMessage = x => x.historical ? 'SHA-256 已变化，可解绑清理历史绑定'
+    : !unavailable(x) ? '' : source(x) !== 'terrain'
     ? '工程版本不可用，暂不可预览或新建绑定' : offlineTerrain(x)
-    ? '地形插件未启用，暂不可预览或新建地形绑定'
+    ? '地形插件未启用，可解绑清理历史绑定'
     : '该地形版本当前未发布（已切换版本或模型已删除），暂不可预览或新建绑定，可解绑清理历史绑定'
+  const cannotUnbind = x => !x.historical && source(x) === 'assets' && unavailable(x)
   const target = x => ({ assetSource: source(x), modelId: x.model.modelId, versionId: x.model.versionId, sha256: x.model.sha256, gltfNodeIndex: x.mesh.gltfNodeIndex, gltfMeshIndex: x.mesh.gltfMeshIndex, primitiveIndex: x.mesh.primitiveIndex })
   const label = x => `${source(x) === 'terrain' ? '地形 · ' : ''}${x.model.modelName} · ${x.model.version} · ${x.mesh.name} · ${x.mesh.gltfNodeIndex}/${x.mesh.gltfMeshIndex}/${x.mesh.primitiveIndex}`
   const targetKey = x => JSON.stringify(target(x))
@@ -74,7 +78,18 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       button.setAttribute('aria-pressed', String(button.dataset.work === name))
     }
   }
-  for (const button of host.querySelectorAll('[data-work]')) button.onclick = () => showWorkspace(button.dataset.work)
+  function syncScope() {
+    const url = new URL(location.href)
+    url.searchParams.set('source', $('meshWorkspace').hidden ? 'presets' : 'mesh')
+    url.searchParams.set('instance', instance)
+    if (container) url.searchParams.set('container', container)
+    else url.searchParams.delete('container')
+    history.replaceState(history.state, '', url)
+  }
+  for (const button of host.querySelectorAll('[data-work]')) button.onclick = () => {
+    showWorkspace(button.dataset.work)
+    syncScope()
+  }
 
   function renderInstances() {
     $('instance').replaceChildren(...catalog.instances.map(row => new Option(row.name, row.id)))
@@ -83,12 +98,16 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     $('deleteInstance').disabled = instance === 'default'
     $('deleteInstance').title = instance === 'default' ? '默认实例受保护' : ''
     const bound = catalog.instances.find(row => row.id === instance)?.containerIds ?? []
-    $('container').replaceChildren(new Option('全部已发布模型', ''), ...catalog.containers.map(c =>
+    $('container').replaceChildren(new Option('全部模型（含历史绑定）', ''), ...catalog.containers.map(c =>
       new Option(c.name + (bound.includes(c.id) ? ' · 已绑定此实例' : ''), c.id)))
     $('container').value = container
     $('recipe').replaceChildren(...rows().map(p => new Option(p.name, p.id)))
     $('meshNotices').replaceChildren()
-    if (!catalog.terrainOnline) $('meshNotices').append(element('p', '地形插件未启用，历史地形面只读。'))
+    if (!catalog.terrainOnline) {
+      const message = container ? '地形插件未启用。选择「全部模型（含历史绑定）」可查看并清理此实例的历史地形面。'
+        : '地形插件未启用，历史地形面可解绑清理。'
+      $('meshNotices').append(element('p', message))
+    }
     for (const model of catalog.staleBindings) {
       $('meshNotices').append(element('p', model.modelName + ' · SHA-256 已变化，历史绑定未应用。'))
     }
@@ -103,32 +122,38 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
 
   async function runAction(action) {
     if (writing) return
+    templateRead?.abort()
     writing = true
     host.inert = true
     try {
-      await action()
-      await refreshCatalog()
+      const scope = await action()
+      if (signal.aborted) return
+      await refreshCatalog(scope)
+      if (signal.aborted) return
       select(active)
+      syncScope()
     } catch (error) {
       if (signal.aborted) return
       $('instanceStatus').textContent = error.message
-      try { await refreshCatalog(); select(active) }
+      renderInstances()
+      try { await refreshCatalog(); if (!signal.aborted) select(active) }
       catch (refreshError) { if (!signal.aborted) $('instanceStatus').append(' 刷新失败：' + refreshError.message) }
     } finally {
-      host.inert = false
+      if (!signal.aborted) host.inert = false
       writing = false
     }
   }
-  function transact(path, method, body, selectSaved = false) {
+  function transact(path, method, body, selectSaved = false, snapshot = displayed) {
     return runAction(async () => {
-      const saved = await request(path, method, { ...body, expectRevision: catalog.revision })
+      const saved = await write(path, method, { ...body, expectRevision: snapshot.revision })
       announce('vegetation', saved.revision)
-      if (selectSaved) instance = saved.id
+      if (signal.aborted) return
       $('instanceStatus').textContent = '方案已保存。'
+      if (selectSaved) return { instanceId: saved.id, containerId: container }
     })
   }
-  $('instance').onchange = () => runAction(() => { instance = $('instance').value })
-  $('container').onchange = () => runAction(() => { container = $('container').value })
+  $('instance').onchange = () => runAction(() => ({ instanceId: $('instance').value, containerId: container }))
+  $('container').onchange = () => runAction(() => ({ instanceId: instance, containerId: $('container').value }))
   $('recipe').onchange = () => select($('recipe').value)
   for (const button of host.querySelectorAll('[data-op]')) button.onclick = () => {
     const operation = button.dataset.op
@@ -139,6 +164,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     else transact('/instances', 'POST', operation === 'copy' ? { name, copyFromInstanceId: instance } : { name }, true)
   }
   function renderBatch() {
+    const snapshot = displayed
     const choices = []
     const batch = unbind => choices.filter(row => row.check.checked).map(row => ({
       target: target(row.item), presetId: unbind ? null : row.preset.value
@@ -168,8 +194,8 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       if (unavailable(item)) box.append(element('small', unavailableMessage(item)))
       $('meshRows').append(box)
     }
-    $('batchBind').onclick = () => transact(instancePath() + '/bindings/batch', 'POST', { bindings: batch(false) })
-    $('batchUnbind').onclick = () => transact(instancePath() + '/bindings/batch', 'POST', { bindings: batch(true) })
+    $('batchBind').onclick = () => transact(instancePath(snapshot.instanceId) + '/bindings/batch', 'POST', { bindings: batch(false) }, false, snapshot)
+    $('batchUnbind').onclick = () => transact(instancePath(snapshot.instanceId) + '/bindings/batch', 'POST', { bindings: batch(true) }, false, snapshot)
     update()
   }
 
@@ -241,6 +267,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   }
   function render() {
     if (!current()) return
+    const snapshot = displayed
     list(); status()
     const p = rows().find(x => x.id === active)
     $('title').textContent = p?.name || (active === 'new' ? '新建空白预设' : current().name)
@@ -256,7 +283,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       const button = element('button', '复制预设并改绑此面'); button.dataset.targetKey = targetKey(x); button.dataset.unavailable = String(cannotBind(x))
       button.onclick = () => {
         const name = prompt('新预设名称', current().name + ' 副本')
-        if (name && validDraft({ name, config: current().config })) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true)
+        if (name && validDraft({ name, config: current().config })) mutate({ operation: 'fork-and-bind', target: target(x), presetId: active, name, config: current().config }, true, snapshot)
       }
       box.append(button); if (unavailable(x)) box.append(element('p', unavailableMessage(x), 'hint')); $('refs').append(box)
 
@@ -278,6 +305,8 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       if (showAssetCandidates) $('assetCandidates').append(element('p', description, 'hint'))
     }
     $('allTargets').value = [...$('allTargets').options].some(o => o.value === selectedTarget) ? selectedTarget : ''
+    $('bind').onclick = () => { const x = selectedBindingTarget(); if (x && !cannotBind(x) && $('recipe').value) mutate({ operation: 'bind', target: target(x), presetId: $('recipe').value }, false, snapshot) }
+    $('unbind').onclick = () => { const x = selectedBindingTarget(); if (x && !cannotUnbind(x) && x.mesh.presetId != null) mutate({ operation: 'bind', target: target(x), presetId: null }, false, snapshot) }
     updatePreviewControls()
     $('delete').disabled = !p || p.boundMeshCount > 0
     updateBindingControls()
@@ -300,13 +329,28 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     for (const entry of [...(vocabulary.shaders || []), ...(catalog.surfacePresets || [])]) combined.set(entry.id, entry)
     return [...combined.values()]
   }
-  async function refreshCatalog() {
-    catalog = await request('/overview')
-    if (!catalog.instances.some(row => row.id === instance)) instance = 'default'
-    if (!catalog.containers.some(row => row.id === container)) container = ''
-    const scoped = await request(instancePath() + '/meshes' + (container ? '?' + new URLSearchParams({ containerId: container }) : ''))
-    catalog.models = scoped.models
-    catalog.staleBindings = scoped.staleBindings ?? []
+  async function refreshCatalog(scope = { instanceId: instance, containerId: container }, readSignal = signal) {
+    const ticket = ++generation
+    const read = client('vegetation', readSignal)
+    const overview = await read('/overview')
+    readSignal.throwIfAborted()
+    const instanceId = overview.instances.some(row => row.id === scope.instanceId) ? scope.instanceId : 'default'
+    const containerId = overview.containers.some(row => row.id === scope.containerId) ? scope.containerId : ''
+    const scoped = await read(instancePath(instanceId) + '/meshes' + (containerId ? '?' + new URLSearchParams({ containerId }) : ''))
+    readSignal.throwIfAborted()
+    if (ticket !== generation) throw new DOMException('目录读取已取消', 'AbortError')
+    if (scoped.revision !== overview.revision) throw Error('植被目录已更新，请重试。')
+    displayed = { instanceId, containerId, revision: scoped.revision }
+    if (catalog && (instance !== instanceId || container !== containerId)) {
+      const url = new URL(location.href)
+      for (const key of ['assetSource', 'modelId', 'versionId', 'assetMeshId', 'sha256', 'gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']) url.searchParams.delete(key)
+      history.replaceState(history.state, '', url)
+      targetFilter = () => true
+      showAssetCandidates = restrictBindingActions = false
+    }
+    instance = instanceId
+    container = containerId
+    catalog = { ...overview, models: scoped.models, staleBindings: scoped.staleBindings ?? [] }
     renderInstances()
     for (const [id, { draft }] of store.pending) {
       if (equal(draft, savedRecord(id))) store.discard(id)
@@ -316,6 +360,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       store.select(active)
     }
     targets = catalog.models.flatMap(model => model.meshes.map(mesh => ({ model, mesh })))
+    targets.push(...catalog.staleBindings.flatMap(model => model.meshes.map(mesh => ({ model, mesh, historical: true }))))
     editor.configure(vocabulary, surfaceDefinitions())
   }
   async function load() {
@@ -325,29 +370,32 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     blank = { name: '', config: clone(vocabulary.defaultConfig || editor.initial()) }
     await refreshCatalog()
   }
-  async function mutate(body, switchToNew = false) {
+  async function mutate(body, switchToNew = false, snapshot = displayed) {
     if (writing) return
+    templateRead?.abort()
     writing = true
     host.inert = true
     try {
       const { operation, ...payload } = body
       const path = operation === 'create' ? '/presets' : ['update','delete'].includes(operation)
-        ? '/presets/' + encodeURIComponent(active) : instancePath() + '/bindings' + (operation === 'fork-and-bind' ? '/fork' : '')
+        ? '/presets/' + encodeURIComponent(active) : instancePath(snapshot.instanceId) + '/bindings' + (operation === 'fork-and-bind' ? '/fork' : '')
       const method = { create: 'POST', update: 'PUT', delete: 'DELETE', bind: 'PUT', 'fork-and-bind': 'POST' }[operation]
-      const result = await request(path, method, { ...payload, expectRevision: catalog.revision })
+      const result = await write(path, method, { ...payload, expectRevision: snapshot.revision })
       announce('vegetation', result.revision)
+      if (signal.aborted) return
       const previous = active
       if (['update', 'create', 'delete'].includes(body.operation)) store.discard(previous)
       await refreshCatalog()
+      if (signal.aborted) return
       select(switchToNew || body.operation === 'create' ? result.id : body.operation === 'delete' ? (rows()[0]?.id ?? 'new') : previous)
     } catch (error) {
       if (signal.aborted) return
       if (error.status === 409) {
-        try { await refreshCatalog(); render() } catch (refreshError) { if (!signal.aborted) notice('读取失败', [refreshError.message]); return }
+        try { await refreshCatalog(); if (signal.aborted) return; render() } catch (refreshError) { if (!signal.aborted) notice('读取失败', [refreshError.message]); return }
       }
       notice(error.status === 409 ? '修订冲突' : '操作失败', [error.message, '草稿已保留。'])
     }
-    finally { writing = false; host.inert = false }
+    finally { writing = false; if (!signal.aborted) host.inert = false }
   }
   function disposePreview() {
     previewGeneration++
@@ -401,14 +449,17 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   }
   $('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
   $('allTargets').onchange = updateBindingControls
-  $('bind').onclick = () => { const x = selectedBindingTarget(); if (x && !cannotBind(x) && $('recipe').value) mutate({ operation: 'bind', target: target(x), presetId: $('recipe').value }) }
-  $('unbind').onclick = () => { const x = selectedBindingTarget(); if (x && !cannotUnbind(x) && x.mesh.presetId != null) mutate({ operation: 'bind', target: target(x), presetId: null }) }
   $('dismiss').onclick = () => $('notice').close()
 
   $('templates').onclick = async () => {
+    templateRead?.abort()
+    templateRead = new AbortController()
+    const readSignal = AbortSignal.any([signal, templateRead.signal])
     $('templatesDialog').showModal(); $('templateList').textContent = '正在读取已保存配置…'
     try {
-      await refreshCatalog(); render(); $('templateList').replaceChildren()
+      await refreshCatalog(undefined, readSignal)
+      if (readSignal.aborted) return
+      render(); $('templateList').replaceChildren()
       if (!rows().length) $('templateList').textContent = '暂无模板。'
       for (const p of rows()) {
         const item = element('div', null, 'template-item')
@@ -417,9 +468,12 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
         copy.onclick = () => { $('templatesDialog').close(); replaceNew({ name: p.name + ' 副本', config: clone(p.config) }) }
         item.append(copy); $('templateList').append(item)
       }
-    } catch (error) { $('templateList').textContent = error.message }
+    } catch (error) { if (!readSignal.aborted) $('templateList').textContent = error.message }
   }
-  $('closeTemplates').onclick = () => $('templatesDialog').close()
+  const cancelTemplates = () => templateRead?.abort()
+  $('templatesDialog').addEventListener('cancel', cancelTemplates)
+  $('templatesDialog').addEventListener('close', () => { if (!$('templatesDialog').open) cancelTemplates() })
+  $('closeTemplates').onclick = () => { cancelTemplates(); $('templatesDialog').close() }
   $('resources').onclick = async () => {
     probeAbort?.abort(); probeAbort = new AbortController()
     const signal = probeAbort.signal, items = editor.resources(current().config)
@@ -488,8 +542,9 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   }
   signal.addEventListener('abort', release, { once: true })
   window.addEventListener('pagehide', () => { probeAbort?.abort(); disposePreview() }, { signal })
-  try {
+  async function initialize() {
     await load()
+    signal.throwIfAborted()
 
     const indexKeys = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']
     const hasIdentity = q.has('assetSource') || q.has('modelId') || q.has('versionId') || q.has('assetMeshId') || indexKeys.some(key => q.has(key)) || q.has('sha256')
@@ -510,9 +565,23 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     if (valid) {
       if (match) $('allTargets').value = targetKey(match)
       updateBindingControls()
-      showWorkspace('meshes')
+      showWorkspace(q.get('source') === 'presets' ? 'presets' : 'meshes')
     } else if (hasIdentity) notice('模型面未匹配', ['模型版本、资产行、SHA 或 primitive 身份与当前目录不一致，请从资产入口重新选择。'])
     if (!valid) showWorkspace(hasIdentity || q.get('source') === 'mesh' ? 'meshes' : 'presets')
-  } catch (error) { if (!signal.aborted) throw error }
+    host.inert = false
+  }
+  async function start() {
+    try { await initialize() }
+    catch (error) {
+      if (signal.aborted) return
+      const retry = element('button', '重新加载植被配置')
+      const feedback = element('div', '读取失败：' + error.message)
+      feedback.append(retry)
+      host.after(feedback)
+      signal.addEventListener('abort', () => feedback.remove(), { once: true })
+      retry.onclick = () => { feedback.remove(); void start() }
+    }
+  }
+  await start()
   return () => controller.abort()
 }

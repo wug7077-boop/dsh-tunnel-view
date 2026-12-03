@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { registerVegetationAdminPages } from '../dist/vegetation-admin-pages.js'
@@ -18,10 +19,14 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
   await fiber.await()
   t.after(() => ctx.fiber.dispose())
 
+  const server = createServer((req, res) => routes.get(new URL(req.url, 'http://localhost').pathname).handler(req, res))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
   for (const path of ['/twin/vegetation-config', '/twin/vegetation-config/']) {
-    const url = 'http://localhost' + path + '?plugin=wrong&source=mesh&tab=wrong&instance=i&container=c&preset=p&plugin=x'
-    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']) {
-      const response = await routes.get(path).resource(new Request(url, { method }))
+    const url = 'http://127.0.0.1:' + server.address().port + path + '?plugin=wrong&source=mesh&tab=wrong&instance=i&container=c&preset=p&plugin=x'
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+      const response = await fetch(url, { method, redirect: 'manual' })
+      assert.equal(await response.text(), '')
       assert.equal(response.headers.get('cache-control'), 'no-store')
       if (['GET', 'HEAD'].includes(method)) {
         assert.equal(response.status, 302)

@@ -262,7 +262,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   // 两个版本的 GLB 字节相同，只切换发布版本也应替换视口。
   const oldInstance = await viewport.getAttribute('data-instance-id')
   await modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' }).click()
-  await expect(viewport).not.toHaveAttribute('data-instance-id', oldInstance)
+  await expect(viewport).not.toHaveAttribute('data-instance-id', oldInstance, { timeout: 60_000 })
   await expect(board).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
   await expect(canvas).toHaveAttribute('data-first-frame-terrain', 'true')
   const switched = await readLayout(page)
@@ -271,9 +271,13 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(switched.vegetationInputs[assetKey]).toBeDefined()
   const secondInstance = await viewport.getAttribute('data-instance-id')
   await modelCard.locator('.terrain-version').filter({ hasText: 'v1' }).getByRole('button', { name: '设为当前版本' }).click()
-  await expect.poll(async () => (await readLayout(page)).vegetationInputs[terrainKey]?.versionId).toBe(first.id)
-  await expect(viewport).not.toHaveAttribute('data-instance-id', secondInstance)
-  await expect(board).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
+  await expect.poll(async () => {
+    const instanceId = await viewport.getAttribute('data-instance-id')
+    return { instanceId, replaced: Boolean(instanceId && instanceId !== secondInstance),
+      state: await board.getAttribute('data-state'),
+      versionId: (await readLayout(page)).vegetationInputs[terrainKey]?.versionId }
+  }, { timeout: 60_000, message: '等待替换地形视口 ' + secondInstance + ' 并恢复版本 ' + first.id })
+    .toMatchObject({ replaced: true, state: 'ready', versionId: first.id })
   const activeCovers = await renderedCovers(canvas, 2)
 
   await page.getByRole('link', { name: '返回插件列表' }).click()
@@ -293,9 +297,13 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(stopped.vegetationInputs[terrainKey]).toBeUndefined()
   await editor.reload()
   await editor.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
+  const containerFilter = editor.getByLabel('容器筛选')
+  await expect(containerFilter).toHaveValue(containerId)
+  await expect(editor.locator('#meshNotices')).toContainText('全部模型（含历史绑定）')
+  await containerFilter.selectOption({ label: '全部模型（含历史绑定）' })
   await selectPrimitive(editor, model, first, 'terrain')
   await expect(editor.getByRole('button', { name: '绑定当前预设', exact: true })).toBeDisabled()
-  await expect(editor.getByRole('button', { name: '解绑', exact: true })).toBeDisabled()
+  await expect(editor.getByRole('button', { name: '解绑', exact: true })).toBeEnabled()
   await expect(editor.locator('#bindingAvailability')).toContainText('地形插件未启用')
   await editor.getByRole('button', { name: '预设库与 3D 预览' }).click()
   await editor.getByRole('button', { name: '真实预览', exact: true }).click()

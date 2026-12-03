@@ -533,7 +533,8 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   const historical = pair(await read()).find(row => row.assetSource === 'terrain')
   assert.equal(historical.glbUrl, null)
   assert.equal(historical.meshes[0].presetId, terrainPreset)
-  await bind('terrain', null, 409)
+  await bind('terrain', terrainPreset, 409)
+  await bind('terrain', null)
   assert.ok(await bindings.hasBindings(9757, 9764))
   assert.ok((await bindings.resolve(9757, 9764)).meshes.some(mesh => mesh.presetId))
 
@@ -544,8 +545,9 @@ test('同号工程与地形逐面绑定独立持久化，跨版本删除守卫�
   await ctx.plugin(vegetation).await()
   const restored = pair(await read())
   assert.deepEqual(restored.map(row => [row.assetSource, row.glbUrl, row.meshes[0].presetId]), [
-    ['assets', '/twin/api/model-versions/assets/1', assetPreset], ['terrain', '/twin/api/terrain/assets/1', terrainPreset],
+    ['assets', '/twin/api/model-versions/assets/1', assetPreset], ['terrain', '/twin/api/terrain/assets/1', null],
   ])
+  await bind('terrain', terrainPreset)
   const expectRevision = (await api()).data.models[0].revision
   assert.match((await api(path, 'DELETE', { expectRevision }, 409)).message, /植被绑定/)
   await bind('terrain', null)
