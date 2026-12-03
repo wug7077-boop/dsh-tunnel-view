@@ -127,17 +127,19 @@ function captureBatches(asset, terrain) {
   }))
   let requiresReload = asset.userData.vegetationBound === true
   asset.traverse(mesh => { if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length || mesh.isInstancedMesh && mesh.parent !== asset) requiresReload = true })
-  assetBatches.set(asset, { templates, terrain, requiresReload, isolated: new Set() })
+  const members = new Set(templates.length ? templates[0].data.placements.map(p => p.placementId) :
+    asset.children.map(node => node.userData.placementId).filter(Boolean))
+  assetBatches.set(asset, { templates, terrain, requiresReload, members, isolated: new Set() })
 }
-export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
+function* buildReplacement(asset, ids = new Set(), hot = false) {
   const state = assetBatches.get(asset)
   if (!state) return
   const { templates, terrain } = state
-  const simple = asset.children.filter(n => n.userData.placementId)
-  const all = [...templates.flatMap(t => t.data.placements.map(p => p.placementId)), ...simple.map(n => n.userData.placementId)]
-  const next = new Set(all.filter(id => ids.has(id)))
+  const next = new Set([...ids].filter(id => state.members.has(id)))
   if (next.size === state.isolated.size && [...next].every(id => state.isolated.has(id))) return
   if (hot && state.requiresReload) return { asset, requiresReload: true }
+  yield
+  let processed = 0
   const copies = new Map(), pending = new Group()
   pending.matrixAutoUpdate = false
   pending.matrix.copy(asset.matrixWorld)
@@ -145,9 +147,10 @@ export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
     const fixed = t.data.placements.filter(place => !next.has(place.placementId))
     const batch = fixed.length ? new InstancedMesh(t.geometry, t.material, fixed.length) : undefined
     let count = 0
-    t.data.placements.forEach(place => {
+    for (const place of t.data.placements) {
+      if (++processed % 256 === 0) yield
       const base = placementMatrix(place).multiply(t.local)
-      if (!next.has(place.placementId)) { batch.setMatrixAt(count++, base); return }
+      if (!next.has(place.placementId)) { batch.setMatrixAt(count++, base); continue }
       let group = copies.get(place.placementId)
       if (!group) {
         group = new Group()
@@ -164,7 +167,7 @@ export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
       mesh.matrixAutoUpdate = false
       mesh.matrix.copy(group.matrix).invert().multiply(base)
       group.add(mesh)
-    })
+    }
     if (batch) {
       batch.name = t.name; batch.userData = { ...t.data, placements: fixed }
       batch.instanceMatrix.needsUpdate = true
@@ -187,6 +190,30 @@ export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
     state.isolated = next
     asset.updateWorldMatrix(true, true)
   } }
+}
+export function prepareDynamicPlacements(asset, ids, hot) {
+  const work = buildReplacement(asset, ids, hot)
+  let result = work.next()
+  while (!result.done) result = work.next()
+  return result.value
+}
+
+function backgroundTurn(signal) {
+  if (globalThis.scheduler?.postTask) return globalThis.scheduler.postTask(() => {}, { priority: 'background', signal })
+  return new Promise(resolve => setTimeout(resolve, 0))
+}
+
+export async function stageDynamicPlacements(asset, ids, signal, yieldWork = backgroundTurn) {
+  const work = buildReplacement(asset, ids, true)
+  let result = work.next()
+  try {
+    while (!result.done) {
+      await yieldWork(signal)
+      signal.throwIfAborted()
+      result = work.next()
+    }
+    return result.value
+  } finally { work.return() }
 }
 export function setDynamicPlacements(asset, ids) { prepareDynamicPlacements(asset, ids)?.commit() }
 

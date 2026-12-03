@@ -1,7 +1,7 @@
 import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
-import { loadFormalModels, prepareDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
+import { loadFormalModels, stageDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
@@ -169,7 +169,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   async function attachFormalAsset(asset, report, terrainMeshes, signal) {
-    setDynamicPlacements(asset, modelExtension?.placementIds)
+    setDynamicPlacements(asset, (pendingModelUpdate ? pendingModelUpdate.next : modelExtension)?.placementIds)
     modelExtension?.attach(asset)
     core.registerModel(asset)
     // 位移已落在模型矩阵上。远裁剪包含地形，主体取景始终只看工程摆放。
@@ -429,15 +429,22 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   return {
     mount: core.mount,
     currentCamera,
-    setModelExtension(next) {
+    async setModelExtension(next) {
       if (core.signal.aborted) return
-      const assets = [...model?.children ?? []]
-      const updates = assets.flatMap(asset => prepareDynamicPlacements(asset, next?.placementIds, true) ?? [])
+      const updates = []
       const cancel = () => { for (const update of updates) update.cancel?.() }
       pendingModelUpdate?.cancel()
       pendingModelUpdate = undefined
-      if (updates.some(update => update.requiresReload)) { cancel(); return false }
-      pendingModelUpdate = { cancel, commit() {
+      try {
+        for (const asset of model?.children ?? []) {
+          const update = await stageDynamicPlacements(asset, next?.placementIds, core.signal)
+          if (update?.requiresReload) { cancel(); return false }
+          if (update) updates.push(update)
+        }
+        core.signal.throwIfAborted()
+      } catch (error) { cancel(); throw error }
+      pendingModelUpdate = { cancel, next, commit() {
+        const assets = [...model?.children ?? []]
         for (const { asset } of updates) core.shadows.unregisterModel(asset)
         if (modelExtension?.canUpdate?.(next)) {
           for (const update of updates) update.commit()

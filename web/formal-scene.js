@@ -165,7 +165,7 @@ async function applyHotUpdates(previous, fresh, signal) {
       const contribution = next.contributions?.[key]
       if (JSON.stringify(slot.contributions[key]) === JSON.stringify(contribution)) continue
       if (contribution?.modelExtension || slot.contributions[key]?.modelExtension) {
-        if (instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
+        if (await instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
           const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
           const buffers = createBufferLoader(fresh.assets, lifetime)
           try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh) }

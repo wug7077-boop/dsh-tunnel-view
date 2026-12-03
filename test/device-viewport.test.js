@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
-import { loadFormalModels, prepareDynamicPlacements, setDynamicPlacements } from '../web/formal-scene-models.js'
+import { loadFormalModels, prepareDynamicPlacements, setDynamicPlacements, stageDynamicPlacements } from '../web/formal-scene-models.js'
 import { createModelExtension } from '../web/device-linkage/viewport-extension.js'
 
 async function viewport(t, bindings, parts = ['body']) {
@@ -393,4 +393,18 @@ test('植被绑定资产要求重装，局部换批不会提前改写当前实�
     asset.children.find((n) => n.isInstancedMesh).getMatrixAt(0, m)
     assert.equal(m.elements[13], 4)
   }
+})
+
+test('后台换批准备可取消，取消与提交之前拾取身份保持完整', async t => {
+  const v = await viewport(t, [binding(1, 'lane_indicator')])
+  const asset = v.root.children[0], original = [...asset.children]
+  const cancel = new AbortController()
+  await assert.rejects(stageDynamicPlacements(asset, new Set([2]), cancel.signal, async () => cancel.abort()), {name:'AbortError'})
+  assert.deepEqual(asset.children, original)
+  let turns = 0
+  const replacement = await stageDynamicPlacements(asset, new Set([2]), new AbortController().signal, async () => { turns++ })
+  assert.ok(turns > 0)
+  assert.deepEqual(asset.children, original)
+  replacement.commit()
+  assert.deepEqual(asset.children.find(node => node.isInstancedMesh).userData.placements.map(p => p.placementId), [1,3,4])
 })
