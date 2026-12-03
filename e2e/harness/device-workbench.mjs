@@ -73,7 +73,7 @@ async function dimensions(page) {
     ),
   }))
 }
-export async function compareScreens(browser, work, assembly, info) {
+export async function compareScreens(browser, name, page, info) {
   const ref = await browser.newPage()
   const measurements = []
   try {
@@ -82,62 +82,56 @@ export async function compareScreens(browser, work, assembly, info) {
       [390, 844],
       [320, 844],
     ]) {
-      for (const [name, page] of [
-        ['device-linkage', work],
-        ['assembly-status-card', assembly],
+      await ref.setViewportSize({ width, height })
+      await page.setViewportSize({ width, height })
+      await ref.goto(
+        new URL('../../docs/explanation/design/device-linkage-prototype/' + name + '.html', import.meta.url)
+          .href,
+      )
+      if (name === 'device-linkage') {
+        if (width < 840) {
+          await ref.getByRole('button', { name: '单台详情', exact: true }).click()
+          await page.getByRole('button', { name: '单台详情', exact: true }).click()
+        }
+        const positions = async (p) =>
+          p.evaluate(() => {
+            const ledger = document.querySelector('#ledger'),
+              detail = document.querySelector('#workspace')
+            return {
+              split:
+                ledger.getBoundingClientRect().right <= detail.getBoundingClientRect().left + 1 &&
+                ledger.offsetWidth > 0,
+              color: getComputedStyle(document.querySelector('.band')).backgroundColor,
+            }
+          })
+        expect(await positions(page)).toEqual(await positions(ref))
+      }
+      for (const [surface, target] of [
+        ['prototype', ref],
+        ['packed', page],
       ]) {
-        await ref.setViewportSize({ width, height })
-        await page.setViewportSize({ width, height })
-        await ref.goto(
-          new URL('../../docs/explanation/design/device-linkage-prototype/' + name + '.html', import.meta.url)
-            .href,
-        )
-        if (name === 'device-linkage') {
-          if (width < 840) {
-            await ref.getByRole('button', { name: '单台详情', exact: true }).click()
-            await page.getByRole('button', { name: '单台详情', exact: true }).click()
-          }
-          const positions = async (p) =>
-            p.evaluate(() => {
-              const ledger = document.querySelector('#ledger'),
-                detail = document.querySelector('#workspace')
-              return {
-                split:
-                  ledger.getBoundingClientRect().right <= detail.getBoundingClientRect().left + 1 &&
-                  ledger.offsetWidth > 0,
-                color: getComputedStyle(document.querySelector('.band')).backgroundColor,
-              }
-            })
-          expect(await positions(page)).toEqual(await positions(ref))
+        const metrics = await dimensions(target)
+        expect(metrics.document, name + ' ' + surface + ' ' + width).toBe(width)
+        expect(metrics.white).toBe(true)
+        measurements.push({ name, surface, width, height, ...metrics })
+        const card =
+          target === ref ? target.locator('.phys') : target.getByRole('region', { name: '物理实时状态' })
+        if (name === 'assembly-status-card') {
+          await card.scrollIntoViewIfNeeded()
+          const manual = target === ref ? target.locator('.manual') : target.getByRole('region', { name: '业务状态', exact: true })
+          const above = await manual.boundingBox()
+          const below = await card.boundingBox()
+          expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
+          expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
+            .toBe('rgb(242, 247, 252)')
         }
-        for (const [surface, target] of [
-          ['prototype', ref],
-          ['packed', page],
-        ]) {
-          const metrics = await dimensions(target)
-          expect(metrics.document, name + ' ' + surface + ' ' + width).toBe(width)
-          expect(metrics.white).toBe(true)
-          measurements.push({ name, surface, width, height, ...metrics })
-          const card =
-            target === ref ? target.locator('.phys') : target.getByRole('region', { name: '物理实时状态' })
-          if (name === 'assembly-status-card') {
-            await card.scrollIntoViewIfNeeded()
-            const manual = target === ref ? target.locator('.manual') : target.getByRole('region', { name: '业务状态', exact: true })
-            const above = await manual.boundingBox()
-            const below = await card.boundingBox()
-            expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
-            expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
-              .toBe('rgb(242, 247, 252)')
-          }
-          await recordShot(info, name + '-' + surface + '-' + width, await target.screenshot())
-        }
+        await recordShot(info, name + '-' + surface + '-' + width, await target.screenshot())
       }
     }
-    await record(info, 'prototype-comparison', measurements)
+    await record(info, name + '-prototype-comparison', measurements)
   } finally {
     await ref.close()
-    await work.setViewportSize({ width: 1440, height: 1000 })
-    await assembly.setViewportSize({ width: 1440, height: 1000 })
+    await page.setViewportSize({ width: 1440, height: 1000 })
   }
 }
 export async function verifyCardPolling(page) {

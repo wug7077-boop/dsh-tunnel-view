@@ -131,16 +131,16 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await work.getByRole('button', { name: '载入服务器版本' }).click()
   await work.getByText('查看继承与配置单台覆写').click()
   await work.getByText('模拟调试', { exact: true }).click()
-  const assembly = await context.newPage()
-  await assembly.goto(base + (await work.getByRole('link', { name: '装配管理 ↗' }).getAttribute('href')))
+  await compareScreens(browser, 'device-linkage', work, info)
+  await work.getByRole('link', { name: '装配管理 ↗' }).click()
+  const assembly = work
   const card = assembly.getByRole('region', { name: '物理实时状态' })
   await expect(card).toContainText('已停机')
   await expect(card.getByRole('link')).toHaveAttribute(
     'href',
     '/twin/device-linkage?businessId=' + instanceId,
   )
-  await compareScreens(browser, work, assembly, info)
-  await work.close()
+  await compareScreens(browser, 'assembly-status-card', assembly, info)
   await assembly.getByRole('button', { name: '登记状态' }).click()
   const draft = assembly.getByLabel('当前状态')
   await draft.fill('例行检修中')
