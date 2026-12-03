@@ -25,7 +25,13 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
       announce('vegetation', revision)
       status.textContent = '绑定已保存。'
     } catch (error) {
-      if (!signal.aborted) { status.textContent = error.message; revision = await refresh() }
+      if (signal.aborted) return
+      status.textContent = error.message
+      try {
+        revision = await refresh()
+      } catch (recoveryError) {
+        if (!signal.aborted) status.textContent = error.message + ' 刷新失败：' + recoveryError.message
+      }
     } finally { bar.disabled = editable === false }
   }, { signal })
 }

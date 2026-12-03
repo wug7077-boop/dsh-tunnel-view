@@ -488,6 +488,19 @@ export async function openVegetationStore(
       await advanceRevision(q)
     })
   }
+  async function activeTerrainBindings(q: Query, id: string) {
+    await requireInstance(q, id)
+    const rows = await q(`SELECT m.model_id,m.version_id,m.sha256,b.gltf_node_index,b.gltf_mesh_index,b.primitive_index,b.preset_id
+      FROM ${t.meshes} b JOIN ${t.models} m USING(asset_source,model_id,version_id)
+      WHERE b.instance_id=? AND b.asset_source='terrain' AND b.preset_id IS NOT NULL
+      ORDER BY m.model_id,m.version_id,b.gltf_node_index,b.gltf_mesh_index,b.primitive_index`, [id])
+    return rows.map(r => ({
+      modelId: safeInt(r.model_id, 'model_id', 1), versionId: safeInt(r.version_id, 'version_id', 1),
+      sha256: String(r.sha256), gltfNodeIndex: safeInt(r.gltf_node_index, 'gltf_node_index'),
+      gltfMeshIndex: safeInt(r.gltf_mesh_index, 'gltf_mesh_index'), primitiveIndex: safeInt(r.primitive_index, 'primitive_index'),
+      presetId: String(r.preset_id),
+    }))
+  }
   function operations(expectedDirectoryRevision?: number) {
     const change = <T>(work: (q: Query, revision: number) => Promise<T>) =>
       joinPluginTransaction(db, async q => {
@@ -511,7 +524,7 @@ export async function openVegetationStore(
           checkRevision(int32((await getPreset(q, id)).revision, 'revision'), expected)
           await deletePreset(q, id)
         }),
-      createInstance: (name: string, copyFrom?: string) =>
+      createInstance: (name: string, copyFrom?: string, validatedTerrain: Awaited<ReturnType<typeof activeTerrainBindings>> = []) =>
         change(async (q, rev) => {
           const id = randomUUID(),
             now = new Date().toISOString()
@@ -525,7 +538,8 @@ export async function openVegetationStore(
             )[0]
           )
           if (copyFrom !== undefined) {
-            await requireInstance(q, copyFrom)
+            if (!same(validatedTerrain, await activeTerrainBindings(q, copyFrom)))
+              fail(409, '来源实例的地形绑定已变化。')
             const columns = 'asset_source,model_id,version_id,gltf_node_index,gltf_mesh_index,primitive_index,mesh_node_id,name,glb_node_path,vertex_count,triangle_count,material_preset_id,binding_source,preset_id,position,layout'
             await q(`INSERT INTO ${t.meshes}(instance_id,revision,updated_at,${columns})
               SELECT ?,?,?,${columns} FROM ${t.meshes} WHERE instance_id=?`, [id, rev, now, copyFrom])
@@ -558,6 +572,8 @@ export async function openVegetationStore(
       setBindings: (id: string, rows: { model: CatalogModel; mesh: MeshInput }[]) =>
         change(async (q, revision) => {
           await requireInstance(q, id)
+          const targets = rows.map(({ model, mesh }) => [...modelIdentity(model), ...meshIdentity(mesh)].join('/'))
+          if (new Set(targets).size !== rows.length) fail(400, '绑定清单中包含重复的 primitive。')
           for (const { model, mesh } of rows) await setMesh(q, id, model, mesh, revision)
           return { revision }
         }),
@@ -651,8 +667,12 @@ export async function openVegetationStore(
         const after = structuredClone(before)
         const presetId = mutate(after)
         validate(after)
-        for (const [i, p] of after.presets.entries())
-          if (positions.get(before.presets[i]) !== i || !same(before.presets[i], p)) await putPreset(q, t, p, i, revision)
+        const previousPresets = new Map(before.presets.map(p => [p.id, p]))
+        for (const [i, p] of after.presets.entries()) {
+          const old = previousPresets.get(p.id)
+          if (!old || old.name !== p.name || !same(old.config, p.config)) await putPreset(q, t, p, i, revision)
+          else if (positions.get(old) !== i) await q(`UPDATE ${t.presets} SET position=? WHERE id=?`, [i, p.id])
+        }
         for (const old of before.models) {
           const model = after.models.find((m) => vegetationModelKey(m) === vegetationModelKey(old))
           if (!model) await q(`UPDATE ${t.models} SET default_model=FALSE WHERE ${keyFilter}`, modelIdentity(old))
@@ -711,6 +731,7 @@ export async function openVegetationStore(
         const r = await getInstance(q, id)
         return r ? instance(r) : null
       }),
+    activeTerrainBindings: (id: string) => readOnly(q => activeTerrainBindings(q, id)),
     listInstanceModels: (id: string) =>
       readOnly(async (q) => {
         await requireInstance(q, id)

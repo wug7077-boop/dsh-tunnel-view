@@ -23,7 +23,13 @@ export async function mountPluginConfigPanel(host, { signal }) {
       revision = await refresh(saved.id)
       status.textContent = '方案已保存。'
     } catch (error) {
-      if (!signal.aborted) { status.textContent = error.message; revision = await refresh(select.value) }
+      if (signal.aborted) return
+      status.textContent = error.message
+      try {
+        revision = await refresh(select.value)
+      } catch (recoveryError) {
+        if (!signal.aborted) status.textContent = error.message + ' 刷新失败：' + recoveryError.message
+      }
     } finally { bar.disabled = false }
   }, { signal })
 }

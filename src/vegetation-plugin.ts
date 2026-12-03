@@ -56,17 +56,27 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => ensureSceneSlotContributorRegistry(ctx).register({
     key: 'vegetation', reloadMode: 'rebuild-slot', broadcastChannel: 'tunnel-vegetation',
     async resolveForLayout(ids, context) {
-      const { containerBindings, instances, presets } = await service.summary()
-      return { byContainer: Object.fromEntries(ids.map(id => {
+      const containerBindings = await service.listContainerBindings()
+      const bindings = ids.map(id => {
         const generation = context?.containers.get(id)?.generation
-        const binding = containerBindings.find(b => b.containerId === id &&
-          (!generation || b.containerGeneration === generation))
-        const instance = instances.find(i => i.id === binding?.instanceId)
-        if (!binding || !instance) return [id, { data: null }]
-        const refs = presets.filter(p => p.boundInstances.some(i => i.id === instance.id)).map(p => [p.id, p.revision])
-        return [id, { data: { revision: binding.revision, enabled: binding.enabled, instanceId: instance.id,
-          boundMeshCount: instance.boundMeshCount, digest: createHash('sha256')
-            .update(JSON.stringify([instance.revision, refs])).digest('hex') } }]
+        return containerBindings.find(b => b.containerId === id && (!generation || b.containerGeneration === generation))
+      })
+      const content = new Map<string, { digest: string; boundMeshCount: number }>()
+      for (const instanceId of new Set(bindings.flatMap(b => b?.enabled ? [b.instanceId] : []))) {
+        const { catalog } = await service.read(instanceId)
+        const meshes = catalog.models.flatMap(model => model.meshes.filter(m => m.presetId !== null)
+          .map(mesh => ({ key: [model.assetSource ?? 'assets', model.modelId, model.versionId, mesh.gltfNodeIndex,
+            mesh.gltfMeshIndex, mesh.primitiveIndex].join('/'), sha256: model.sha256, mesh })))
+          .sort((a, b) => a.key.localeCompare(b.key))
+        const referenced = new Set(meshes.map(row => row.mesh.presetId))
+        const presets = catalog.presets.filter(p => referenced.has(p.id)).sort((a, b) => a.id.localeCompare(b.id))
+          .map(p => [p.id, p.name, p.config])
+        content.set(instanceId, { boundMeshCount: meshes.length,
+          digest: createHash('sha256').update(JSON.stringify([meshes, presets])).digest('hex') })
+      }
+      return { byContainer: Object.fromEntries(ids.map((id, i) => {
+        const b = bindings[i]
+        return [id, { data: b ? { instanceId: b.instanceId, enabled: b.enabled, ...(b.enabled && content.get(b.instanceId)) } : null }]
       })) }
     },
   }))

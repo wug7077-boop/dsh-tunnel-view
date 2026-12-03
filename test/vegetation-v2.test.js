@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -7,6 +7,11 @@ import { databaseUrl, postgresFixture } from './helpers/postgres-store.js'
 import * as formal from 'dsh-tunnel-view/formal-scene'
 import * as vegetation from 'dsh-tunnel-view/vegetation'
 import { registerTerrainContributor } from '../dist/terrain-plugin.js'
+
+import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
+import { openTerrainStore } from '../dist/terrain-store.js'
+import { mountContainerPanel } from '../web/vegetation/container-panel.js'
+import { mountPluginConfigPanel } from '../web/vegetation/config-panel.js'
 
 const fixture = JSON.parse(await readFile(new URL('../fixtures/vegetation/scene-s0.json', import.meta.url)))
 const [asset, other] = fixture.models
@@ -68,7 +73,7 @@ async function host(t, { directory, formalOnline = true, storage = {} } = {}) {
   const get = (path, status) => request(root + path, 'GET', undefined, status)
   const write = async (path, method, body = {}, status = 200) => request(root + path, method,
     { expectRevision: (await get('/overview')).revision, ...body }, status)
-  return { ctx, claims, request, get, write }
+  return { ctx, claims, request, get, write, url: 'http://127.0.0.1:' + server.address().port }
 }
 
 test('按容器反查工程与地形，三屏同模型独立装配，预设与绑定变更仅影响对应槽', async t => {
@@ -155,6 +160,10 @@ test('植被 REST 原子多面绑定、修订冲突、引用保护和正式目�
   assert.deepEqual(claims, [['enter', ground.modelId], ['exit', ground.modelId]])
   await write('/containers/a', 'PUT', { expectRevision: saved.revision - 1, enabled: true, instanceId: instance.id }, 409)
   await write(path + '/bindings', 'PUT', { bindings: [{ ...rows[0], presetId: null }, { ...rows[1], presetId: 'missing' }] }, 404)
+  const priorMeshes = await get(path + '/meshes')
+  await write(path + '/bindings', 'PUT', { bindings: [rows[0], { ...rows[0], presetId: second.id }] }, 400)
+  assert.deepEqual(await get(path + '/meshes'), priorMeshes)
+  await write(path + '/bindings', 'PUT', { ...rows[1], target: { ...rows[1].target, versionId: 0 } }, 400)
   const state = await get('/overview')
   assert.equal(state.revision, saved.revision)
   assert.equal(state.instances.find(i => i.id === instance.id).boundMeshCount, 2)
@@ -216,3 +225,169 @@ test('PostgreSQL 共享正式目录事务，复制后并发同修订写仅提交
 test('共享管理页不再依赖植被渲染器', async () => {
   assert.doesNotMatch(await readFile(new URL('../src/admin-pages.ts', import.meta.url), 'utf8'), /vegetation-renderer/)
 })
+
+async function verifyTerrainCopy({ get, write, ctx }, terrain, publishNext) {
+  const service = ctx.get('tunnelTerrain')
+  const calls = []
+  service.withModelReferenceFence = (id, run) => terrain.withModelReferenceFence(id, async models => {
+    calls.push(['enter', id])
+    try { return await run(models) } finally { calls.push(['exit', id]) }
+  })
+  const models = (await terrain.listPublishedModels()).sort((a, b) => b.modelId - a.modelId)
+  const [high, low] = models
+  const presetId = (await get('/presets')).presets[0].id
+  const bindings = models.map(m => ({ target: target({ ...m, assetSource: 'terrain' }, m.meshes[0]), presetId }))
+  const source = await write('/instances', 'POST', { name: '地形来源' })
+  await write('/instances/' + source.id + '/bindings', 'PUT', { bindings })
+  calls.length = 0
+  const copy = await write('/instances', 'POST', { name: '已发布', copyFromInstanceId: source.id })
+  assert.deepEqual(calls, [['enter', low.modelId], ['enter', high.modelId], ['exit', high.modelId], ['exit', low.modelId]])
+  assert.equal((await get('/instances')).instances.find(i => i.id === copy.id).boundMeshCount, 2)
+  await publishNext(low)
+  const before = await get('/instances')
+  await write('/instances', 'POST', { name: '已退役', copyFromInstanceId: copy.id }, 409)
+  assert.deepEqual(await get('/instances'), before)
+}
+
+test('复制仅接受仍发布的地形版本，并按模型编号依次持有所有引用锁', async t => {
+  const h = await host(t)
+  const models = [ground, { ...ground, modelId: ground.modelId + 1 }]
+  await verifyTerrainCopy(h, { listPublishedModels: async () => models,
+    withModelReferenceFence: (id, work) => work(models.filter(m => m.modelId === id)),
+  }, async low => { models[models.indexOf(low)] = { ...low, versionId: low.versionId + 1 } })
+})
+
+test('等待复制锁时来源绑定被解除，过期复制回滚', { timeout: 10000 }, async t => {
+  const { get, write, ctx } = await host(t)
+  const source = await write('/instances', 'POST', { name: '复制来源' })
+  const path = '/instances/' + source.id + '/bindings'
+  const identity = target(ground, ground.meshes[0])
+  const { revision } = await write(path, 'PUT', { target: identity, presetId: (await get('/presets')).presets[0].id })
+  const terrain = ctx.get('tunnelTerrain')
+  const fence = terrain.withModelReferenceFence.bind(terrain)
+  t.mock.method(terrain, 'withModelReferenceFence', (id, work) => fence(id, async inventory => {
+    await write(path, 'PUT', { target: identity, presetId: null })
+    return work(inventory)
+  }))
+  const before = await get('/instances')
+  await write('/instances', 'POST', { name: '过期复制', copyFromInstanceId: source.id }, 409)
+  const after = await get('/instances')
+  assert.equal(after.instances.length, before.instances.length)
+  assert.equal(after.revision, revision + 1)
+})
+
+test('PostgreSQL 和 MinIO 上传新版地形后拒绝复制旧绑定', {
+  skip: !databaseUrl || !process.env.TERRAIN_TEST_STORAGE_CONFIG,
+}, async t => {
+  const { config } = await postgresFixture(t)
+  const settings = JSON.parse(await readFile(config.storageConfigFile))
+  settings.objectStore = JSON.parse(await readFile(process.env.TERRAIN_TEST_STORAGE_CONFIG)).objectStore
+  await writeFile(config.storageConfigFile, JSON.stringify(settings))
+  await t.test('地形复制事务', async child => {
+    const terrain = await openTerrainStore(config)
+    child.after(async () => {
+      try {
+        for (const model of (await terrain.snapshot()).models) await terrain.deleteModel(model.id, model.revision)
+      } finally { await terrain.close() }
+    })
+    const h = await host(child, { formalOnline: false, storage: config })
+    const bytes = minimalGlb()
+    const upload = async (model, version) => {
+      const reserved = await terrain.reserve(model.id, { version, fileName: 'ground.glb', fileSize: bytes.length,
+        expectRevision: model.revision })
+      await terrain.upload(reserved.versionId, reserved.uploadToken, [bytes])
+    }
+    for (const name of ['first', 'second']) await upload(await terrain.createModel(name), 'v1')
+    await verifyTerrainCopy(h, terrain, async low => {
+      const model = (await terrain.snapshot()).models.find(m => m.id === low.modelId)
+      await upload(model, 'v2')
+    })
+  })
+})
+
+test('旧管理页删除无引用预设，位置变化保留分屏预设修订和贡献指纹', async t => {
+  const { get, write, request } = await host(t)
+  const config = (await get('/presets')).presets[0].config
+  const unused = await write('/presets', 'POST', { name: 'unused', config })
+  const used = await write('/presets', 'POST', { name: 'used', config })
+  const instance = await write('/instances', 'POST', { name: '独立分屏' })
+  await write('/instances/' + instance.id + '/bindings', 'PUT', { target: target(asset, asset.meshes[0]), presetId: used.id })
+  await write('/containers/scene-s2', 'PUT', { instanceId: instance.id, enabled: true })
+  const fingerprint = async () => (await request('/twin/api/formal-scene?layout=layout-work')).slots[1].contributions.vegetation.fingerprint
+  const before = await fingerprint()
+  await write('/admin', 'POST', { operation: 'delete', presetId: unused.id })
+  assert.equal((await get('/presets')).presets.find(p => p.id === used.id).revision, used.revision)
+  assert.equal(await fingerprint(), before)
+})
+
+test('无写锁目录拒绝容器绑定与孤立绑定清理', async t => {
+  const directory = { listContainers: async () => [{ id: 'shared', enabled: true, generation: 'first' }] }
+  const { get, write } = await host(t, { formalOnline: false, directory })
+  const before = await get('/containers')
+  for (const [path, method] of [['/containers/shared', 'PUT'], ['/orphans/cleanup', 'POST']]) {
+    const reply = await write(path, method, { enabled: false, instanceId: 'default' }, 503)
+    assert.equal(reply.message, '正式场景目录暂不支持原子绑定写入。')
+  }
+  assert.deepEqual(await get('/containers'), before)
+})
+
+test('管理路由在解析请求体前返回 405 和完整的 Allow', async t => {
+  const { url } = await host(t)
+  for (const [path, method, allow] of [
+    ['/overview', 'PATCH', 'GET'], ['/presets', 'DELETE', 'GET, POST'], ['/presets/example', 'GET', 'PUT, DELETE'],
+    ['/instances', 'PUT', 'GET, POST'], ['/instances/default', 'POST', 'PUT, DELETE'],
+    ['/instances/default/meshes', 'PUT', 'GET'], ['/instances/default/bindings', 'GET', 'PUT'],
+    ['/instances/default/bindings/fork', 'PATCH', 'POST'], ['/containers', 'POST', 'GET'],
+    ['/containers/example', 'POST', 'GET, PUT, DELETE'], ['/orphans/cleanup', 'GET', 'POST'],
+  ]) {
+    const response = await fetch(url + root + path, { method })
+    assert.equal(response.status, 405, path)
+    assert.equal(response.headers.get('allow'), allow, path)
+    await response.text()
+  }
+})
+
+test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', async t => {
+  const { ctx, get } = await host(t)
+  const publisher = ctx.get('tunnelSceneAssets')
+  const sha256 = 'f'.repeat(64), glbUrl = '/changed.glb'
+  const primitive = { ...asset.meshes[0], primitiveIndex: 123 }
+  publisher.listPublishedModels = async () => [{ ...asset, sha256, glbUrl, meshes: [primitive] }]
+  publisher.resolve = async queries => queries.map(() => ({ assets: [{ modelId: asset.modelId,
+    versionId: asset.versionId, assetKey: sha256 }], issues: [] }))
+  const { models, staleBindings } = await get('/instances/default/meshes?containerId=scene-s1')
+  const live = models.find(m => m.assetSource === 'assets')
+  assert.deepEqual([live.sha256, live.glbUrl, live.meshes.map(m => [m.primitiveIndex, m.presetId])],
+    [sha256, glbUrl, [[123, null]]])
+  assert.equal(staleBindings.length, 1)
+  assert.equal(staleBindings[0].sha256, asset.sha256)
+  assert.deepEqual(staleBindings[0].meshes, asset.meshes.filter(m => m.presetId !== null))
+})
+
+for (const mount of [mountContainerPanel, mountPluginConfigPanel]) {
+  test(mount.name + ' 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {
+    const OriginalOption = globalThis.Option
+    globalThis.Option = class {}
+    t.after(() => { if (OriginalOption) globalThis.Option = OriginalOption; else delete globalThis.Option })
+    let click
+    const listen = (_, listener) => { click = listener }
+    const button = { addEventListener: listen }
+    const elements = { select: { replaceChildren() {} }, input: {}, output: {}, button }
+    const bar = { addEventListener: listen, querySelector: key => elements[key] }
+    const controller = new AbortController()
+    const recovering = Promise.withResolvers()
+    let count = 0
+    t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
+      if (++count === 1) return Response.json({ revision: 1, instances: [], containerBindings: [] })
+      if (count === 2) return Response.json({ message: 'conflict' }, { status: 409 })
+      recovering.resolve()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    await mount({ querySelector: () => bar }, { signal: controller.signal, containerId: 'shared' })
+    const saving = click({ target: { closest: () => button } })
+    await recovering.promise
+    controller.abort()
+    await assert.doesNotReject(saving)
+    assert.equal(elements.output.textContent, 'conflict')
+  })
+}
