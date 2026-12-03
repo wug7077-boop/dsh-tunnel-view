@@ -63,10 +63,10 @@ async function selectPrimitive(editor, model, version, source) {
 
 async function bindPrimitive(editor, target, presetId) {
   const [response] = await Promise.all([
-    editor.waitForResponse(res => new URL(res.url()).pathname === admin && res.request().method() === 'POST'),
+    editor.waitForResponse(res => new URL(res.url()).pathname === '/twin/api/vegetation/instances/default/bindings' && res.request().method() === 'PUT'),
     editor.getByRole('button', { name: presetId === null ? '解绑' : '绑定当前预设', exact: true }).click(),
   ])
-  expect(response.request().postDataJSON()).toMatchObject({ operation: 'bind', target, presetId })
+  expect(response.request().postDataJSON()).toMatchObject({ target, presetId })
   expect(response.status()).toBe(200)
   const option = editor.getByRole('combobox', { name: '模型面', exact: true }).locator('option:checked')
   await expect(option).toContainText(presetId === null ? '未绑定' : '已绑定')
@@ -213,17 +213,42 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await record(info, '弯曲前后地形原位与下弯位置像素、工程主体包围盒', { positions, flat, bent, flatBounds, bentBounds })
 
   const editor = await context.newPage()
-  await editor.goto('/twin/vegetation-config')
+  await editor.goto('/twin/plugins?plugin=vegetation&tab=config')
   // 共用现有预设，避免为闭环引入无关的预设编辑动作。
   const catalog = await (await editor.request.get(admin)).json()
   const preset = catalog.presets.find(row => row.config.enabled)
   expect(preset).toBeDefined()
   await editor.locator('#presets').getByText(preset.name, { exact: true }).click()
-  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  await editor.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
   const assetTarget = await selectPrimitive(editor, engineering, engineering.currentVersion, 'assets')
-  await bindPrimitive(editor, assetTarget, preset.id)
   const groundTarget = await selectPrimitive(editor, model, first, 'terrain')
+  await editor.getByLabel('容器筛选').selectOption(containerId)
+  const meshRow = (source, id) => editor.locator(`#meshRows [data-source="${source}"][data-model="${id}"]`).first()
+  const engineeringRow = meshRow('assets', engineering.id)
+  const terrainRow = meshRow('terrain', model.id)
+  const otherPreset = catalog.presets.find(row => row.id !== preset.id)
+  const selected = [engineeringRow, terrainRow]
+  for (const [index, row] of selected.entries()) {
+    await row.getByRole('checkbox').check()
+    await row.getByRole('combobox').selectOption(index === 0 ? preset.id : otherPreset.id)
+  }
+  const batchResponse = editor.waitForResponse(r => new URL(r.url()).pathname.endsWith('/bindings/batch') && r.request().method() === 'POST')
+  await editor.getByRole('button', { name: '绑定所选面' }).click()
+  expect((await batchResponse).status()).toBe(200)
+  await selectPrimitive(editor, model, first, 'terrain')
   await bindPrimitive(editor, groundTarget, preset.id)
+  await editor.getByRole('button', { name: '预设库与 3D 预览' }).click()
+  await editor.getByRole('button', { name: '真实预览' }).click()
+  const previewTarget = editor.getByRole('combobox', { name: '目标面', exact: true })
+  const option = previewTarget.locator('option').filter({ hasText: model.name }).first()
+  await previewTarget.selectOption(await option.getAttribute('value'))
+  await editor.getByRole('button', { name: '开启 / 更新比较' }).click()
+  for (const id of ['saved', 'draft']) {
+    await expect(editor.locator('#' + id + 'Status')).toContainText('running', { timeout: 60_000 })
+    await expect(editor.locator('#' + id + 'Canvas canvas')).toBeVisible()
+  }
+  await editor.getByRole('button', { name: '配置参数' }).click()
+  await expect(editor.locator('#savedCanvas canvas, #draftCanvas canvas')).toHaveCount(0)
   const assetKey = `assets:${engineering.id}/${engineering.currentVersion.id}`
   const terrainKey = `terrain:${model.id}/${first.id}`
   const bound = await readLayout(page)
@@ -267,11 +292,12 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(stopped.vegetationInputs[assetKey].meshes.some(mesh => mesh.presetId === preset.id)).toBe(true)
   expect(stopped.vegetationInputs[terrainKey]).toBeUndefined()
   await editor.reload()
-  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  await editor.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
   await selectPrimitive(editor, model, first, 'terrain')
   await expect(editor.getByRole('button', { name: '绑定当前预设', exact: true })).toBeDisabled()
   await expect(editor.getByRole('button', { name: '解绑', exact: true })).toBeDisabled()
   await expect(editor.locator('#bindingAvailability')).toContainText('地形插件未启用')
+  await editor.getByRole('button', { name: '预设库与 3D 预览' }).click()
   await editor.getByRole('button', { name: '真实预览', exact: true }).click()
   const preview = editor.getByRole('combobox', { name: '目标面', exact: true })
   const terrainOption = preview.locator('option').filter({ hasText: '实包验收地形' })
@@ -353,7 +379,7 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await expect(panel.locator('[data-status]')).toContainText('植被绑定')
   expect((await read(page)).models.some(row => row.id === model.id)).toBe(true)
   await editor.reload()
-  await editor.getByRole('button', { name: '绑定面', exact: true }).click()
+  await editor.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
   await selectPrimitive(editor, model, first, 'terrain')
   await bindPrimitive(editor, groundTarget, null)
   await selectPrimitive(editor, engineering, engineering.currentVersion, 'assets')

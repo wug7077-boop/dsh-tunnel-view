@@ -12,7 +12,6 @@ import { registerTerrainContributor } from '../dist/terrain-plugin.js'
 import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
 import { openTerrainStore } from '../dist/terrain-store.js'
 import { mountContainerPanel } from '../web/vegetation/container-panel.js'
-import { mountPluginConfigPanel } from '../web/vegetation/config-panel.js'
 
 const fixture = JSON.parse(await readFile(new URL('../fixtures/vegetation/scene-s0.json', import.meta.url)))
 const [asset, other] = fixture.models
@@ -157,7 +156,7 @@ test('植被 REST 原子多面绑定、修订冲突、引用保护和正式目�
   const [old, second] = (await get('/presets')).presets
   const preset = await write('/presets', 'POST', { name: '副本', config: old.config })
   const rows = [asset, ground].map((m, i) => ({ target: target(m, m.meshes[0]), presetId: i ? second.id : preset.id }))
-  const saved = await write(path + '/bindings', 'PUT', { bindings: rows })
+  const saved = await write(path + '/bindings/batch', 'POST', { bindings: rows })
   assert.deepEqual(claims, [['enter', ground.modelId], ['exit', ground.modelId]])
   await write('/containers/a', 'PUT', { expectRevision: saved.revision - 1, enabled: true, instanceId: instance.id }, 409)
   await write(path + '/bindings', 'PUT', { bindings: [{ ...rows[0], presetId: null }, { ...rows[1], presetId: 'missing' }] }, 404)
@@ -439,30 +438,28 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   assert.deepEqual(staleBindings[0].meshes, asset.meshes.filter(m => m.presetId !== null))
 })
 
-for (const mount of [mountContainerPanel, mountPluginConfigPanel]) {
-  test(mount.name + ' 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {
-    const OriginalOption = globalThis.Option
-    globalThis.Option = class {}
-    t.after(() => { if (OriginalOption) globalThis.Option = OriginalOption; else delete globalThis.Option })
-    let click
-    const listen = (_, listener) => { click = listener }
-    const button = { addEventListener: listen }
-    const elements = { select: { replaceChildren() {} }, input: {}, output: {}, button }
-    const bar = { addEventListener: listen, querySelector: key => elements[key] }
-    const controller = new AbortController()
-    const recovering = Promise.withResolvers()
-    let count = 0
-    t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
-      if (++count === 1) return Response.json({ revision: 1, instances: [], containerBindings: [] })
-      if (count === 2) return Response.json({ message: 'conflict' }, { status: 409 })
-      recovering.resolve()
-      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
-    })
-    await mount({ querySelector: () => bar }, { signal: controller.signal, containerId: 'shared' })
-    const saving = click({ target: { closest: () => button } })
-    await recovering.promise
-    controller.abort()
-    await assert.doesNotReject(saving)
-    assert.equal(elements.output.textContent, 'conflict')
+test('容器植被插槽 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {
+  const OriginalOption = globalThis.Option
+  globalThis.Option = class {}
+  t.after(() => { if (OriginalOption) globalThis.Option = OriginalOption; else delete globalThis.Option })
+  let click
+  const listen = (_, listener) => { click = listener }
+  const button = { addEventListener: listen }
+  const elements = { select: { replaceChildren() {} }, input: {}, output: {}, '[data-summary]': {}, button }
+  const bar = { addEventListener: listen, querySelector: key => elements[key] }
+  const controller = new AbortController()
+  const recovering = Promise.withResolvers()
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
+    if (++count === 1) return Response.json({ revision: 1, instances: [], presets: [], containerBindings: [] })
+    if (count === 2) return Response.json({ message: 'conflict' }, { status: 409 })
+    recovering.resolve()
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
   })
-}
+  await mountContainerPanel({ querySelector: () => bar }, { signal: controller.signal, containerId: 'shared' })
+  const saving = click({ target: { closest: () => button } })
+  await recovering.promise
+  controller.abort()
+  await assert.doesNotReject(saving)
+  assert.equal(elements.output.textContent, 'conflict')
+})

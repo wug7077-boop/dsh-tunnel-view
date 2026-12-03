@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSH 植被工作台</title>
+<link rel="stylesheet" href="./editor.css">
+</head>
+<body>
+<header class="top"><div class="top-inner"><div class="brand"><span class="mark" aria-hidden="true">D</span><strong>DSH</strong><span class="divider"></span><span>植被插件</span></div><span class="badge"><i></i> 合成场景</span></div></header>
+<main>
+  <header class="intro"><div><h1>植被工作台</h1><p>编辑植被预设，并将实例绑定至场景中的容器 Mesh。</p></div><div class="scene"><small>当前场景</small><strong>河岸生态示例</strong></div></header>
+  <nav class="tabs od-cluster" aria-label="工作区">
+    <button type="button" data-view="presets" aria-pressed="true"><span aria-hidden="true">◈</span> 预设库与 3D 预览</button>
+    <button type="button" data-view="bindings" aria-pressed="false"><span aria-hidden="true">▤</span> 植被实例与容器 Mesh 绑定</button>
+  </nav>
+  <div id="presets" class="workspace">
+    <aside class="card library"><div class="heading"><h2>预设库</h2><span class="badge" id="preset-count"></span></div>
+      <label class="field">搜索预设<input id="search" type="search" placeholder="名称、类型或编号"></label>
+      <div id="preset-list" class="od-stack"></div>
+    </aside>
+    <div class="od-stack stack">
+      <section class="card preview"><div class="heading"><div><h2>3D 预览</h2><p>比较已保存参数与当前草稿</p></div><div class="od-cluster"><button id="orbit" type="button">旋转视角</button><button id="compare" type="button" aria-pressed="true">双栏对比</button></div></div>
+        <div class="frames" id="frames"><figure id="saved-frame"><figcaption><i></i>已保存</figcaption><canvas id="saved-canvas" width="640" height="360" role="img" aria-label="已保存植被的等距示意"></canvas></figure><figure><figcaption><i></i>当前草稿</figcaption><canvas id="draft-canvas" width="640" height="360" role="img" aria-label="草稿植被的等距示意"></canvas></figure></div>
+        <div class="preview-foot"><span>等距视图 · 合成地块</span><span id="preview-info"></span></div>
+      </section>
+      <section class="card editor"><div class="heading"><div><h2>参数编辑</h2><p id="editor-name"></p></div><span class="badge" id="draft-status"></span></div>
+        <div class="params"><label class="field">分布密度（株 / 地块）<input id="density" type="number" min="1" max="80" required></label><label class="field">平均高度（m）<input id="height" type="number" min="0.5" max="15" step="0.1" required></label><label class="field">冠幅（m）<input id="spread" type="number" min="0.2" max="8" step="0.1" required></label><label class="field">分布种子<input id="seed" type="number" min="1" max="9999" required></label></div>
+        <div class="actions od-cluster"><button id="template" type="button">套用模板</button><button id="rollback" type="button">回退草稿</button><button id="export" type="button">导出 JSON</button><button class="primary push" id="save-preset" type="button">保存预设</button></div>
+      </section>
+    </div>
+  </div>
+  <div id="bindings" class="workspace" hidden>
+    <aside class="card library"><div class="heading"><h2>植被实例</h2><button id="new-instance" type="button">＋ 新建</button></div><div id="instance-list" class="od-stack"></div><div class="actions od-cluster"><button id="edit-instance" type="button">编辑</button><button class="danger" id="delete-instance" type="button">删除</button></div></aside>
+    <section class="card"><div class="heading"><div><h2>容器 Mesh 绑定</h2><p id="binding-context"></p></div><label class="field">容器<select id="container"></select></label></div>
+      <div class="toolbar od-cluster" id="filters"><button type="button" data-filter="全部" aria-pressed="true">全部</button><button type="button" data-filter="工程" aria-pressed="false">工程</button><button type="button" data-filter="地形" aria-pressed="false">地形</button></div>
+      <table><thead><tr><th scope="col"><input type="checkbox" id="select-all" aria-label="选择当前列表中的全部 Mesh"></th><th scope="col">Mesh</th><th scope="col">类型</th><th scope="col">绑定实例</th><th scope="col">状态</th></tr></thead><tbody id="mesh-list"></tbody></table>
+      <div class="actions od-cluster"><span id="selection-count"></span><button id="clean-stale" type="button">清理过期</button><button id="clean-orphan" type="button">清理孤立</button><button class="primary push" id="map" type="button">批量绑定</button></div>
+    </section>
+  </div>
+  <section class="card slot" aria-labelledby="slot-title"><div class="heading"><div><h2 id="slot-title">容器槽位</h2><p id="slot-container"></p></div><a id="deep-link" href="#bindings">前往 Mesh 绑定 ↗</a></div>
+    <div class="slot-fields"><label class="check"><input id="slot-enabled" type="checkbox"> 启用植被槽位</label><label class="field">植被实例<select id="slot-instance"></select></label><div class="od-field"><small>绑定摘要</small><strong id="slot-summary"></strong></div><button class="primary" id="slot-save" type="button">保存槽位</button></div>
+  </section>
+  <p id="notice" class="notice" role="status" hidden></p>
+</main>
+<dialog id="instance-dialog"><div class="od-stack stack"><h2 id="dialog-title"></h2><label class="field">实例名称<input id="instance-name" required maxlength="40"></label><label class="field">植被预设<select id="instance-preset"></select></label><p id="instance-error" class="danger" role="alert" hidden></p><div class="od-cluster"><button id="cancel-instance" type="button">取消</button><button class="primary" id="submit-instance" type="button">保存实例</button></div></div></dialog>
+<dialog id="confirm-dialog"><div class="od-stack stack"><h2>确认操作</h2><p id="confirm-text"></p><div class="od-cluster"><button id="cancel-confirm" type="button" autofocus>取消</button><button id="accept-confirm" type="button" class="danger">确认</button></div></div></dialog>
+<script>
+const $ = id => document.getElementById(id);
+const initial = [
+  {id:'VEG-001', name:'河岸疏林', type:'乔木', density:32, height:6.2, spread:3.4, seed:11},
+  {id:'VEG-002', name:'坡地灌丛', type:'灌木', density:48, height:2.4, spread:1.8, seed:24},
+  {id:'VEG-003', name:'湿地草甸', type:'草本', density:65, height:0.8, spread:0.7, seed:32},
+  {id:'VEG-004', name:'防护松林', type:'乔木', density:24, height:8.4, spread:2.5, seed:48}
+];
+const containers = [{id:'A',name:'北岸景观容器'}, {id:'B',name:'东侧坡地容器'}];
+const meshes = [
+  {id:'ENG-01',container:'A',name:'步道缓冲带',type:'工程'},
+  {id:'ENG-02',container:'A',name:'护岸平台',type:'工程'},
+  {id:'TER-01',container:'A',name:'北岸缓坡',type:'地形'},
+  {id:'TER-02',container:'A',name:'浅滩地块',type:'地形'},
+  {id:'TER-03',container:'B',name:'东侧边坡',type:'地形'},
+  {id:'ENG-03',container:'B',name:'入口绿带',type:'工程'}
+];
+const storageKey = 'dsh-vegetation-console-v1';
+let state = {
+  presets: structuredClone(initial),
+  instances:[{id:'I-01',name:'北岸疏林实例',preset:'VEG-001'},{id:'I-02',name:'坡地灌丛实例',preset:'VEG-002'}],
+  maps:{A:{'ENG-01':{instance:'I-01'},'ENG-02':{instance:'I-02',stale:true},'TER-01':{instance:'missing'}},B:{'TER-03':{instance:'I-02'}}},
+  slots:{A:{enabled:true,instance:'I-01'},B:{enabled:false,instance:''}}
+};
+try { const cached = localStorage.getItem(storageKey); if (cached) state = JSON.parse(cached); } catch {}
+const persist = () => { try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {} };
+const fields = ['density','height','spread','seed'];
+let presetId = initial[0].id;
+let instanceId = state.instances[0]?.id ?? '';
+let containerId = 'A';
+let filter = '全部';
+let angle = 0;
+let selection = new Set();
+let slotDraft;
+let editId;
+let pending;
+let noticeTimer;
+const preset = () => state.presets.find(item => item.id === presetId);
+const instance = id => state.instances.find(item => item.id === id);
+const mappings = () => state.maps[containerId];
+const container = () => containers.find(item => item.id === containerId);
+function notify(message) {
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3400);
+}
+function options(select, items) {
+  select.replaceChildren(...items.map(({name,id}) => new Option(name,id)));
+}
+function listButton(item, meta, selected, handler) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'record od-field';
+  button.dataset.record = item.id;
+  button.setAttribute('aria-pressed', String(selected));
+  const name = document.createElement('strong');
+  const detail = document.createElement('small');
+  name.textContent = item.name;
+  detail.textContent = meta;
+  button.append(name, detail);
+  button.onclick = handler;
+  return button;
+}
+function empty(message) {
+  const paragraph = document.createElement('p');
+  paragraph.className = 'empty';
+  paragraph.textContent = message;
+  return paragraph;
+}
+function renderPresetList() {
+  const query = $('search').value.trim().toLowerCase();
+  const items = state.presets.filter(p => [p.name,p.type,p.id].some(value => value.toLowerCase().includes(query)));
+  $('preset-count').textContent = items.length + ' 项';
+  $('preset-list').replaceChildren(...items.map(p => listButton(p, p.type + ' · ' + p.id, p.id === presetId, () => {
+    if (p.id === presetId) return;
+    const change = () => {
+      presetId = p.id;
+      loadPreset();
+      renderPresetList();
+      $('preset-list').querySelector('[aria-pressed="true"]')?.focus();
+    };
+    if (dirty()) confirmAction('切换预设并放弃当前未保存的草稿？', change);
+    else change();
+  })));
+  if (!items.length) $('preset-list').append(empty('没有匹配的预设，请更换搜索词。'));
+}
+function loadPreset(values = preset()) {
+  $('editor-name').textContent = preset().name + ' · ' + preset().id;
+  fields.forEach(field => { $(field).value = values[field]; });
+  renderPreview();
+}
+const dirty = () => fields.some(field => $(field).valueAsNumber !== preset()[field]);
+function readDraft() {
+  return Object.fromEntries(fields.map(field => [field, Number.isFinite($(field).valueAsNumber) && $(field).validity.valid ? $(field).valueAsNumber : preset()[field]]));
+}
+function renderPreview() {
+  draw($('saved-canvas'), preset());
+  const values = readDraft();
+  draw($('draft-canvas'), values);
+  $('preview-info').textContent = values.density + ' 株 / 地块 · ' + values.height + ' m';
+  $('draft-status').textContent = dirty() ? '有未保存修改' : '与保存一致';
+  $('rollback').disabled = !dirty();
+}
+function draw(canvas, values) {
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const project = (x,y,z=0) => {
+    const a = angle * Math.PI / 4;
+    const u = x*Math.cos(a)-y*Math.sin(a);
+    const v = x*Math.sin(a)+y*Math.cos(a);
+    return [w/2 + (u-v)*28, h*0.61 + (u+v)*12 - z*15];
+  };
+  function polygon(points, fill, stroke) {
+    ctx.beginPath();
+    points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    if (fill) { ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.stroke(); }
+  }
+  ctx.clearRect(0,0,w,h);
+  const edge = 4.45;
+  const base = [[-edge,-edge],[edge,-edge],[edge,edge],[-edge,edge]];
+  const top = base.map(([x,y]) => project(x,y));
+  const bottom = base.map(([x,y]) => project(x,y,-0.5));
+  polygon(bottom,'#a8b6a3');
+  top.forEach((point,i) => {
+    const next = (i+1)%4;
+    if (point[0] > top[next][0]) polygon([point,top[next],bottom[next],bottom[i]], i%2 ? '#9eac99' : '#abb8a5');
+  });
+  polygon(top,'#d3ddc7','#aabca4');
+  for (let i=-4;i<=4;i++) {
+    polygon([project(i,-edge),project(i,edge)],null,'#b9c8af');
+    polygon([project(-edge,i),project(edge,i)],null,'#b9c8af');
+  }
+  let n = values.seed;
+  const rand = () => { n = (Math.imul(1664525,n)+1013904223) >>> 0; return n / 4294967296; };
+  const plants = Array.from({length:values.density}, () => {
+    const x = (rand()-.5)*8, y=(rand()-.5)*8;
+    return {point:project(x,y), size:.65+rand()*.5, tint:rand()};
+  }).sort((a,b) => a.point[1]-b.point[1]);
+  for (const {point:[x,y],size,tint} of plants) {
+    const ht = values.height*10*size, width = values.spread*5*size;
+    ctx.beginPath(); ctx.ellipse(x+width*.55,y,width*.85,3,0,0,Math.PI*2); ctx.fillStyle='#536b4b30'; ctx.fill();
+    polygon([[x-1.4,y],[x+1.4,y],[x+1.4,y-ht*.75],[x-1.4,y-ht*.75]],'#69705a');
+    const peak = [x,y-ht], left = [x-width,y-ht*.25], middle = [x,y-ht*.14], right = [x+width,y-ht*.29];
+    polygon([peak,left,middle],tint>.48 ? '#53826a' : '#719876');
+    polygon([peak,middle,right],tint>.48 ? '#345d4c' : '#4c755a');
+  }
+}
+function showView(view) {
+  ['presets','bindings'].forEach(id => { $(id).hidden = id !== view; });
+  document.querySelectorAll('[data-view]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === view)));
+  if (view === 'bindings') renderBindings();
+}
+function moveToBindings() {
+  showView('bindings');
+  $('container').focus();
+}
+function visibleMeshes() {
+  return meshes.filter(mesh => mesh.container === containerId && (filter === '全部' || mesh.type === filter));
+}
+function mappingStatus(record) {
+  if (!record) return '未绑定';
+  if (!instance(record.instance)) return '孤立';
+  return record.stale ? '过期' : '已绑定';
+}
+function renderBindings() {
+  $('instance-list').replaceChildren(...state.instances.map(item => listButton(item, state.presets.find(p => p.id === item.preset).name, item.id === instanceId, () => {
+    instanceId = item.id;
+    renderBindings();
+    $('instance-list').querySelector('[aria-pressed="true"]')?.focus();
+  })));
+  if (!state.instances.length) $('instance-list').append(empty('暂无实例，请先新建。'));
+  $('edit-instance').disabled = $('delete-instance').disabled = !instance(instanceId);
+  $('binding-context').textContent = instance(instanceId) ? '绑定目标 · ' + instance(instanceId).name : '选择或新建植被实例后即可绑定';
+  const elements = visibleMeshes();
+  $('mesh-list').replaceChildren(...elements.map(mesh => {
+    const row = document.createElement('tr');
+    const cell = row.insertCell();
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selection.has(mesh.id);
+    checkbox.setAttribute('aria-label', '选择 ' + mesh.name);
+    checkbox.dataset.mesh = mesh.id;
+    checkbox.onchange = () => {
+      if (checkbox.checked) selection.add(mesh.id);
+      else selection.delete(mesh.id);
+      renderSelection();
+    };
+    cell.append(checkbox);
+    const record = mappings()[mesh.id];
+    const status = mappingStatus(record);
+    const values = [mesh.name + ' · ' + mesh.id, mesh.type, instance(record?.instance)?.name ?? '—', status];
+    ['Mesh','类型','绑定实例','状态'].forEach((label,index) => {
+      const td = row.insertCell();
+      td.dataset.label = label;
+      const value = document.createElement('span');
+      value.textContent = values[index];
+      if (index === 3) {
+        value.className = 'badge';
+        value.dataset.status = status;
+      }
+      td.append(value);
+    });
+    return row;
+  }));
+  if (!elements.length) {
+    const td = $('mesh-list').insertRow().insertCell();
+    td.colSpan = 5;
+    td.textContent = '当前分类下没有 Mesh。';
+    td.className = 'empty';
+  }
+  $('clean-stale').disabled = !Object.values(mappings()).some(record => mappingStatus(record) === '过期');
+  $('clean-orphan').disabled = !Object.values(mappings()).some(record => mappingStatus(record) === '孤立');
+  renderSelection();
+}
+function renderSelection() {
+  const visible = visibleMeshes();
+  const count = visible.filter(mesh => selection.has(mesh.id)).length;
+  $('select-all').checked = count > 0 && count === visible.length;
+  $('select-all').indeterminate = count > 0 && count < visible.length;
+  $('select-all').disabled = !visible.length;
+  $('selection-count').textContent = '已选 ' + selection.size + ' 项';
+  $('map').disabled = !selection.size || !instance(instanceId);
+}
+function loadSlot() {
+  slotDraft = {...state.slots[containerId]};
+  renderSlot();
+}
+function renderSlot() {
+  $('slot-container').textContent = container().name;
+  options($('slot-instance'), [{id:'',name:'请选择实例'}, ...state.instances]);
+  $('slot-enabled').checked = slotDraft.enabled;
+  $('slot-instance').value = instance(slotDraft.instance) ? slotDraft.instance : '';
+  const current = instance(slotDraft.instance);
+  const count = current ? meshes.filter(mesh => mesh.container === containerId && mappings()[mesh.id]?.instance === current.id && mappingStatus(mappings()[mesh.id]) === '已绑定').length : 0;
+  $('slot-summary').textContent = !slotDraft.enabled ? '已停用' : current ? '有效绑定 ' + count + ' 个 Mesh' : '待选择实例';
+}
+function confirmAction(message, action) {
+  pending = action;
+  $('confirm-text').textContent = message;
+  $('confirm-dialog').showModal();
+}
+function clean(status) {
+  const ids = Object.keys(mappings()).filter(id => mappingStatus(mappings()[id]) === status);
+  confirmAction('清理当前容器中的 ' + ids.length + ' 项' + status + '映射？', () => {
+    ids.forEach(id => delete mappings()[id]);
+    persist();
+    renderBindings();
+    renderSlot();
+    notify('已清理 ' + ids.length + ' 项' + status + '映射');
+    $('container').focus();
+  });
+}
+function openInstance(item) {
+  editId = item?.id;
+  $('dialog-title').textContent = item ? '编辑植被实例' : '新建植被实例';
+  $('instance-name').value = item?.name ?? '';
+  options($('instance-preset'), state.presets);
+  $('instance-preset').value = item?.preset ?? presetId;
+  $('instance-error').hidden = true;
+  $('instance-dialog').showModal();
+  $('instance-name').focus();
+}
+function submitInstance() {
+  const name = $('instance-name').value.trim();
+  const duplicate = state.instances.some(item => item.id !== editId && item.name === name);
+  if (!name || duplicate) {
+    $('instance-error').textContent = duplicate ? '该实例名称已存在，请换一个名称。' : '请输入实例名称。';
+    $('instance-error').hidden = false;
+    $('instance-name').focus();
+    return;
+  }
+  const item = {id:editId ?? 'I-' + Date.now().toString(36), name, preset:$('instance-preset').value};
+  if (editId) Object.assign(instance(editId),item);
+  else state.instances.push(item);
+  instanceId = item.id;
+  persist();
+  $('instance-dialog').close();
+  renderBindings();
+  renderSlot();
+  $('instance-list').querySelector('[aria-pressed="true"]')?.focus();
+  notify('已保存实例');
+}
+function validDraft() {
+  return fields.every(field => $(field).reportValidity());
+}
+document.querySelectorAll('[data-view]').forEach(button => { button.onclick = () => showView(button.dataset.view); });
+$('search').oninput = renderPresetList;
+fields.forEach(field => { $(field).oninput = renderPreview; });
+$('orbit').onclick = () => { angle = (angle+1)%8; renderPreview(); };
+$('compare').onclick = () => {
+  $('saved-frame').hidden = !$('saved-frame').hidden;
+  $('compare').setAttribute('aria-pressed', String(!$('saved-frame').hidden));
+};
+$('template').onclick = () => { loadPreset(initial.find(item => item.id === presetId)); notify('已套用预设模板'); };
+$('rollback').onclick = () => { loadPreset(); $('save-preset').focus(); notify('已回退至上次保存'); };
+$('save-preset').onclick = () => {
+  if (!validDraft()) return;
+  Object.assign(preset(),readDraft());
+  persist();
+  renderPreview();
+  notify('已保存预设');
+};
+$('export').onclick = () => {
+  if (!validDraft()) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify({...preset(),...readDraft()},null,2)],{type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = presetId + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+};
+$('new-instance').onclick = () => openInstance();
+$('edit-instance').onclick = () => openInstance(instance(instanceId));
+$('cancel-instance').onclick = () => $('instance-dialog').close();
+$('submit-instance').onclick = submitInstance;
+$('instance-name').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); submitInstance(); } };
+$('delete-instance').onclick = () => {
+  const item = instance(instanceId);
+  confirmAction('删除「' + item.name + '」？已有 Mesh 映射将标记为孤立。', () => {
+    state.instances = state.instances.filter(entry => entry.id !== item.id);
+    Object.values(state.slots).forEach(slot => {
+      if (slot.instance === item.id) Object.assign(slot,{instance:'',enabled:false});
+    });
+    if (slotDraft.instance === item.id) Object.assign(slotDraft,{instance:'',enabled:false});
+    instanceId = state.instances[0]?.id ?? '';
+    persist();
+    renderBindings();
+    renderSlot();
+    $('new-instance').focus();
+    notify('已删除实例');
+  });
+};
+$('cancel-confirm').onclick = () => $('confirm-dialog').close();
+$('accept-confirm').onclick = () => {
+  const action = pending;
+  $('confirm-dialog').close();
+  action?.();
+};
+$('confirm-dialog').addEventListener('close', () => { pending = null; });
+$('container').onchange = () => {
+  containerId = $('container').value;
+  selection.clear();
+  renderBindings();
+  loadSlot();
+};
+document.querySelectorAll('[data-filter]').forEach(button => {
+  button.onclick = () => {
+    filter = button.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach(item => item.setAttribute('aria-pressed',String(item === button)));
+    renderBindings();
+  };
+});
+$('select-all').onchange = () => {
+  visibleMeshes().forEach(mesh => {
+    if ($('select-all').checked) selection.add(mesh.id);
+    else selection.delete(mesh.id);
+  });
+  renderBindings();
+};
+$('map').onclick = () => {
+  const count = selection.size;
+  selection.forEach(id => { mappings()[id] = {instance:instanceId}; });
+  selection.clear();
+  persist();
+  renderBindings();
+  renderSlot();
+  $('select-all').focus();
+  notify('已绑定 ' + count + ' 个 Mesh');
+};
+$('clean-stale').onclick = () => clean('过期');
+$('clean-orphan').onclick = () => clean('孤立');
+$('slot-enabled').onchange = () => { slotDraft.enabled = $('slot-enabled').checked; renderSlot(); };
+$('slot-instance').onchange = () => { slotDraft.instance = $('slot-instance').value; renderSlot(); };
+$('slot-save').onclick = () => {
+  if (slotDraft.enabled && !instance(slotDraft.instance)) {
+    notify('启用槽位前请选择植被实例');
+    $('slot-instance').focus();
+    return;
+  }
+  state.slots[containerId] = {...slotDraft};
+  persist();
+  notify('已保存容器槽位');
+};
+$('deep-link').onclick = event => {
+  event.preventDefault();
+  moveToBindings();
+  try { history.replaceState(null,'','#bindings'); } catch {}
+};
+options($('container'),containers);
+renderPresetList();
+loadPreset();
+loadSlot();
+if (location.hash === '#bindings') showView('bindings');
+</script>
+</body>
+</html>

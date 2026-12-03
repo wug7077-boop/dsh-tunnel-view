@@ -415,7 +415,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
     const routes: Record<string, string> = {
       overview: 'GET', presets: 'GET, POST', 'presets/:id': 'PUT, DELETE',
       instances: 'GET, POST', 'instances/:id': 'PUT, DELETE', 'instances/:id/meshes': 'GET',
-      'instances/:id/bindings': 'PUT', 'instances/:id/bindings/fork': 'POST',
+      'instances/:id/bindings': 'PUT', 'instances/:id/bindings/batch': 'POST', 'instances/:id/bindings/fork': 'POST',
       containers: 'GET', 'containers/:id': 'GET, PUT, DELETE', 'orphans/cleanup': 'POST',
     }
     if (!Object.hasOwn(routes, pattern)) fail(404, '植被管理路径不存在。')
@@ -478,6 +478,10 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         if (id && parts.length === 2 && method === 'DELETE') { await writes.deleteInstance(id); return next }
         if (id && action === 'bindings') {
           if (parts.length === 3 && method === 'PUT') return bindings(id, input, false)
+          if (parts.length === 4 && sub === 'batch' && method === 'POST') {
+            if (!Array.isArray(input.bindings)) bad('需要非空绑定清单。')
+            return bindings(id, input, false)
+          }
           if (parts.length === 4 && sub === 'fork' && method === 'POST') return bindings(id, input, true)
         }
       }

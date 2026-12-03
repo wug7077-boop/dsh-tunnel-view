@@ -6,7 +6,7 @@ import { chromium } from 'playwright'
 const [address, prototype, directory] = process.argv.slice(2)
 assert.ok(address && prototype && directory, '请指定 DSH 地址、原型 HTML 地址及截图目录。')
 await mkdir(directory, { recursive: true })
-const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE })
+const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE, args: ['--no-proxy-server'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const reference = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 const errors = []
@@ -20,7 +20,7 @@ async function compareContainers(source) {
   await page.goto(route('scene-containers'))
   await page.locator('#container-list button[aria-pressed="true"]').waitFor()
   assert.equal(await navigation.getByRole('link', { name: '图像调整', exact: true }).count(), 0)
-  assert.equal(await navigation.getByRole('link').count(), await reference.locator('#admin-menu a').count())
+  assert.equal(await navigation.getByRole('link').count(), await reference.locator('#admin-menu a').evaluateAll(links => links.filter(link => !link.getAttribute('href').includes('vegetation-config')).length))
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     for (const [target, label] of [[reference, 'prototype'], [page, 'live']]) {
       await target.setViewportSize({ width, height })
@@ -36,7 +36,52 @@ async function compareContainers(source) {
 }
 
 try {
-  if (prototype.includes('scene-containers-prototype')) {
+  if (prototype.includes('vegetation-plugin-prototype')) {
+    await reference.goto(prototype)
+    await page.goto(route('plugins?plugin=vegetation&tab=config'))
+    await page.locator('#fields input').first().waitFor()
+    for (const [width, height] of [[1440, 1000], [390, 844]]) {
+      for (const [name, liveSelector, draftSelector] of [
+        ['预设库与 3D 预览', '#presetWorkspace', '#presets'],
+        ['植被实例与容器 Mesh 绑定', '#meshWorkspace', '#bindings'],
+      ]) {
+        for (const [target, selector, label] of [[page, liveSelector, 'live'], [reference, draftSelector, 'prototype']]) {
+          await target.setViewportSize({ width, height })
+          await target.getByRole('button', { name }).click()
+          const geometry = await target.locator(selector).evaluate(el => {
+            const [left, right] = [...el.children].map(child => child.getBoundingClientRect())
+            return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+              stacked: right.top >= left.bottom, overlap: left.right > right.left && left.bottom > right.top }
+          })
+          assert.ok(geometry.scrollWidth <= width, JSON.stringify(geometry))
+          assert.equal(geometry.overlap, false)
+          assert.equal(geometry.stacked, width === 390)
+          console.log(name, label, JSON.stringify(geometry))
+          await target.screenshot({ path: join(directory, name + '-' + width + '-' + label + '.png') })
+        }
+      }
+    }
+    await page.goto(route('scene-containers?container=scene-s2'))
+    await page.getByRole('button', { name: '植被', exact: true }).click()
+    for (const [width, height] of [[1440, 1000], [390, 844]]) {
+      for (const [target, selector, label] of [[page, '.vegetation-slot', 'live'], [reference, '.slot', 'prototype']]) {
+        await target.setViewportSize({ width, height })
+        const slot = target.locator(selector)
+        await slot.scrollIntoViewIfNeeded()
+        const result = await slot.evaluate(el => {
+          const boxes = [...el.querySelectorAll('.slot-fields > *')].map(node => node.getBoundingClientRect())
+          return { width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+            overlap: boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+              a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)) }
+        })
+        assert.ok(result.scrollWidth <= width)
+        assert.equal(result.overlap, false)
+        console.log('容器植被插槽', label, JSON.stringify(result))
+        await target.screenshot({ path: join(directory, 'slot-' + width + '-' + label + '.png') })
+      }
+    }
+    assert.deepEqual(errors, [])
+  } else if (prototype.includes('scene-containers-prototype')) {
     await compareContainers(prototype)
     assert.deepEqual(errors, [])
     console.log('容器原型与正式页面桌面及窄屏对照通过。')
@@ -57,7 +102,7 @@ try {
     assert.ok(!destinations.includes('/twin/environment-presets'))
     assert.ok(!destinations.includes('/twin/image-adjustments'))
     const migrated = { '/twin/admin': '/twin/line-query', '/twin/mesh-manager': '/twin/models#/mesh-manager' }
-    const retired = new Set(['/twin/environment-presets', '/twin/image-adjustments'])
+    const retired = new Set(['/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/vegetation-config?source=mesh'])
     for (const path of original.filter(path => !retired.has(path))) assert.ok(destinations.includes(migrated[path] ?? path), path)
     await page.locator('#line').selectOption('6035')
     await page.locator('#chainage').fill('K8+005')

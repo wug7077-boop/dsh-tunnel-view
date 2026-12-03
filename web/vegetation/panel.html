@@ -1,0 +1,137 @@
+<nav class="veg-tabs" aria-label="植被工作区">
+  <button data-work="presets">预设库与 3D 预览</button>
+  <button data-work="meshes">植被实例与容器 Mesh 绑定</button>
+</nav>
+<div class="layout" id="presetWorkspace">
+  <aside class="panel library" aria-label="预设目录">
+    <div class="row">
+      <h2>植被预设</h2>
+      <button id="create">新建空白预设</button>
+    </div>
+    <label class="field">搜索预设<input type="search" id="search">
+    </label>
+    <label class="check">
+      <input type="checkbox" id="unbound">仅看未绑定</label>
+    <div id="presets"></div>
+    <label class="field mobile-picker">选择预设<select id="pick"></select>
+    </label>
+  </aside>
+  <article class="veg-editor-stack">
+    <div class="tabs" role="group" aria-label="编辑视图">
+      <button data-tab="config" aria-pressed="false">配置参数</button>
+      <button data-tab="preview">真实预览</button>
+    </div>
+    <section class="panel" id="preview">
+      <h2>3D 预览</h2>
+      <div class="preview-controls">
+        <label class="field">目标面<select id="targets"></select>
+        </label>
+        <p class="hint">点击后加载模型和渲染器；修改草稿后再次点击以更新比较。</p>
+        <p id="previewAvailability" class="hint" role="status"></p>
+        <button id="openPreview" class="primary">开启 / 更新比较</button>
+        <label class="field">镜头<select id="camera">
+            <option value="near">近景</option>
+            <option value="mid">中景</option>
+            <option value="far">远景</option>
+          </select>
+        </label>
+      </div>
+      <div class="preview-comparison">
+        <div>
+          <h4>已保存</h4>
+          <p id="savedStatus" role="status"></p>
+          <div id="savedCanvas" class="preview-canvas"></div>
+        </div>
+        <div>
+          <h4>当前草稿</h4>
+          <p id="draftStatus" role="status"></p>
+          <div id="draftCanvas" class="preview-canvas"></div>
+        </div>
+      </div>
+    </section>
+    <section class="panel editor" id="config">
+      <header class="row">
+        <div>
+          <small id="kind"></small>
+          <h2 id="title">
+        </h2>
+        </div>
+        <button id="copy">复制草稿</button>
+        <button id="templates">模板库</button>
+        <button id="resources">检测资源</button>
+        <button id="delete">删除</button>
+        <a href="/twin/api/vegetation/admin/export" download>导出已保存配置</a>
+      </header>
+      <div id="fields"></div>
+      <footer data-od-slot="toolbar">
+        <span id="dirty" role="status">已保存</span>
+        <button id="summary">查看变更</button>
+        <button id="undo">撤销草稿</button>
+        <button class="primary" id="save">保存预设</button>
+      </footer>
+    </section>
+  </article>
+</div>
+<div class="layout" id="meshWorkspace" hidden>
+  <aside class="panel library">
+    <h2>植被实例</h2>
+    <label class="field">已有方案<select id="instance"></select>
+    </label>
+    <label class="field">方案名称<input id="instanceName" maxlength="180">
+    </label>
+    <div class="row">
+      <button data-op="create">新建</button>
+      <button data-op="copy">复制</button>
+      <button data-op="rename">重命名</button>
+      <button id="deleteInstance" data-op="delete">删除实例</button>
+    </div>
+  </aside>
+  <article class="panel">
+    <h2>容器 Mesh 绑定</h2>
+    <label class="field">容器筛选<select id="container"></select>
+    </label>
+    <label class="field">绑定预设<select id="recipe"></select>
+    </label>
+    <div id="meshNotices" role="status"></div>
+    <section id="bindings">
+      <h3>共享此预设的面</h3>
+      <div id="refs"></div>
+      <h3>模型面绑定</h3>
+      <div id="assetCandidates" aria-label="资产行包含的模型面"></div>
+      <label class="field">模型面<select id="allTargets"></select>
+      </label>
+      <p id="bindingAvailability" class="hint" role="status"></p>
+      <button id="bind">绑定当前预设</button>
+      <button id="unbind">解绑</button>
+    </section>
+    <h3>批量绑定</h3>
+    <div id="meshRows"></div>
+    <div class="row">
+      <button id="batchBind">绑定所选面</button>
+      <button id="batchUnbind">解绑所选面</button>
+    </div>
+    <div id="orphans"></div>
+  </article>
+</div>
+<output id="instanceStatus" role="status"></output>
+<dialog id="templatesDialog">
+  <h2>模板库</h2>
+  <p class="hint">从已保存配置复制，不会带入当前草稿。</p>
+  <div id="templateList"></div>
+  <button id="closeTemplates">关闭</button>
+</dialog>
+<dialog id="resourcesDialog">
+  <h2>资源检测</h2>
+  <p id="resourcesStatus" role="status"></p>
+  <div id="resourcesList"></div>
+  <button id="closeResources">关闭</button>
+</dialog>
+<dialog id="notice">
+  <h2 id="noticeTitle">
+</h2>
+  <div id="noticeBody"></div>
+  <div class="row">
+    <button id="dismiss">关闭</button>
+    <button id="apply" class="primary" hidden>确认保存</button>
+  </div>
+</dialog>

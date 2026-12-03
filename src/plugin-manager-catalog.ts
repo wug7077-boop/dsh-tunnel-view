@@ -123,12 +123,12 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   },
   {
     id: 'vegetation', name: '植被配置', entry: 'dsh-tunnel-view/vegetation', runtimeName: 'dsh-tunnel-vegetation', layer: '可选',
-    summary: '提供树种词表、植被与地表预设编辑、发布模型逐面绑定和正式场景只读供数。',
+    summary: '共享植被预设，按具名实例绑定工程与地形 Mesh，由正式场景容器选择实例。',
     services: ['tunnelSceneVegetation'], required: ['webServer'], optional: ['tunnelSceneAssets', 'tunnelTerrain', 'seedThreeRenderer', 'tunnelFormalContainerDirectory'],
-    pages: [{ title: '植被配置', path: '/twin/vegetation-config' }, { title: '网格绑定', path: '/twin/vegetation-config?source=mesh' }],
+    pages: [], multiInstance: true,
     api: ['/twin/api/vegetation', '/twin/api/vegetation/overview', '/twin/api/vegetation/presets', '/twin/api/vegetation/instances',
-      '/twin/api/vegetation/containers', '/twin/api/vegetation/orphans/cleanup', '/twin/vegetation/assets/config-panel.js', '/twin/vegetation/assets/container-panel.js'],
-    configuration: 'snapshotFile 指定初始快照，storageConfigFile 指定 PostgreSQL 存储配置，stateFile 指定本地 SQLite 文件，acceptanceEnablePresetIds 控制验收覆盖。', bootstrap: true,
+      '/twin/api/vegetation/instances/:id/meshes', '/twin/api/vegetation/instances/:id/bindings/batch', '/twin/api/vegetation/containers', '/twin/api/vegetation/orphans/cleanup', '/twin/vegetation/assets/config-panel.js', '/twin/vegetation/assets/container-panel.js'],
+    configuration: '插件配置项编辑预设、3D 对比和实例绑定；容器的植被插槽选择实例。snapshotFile 指定初始快照，storageConfigFile 指定 PostgreSQL 存储配置，stateFile 指定本地 SQLite 文件，acceptanceEnablePresetIds 控制验收覆盖。', bootstrap: true,
   },
   {
     id: 'dialogue-workbench', name: '会话能力工作台', entry: 'dsh-tunnel-view/dialogue-workbench',

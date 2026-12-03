@@ -1,0 +1,16 @@
+/* Open Design vegetation-plugin-prototype: library beside a fluid editing card. */
+.veg-workspace { --line:#d9dee6; --raised:white; --muted:#506074; --accent:#394f96; --radius-md:6px; --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; min-width:0; overflow-wrap:anywhere }
+.veg-workspace .layout { display:grid; grid-template-columns:minmax(225px,.27fr) minmax(0,1fr); gap:16px; align-items:start }
+.veg-workspace .panel { min-width:0; padding:16px; border:1px solid var(--line); border-radius:10px; background:white }
+.veg-workspace .veg-tabs { display:flex; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:16px }
+.veg-workspace button[aria-pressed=true] { color:var(--accent); background:#eef2ff }
+.veg-workspace [hidden] { display:none!important }
+.veg-mesh { display:grid; grid-template-columns:minmax(0,1fr) minmax(100px,.5fr); align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line) }
+.veg-workspace :is(select,input,button) { min-width:0; max-width:100% }
+.veg-workspace select { text-overflow:ellipsis }
+@media(max-width:850px) { .veg-workspace .layout,.veg-mesh { grid-template-columns:minmax(0,1fr) } }
+.veg-editor-stack { display:grid; gap:16px; min-width:0 }
+.veg-workspace .preview-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:end }
+.veg-workspace .preview-controls .hint { flex-basis:100%; margin:0 }
+.veg-workspace .preview-controls .field { min-width:0; max-width:100% }
+.veg-workspace .preview-canvas:empty { min-height:0; aspect-ratio:16/9; border:1px solid var(--line); border-radius:6px }

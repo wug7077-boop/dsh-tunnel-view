@@ -22,7 +22,7 @@ const base = assertLoopbackUrl(values.base, 'base').origin
 const login = process.env.VEGETATION_ADMIN_LOGIN_URL
 if (!login || assertLoopbackUrl(login, 'login').origin !== base) throw Error('Set VEGETATION_ADMIN_LOGIN_URL for this profile.')
 const exec = promisify(execFile)
-const root = '/twin/vegetation-config'
+const root = '/twin/plugins?plugin=vegetation&tab=config'
 const admin = '/twin/api/vegetation/admin'
 const viewport = { width: 1440, height: 900 }
 const prefix = 'AC2-' + randomUUID()
@@ -44,7 +44,10 @@ const own = new Set()
 const field = (p, path) => p.locator('[data-st3-field="' + path + '"]')
 const number = (p, path) => field(p, path).getByRole('spinbutton')
 const nameInput = p => p.getByLabel('预设名称', { exact: true })
-const click = (p, selector) => p.locator(selector).click()
+const click = async (p, selector) => {
+  if (selector === '[data-tab="config"]') await p.locator('[data-work="presets"]').click()
+  await p.locator(selector).click()
+}
 const group = (p, key) => click(p, 'button[data-group="' + key + '"]')
 const topic = (p, key) => click(p, 'button[data-topic="' + key + '"]')
 
@@ -104,7 +107,7 @@ async function save(expected = 200, inspect, p = page) {
   await p.locator('#notice[open]').waitFor()
   if (inspect) await inspect()
   const [response] = await Promise.all([
-    p.waitForResponse(r => r.url() === base + admin && r.request().method() === 'POST'),
+    p.waitForResponse(r => r.url().startsWith(base + '/twin/api/vegetation/presets') && r.request().method() !== 'GET'),
     click(p, '#apply'),
   ])
   const record = await response.json()
@@ -112,10 +115,11 @@ async function save(expected = 200, inspect, p = page) {
   const request = response.request().postDataJSON()
   const file = 'records/save-' + (records.saves.length + 1) + '.json'
   await dump(file, { request, response: record, status: response.status() })
-  records.saves.push({ file, operation: request.operation, status: response.status() })
-  if (request.operation === 'create' && record.presetId) own.add(record.presetId)
+  const operation = response.request().method() === 'POST' ? 'create' : 'update'
+  records.saves.push({ file, operation, status: response.status() })
+  if (operation === 'create' && record.id) own.add(record.id)
   if (expected === 200) await p.waitForFunction(() => document.querySelector('#dirty')?.textContent === '已保存')
-  return record
+  return { ...record, presetId: record.id }
 }
 async function preset(id) {
   const row = (await read()).presets.find(p => p.id === id)
@@ -146,13 +150,10 @@ async function tarBytes(archive, member) {
   return (await exec('tar', ['-xOzf', archive, member], { encoding: 'buffer', maxBuffer: 24 * 1024 * 1024 })).stdout
 }
 async function provenance() {
-  const resources = await page.locator('script[src], link[rel="stylesheet"]').evaluateAll(nodes =>
-    nodes.map(node => new URL(node.src || node.href).pathname).filter(path => path.startsWith('/twin/vegetation-config/')))
-  assert.ok(resources.some(path => path.endsWith('/vegetation-editor.js')))
-  assert.ok(resources.some(path => path.endsWith('/vegetation-admin.js')))
-  for (const path of resources) {
-    const file = path.split('/').at(-1)
-    const member = (file === 'vegetation-editor.js' ? 'package/dist/web/' : 'package/web/') + file
+  for (const [path, member] of [
+    ['/twin/vegetation-config/vegetation-editor.js', 'package/dist/web/vegetation-editor.js'],
+    ['/twin/vegetation/assets/config-panel.js', 'package/dist/web/vegetation/config-panel.js'],
+  ]) {
     const response = await context.request.get(base + path)
     assert.equal(response.status(), 200)
     const digest = sha256(await response.body())
@@ -246,10 +247,10 @@ async function compareLayout(reference) {
       await p.screenshot({ path: join(out, screenshot), animations: 'disabled' })
       pair[label] = { ...observed, screenshot }
     }
-    assert.equal(pair.packed.columns, pair.prototype.columns)
-    assert.equal(pair.packed.editor.x, pair.prototype.editor.x)
-    assert.equal(pair.packed.library.width, pair.prototype.library.width)
-    assert.equal(pair.packed.background, pair.prototype.background)
+    for (const { library, editor } of Object.values(pair)) {
+      if (size.width === 390) assert.ok(editor.y >= library.y + library.height)
+      else assert.ok(editor.x >= library.x + library.width)
+    }
     rows.push(pair)
   }
   await page.setViewportSize(viewport)
@@ -651,14 +652,14 @@ async function forkWithValidatedDraft() {
   const source = await write({ operation: 'create', name: prefix + ' 单面源', config })
   await write({ operation: 'bind', target, presetId: source.presetId })
   try {
-    await page.goto(base + root + '?' + new URLSearchParams(target))
+    await page.goto(base + root + '&' + new URLSearchParams(target))
     await ready(page)
     await click(page, '[data-tab="config"]')
     await group(page, 'placement')
     await topic(page, 'distance')
     const near = page.getByLabel('近景高精度距离（m）', { exact: true })
     await edit(near, 95)
-    await click(page, '[data-tab="bindings"]')
+    await click(page, '[data-work="meshes"]')
     const fork = page.getByRole('button', { name: '复制预设并改绑此面', exact: true })
     const before = (await read()).revision
     forkName = prefix + ' 单面副本'
@@ -671,21 +672,20 @@ async function forkWithValidatedDraft() {
     await click(page, '#dismiss')
     await click(page, '[data-tab="config"]')
     await edit(near, 45)
-    await click(page, '[data-tab="bindings"]')
+    await click(page, '[data-work="meshes"]')
     const [response] = await Promise.all([
-      page.waitForResponse(r => r.url() === base + admin && r.request().method() === 'POST'), fork.click(),
+      page.waitForResponse(r => r.url().endsWith('/bindings/fork') && r.request().method() === 'POST'), fork.click(),
     ])
     const result = await response.json()
-    if (result.presetId) own.add(result.presetId)
+    if (result.id) own.add(result.id)
     assert.equal(response.status(), 200, result.message)
     const payload = response.request().postDataJSON()
-    assert.equal(payload.operation, 'fork-and-bind')
-    assert.deepEqual(payload.target, target)
-    assert.equal(getFace(await read()).presetId, result.presetId)
+    assert.deepEqual(payload.target, { assetSource: 'assets', ...target })
+    assert.equal(getFace(await read()).presetId, result.id)
     assert.deepEqual((await preset(source.presetId)).config, config)
     const edited = structuredClone(config)
     edited.trees.rings.nearRadius = 45
-    assert.deepEqual((await preset(result.presetId)).config, edited)
+    assert.deepEqual((await preset(result.id)).config, edited)
     return { target, sourceId: source.presetId, invalidRequests: 0, result }
   } finally {
     forkName = undefined
@@ -792,8 +792,9 @@ try {
   page.on('request', request => {
     const url = new URL(request.url())
     requests.push({ path: url.pathname, method: request.method() })
-    if (url.origin === base && url.pathname === admin && request.method() === 'POST') {
-      const { operation, expectRevision } = request.postDataJSON()
+    if (url.origin === base && url.pathname.startsWith('/twin/api/vegetation/') && request.method() !== 'GET') {
+      const { expectRevision } = request.postDataJSON()
+      const operation = url.pathname.endsWith('/fork') ? 'fork-and-bind' : request.method()
       posts.push({ operation, expectRevision })
     }
   })

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { registerAdminPages } from '../dist/admin-pages.js'
 import { registerVegetationAdminPages } from '../dist/vegetation-admin-pages.js'
 
 test('vegetation admin pages register protected routes, assembly-aware navigation and shared Three assets', async t => {
@@ -15,36 +14,25 @@ test('vegetation admin pages register protected routes, assembly-aware navigatio
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } })
-  const mountPages = scope => ctx.plugin({ name: 'test-' + scope + '-admin-pages', apply: async pages => registerAdminPages(pages, scope) })
   const fiber = ctx.plugin({ name: 'test-vegetation-admin-pages', apply: registerVegetationAdminPages })
   await fiber.await()
   t.after(() => ctx.fiber.dispose())
 
-  const get = path => routes.get(path).resource(new Request('http://localhost' + path))
-  assert.ok(routes.has('/twin/vegetation-config'))
-  const page = await (await get('/twin/vegetation-config')).text()
-  assert.match(page, /<h2>场景运维<\/h2>[\s\S]*植被配置/)
-  assert.doesNotMatch(page, /href="\/twin\/environment-presets"/)
-  assert.doesNotMatch(page, /href="\/twin\/models#\/mesh-manager"/)
-  assert.match(page, /"three":"\/twin\/vegetation-config\/assets\/three\.module\.min\.js"/)
-  assert.match(page, /"three\/core":"\/twin\/vegetation-config\/assets\/three\.core\.min\.js"/)
-  const meshBinding = await (await get('/twin/vegetation-config')).text()
-  assert.match(meshBinding, /href="\/twin\/vegetation-config\?source=mesh"[^>]*>网格绑定/)
-  const assets = mountPages('assets')
-  await assets.await()
-  const withAssets = await (await get('/twin/vegetation-config')).text()
-  assert.match(withAssets, /href="\/twin\/models#\/mesh-manager"/)
-  assert.equal((await get('/twin/vegetation-config/vegetation-admin.js')).status, 200)
-  assert.equal((await get('/twin/vegetation-config/vegetation-admin-porcelain.css')).status, 200)
-  assert.equal((await get('/twin/vegetation-config/vegetation-editor.js')).status, 200)
-  assert.ok(routes.has('/twin/vegetation-config/assets/three.module.min.js'))
-  assert.ok(routes.has('/twin/vegetation-config/assets/three.core.min.js'))
-  assert.ok(routes.has('/twin/vegetation-config/preview.js'))
-  const denied = await routes.get('/twin/vegetation-config').resource(new Request('http://localhost/twin/vegetation-config', { method: 'POST' }))
-  assert.equal(denied.status, 405)
+  for (const path of ['/twin/vegetation-config', '/twin/vegetation-config/']) {
+    const url = 'http://localhost' + path + '?plugin=wrong&source=mesh&tab=wrong&instance=i&container=c&preset=p&plugin=x'
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']) {
+      const response = await routes.get(path).resource(new Request(url, { method }))
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      if (['GET', 'HEAD'].includes(method)) {
+        assert.equal(response.status, 302)
+        assert.equal(response.headers.get('location'), '/twin/plugins?plugin=vegetation&tab=config&source=mesh&instance=i&container=c&preset=p')
+      } else {
+        assert.equal(response.status, 405)
+        assert.equal(response.headers.get('allow'), 'GET, HEAD')
+      }
+    }
+  }
   await fiber.dispose()
-  assert.equal(routes.has('/twin/vegetation-config'), false)
-  await assets.dispose()
   assert.equal(routes.size, 0)
 })
 
@@ -60,19 +48,11 @@ test('植被管理页的请求处理不同步读文件，各路由按声明的�
   const fiber = ctx.plugin({ name: 'test-vegetation-admin-assets', apply: registerVegetationAdminPages })
   await fiber.await()
   t.after(() => fiber.dispose())
-  const web = new URL('../web/', import.meta.url)
   const built = new URL('../dist/web/', import.meta.url)
-  const css = 'text/css; charset=utf-8', javascript = 'application/javascript; charset=utf-8'
+  const javascript = 'application/javascript; charset=utf-8'
   for (const [path, file, type] of [
-    ['vegetation-admin-porcelain.css', new URL('vegetation-admin-porcelain.css', web), css],
-    ['vegetation-admin-panels.css', new URL('vegetation-admin-panels.css', web), css],
-    ['vegetation-admin-vegetation.css', new URL('vegetation-admin-vegetation.css', web), css],
     ['vegetation-editor.js', new URL('vegetation-editor.js', built), javascript],
-    ['vegetation-admin.js', new URL('vegetation-admin.js', web), javascript],
-    ['assets/three.module.min.js', new URL('three.module.min.js', built), javascript],
-    ['assets/three.core.min.js', new URL('three.core.min.js', built), javascript],
     ['preview.js', new URL('vegetation-preview.js', built), javascript],
-    ['', new URL('vegetation-admin.html', web), 'text/html; charset=utf-8'],
   ]) {
     const url = 'http://localhost/twin/vegetation-config' + (path ? '/' + path : '')
     const respond = options => routes.get(new URL(url).pathname).resource(new Request(url, options))
@@ -81,7 +61,6 @@ test('植被管理页的请求处理不同步读文件，各路由按声明的�
     assert.equal(response.headers.get('content-type'), type, path || '页面')
     const text = await response.text()
     assert.ok(text.length > 0, path || '页面')
-    // 页面会注入管理菜单并改写 Three 的加载地址，其余资源须与磁盘上的文件逐字一致
     if (path) assert.equal(text, await readFile(file, 'utf8'), path)
     const head = await respond({ method: 'HEAD' })
     assert.equal(head.status, 200, path || '页面')

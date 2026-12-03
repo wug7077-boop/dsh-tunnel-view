@@ -3,9 +3,8 @@
 import assert from 'node:assert/strict'
 import { readFile, mkdir } from 'node:fs/promises'
 import { chromium } from 'playwright'
-import { build } from 'esbuild'
+import { findBrowser } from '../../e2e/harness/browser.mjs'
 
-await build({ entryPoints: ['frontend/src/admin/vegetation-editor.tsx'], outfile: 'dist/web/vegetation-editor.js', bundle: true, format: 'esm', target: 'es2022', jsx: 'automatic', alias: { legacy: './frontend/src/admin/domains/seedthree', '@shared': './frontend/src/shared' }, define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' }, minify: true })
 const fixture = JSON.parse(await readFile('fixtures/vegetation/terrain.json', 'utf8'))
 // 词表取插件随包发布的同一份离线文件。
 const { species, schemasBySpecies } = JSON.parse(await readFile('fixtures/vegetation/editor-v1.json', 'utf8'))
@@ -18,7 +17,7 @@ mixPreset.config.trees.speciesMix = [{ species: 'whiteOak', weight: 1, seed: 1, 
 let catalog = { revision: 1, presets: [source, mixPreset], models: [{ modelId: 1, versionId: 2, sha256: 'abc', modelName: '测试模型', version: 'v1', glbUrl: '/model.glb', meshes: [{ meshNodeId: 1718569, name: '面 0', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 0, presetId: source.id }, { meshNodeId: 1718570, name: '面 1', assetMeshId: 1001822, gltfNodeIndex: 71, gltfMeshIndex: 61, primitiveIndex: 1, presetId: null }] }], renderer: { apiMajor: 1, version: 'test', moduleUrl: '/renderer.js', textureRoot: '/textures/' }, surfacePresets: [{ id: 'surface-a', name: 'A', type: 'tron', config: {} }] }
 let calls = [], posts = [], conflictNext = false
 const previewStub = `export function createVegetationPreview({container,onStatus}) { const p={container,disposed:false,update:async x=>{window.previewUpdates.push(structuredClone(x));onStatus({phase:'running',source:x.source,pending:0});},setCamera:c=>window.previewCameras.push(c),dispose:()=>{p.disposed=true;window.previewDisposals++;}}; return p }`
-const browser = await chromium.launch({ headless: true, args: ['--disable-gpu', '--disable-software-rasterizer'] })
+const browser = await chromium.launch({ executablePath: findBrowser().executablePath, headless: true, args: ['--disable-gpu', '--disable-software-rasterizer'] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 page.setDefaultTimeout(5000)
 const errors = []
@@ -28,24 +27,34 @@ await page.route('http://editor.test/**', async route => {
   const request = route.request(), url = new URL(request.url()), path = url.pathname
   calls.push({ path, method: request.method() })
   if (path === '/twin/api/vegetation/vocabulary') return route.fulfill({ json: { species, schemasBySpecies, shaders: [{ id: 'surface-b', name: '词表着色器', type: 'tron', config: { glow: 42 } }, { id: 'surface-a', name: '旧定义', type: 'tron', config: { glow: 1 } }] } })
-  if (path === '/twin/api/vegetation/admin') {
-    if (request.method() === 'GET') return route.fulfill({ json: catalog })
-    const body = request.postDataJSON(); posts.push(body)
+  if (path.endsWith('/overview')) return route.fulfill({ json: { ...catalog,
+    containers: [], containerBindings: [], instances: [{ id: 'default', name: '默认' }] } })
+  if (path.endsWith('/meshes')) return route.fulfill({ json: { models: catalog.models } })
+  if (path.startsWith('/twin/api/vegetation/')) {
+    const body = request.postDataJSON()
+    body.operation = path.endsWith('/fork') ? 'fork-and-bind' : path.endsWith('/bindings') ? 'bind'
+      : { PUT: 'update', POST: 'create', DELETE: 'delete' }[request.method()]
+    posts.push(body)
     if (conflictNext || body.expectRevision !== catalog.revision) { conflictNext = false; return route.fulfill({ status: 409, json: { message: '修订冲突' } }) }
     let presetId = body.presetId
     if (body.operation === 'create' || body.operation === 'fork-and-bind') { presetId = 'new-' + catalog.revision; catalog.presets.push({ id: presetId, name: body.name, config: body.config }) }
     if (body.operation === 'update') Object.assign(catalog.presets.find(p => p.id === presetId), { name: body.name, config: body.config })
     if (body.operation === 'delete') catalog.presets = catalog.presets.filter(p => p.id !== presetId)
     if (body.operation === 'bind' || body.operation === 'fork-and-bind') catalog.models[0].meshes.find(m => m.primitiveIndex === body.target.primitiveIndex).presetId = body.operation === 'bind' ? body.presetId : presetId
-    return route.fulfill({ json: { revision: ++catalog.revision, presetId } })
+    return route.fulfill({ json: { revision: ++catalog.revision, id: presetId } })
   }
   if (path === '/twin/vegetation-config/preview.js') return route.fulfill({ body: previewStub, contentType: 'text/javascript' })
   if (path.startsWith('/textures/')) return route.fulfill({ status: path.includes('normal') ? 404 : 200 })
-  const file = path === '/twin/vegetation-config' ? 'web/vegetation-admin.html' : path.endsWith('vegetation-editor.js') ? 'dist/web/vegetation-editor.js' : 'web/' + path.split('/').at(-1)
+  if (path === '/twin/plugins') return route.fulfill({ contentType: 'text/html', body:
+    '<meta name="viewport" content="width=device-width,initial-scale=1"><main></main><script type="module">import {mountPluginConfigPanel} from "/config-panel.js"; await mountPluginConfigPanel(document.querySelector("main"), {signal:new AbortController().signal})</script>' })
+  const file = path.endsWith('vegetation-editor.js') ? 'dist/web/vegetation-editor.js' : 'dist/web/vegetation/config-panel.js'
   try { return route.fulfill({ body: await readFile(file), contentType: file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html' }) }
   catch { return route.fulfill({ status: 404 }) }
 })
-const click = async selector => page.locator(selector).click()
+const click = async selector => {
+  if (selector === '[data-tab="config"]' || selector === '[data-tab="preview"]') await page.locator('[data-work="presets"]').click()
+  await page.locator(selector).click()
+}
 async function revertBranchAngle(prefix, original) {
   await click('button[data-group="advanced"]')
   const path = prefix + '.controls.' + angleKey
@@ -61,7 +70,7 @@ async function revertBranchAngle(prefix, original) {
   assert.equal(Number(await input.inputValue()), original)
 }
 try {
-  const assetUrl = 'http://editor.test/twin/vegetation-config?modelId=1&versionId=2&assetMeshId=1001822'
+  const assetUrl = 'http://editor.test/twin/plugins?plugin=vegetation&tab=config&modelId=1&versionId=2&assetMeshId=1001822'
   await page.goto(assetUrl)
   await page.locator('#allTargets option').nth(2).waitFor({ state: 'attached' })
   const candidates = await page.locator('#assetCandidates').innerText()
@@ -85,14 +94,14 @@ try {
   await page.goto(assetUrl + '&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1&sha256=abc')
   await page.locator('#fields input').first().waitFor({ state: 'attached' })
   assert.equal(JSON.parse(await page.locator('#allTargets').inputValue()).primitiveIndex, 1)
-  await page.goto('http://editor.test/twin/vegetation-config?modelId=1&versionId=2&assetMeshId=1001823&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
+  await page.goto('http://editor.test/twin/plugins?plugin=vegetation&tab=config&modelId=1&versionId=2&assetMeshId=1001823&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
   await page.getByRole('heading', { name: '模型面未匹配' }).waitFor(); await click('#dismiss')
   assert.equal(await page.locator('#bind').isDisabled(), true)
   calls = []; posts = []
-  await page.goto('http://editor.test/twin/vegetation-config?modelId=1&versionId=2&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
+  await page.goto('http://editor.test/twin/plugins?plugin=vegetation&tab=config&modelId=1&versionId=2&gltfNodeIndex=71&gltfMeshIndex=61&primitiveIndex=1')
   await page.locator('#fields input').first().waitFor({ state: 'attached' })
   assert.equal(JSON.parse(await page.locator('#allTargets').inputValue()).primitiveIndex, 1)
-  assert.equal(calls.filter(x => x.path === '/twin/api/vegetation/admin').length, 1)
+  assert.equal(calls.filter(x => x.path === '/twin/api/vegetation/overview').length, 1)
   assert.equal(calls.filter(x => x.path.startsWith('/textures/') || x.path.endsWith('/preview.js')).length, 0)
   await click('[data-tab="config"]')
   await page.getByLabel('预设名称', { exact: true }).fill('我的草稿')
@@ -103,7 +112,7 @@ try {
   await page.reload(); await page.locator('#fields input').first().waitFor({ state: 'attached' }); await click('[data-tab="config"]')
   assert.equal(await page.getByLabel('预设名称', { exact: true }).inputValue(), '我的草稿')
   await click('#templates'); await page.getByRole('button', { name: '复制已保存模板' }).first().waitFor()
-  assert.equal(calls.filter(x => x.path === '/twin/api/vegetation/admin' && x.method === 'GET').length, 3)
+  assert.equal(calls.filter(x => x.path === '/twin/api/vegetation/overview' && x.method === 'GET').length, 3)
   await page.getByRole('button', { name: '复制已保存模板' }).first().click()
   assert.equal(await page.getByLabel('预设名称', { exact: true }).inputValue(), source.name + ' 副本')
   await click('#save'); await click('#apply'); await page.waitForFunction(() => document.querySelector('#dirty').textContent === '已保存')
@@ -138,7 +147,7 @@ try {
   await page.selectOption('#camera', 'far'); assert.deepEqual(await page.evaluate(() => window.previewCameras), ['far', 'far'])
   await click('[data-tab="config"]'); assert.equal(await page.evaluate(() => window.previewDisposals), 2)
   await page.getByLabel('搜索完整参数').fill('淡出'); assert.ok(await page.locator('.parameter-hits button').count()); await page.locator('.parameter-hits button').first().click()
-  await click('[data-tab="bindings"]'); await page.selectOption('#allTargets', { index: 2 }); await click('#bind'); await page.waitForTimeout(300)
+  await click('[data-work="meshes"]'); await page.selectOption('#allTargets', { index: 2 }); await click('#bind'); await page.waitForTimeout(300)
   assert.equal(posts.at(-1).target.primitiveIndex, 1); assert.equal(posts.at(-1).operation, 'bind')
   await page.selectOption('#allTargets', { index: 2 }); await click('#unbind'); await page.waitForTimeout(300); assert.equal(posts.at(-1).presetId, null)
   await click('[data-tab="config"]'); await click('#create')
