@@ -174,3 +174,43 @@ test('同号植被模型按来源选择绑定并保留离线地形只读状态 @
   await record(testInfo, '双来源同号选择', { offlineTerrainReadOnly: true, postedTargets: writes.map(write => write.target) })
   await recordShot(testInfo, 'same-id-source-selection', await page.screenshot())
 })
+
+test('植被插件详情可复制方案，容器页保存后仅重建三屏中的绑定槽 @packed', async ({ page, context, baseURL }) => {
+  const root = '/twin/api/vegetation'
+  const bindingPath = root + '/containers/scene-s2'
+  const original = (await read(baseURL, bindingPath)).binding
+  const name = 'E2E 植被方案 ' + randomUUID()
+  const save = async (path, method, body) => {
+    const { revision } = await read(baseURL, root + '/overview')
+    return must(await call(baseURL, path, { method, body: { ...body, expectRevision: revision } }), 200, path)
+  }
+  let instanceId
+  const board = await context.newPage()
+  try {
+    await page.goto('/twin/plugins?plugin=vegetation&tab=config')
+    await page.getByLabel('方案名称').fill(name)
+    await page.getByRole('button', { name: '复制', exact: true }).click()
+    await expect(page.getByText('方案已保存。')).toBeVisible()
+    instanceId = await page.getByLabel('已有方案').inputValue()
+    await board.goto('/twin/scene-triple')
+    const parts = board.locator('.formal-part[data-container]')
+    await expect(parts).toHaveCount(3)
+    await parts.evaluateAll(nodes => nodes.forEach(n => { n.dataset.beforeBinding = 'yes' }))
+    await page.goto('/twin/scene-containers?container=scene-s2')
+    await page.getByRole('button', { name: '植被', exact: true }).click()
+    const panel = page.getByRole('group', { name: '植被绑定' })
+    await panel.getByLabel('方案').selectOption(instanceId)
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel.getByText('绑定已保存。')).toBeVisible()
+    await expect(board.locator('.formal-part[data-container="scene-s2"]')).not.toHaveAttribute('data-before-binding', 'yes')
+    expect(await parts.evaluateAll(nodes => nodes.filter(n => n.dataset.beforeBinding).map(n => n.dataset.container).sort()))
+      .toEqual(['scene-s1', 'scene-s3'])
+  } finally {
+    await board.close()
+    if (instanceId) {
+      if (original) await save(bindingPath, 'PUT', { enabled: original.enabled, instanceId: original.instanceId })
+      else await save(bindingPath, 'DELETE', {})
+      await save(root + '/instances/' + instanceId, 'DELETE', {})
+    }
+  }
+})

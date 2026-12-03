@@ -119,7 +119,7 @@ test('Cordis 加载包入口，卸载时释放只读路由', async () => {
     register(route) {
       const management = ['/twin/api/meta-models', '/twin/api/models', '/twin/api/model-versions', '/twin/api/tags',
         '/twin/api/spaces', '/twin/api/engineering-objects', '/twin/api/business-objects']
-      assert.equal(route.kind, [...management, '/twin/api/mileage-config', '/twin/formal-scene/assets/seedthree-assets'].includes(route.path) ? 'prefix' : 'exact')
+      assert.equal(route.kind, [...management, '/twin/api/formal-scene/containers', '/twin/api/mileage-config', '/twin/formal-scene/assets/seedthree-assets'].includes(route.path) ? 'prefix' : 'exact')
       assert.equal(route.auth, 'required')
       assert.ok(!routes.has(route.path), `路由重复注册 ${route.path}`)
       routes.set(route.path, route.resource ?? route.handler)

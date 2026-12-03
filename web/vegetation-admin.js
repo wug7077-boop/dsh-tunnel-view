@@ -197,6 +197,11 @@ async function mutate(body, switchToNew = false) {
       }
       throw Error(result.message || `HTTP ${response.status}`)
     }
+    if (typeof BroadcastChannel === 'function') {
+      const channel = new BroadcastChannel('tunnel-vegetation')
+      channel.postMessage({ revision: result.revision })
+      channel.close()
+    }
     const previous = active
     await refreshCatalog()
     if (['update', 'create', 'delete'].includes(body.operation)) store.discard(previous)

@@ -1,3 +1,5 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { formalContainerDirectoryService, type FormalContainerDirectoryService } from './formal-scene-contract.js'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PublishedSceneModel } from './scene-assets-contract.js'
@@ -8,7 +10,7 @@ import { isVegetationAssetSource, vegetationModelKey, type VegetationAssetSource
   type VegetationCatalog, type VegetationMesh, type VegetationPreset } from './vegetation-contract.js'
 import { vegetationRenderer } from './vegetation-renderer.js'
 import { openVegetationStore, referencedSurfaces, type CatalogModel } from './vegetation-store.js'
-import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { allowOrigin, readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 
 const adminPath = '/twin/api/vegetation/admin'
 type Store = Awaited<ReturnType<typeof openVegetationStore>>
@@ -109,15 +111,11 @@ function savedPreset(catalog: VegetationCatalog, id: unknown) {
 
 type BindingInventory = { assetSource: VegetationAssetSource; models?: PublishedModel[] }
 
-function targetMesh(
-  catalog: VegetationCatalog,
-  { assetSource, models }: BindingInventory,
-  input: Record<string, unknown>
-) {
+function bindingTarget(input: Record<string, unknown>) {
   const target = asRecord(input.target)
   if (
-    !Number.isSafeInteger(target.modelId) ||
-    !Number.isSafeInteger(target.versionId) ||
+    !Number.isSafeInteger(target.modelId) || Number(target.modelId) < 1 ||
+    !Number.isSafeInteger(target.versionId) || Number(target.versionId) < 1 ||
     typeof target.sha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(target.sha256) ||
     ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex'].some(
@@ -125,6 +123,19 @@ function targetMesh(
     )
   )
     bad('需要发布模型、版本、GLB SHA-256 和完整的 primitive 身份。')
+  return {
+    modelId: Number(target.modelId), versionId: Number(target.versionId), sha256: target.sha256,
+    gltfNodeIndex: Number(target.gltfNodeIndex), gltfMeshIndex: Number(target.gltfMeshIndex),
+    primitiveIndex: Number(target.primitiveIndex),
+  }
+}
+
+function targetMesh(
+  catalog: VegetationCatalog,
+  { assetSource, models }: BindingInventory,
+  input: Record<string, unknown>,
+  target = bindingTarget(input)
+) {
   const matches = (m: Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>) =>
     (m.assetSource ?? 'assets') === assetSource && m.modelId === target.modelId && m.versionId === target.versionId
   const matchesMesh = (m: Pick<Mesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) =>
@@ -292,4 +303,219 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
       )
     })
   )
+  const formal = () => ctx.get(formalContainerDirectoryService, false)
+  const requireDirectory = () => formal() ?? fail(503, '正式容器目录离线。')
+  function fail(status: number, message: string): never { throw new HttpDomainError(status, message) }
+  async function overview() {
+    const [summary, containers] = await Promise.all([store.summary(), formal()?.listContainers() ?? []])
+    const directory = new Map(containers.map(c => [c.id, c]))
+    const containerBindings = summary.containerBindings.map(row => {
+      const c = directory.get(row.containerId)
+      return { ...row, containerName: c?.name ?? null, containerEnabled: c?.enabled ?? false,
+        orphan: !c || row.containerGeneration !== (c.generation ?? null) }
+    })
+    return { ...summary, instances: summary.instances.map(instance => {
+      const bindings = containerBindings.filter(row => row.instanceId === instance.id)
+      return { ...instance, containerIds: bindings.map(row => row.containerId),
+        containerNames: bindings.map(row => row.containerName ?? row.containerId) }
+    }), containerBindings, containers, terrainOnline: Boolean(ctx.get(terrainService)), renderer: vegetationRenderer(ctx) }
+  }
+  function writableDirectory() {
+    const directory = formal()
+    if (typeof directory?.withBindingWrite !== 'function') fail(503, '正式场景目录暂不支持原子绑定写入。')
+    return directory
+  }
+  async function withDirectory<T>(operation: (directory: FormalContainerDirectoryService) => Promise<T>, directory = writableDirectory()) {
+    let value!: T
+    const run = async () => {
+      if (directory !== formal()) changed('容器目录已变更。')
+      value = await operation(directory)
+    }
+    await directory.withBindingWrite!(run)
+    return value
+  }
+  async function withTerrainFences<T>(modelIds: number[], work: (inventory: Map<number, PublishedModel[]>) => Promise<T>) {
+    const terrain = ctx.get(terrainService)
+    const ids = [...new Set(modelIds)].sort((a, b) => a - b)
+    const inventory = new Map<number, PublishedModel[]>()
+    async function claim(index: number): Promise<T> {
+      if (index === ids.length) {
+        if (ids.length && terrain !== ctx.get(terrainService)) changed('地形服务已变更。')
+        return work(inventory)
+      }
+      if (!terrain) changed('地形插件未启用，暂不可预览或新建地形绑定。')
+      const id = ids[index]
+      return terrain.withModelReferenceFence(id, models => {
+        inventory.set(id, models.map(m => ({ ...m, assetSource: 'terrain' })))
+        return claim(index + 1)
+      })
+    }
+    return claim(0)
+  }
+  async function copyInstance(name: string, source: string, expected: unknown) {
+    const refs = await store.activeTerrainBindings(source)
+    return withTerrainFences(refs.map(r => r.modelId), async inventory => {
+      for (const ref of refs) {
+        const model = inventory.get(ref.modelId)?.find(m => m.modelId === ref.modelId &&
+          m.versionId === ref.versionId && m.sha256 === ref.sha256)
+        if (!model?.meshes.some(mesh => slotKey(mesh) === slotKey(ref))) changed('来源地形版本或 primitive 已变化。')
+      }
+      return store.atRevision(expected).createInstance(name, source, refs)
+    })
+  }
+  async function bindings(id: string, input: Record<string, unknown>, fork: boolean) {
+    const writes = store.atRevision(input.expectRevision)
+    const batch = input.bindings === undefined ? [input] : input.bindings
+    if (!Array.isArray(batch) || !batch.length || (input.bindings !== undefined && (fork || 'target' in input)))
+      bad('需要单个绑定目标或非空绑定清单。')
+    const rows = batch.map(entry => {
+      const item = asRecord(entry), target = asRecord(item.target)
+      const source = target.assetSource ?? 'assets'
+      if (!isVegetationAssetSource(source) || !(typeof item.presetId === 'string' || item.presetId === null)) bad('绑定目标或预设无效。')
+      const identity = bindingTarget(item)
+      const key = [source, identity.modelId, identity.versionId, slotKey(identity)].join('/')
+      return { item, source, identity, modelId: identity.modelId, key }
+    })
+    if (new Set(rows.map(row => row.key)).size !== rows.length) bad('绑定清单中包含重复的 primitive。')
+    const assets = rows.some(r => r.source === 'assets') ? await published('assets') : undefined
+    const terrain = ctx.get(terrainService)
+    const terrainRows = rows.filter(r => r.source === 'terrain')
+    if (terrainRows.length && !terrain) changed('地形插件未启用。')
+    const ids = terrainRows.filter(r => r.item.presetId !== null).map(r => r.modelId)
+    const historical = terrainRows.some(r => r.item.presetId === null) ? await published('terrain') : undefined
+    return withTerrainFences(ids, async terrainModels => {
+      if (terrainRows.length && terrain !== ctx.get(terrainService)) changed('地形服务已变更。')
+      const { catalog, revision } = await store.read(id)
+      if (revision !== input.expectRevision) changed('植被目录已更新。')
+      const changes = rows.map(({ item, source, modelId, identity }) => {
+        const models = source === 'assets' ? assets : terrainModels.get(modelId) ?? historical
+        const mesh = targetMesh(catalog, { assetSource: source, models }, { ...item, operation: fork ? 'fork-and-bind' : 'bind' }, identity)
+        const model = catalog.models.find(m => m.meshes.includes(mesh))!
+        const presetId = item.presetId === null ? null : savedPreset(catalog, item.presetId).id
+        const bound = { ...mesh }
+        if (!fork && (!mesh.materialPresetId || mesh.materialPresetId === mesh.presetId)) {
+          bound.materialPresetId = presetId
+          bound.bindingSource = presetId ? 'direct' : 'default'
+        }
+        bound.presetId = presetId
+        return { model, mesh: bound }
+      })
+      if (fork) return writes.forkPresetAndBind(id, changes[0].model, changes[0].mesh, editValues(input))
+      return writes.setBindings(id, changes)
+    })
+  }
+  async function manage(req: IncomingMessage, res: ServerResponse) {
+    allowOrigin(req)
+    const url = new URL(req.url ?? '/', 'http://localhost')
+    const parts = url.pathname.slice('/twin/api/vegetation/'.length).split('/')
+    let id: string
+    try { id = decodeURIComponent(parts[1] ?? '') } catch { return bad('标识编码无效。') }
+    const [area,, action, sub] = parts
+    const pattern = parts.map((part, i) => i === 1 && id && area !== 'orphans' ? ':id' : part).join('/')
+    const routes: Record<string, string> = {
+      overview: 'GET', presets: 'GET, POST', 'presets/:id': 'PUT, DELETE',
+      instances: 'GET, POST', 'instances/:id': 'PUT, DELETE', 'instances/:id/meshes': 'GET',
+      'instances/:id/bindings': 'PUT', 'instances/:id/bindings/fork': 'POST',
+      containers: 'GET', 'containers/:id': 'GET, PUT, DELETE', 'orphans/cleanup': 'POST',
+    }
+    if (!Object.hasOwn(routes, pattern)) fail(404, '植被管理路径不存在。')
+    const method = req.method
+    if (!routes[pattern].split(', ').includes(method ?? '')) {
+      res.setHeader('Allow', routes[pattern])
+      fail(405, '不支持的植被管理操作。')
+    }
+    if (method === 'GET') {
+      if (area === 'instances' && id && action === 'meshes' && parts.length === 3) {
+        const { revision, catalog } = await store.read(id)
+        const ids = url.searchParams.getAll('containerId')
+        if (ids.length > 1 || ids[0] === '') bad('需要唯一的容器标识。')
+        let digests: Map<string, string> | undefined
+        if (ids.length) {
+          const directory = requireDirectory()
+          if (!directory.resolveContainerModels) fail(503, '正式容器模型目录离线。')
+          const result = await directory.resolveContainerModels(ids[0])
+          if (!result) fail(404, '容器不存在。')
+          digests = new Map(result.models.map(m => [vegetationModelKey(m), m.sha256]))
+        }
+        const [assets, terrain] = await Promise.all([published('assets'), published('terrain')])
+        const live = [...assets ?? [], ...terrain ?? []]
+        if (!digests) return { revision, models: adminModels(catalog, live) }
+        const matches = (m: CatalogModel | PublishedModel) => digests.get(vegetationModelKey(m)) === m.sha256
+        const staleBindings = catalog.models.filter(m => digests.has(vegetationModelKey(m)) && !matches(m))
+          .map(m => ({ ...m, meshes: m.meshes.filter(mesh => mesh.presetId !== null) })).filter(m => m.meshes.length)
+        return { revision, models: adminModels({ ...catalog, models: catalog.models.filter(matches) }, live.filter(matches)),
+          staleBindings }
+      }
+      const state = await overview()
+      if (parts.length === 1) {
+        if (area === 'overview') return state
+        if (area === 'presets') return { revision: state.revision, presets: state.presets }
+        if (area === 'instances') return { revision: state.revision, instances: state.instances }
+        if (area === 'containers') return { revision: state.revision, containers: state.containers, containerBindings: state.containerBindings }
+      }
+      if (area === 'containers' && id && parts.length === 2) {
+        const binding = state.containerBindings.find(c => c.containerId === id) ?? null
+        if (!binding && !state.containers.some(c => c.id === id)) fail(404, '容器不存在。')
+        return { revision: state.revision, binding }
+      }
+    } else {
+      const input = await readInput(req, 1024 * 1024)
+      const writes = store.atRevision(input.expectRevision)
+      const next = { revision: Number(input.expectRevision) + 1 }
+      if (area === 'presets') {
+        if (parts.length === 1 && method === 'POST') return writes.createPreset(editValues(input))
+        if (id && parts.length === 2 && method === 'PUT') return writes.updatePreset(id, editValues(input))
+        if (id && parts.length === 2 && method === 'DELETE') { await writes.deletePreset(id); return next }
+      }
+      if (area === 'instances') {
+        if ((method === 'POST' && parts.length === 1) || (method === 'PUT' && parts.length === 2 && id)) {
+          if (typeof input.name !== 'string' || !input.name.trim() || input.name.trim().length > 180) bad('实例名称须为 1 至 180 个字符。')
+          if (id) return writes.updateInstance(id, input.name)
+          if (input.copyFromInstanceId !== undefined && typeof input.copyFromInstanceId !== 'string') bad('复制来源无效。')
+          return input.copyFromInstanceId === undefined ? writes.createInstance(input.name)
+            : copyInstance(input.name, input.copyFromInstanceId, input.expectRevision)
+        }
+        if (id && parts.length === 2 && method === 'DELETE') { await writes.deleteInstance(id); return next }
+        if (id && action === 'bindings') {
+          if (parts.length === 3 && method === 'PUT') return bindings(id, input, false)
+          if (parts.length === 4 && sub === 'fork' && method === 'POST') return bindings(id, input, true)
+        }
+      }
+      if (area === 'containers' && id && parts.length === 2) {
+        if (method === 'DELETE') return writes.deleteBindings([id])
+        if (method === 'PUT') {
+          const { instanceId, enabled } = input
+          if (typeof instanceId !== 'string' || typeof enabled !== 'boolean') bad('需要植被实例与启用状态。')
+          const initialDirectory = writableDirectory()
+          const original = (await initialDirectory.listContainers()).find(c => c.id === id)
+          if (!original) fail(404, '容器不存在。')
+          return withDirectory(async directory => {
+            const c = (await directory.listContainers()).find(c => c.id === id)
+            if (!c) fail(404, '容器不存在。')
+            if (directory !== formal() || c.generation !== original.generation) changed('容器已重建，请刷新后重试。')
+            return writes.saveContainerBinding(id, { instanceId, enabled, containerGeneration: c.generation })
+          }, initialDirectory)
+        }
+      }
+      if (area === 'orphans' && id === 'cleanup' && parts.length === 2 && method === 'POST')
+        return withDirectory(async directory => {
+          const live = new Map((await directory.listContainers()).map(c => [c.id, c.generation ?? null]))
+          const stale = (await store.listContainerBindings()).filter(b => live.get(b.containerId) !== b.containerGeneration)
+          if (directory !== formal()) changed('容器目录已变更。')
+          return writes.deleteBindings(stale.map(b => b.containerId))
+        })
+    }
+    fail(405, '不支持的植被管理操作。')
+  }
+  for (const area of ['overview', 'presets', 'instances', 'containers', 'orphans']) {
+    ctx.effect(() => registerProtectedHandler(ctx, '/twin/api/vegetation/' + area, async (req, res) => {
+      res.setHeader('cache-control', 'no-store')
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      try { res.end(JSON.stringify(await manage(req, res))) }
+      catch (error) {
+        res.statusCode = error instanceof HttpDomainError ? error.status : 500
+        res.end(JSON.stringify({ message: error instanceof HttpDomainError ? error.message : '植被管理操作失败。' }))
+      }
+    }, 'prefix'))
+  }
 }

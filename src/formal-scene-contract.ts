@@ -18,8 +18,16 @@ export interface FormalContainer {
   revision: number
 }
 
+export interface FormalContainerModelRef {
+  assetSource: 'assets' | 'terrain'
+  modelId: number
+  versionId: number
+  sha256: string
+}
+
 /** 正式场景插件发布的只读容器目录；依赖它的插件经此取容器，不读取正式场景的目录文件。 */
 export interface FormalContainerDirectoryService {
+  resolveContainerModels?(containerId: string): Promise<{ containerId: string; generation?: string; models: FormalContainerModelRef[] } | null>
   /** 写入正式绑定期间，与所有宿主的容器删除和重建互斥。 */
   withBindingWrite?(save: () => Promise<void>): Promise<void>
   /** 装配时的快照，只保证 id 与 name；消费方迁到 listContainers 与 hasContainer 后移除。 */

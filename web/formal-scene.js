@@ -110,7 +110,7 @@ function layoutStructure(data) {
 
 function rebuildState(slot, data) {
   const geometries = slot.geometries.map(geometry => [geometry, data.assets[geometry.assetKey],
-    data.vegetationInputs?.[(geometry.assetSource ?? 'assets') + ':' + geometry.modelId + '/' + geometry.versionId]])
+    slot.contributions?.vegetation ? undefined : (slot.vegetationInputs ?? data.vegetationInputs)?.[(geometry.assetSource ?? 'assets') + ':' + geometry.modelId + '/' + geometry.versionId]])
   const contributions = (data.contributors ?? []).filter(row => row.reloadMode === 'rebuild-slot' && slot.contributions?.[row.key])
     .map(({ key }) => [key, slot.contributions[key].fingerprint ?? slot.contributions[key]])
   return JSON.stringify([slot.baseline.container.id, slot.baseline.container.generation, slot.name, slot.placeholder,
@@ -411,7 +411,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   try {
     instance = createSceneContainerInstance(host, {
       ...spec,
-      vegetationInputs: data.vegetationInputs,
+      vegetationInputs: spec.vegetationInputs ?? data.vegetationInputs,
       vegetationRenderer: data.vegetationRenderer,
       imageAdjustments: imageSettingsFor(data.imageAdjustments, container.id),
       onVegetationIssue(message) { report([{ name: '植被', message }]) },

@@ -13,6 +13,8 @@ export const defaultMaxUploadBytes = 1024 ** 3
 const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 0, 0] }
 const assetUrl = (id: number) => terrainApiPath + '/assets/' + id
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
+const missingModel = () => new HttpDomainError(404, '地形模型不存在。')
+const modelBusy = () => new HttpDomainError(409, '地形模型正在处理引用或删除请求，请稍后重试。')
 const conflict = () => new HttpDomainError(409, '地形记录已变更，请刷新后重试。')
 
 // A disconnected DB session or an old timestamp does not prove that an external writer has stopped.
@@ -202,10 +204,16 @@ export class TerrainStore {
 
   close() { this.closed = true; return this.storage.close() }
 
-  private async liveModel(q: Query, id: number, lock = '') {
+  private async liveModel(q: Query, id: number, lock = '', missing = missingModel) {
     const [row] = await q(`SELECT * FROM ${this.models} WHERE id = ? AND NOT deleting` + (this.storage.remote ? lock : ''), [id])
-    if (!row) throw new HttpDomainError(404, '地形模型不存在。')
-    return model(row)
+    if (!row) throw missing()
+    return row
+  }
+
+  private async lockVersionChange(q: Query, id: number, expected: number, missing = missingModel) {
+    const row = await this.liveModel(q, id, ' FOR UPDATE', missing)
+    if (row.pending_claim !== null) throw modelBusy()
+    if (Number(row.revision) !== expected) throw conflict()
   }
 
   snapshot() {
@@ -238,7 +246,7 @@ export class TerrainStore {
     if (size > this.maxUploadBytes) throw new HttpDomainError(413, 'GLB 文件超过上传上限。')
     return this.storage.transaction(async q => {
       const row = await this.liveModel(q, id, ' FOR UPDATE')
-      if (row.revision !== expected) throw conflict()
+      if (Number(row.revision) !== expected) throw conflict()
       const name = input.version === undefined ? 'v' + expected : label(input.version, '版本名')
       // A closed tab or interrupted process may have left a reservation. Its replacement gets a fresh ID, token and key.
       const [pending] = await q(`SELECT id, upload_token, object_key FROM ${this.versions} WHERE model_id = ? AND version = ? AND sha256 IS NULL`,
@@ -289,6 +297,7 @@ export class TerrainStore {
       await this.storage.objects.put(temporary, key)
       signal?.throwIfAborted()
       return await this.storage.transaction(async q => {
+        await this.lockVersionChange(q, Number(slot.model_id), Number(slot.reserved_revision), conflict)
         const [current] = await q(`UPDATE ${this.models} SET current_version_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
           WHERE id = ? AND revision = ? AND NOT deleting RETURNING *`, [id, Number(slot.model_id), Number(slot.reserved_revision)])
         if (!current) throw conflict()
@@ -339,8 +348,7 @@ export class TerrainStore {
   switchVersion(id: number, versionId: number, expected: unknown) {
     const rev = revision(expected)
     return this.storage.transaction(async q => {
-      const row = await this.liveModel(q, id, ' FOR UPDATE')
-      if (row.revision !== rev) throw conflict()
+      await this.lockVersionChange(q, id, rev)
       const [ready] = await q(`SELECT id FROM ${this.versions} WHERE id = ? AND model_id = ? AND sha256 IS NOT NULL`, [versionId, id])
       if (!ready) throw new HttpDomainError(404, '该地形没有这个已上传版本。')
       const [saved] = await q(`UPDATE ${this.models} SET current_version_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND revision = ? RETURNING *`, [versionId, id, rev])
@@ -482,7 +490,7 @@ export class TerrainStore {
         if (!row) throw new HttpDomainError(deleteRevision === undefined ? 409 : 404, '地形模型不存在。')
         if (deleteRevision !== undefined && Number(row.revision) !== deleteRevision) throw conflict()
         if (row.pending_claim && !reclaimableClaim(String(row.pending_claim), namespace)) {
-          throw new HttpDomainError(409, '地形模型正在处理引用或删除请求，请稍后重试。')
+          throw modelBusy()
         }
         if (row.deleting && !row.pending_claim) {
           if (deleteRevision !== undefined) return false // Guards already approved this durable tombstone.

@@ -147,7 +147,7 @@ function boundaries(modules) {
     { from: lineRules, rule: '线路领域规则接收显式输入，文件、存储与宿主调用由外层处理。',
       rejects: target => !lineRules.includes(target) },
     { from: [vegetation], rule: '植被插件独立装配，不反向依赖主插件、正式场景、资产与空间、验证、环境、预设管理与图像调整。',
-      rejects: target => /^(src|web)\/(index|formal-scene|management|scene-verification|scene-stage)[^/]*\.[jt]sx?$/.test(target) ||
+      rejects: target => target !== 'src/formal-scene-contract.ts' && /^(src|web)\/(index|formal-scene|management|scene-verification|scene-stage)[^/]*\.[jt]sx?$/.test(target) ||
         target.startsWith('src/management/') ||
         [environment, 'src/environment-preset-admin.ts', imageAdjustments].includes(target) },
     { from: [main, formal, assets, verification, environment, imageAdjustments],

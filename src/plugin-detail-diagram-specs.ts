@@ -362,8 +362,8 @@ const architectures: Record<string, () => string> = {
       idPrefix: 'entry',
       nodes: [
         { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/vegetation', description: '声明 webServer 必需依赖，装配植被快照、管理与编辑页面。', source: 'src/vegetation-plugin.ts#apply' },
-        { id: 'store', name: '植被存储', subtitle: 'openVegetationStore', description: '读取快照文件，维护植被预设与模型版本绑定。', source: 'src/vegetation-store.ts#openVegetationStore' },
-        { id: 'service', name: '快照服务', subtitle: 'tunnelSceneVegetation', description: '按来源、模型与版本发布生效植被绑定。', source: 'src/vegetation-contract.ts#vegetationService' },
+        { id: 'store', name: '植被存储', subtitle: 'openVegetationStore', description: '迁移初始快照与容器，维护预设、实例及逐面绑定。', source: 'src/vegetation-store.ts#openVegetationStore' },
+        { id: 'service', name: '快照服务', subtitle: 'tunnelSceneVegetation', description: '按容器代次、实例与模型版本发布生效植被绑定。', source: 'src/vegetation-contract.ts#vegetationService' },
         { id: 'renderer', name: '渲染描述', subtitle: 'vegetationRenderer', description: '通过服务发现森林渲染包并暴露模块地址。', source: 'src/vegetation-renderer.ts#vegetationRenderer' },
       ],
     },
@@ -384,7 +384,7 @@ const architectures: Record<string, () => string> = {
         { id: 'page', name: '配置页面', subtitle: '/twin/vegetation-config', description: '内嵌植被编辑器与网格绑定管理。', source: 'src/vegetation-admin-pages.ts#/twin/vegetation-config' },
         { id: 'snapshot', name: '快照接口', subtitle: '/twin/api/vegetation', description: '按来源、模型与版本读取快照。省略来源时读取工程资产。', source: 'src/vegetation-contract.ts#vegetationPath' },
         { id: 'admin', name: '管理接口', subtitle: '/twin/api/vegetation/admin', description: '读取、编辑与导出植被配置。', source: 'src/vegetation-management.ts#/twin/api/vegetation/admin' },
-        { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneVegetation', description: '大屏读取植被快照并联动渲染。', source: 'src/formal-scene.ts#vegetationService' },
+        { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneVegetation', description: '大屏按槽读取容器植被，绑定或引用预设变更时重建受影响的槽。', source: 'src/formal-scene.ts#vegetationService' },
       ],
     },
   ], [
