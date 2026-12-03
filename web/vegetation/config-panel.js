@@ -23,6 +23,8 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   const write = client('vegetation')
   let generation = 0, templateRead, displayed
   const q = new URLSearchParams(location.search)
+  const indexKeys = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']
+  const modelKeys = ['assetSource', 'modelId', 'versionId', 'sha256']
   let instance = q.get('instance') || 'default', container = q.get('container') || ''
   const instancePath = (id = instance) => '/instances/' + encodeURIComponent(id)
   const clone = structuredClone
@@ -52,8 +54,9 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   const source = x => x.model.assetSource ?? 'assets'
   const unavailable = x => !x.model.glbUrl || (source(x) === 'terrain' && !catalog.terrainOnline)
   const offlineTerrain = x => source(x) === 'terrain' && catalog?.terrainOnline !== true
-  const cannotBind = x => unavailable(x) || x.historical
+  const cannotBind = x => unavailable(x) || x.historical || x.model.bindingConflict
   const unavailableMessage = x => x.historical ? 'SHA-256 已变化，可解绑清理历史绑定'
+    : x.model.bindingConflict ? '请先清理所有实例（包括其他实例）中此模型旧摘要的历史绑定。'
     : !unavailable(x) ? '' : source(x) !== 'terrain'
     ? '工程版本不可用，暂不可预览或新建绑定' : offlineTerrain(x)
     ? '地形插件未启用，可解绑清理历史绑定'
@@ -191,7 +194,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       choices.push({ check, preset, item })
       check.onchange = update
       box.append(field, preset)
-      if (unavailable(item)) box.append(element('small', unavailableMessage(item)))
+      if (cannotBind(item)) box.append(element('small', unavailableMessage(item)))
       $('meshRows').append(box)
     }
     $('batchBind').onclick = () => transact(instancePath(snapshot.instanceId) + '/bindings/batch', 'POST', { bindings: batch(false) }, false, snapshot)
@@ -206,9 +209,16 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     $('unbind').disabled = !selection || cannotUnbind(selection) || selection.mesh.presetId == null
     for (const button of $('refs').querySelectorAll('[data-target-key]')) button.disabled = button.dataset.unavailable === 'true' || (restrictBindingActions && (!selection || button.dataset.targetKey !== targetKey(selection)))
   }
-  function select(id) {
+  function select(id, syncUrl = true) {
     disposePreview()
     active = id === 'new' || savedRecord(id) || store.pending.has(id) ? id : (rows()[0]?.id ?? 'new')
+    if (syncUrl) {
+      const url = new URL(location.href)
+      if (url.searchParams.has('preset') || url.searchParams.has('modelId')) {
+        url.searchParams.set('preset', active)
+        history.replaceState(history.state, '', url)
+      }
+    }
     store.select(active)
     render()
   }
@@ -448,7 +458,20 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       () => mutate({ operation: active === 'new' ? 'create' : 'update', ...(active === 'new' ? {} : { presetId: active }), ...value }), diverged ? '覆盖最新版本' : '确认保存')
   }
   $('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
-  $('allTargets').onchange = updateBindingControls
+  $('allTargets').onchange = () => {
+    updateBindingControls()
+    const url = new URL(location.href)
+    if (!url.searchParams.has('modelId')) return
+    const selection = selectedBindingTarget()
+    if (selection) {
+      for (const [key, value] of Object.entries(target(selection))) url.searchParams.set(key, value)
+    } else {
+      const keys = showAssetCandidates ? indexKeys : [...indexKeys, ...modelKeys, 'assetMeshId']
+      for (const key of keys) url.searchParams.delete(key)
+    }
+    url.searchParams.set('source', 'mesh')
+    history.replaceState(history.state, '', url)
+  }
   $('dismiss').onclick = () => $('notice').close()
 
   $('templates').onclick = async () => {
@@ -546,7 +569,6 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     await load()
     signal.throwIfAborted()
 
-    const indexKeys = ['gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']
     const hasIdentity = q.has('assetSource') || q.has('modelId') || q.has('versionId') || q.has('assetMeshId') || indexKeys.some(key => q.has(key)) || q.has('sha256')
     const hasIndices = indexKeys.every(key => q.has(key))
     const partialIndices = indexKeys.some(key => q.has(key)) && !hasIndices
@@ -561,7 +583,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       restrictBindingActions = q.has('assetMeshId') || !valid
     }
     const previous = store.selected ?? (store.pending.has('new') ? 'new' : undefined)
-    select(q.get('preset') ?? match?.mesh.presetId ?? (hasIdentity ? undefined : previous) ?? rows()[0]?.id ?? 'new')
+    select(q.get('preset') ?? match?.mesh.presetId ?? (hasIdentity ? undefined : previous) ?? rows()[0]?.id ?? 'new', false)
     if (valid) {
       if (match) $('allTargets').value = targetKey(match)
       updateBindingControls()

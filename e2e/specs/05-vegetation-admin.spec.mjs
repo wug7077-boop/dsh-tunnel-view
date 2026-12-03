@@ -153,6 +153,8 @@ test('同号植被模型按来源选择绑定并支持离线地形解绑 @packed
   await page.route('**/vegetation/overview', route => route.fulfill({ json: { ...overview, presets: mock.presets, terrainOnline: mock.terrainOnline } }))
   const historical = { ...model, modelName: '旧摘要模型', modelId: 3, sha256: 'c'.repeat(64) }
   await page.route('**/instances/default/meshes', route => route.fulfill({ json: { ...mock, staleBindings: [historical] } }))
+  mock.models.push({ ...historical, modelName: '当前摘要模型', glbUrl: '/changed.glb',
+    sha256: 'd'.repeat(64), meshes: [{ ...mesh, presetId: null }], bindingConflict: true })
   const batches = []
   await page.route('**/bindings/batch', route => {
     batches.push(route.request().postDataJSON())
@@ -189,11 +191,16 @@ test('同号植被模型按来源选择绑定并支持离线地形解绑 @packed
   await expect(page.locator('#openPreview')).toBeDisabled()
   await recordShot(testInfo, 'offline-terrain-preview', await page.screenshot())
   await page.getByRole('button', { name: '植被实例与容器 Mesh 绑定', exact: true }).click()
+  const picker = page.locator('#allTargets')
+  await picker.selectOption(await picker.locator('option').filter({ hasText: '当前摘要模型' }).getAttribute('value'))
+  await expect(page.locator('#bind')).toBeDisabled()
+  await expect(page.locator('#bindingAvailability')).toContainText('其他实例')
   await page.locator('#allTargets').selectOption(await page.locator('#allTargets option').filter({ hasText: '资产模型' }).getAttribute('value'))
   await expect(page.locator('#bind')).toBeEnabled()
   await page.locator('#bind').click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0].target).toMatchObject({ assetSource: 'assets', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
+  await picker.selectOption(await picker.locator('option').filter({ hasText: '地形模型' }).getAttribute('value'))
   mock.terrainOnline = true
   await page.reload()
   await expect(page.locator('#bindingAvailability')).toHaveText('该地形版本当前未发布（已切换版本或模型已删除），暂不可预览或新建绑定，可解绑清理历史绑定')
@@ -206,6 +213,33 @@ test('同号植被模型按来源选择绑定并支持离线地形解绑 @packed
   expect(writes[1].target).toMatchObject({ assetSource: 'terrain', modelId: 1, versionId: 2, gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 })
   await record(testInfo, '双来源同号选择', { offlineTerrainCleanup: true, postedTargets: writes.map(write => write.target) })
   await recordShot(testInfo, 'same-id-source-selection', await page.screenshot())
+})
+
+test('精确植被深链在拓扑往返后保留新选的图元和预设 @packed', async ({ page, baseURL }) => {
+  const { models } = await read(baseURL, '/twin/api/vegetation/instances/default/meshes')
+  const model = models.find(m => m.meshes.some(mesh => mesh.gltfNodeIndex === 48 && mesh.gltfMeshIndex === 38))
+  const precise = { assetSource: model.assetSource ?? 'assets', modelId: model.modelId, versionId: model.versionId,
+    sha256: model.sha256, gltfNodeIndex: 48, gltfMeshIndex: 38, primitiveIndex: 0 }
+  const roundTrip = async () => {
+    await page.getByRole('tab', { name: '拓扑', exact: false }).click()
+    await page.getByRole('tab', { name: '插件配置项' }).click()
+  }
+  await page.goto(editorPath + '&' + new URLSearchParams({ source: 'mesh', ...precise }))
+  const mesh = page.locator('#allTargets')
+  await expect(mesh).toHaveValue(JSON.stringify(precise))
+  const next = JSON.stringify({ ...precise, primitiveIndex: 1 })
+  await mesh.selectOption(next)
+  await roundTrip()
+  await expect(mesh).toHaveValue(next)
+
+  const { presets: [first, another] } = await read(baseURL, '/twin/api/vegetation/presets')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(editorPath + '&' + new URLSearchParams({ source: 'presets', preset: first.id }))
+  const preset = page.locator('#pick')
+  await expect(preset).toHaveValue(first.id)
+  await preset.selectOption(another.id)
+  await roundTrip()
+  await expect(preset).toHaveValue(another.id)
 })
 
 test('Open Design 对照两个植被工作区在桌面与窄屏均无横向溢出和卡片重叠 @packed', async ({ baseURL }, info) => {

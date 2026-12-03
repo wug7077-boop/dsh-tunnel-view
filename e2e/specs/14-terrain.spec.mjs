@@ -399,9 +399,14 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   const messageCount = await observer.evaluate(() => window.terrainMessages.length)
   expect(messageCount).toBeGreaterThan(1)
   await page.getByRole('link', { name: '返回插件列表' }).click()
-  await card.getByRole('button', { name: '停用 地形' }).click()
+  await Promise.all([
+    observer.waitForFunction(start => window.terrainMessages.slice(start).some(
+      message => message.type === 'plugin-state-changed' && message.pluginId === 'terrain'
+    ), messageCount, { timeout: 30_000 }),
+    card.getByRole('button', { name: '停用 地形' }).click(),
+  ])
   await expect(card.getByRole('button', { name: '启用 地形' })).toBeVisible()
-  await expect.poll(() => observer.evaluate(() => window.terrainMessages.length)).toBeGreaterThan(messageCount)
+  await expect.poll(() => observer.evaluate(() => window.terrainMessages.length), { timeout: 30_000 }).toBeGreaterThan(messageCount)
   events.push({ step: '停用', messages: await observer.evaluate(() => window.terrainMessages) })
   await record(info, '地形版本、容器和启停广播', { modelId: model.id, first: first.id, second: second.id, containerId, events })
 })

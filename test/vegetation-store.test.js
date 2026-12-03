@@ -316,14 +316,19 @@ test('默认编辑不能覆盖其他实例单独引用的模型摘要', async t 
   const id = (await store.createInstance('第二实例')).id
   const { catalog } = await store.read()
   const model = { ...catalog.models[0], assetSource: 'terrain' }
-  const mesh = model.meshes[0]
+  const mesh = model.meshes.find(m => m.presetId !== null)
   await store.setInstanceMeshBinding(id, model, mesh)
   const before = await store.read()
   await assert.rejects(store.edit(before.revision, next => {
     next.models.push({ ...model, sha256: '1'.repeat(64) })
-  }), err => conflict(err) && err.message === '发布版本或 GLB 已变化，请刷新模型目录。')
+  }), err => conflict(err) && err.message.includes('历史绑定'))
   assert.deepEqual(await store.read(), before)
   assert.deepEqual(await store.listInstanceModels(id), [{ ...model, meshes: [mesh] }])
+  await store.setInstanceMeshBinding(id, model, { ...mesh, presetId: null })
+  const replacement = { ...model, sha256: '1'.repeat(64) }
+  await store.edit((await store.read()).revision, next => { next.models.push(replacement) })
+  assert.deepEqual((await store.read()).catalog.models.at(-1), replacement)
+  assert.deepEqual(await store.listInstanceModels(id), [])
 })
 
 test('实例绑定验证节点编号和图元索引，拒绝后默认编辑仍可写', async t => {

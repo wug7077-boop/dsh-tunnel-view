@@ -150,11 +150,14 @@ function targetMesh(
   if (!models) changed(assetSource === 'terrain' ? '地形插件未启用，暂不可预览或新建地形绑定。' : '工程资产目录离线。')
   if (
     (models && !published) ||
-    (published && published.sha256 !== target.sha256) ||
-    (stored && stored.sha256 !== target.sha256)
+    (published && published.sha256 !== target.sha256)
   )
     changed('发布版本或 GLB 已变化，请刷新模型目录。')
   if (published && !published.meshes.some(matchesMesh)) changed('该 primitive 已不在发布的 GLB 中。')
+  if (stored && published && stored.sha256 !== published.sha256) {
+    catalog.models.splice(catalog.models.indexOf(stored), 1)
+    stored = undefined
+  }
   if (published && (!stored || !stored.meshes.some(matchesMesh))) {
     const { glbUrl, ...model } = adminModels(catalog, [published]).find(matches)!
     if (stored) stored.meshes = model.meshes
@@ -425,7 +428,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
     }
     if (method === 'GET') {
       if (area === 'instances' && id && action === 'meshes' && parts.length === 3) {
-        const { revision, catalog } = await store.read(id)
+        const { revision, catalog, activeDigests } = await store.readBindingDirectory(id)
         const ids = url.searchParams.getAll('containerId')
         if (ids.length > 1 || ids[0] === '') bad('需要唯一的容器标识。')
         let digests: Map<string, string> | undefined
@@ -443,8 +446,11 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
         const visible = (m: CatalogModel | PublishedModel) => matches(m) || (!digests && !currentDigests.has(vegetationModelKey(m)))
         const staleBindings = catalog.models.filter(m => currentDigests.has(vegetationModelKey(m)) && !matches(m))
           .map(m => ({ ...m, meshes: m.meshes.filter(mesh => mesh.presetId !== null) })).filter(m => m.meshes.length)
-        return { revision, models: adminModels({ ...catalog, models: catalog.models.filter(visible) }, live.filter(visible)),
-          staleBindings }
+        const models = adminModels({ ...catalog, models: catalog.models.filter(visible) }, live.filter(visible)).map(model => {
+          const boundDigest = activeDigests.get(vegetationModelKey(model))
+          return { ...model, bindingConflict: boundDigest !== undefined && boundDigest !== model.sha256 }
+        })
+        return { revision, models, staleBindings }
       }
       const state = await overview()
       if (parts.length === 1) {

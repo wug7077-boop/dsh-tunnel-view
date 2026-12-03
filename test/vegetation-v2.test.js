@@ -445,6 +445,9 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   const identity = target(asset, mesh)
   const path = '/instances/default/bindings'
   await write(path, 'PUT', { target: identity, presetId: preset.id })
+  const sibling = await write('/instances', 'POST', { name: '另一个实例' })
+  const siblingPath = '/instances/' + sibling.id
+  await write(siblingPath + '/bindings', 'PUT', { target: identity, presetId: preset.id })
   const publisher = ctx.get('tunnelSceneAssets')
   const sha256 = 'f'.repeat(64), glbUrl = '/changed.glb'
   const primitive = { ...asset.meshes[0], primitiveIndex: 123 }
@@ -462,7 +465,27 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   await write('/presets/' + preset.id, 'DELETE', {}, 409)
   await write(path, 'PUT', { target: identity, presetId: preset.id }, 409)
   await write(path + '/fork', 'POST', { target: identity, presetId: preset.id, name: '无效', config: preset.config }, 409)
-  await write(path, 'PUT', { target: identity, presetId: null })
+  await write(path + '/batch', 'POST', { bindings: staleBindings[0].meshes.map(m => ({
+    target: target(asset, m), presetId: null,
+  })) })
+  const newBinding = { target: target(live, live.meshes[0]), presetId: preset.id }
+  const blocked = await get('/instances/default/meshes')
+  assert.deepEqual(blocked.staleBindings, [])
+  assert.equal(blocked.models.find(m => m.sha256 === sha256).bindingConflict, true)
+  const siblingBefore = await get(siblingPath + '/meshes')
+  await write(path, 'PUT', newBinding, 409)
+  await write('/admin', 'POST', { operation: 'bind', ...newBinding }, 409)
+  assert.deepEqual(await get(siblingPath + '/meshes'), siblingBefore)
+  assert.equal(siblingBefore.staleBindings[0].meshes[0].presetId, preset.id)
+  await write(siblingPath + '/bindings', 'PUT', { target: identity, presetId: null })
+  const eligible = await get('/instances/default/meshes')
+  assert.equal(eligible.models.find(m => m.sha256 === sha256).bindingConflict, false)
+  await write(path, 'PUT', newBinding)
+  const rebound = await get('/instances/default/meshes')
+  assert.deepEqual(rebound.staleBindings, [])
+  assert.deepEqual(rebound.models.find(m => m.sha256 === sha256).meshes.map(m => [m.primitiveIndex, m.presetId]),
+    [[123, preset.id]])
+  await write(path, 'PUT', { ...newBinding, presetId: null })
   await write('/presets/' + preset.id, 'DELETE')
 })
 
