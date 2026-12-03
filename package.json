@@ -67,9 +67,21 @@
       "types": "./dist/scene-assets-contract.d.ts",
       "default": "./dist/scene-assets-contract.js"
     },
-    "./device-runtime": {
-      "types": "./dist/device-runtime-plugin.d.ts",
-      "default": "./dist/device-runtime-plugin.js"
+    "./device-linkage": {
+      "types": "./dist/device-linkage-plugin.d.ts",
+      "default": "./dist/device-linkage-plugin.js"
+    },
+    "./device-simulator": {
+      "types": "./dist/device-simulator-plugin.d.ts",
+      "default": "./dist/device-simulator-plugin.js"
+    },
+    "./device-gateway": {
+      "types": "./dist/device-gateway-plugin.d.ts",
+      "default": "./dist/device-gateway-plugin.js"
+    },
+    "./business-detail-contract": {
+      "types": "./dist/business-detail-contract.d.ts",
+      "default": "./dist/business-detail-contract.js"
     },
     "./device-runtime-contract": {
       "types": "./dist/device-runtime-contract.d.ts",
@@ -136,7 +148,7 @@
     "!web/viewport-extension.js",
     "!web/viewport-interaction",
     "!web/image-adjustments",
-    "!web/device-runtime",
+    "!web/device-linkage",
     "!web/plugin-instance-panels.js",
     "!web/terrain",
     "!web/environment",

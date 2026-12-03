@@ -79,7 +79,6 @@ function createAirflowEffect(parent) {
   };
   parent.add(mesh);
   let speed = 0;
-  let phase = 0;
   let disposed = false;
   return {
     mesh,
@@ -88,11 +87,8 @@ function createAirflowEffect(parent) {
       speed = Number.isFinite(radPerS) ? radPerS : 0;
       mesh.visible = speed !== 0;
     },
-    advance(deltaSeconds) {
-      if (disposed || speed === 0 || !Number.isFinite(deltaSeconds) || deltaSeconds <= 0) return;
-      const rate = Math.min(1.5, 0.3 + Math.log1p(Math.abs(speed)) * 0.16);
-      phase = (phase + Math.min(deltaSeconds, 0.1) * rate * Math.sign(speed) + 1) % 1;
-      material.uniforms.phase.value = phase;
+    setPhase(phase) {
+      if (!disposed && speed) material.uniforms.phase.value = phase;
     },
     dispose() {
       if (disposed) return;

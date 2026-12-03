@@ -1,7 +1,7 @@
 import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
-import { loadFormalModels, setDynamicPlacements } from './formal-scene-models.js'
+import { loadFormalModels, prepareDynamicPlacements, setDynamicPlacements } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
@@ -28,13 +28,13 @@ function defaultPicking({ canvas, signal, isInteractive, raycast, select }) {
 export function createSceneContainerInstance(host, run, onContextLost) {
   const { baseline } = run
   let model
-  let modelExtension = run.modelExtension
+  let modelExtension = run.modelExtension, pendingModelUpdate
   const modelLifecycle = {
     onInit(viewport) { modelExtension?.onInit(viewport) },
-    beforeDraw(frame) { modelExtension?.beforeDraw(frame) },
+    beforeDraw(frame) { const update = pendingModelUpdate; pendingModelUpdate = undefined; update?.commit(); modelExtension?.beforeDraw(frame) },
     onContextLost() { modelExtension?.onContextLost() },
     onContextRestored() { modelExtension?.onContextRestored() },
-    dispose() { modelExtension?.dispose() },
+    dispose() { pendingModelUpdate?.cancel(); pendingModelUpdate = undefined; modelExtension?.dispose() },
   }
   let terrain
   let backgroundFrame
@@ -169,6 +169,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   }
 
   async function attachFormalAsset(asset, report, terrainMeshes, signal) {
+    setDynamicPlacements(asset, modelExtension?.placementIds)
     modelExtension?.attach(asset)
     core.registerModel(asset)
     // 位移已落在模型矩阵上。远裁剪包含地形，主体取景始终只看工程摆放。
@@ -427,18 +428,38 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   return {
     mount: core.mount,
+    currentCamera,
     setModelExtension(next) {
       if (core.signal.aborted) return
-      for (const asset of model?.children ?? []) core.shadows.unregisterModel(asset)
-      modelExtension?.dispose()
-      modelExtension = next
-      next?.onInit(core)
-      for (const asset of model?.children ?? []) {
-        setDynamicPlacements(asset, next?.placementIds)
-        next?.attach(asset)
-        core.registerModel(asset)
-      }
+      const assets = [...model?.children ?? []]
+      const updates = assets.flatMap(asset => prepareDynamicPlacements(asset, next?.placementIds, true) ?? [])
+      const cancel = () => { for (const update of updates) update.cancel?.() }
+      pendingModelUpdate?.cancel()
+      pendingModelUpdate = undefined
+      if (updates.some(update => update.requiresReload)) { cancel(); return false }
+      pendingModelUpdate = { cancel, commit() {
+        for (const { asset } of updates) core.shadows.unregisterModel(asset)
+        if (modelExtension?.canUpdate?.(next)) {
+          for (const update of updates) update.commit()
+          modelExtension.update(next, assets)
+        } else {
+          next?.onInit(core)
+          modelExtension?.dispose()
+          modelExtension = next
+          for (const update of updates) update.commit()
+          for (const asset of assets) next?.attach(asset)
+        }
+        for (const { asset } of updates) core.registerModel(asset)
+        if (updates.length && outline) {
+          const ids = outline.placementIds
+          outline.dispose()
+          outline = createFormalOutline(model, ids, core.camera)
+          core.scene.add(outline.root)
+        }
+      } }
       core.draw()
+      void core.finishDeferredDraw(core.signal).catch(() => {})
+      return true
     },
     setImageAdjustments(settings) {
       if (core.signal.aborted) return

@@ -326,7 +326,7 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
           ? rows[index].assets.flatMap(asset => asset.placementId && !legacyTerrain.has(asset.modelId) ? [asset.placementId] : []) : []))
       }
       const [resolved, contributions] = await Promise.all([resolving,
-        resolveSceneSlotContributors(ctx.get(sceneSlotContributorService, false), [...containers.keys()], { containers, placementIds }),
+        resolveSceneSlotContributors(ctx.get(sceneSlotContributorService, false), [...containers.keys()], { containers, placementIds, layoutId: layout.id }),
       ])
       const contributors = contributions.map(({ byContainer, ...metadata }) => metadata)
       const states = new Map(contributors.map(row => [row.key, row.layoutState]))
@@ -429,5 +429,24 @@ export function registerFormalScene(ctx: Context, store: FormalSceneStore, bindi
     for (const geometry of contribution?.byContainer[containerId]?.geometries ?? []) add('terrain', geometry)
     return { containerId, generation: container.generation, models: [...models.values()] }
   }
-  return { bindings, resolveContainerModels, resolvePlacementIds }
+  async function readMembers(scope: { layoutId?: string; containerId?: string }) {
+    const { catalog, byContainer } = await store.snapshot(), legacy = terrainIds(catalog)
+    const layout = catalog.layouts.find(l => l.id === scope.layoutId)
+    const container = catalog.containers.find(c => c.id === scope.containerId)
+    if (!(layout || container)) return null
+    const slots = (layout ? [layout] : catalog.layouts).flatMap(l => l.config.slots).filter(slot =>
+      !container || slot.initial.templateId === container.id)
+    const selected = slots.flatMap(slot => {
+      const row = selectSlot(catalog, slot, byContainer, legacy)
+      return row ? [{ slot, row }] : []
+    })
+    const rows = await sceneAssets().resolve(selected.map(s => s.row.query))
+    const members = selected.flatMap(({ slot, row }, i) => rows[i].assets.flatMap(asset =>
+      asset.placementId && !legacy.has(asset.modelId) ? [{ slotId: slot.id, containerId: row.container.id,
+        generation: row.container.generation ?? '', placementId: asset.placementId, modelId: asset.modelId,
+        versionId: asset.versionId, sha256: asset.assetKey }] : []))
+    return { generation: layout ? String(layout.revision) : container!.generation ?? '',
+      memberRevision: createHash('sha256').update(JSON.stringify(members)).digest('hex'), members }
+  }
+  return { bindings, resolveContainerModels, resolvePlacementIds, readMembers }
 }

@@ -1,5 +1,5 @@
-import { deviceProfiles, validValue, type DeviceSample, type Point, type ProfileKey } from './device-runtime-rules.js'
-import type { DeviceSourceAdapter, DeviceCommand } from './device-runtime-contract.js'
+import { deviceProfiles, validValue, type DeviceSample, type Point, type ProfileKey } from './device-state-rules.js'
+import type { SimulatedEngine, DeviceCommand } from './device-runtime-contract.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 
 export function requireProfile(value: unknown): ProfileKey {
@@ -25,7 +25,7 @@ function normalizePoints(profile: ProfileKey, input: unknown, ts: number) {
   return points
 }
 
-export class SimulatedDeviceAdapter implements DeviceSourceAdapter {
+export class SimulatedDeviceAdapter implements SimulatedEngine {
   private devices = new Map<string, DeviceSample>()
   private targets = new Map<string, number>()
   private listeners = new Set<(sample: DeviceSample) => void>()

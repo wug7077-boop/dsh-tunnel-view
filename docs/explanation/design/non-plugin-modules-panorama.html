@@ -475,7 +475,7 @@
         { "path": "src/linear-span.ts", "note": "线段范围汇总、桩号区间、中心线与诊断投影算法" },
         { "path": "src/linear-span-input.ts", "note": "线性快照纯输入 DTO 与结构类型定义" },
         { "path": "src/mileage.ts", "note": "分段里程计算、标定轴解析与容差校验" },
-        { "path": "src/device-runtime-rules.ts", "note": "设备点位质量、离线归约与旋转求值" },
+        { "path": "src/device-state-rules.ts", "note": "设备点位质量、离线归约与旋转求值" },
         { "path": "src/reference-point.ts", "note": "测量参考点纯结构与定位模型" }
       ],
       "L1": [
@@ -483,6 +483,7 @@
         { "path": "src/scene-types.ts", "note": "场景布局、容器与视口通用领域类型" },
         { "path": "src/line-snapshots-contract.ts", "note": "线路快照服务契约 tunnelLineSnapshots" },
         { "path": "src/scene-assets-contract.ts", "note": "公开包导出 ./scene-assets-contract：空间目录、场景资产查询与轻量模型目录" },
+        { "path": "src/business-detail-contract.ts", "note": "声明式业务只读卡贡献契约" },
         { "path": "src/device-runtime-contract.ts", "note": "采集适配器、物理点位绑定与运行态契约" },
         { "path": "src/engineering-objects-contract.ts", "note": "公开包导出 ./engineering-objects-contract：工程对象、Assembly 成员、摆放装饰标记与业务绑定契约" },
         { "path": "src/dsh-dialogue-contract.ts", "note": "DSH 对话工具与回合上下文共享契约" },
@@ -507,6 +508,9 @@
       "L2": [
         { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒" },
         { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，连接由每个领域自行建立" },
+        { "path": "src/revision-table.ts", "note": "独立行修订表与引用完整性" },
+        { "path": "src/device-plugin-support.ts", "note": "设备插件诊断与受保护路由" },
+        { "path": "src/business-detail-registry.ts", "note": "业务详情发现与快照" },
         { "path": "src/web-resource.ts", "note": "受保护 HTTP 路由注册（auth: required）、同源校验 allowOrigin 与请求体读取" },
         { "path": "src/workspace-shell.ts", "note": "根作用域共享微内核工作台壳层（5 菜单分组、顶栏、侧栏动态渲染）" },
         { "path": "src/admin-pages.ts", "note": "各业务作用域管理页模板异步加载、共享静态资源引用计数与路由注册" },
@@ -544,7 +548,7 @@
         "web/scene-image-adjustments.js",
         "web/gltf-primitive-identity.js"
       ],
-      "pluginExtensions": ["web/device-runtime/viewport-extension.js", "web/viewport-extension.js", "web/terrain/viewport-extension.js"]
+      "pluginExtensions": ["web/device-linkage/viewport-extension.js", "web/viewport-extension.js", "web/terrain/viewport-extension.js"]
     },
     "frontendDomains": [
       { "id": "assembly-management", "name": "装配管理", "desc": "工程对象树、直属成员、递归摆放与业务绑定面板" },

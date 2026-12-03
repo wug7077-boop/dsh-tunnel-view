@@ -578,18 +578,23 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ## 装配设备实时联动
 
-装配 `dsh-tunnel-view/assets`、`dsh-tunnel-view/formal-scene` 和可选的 `dsh-tunnel-view/device-runtime` 后，在装配管理中选择已绑定到摆放的业务实例。正式容器的空间选择须包含该摆放。以下调用使用同源已认证会话，写入请求使用 JSON。路径相对 `/twin/api/device-runtime`。
+`device-linkage` 管理物理逻辑设备、端点、绑定、角色映射及设备执行回执。生产 Profile 启用 `device-gateway`，开发环境可独立启用 `device-simulator`。三个插件各自仅依赖宿主 webServer。设备使用同源受保护接口，写请求采用 JSON，配置首次写入用 `expectRevision: 0`，更新和删除携带当前修订，冲突返回 409。
 
-| 方法与路径 | 输入或结果 |
+| 路径 | 约定 |
 | --- | --- |
-| GET /profiles、GET /devices | 逻辑点位与动作定义、当前物理设备及带质量和时间戳的点位 |
-| POST /devices | 例如 `{"deviceId":"fan-01","profileKey":"jet_fan"}`。可加初始 `points` |
-| PUT /bindings | `{"businessInstanceId":"17","physicalDeviceId":"fan-01","profileKey":"jet_fan","expectRevision":0,"pointMappings":{},"rule":{"meshPaths":["Fan/Impeller"],"axis":[0,0,1]}}`。替换示例实例号和模型目录路径。首次写入用 0，更新用上次读到的修订 |
-| GET /bindings、DELETE /bindings | 可按 businessInstanceId 或 placementId 查询。删除体给出 businessInstanceId、expectRevision，修订过期返回 409 |
-| POST /commands | 例如 `{"deviceId":"fan-01","action":"reverse","rpm":900}`。回执含 deviceId、seq、ts |
-| POST /points | 例如 `{"deviceId":"fan-01","points":{"fault":true}}`。点值也可写为 `{"value":false,"quality":"bad"}`；用布尔字段 online 模拟断线或恢复 |
-| GET /snapshot、GET /stream | 均接受 containerId、逗号分隔的 placementIds，两个条件取交集。SSE 首包和重连首包为 snapshot，后续 patch 携带 seq、ts 和变化的 states，heartbeat 间隔 15 秒 |
+| `/twin/api/device-runtime/profiles` | GET 读取风机与车道指示器的逻辑点名和动作 |
+| `/twin/api/device-runtime/{devices,endpoints,bindings,role-maps}` | GET 列表，PUT 保存完整行，DELETE 传入 id、expectRevision。绑定可按 businessId、placementId 筛选 |
+| `/twin/api/device-runtime/role-maps/confirm` | POST 提交 id、expectRevision、人工预览的 sha256 与 moduleRevision |
+| `/twin/api/device-runtime/{snapshot,stream}` | GET 接受 view=summary 与可选 type、view=detail 与 bindingId、view=scene 与 layoutId 或 containerId 和 generation。流首包 snapshot 包含 bootId、seq，后续 patch、removed、reset 和 heartbeat |
+| `/twin/api/device-runtime/commands` | POST 携带 bindingId、快照 fingerprint、clientRequestId、action 与可选 rpm，收到 202 后按 queryUrl 查询 |
+| `/twin/api/device-runtime/commands/{commandId}` | GET 返回设备执行进度，超时或断连为 outcome-unknown。晚到回执可更新为 late-executed 或 late-failed |
+| `/twin/api/device-simulator/sources` | GET、PUT、DELETE 管理独立修订模拟场景。scenario.devices 是种子列表，receipt 可取 success、failure、delayed、late、drop，gatewayAcceptance 与 delayMs 可单独配置 |
+| `/twin/api/device-simulator/{devices,points}` | GET devices 按 sourceInstanceId 查询，POST devices 注册设备，POST points 修改测点或 online |
+| `/twin/api/device-gateway/sources` | GET、PUT、DELETE 管理网关。baseUrl 使用 HTTPS，本机测试可用 HTTP。secretRef 对应部署环境变量 DSH_GATEWAY_SECRET_ 加引用名，响应仅显示遮罩 |
+| `/twin/api/business-detail-contributions` | GET 发现只读详情提供方，传 businessId 读取声明式数据卡 |
 
-默认模拟采样周期为 1000 毫秒，`tickMs: 0` 关闭自动采样。点位在 `staleMs`（默认 15000 毫秒）后过期。绑定持久化在独立 SQLite 文件或 PostgreSQL 的 `tunnel_view.device_bindings`；模拟设备和实时状态随进程重启清空。重新注册相同设备 ID 后现有绑定恢复联动。程序化装配可以通过 `adapter` 注入实现公开 `DeviceSourceAdapter` 契约的采集源。
+网关使用 Bearer 鉴权，GET `{baseUrl}/events?sessionEpoch=…&externalDeviceKey=…` 接收 SSE。点位事件携带 type=points、会话地址、seq、ts、online 和 points，独立设备执行事件携带 type=deviceExecutionReceipt、会话地址、commandId 和布尔 success。POST `{baseUrl}/commands` 返回 202 和 JSON 对象（commandId、gatewayAcceptance）。受理后按原 commandId 等待设备回执，超时与断连禁止自动重发。过期判定按必需测点的本地单调接收时间，SSE 心跳不刷新点位。
 
-`pointMappings` 从逻辑点名映射到物理点名，省略时同名匹配。旋转规则使用模型局部坐标；默认轴为 +Z，默认轴心取目标网格联合包围盒中心。`meshPaths` 为空时选择整个摆放。实际风机应选择叶轮路径，以保持外壳静止。车道指示器优先按正反面箭头和叉号切换显隐；简化模型用材质颜色和自发光呈现状态。停机保留角度，故障闪烁，离线呈灰色。
+六张修订表在本地 SQLite 或 PostgreSQL 的 tunnel_view 模式中独立持久化。遥测、指令串行锁与执行记录位于进程内存。正式场景读取元模型模块与当前发布版本，按角色继承和单台参数覆写解析动作。每个布局共用一条实时流，风机按带符号 rad/s 积分，车道指示器按正反面四灯面矩阵显示。
+
+从早期试验库升级时，可以保留旧库作核对。旧绑定只有业务实例、物理编号、点名和网格规则。实施人员需按当前装配确认预期摆放及类型，在新台账建立逻辑设备和端点，再在已发布模型上复核角色。旧库中的标识本身不足以确定应启用哪一个网关或模拟端点。

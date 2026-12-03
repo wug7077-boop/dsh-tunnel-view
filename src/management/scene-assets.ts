@@ -143,9 +143,21 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
         metaModels: templates.map(({ id, name, isDecorative }) => ({ id, name, isDecorative: isDecorative === true })),
       }
     },
+    async readModuleSnapshots(ids) {
+      const state = await catalog.read(), wanted = new Set(ids)
+      return Promise.all(state.templates.filter(meta => wanted.has(meta.id)).map(async meta => {
+        const model = state.models.find(row => row.id === meta.modelId)
+        const resource = state.resources.find(row => row.id === model?.currentVersionId && row.modelId === model.id && row.sha256 && !row.uploadToken)
+        const meshes = resource ? await readMeshes(resource) : []
+        return { metaModelId: meta.id, modules: meta.modules.map(({ moduleKey, meshPaths, pivot, axis, revision, resourceVersionId }) =>
+          ({ moduleKey, meshPaths, pivot, axis, revision, resourceVersionId })),
+          published: resource ? { modelId: resource.modelId, versionId: resource.id, sha256: resource.sha256!,
+            primitives: meshes.flatMap(mesh => publishedPrimitives([mesh], resource.meshes ?? []).map(p => ({ ...p, meshPath: mesh.nodePath }))) } : null }
+      }))
+    },
     async listPlacements() {
       const { placements } = await catalog.read()
-      return placements.map(({ id, name, modelId, spaceId, anchor }) => ({ id, name, modelId, spaceId, placed: anchor !== null }))
+      return placements.map(({ id, name, modelId, metaModelId, spaceId, anchor }) => ({ id, name, modelId, metaModelId, spaceId, placed: anchor !== null }))
     },
     async resolve(queries) {
       const state = await catalog.read()

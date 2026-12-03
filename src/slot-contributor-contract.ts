@@ -9,6 +9,7 @@ export interface SceneSlotContainerInfo {
   templateKind: string
 }
 export interface SceneSlotResolveContext {
+  layoutId?: string
   placementIds?(containerId: string): Promise<ReadonlySet<number>>
   containers: ReadonlyMap<string, SceneSlotContainerInfo>
 }

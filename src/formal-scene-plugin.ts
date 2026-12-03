@@ -32,10 +32,10 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   ctx.effect(() => store.close)
   const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision, generation }) =>
     ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))
-  const { bindings, resolveContainerModels, resolvePlacementIds } = registerFormalScene(ctx, store, config?.environmentBindingsFile)
+  const { bindings, resolveContainerModels, readMembers, resolvePlacementIds } = registerFormalScene(ctx, store, config?.environmentBindingsFile)
   ctx.provide(formalContainerDirectoryService, {
     containers: (await listContainers()).map(({ id, name }) => ({ id, name })),
-    listContainers, resolveContainerModels, resolvePlacementIds, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
+    listContainers, resolveContainerModels, readMembers, resolvePlacementIds, hasContainer: store.hasContainer, withBindingWrite: store.withBindingWrite,
   })
   registerLegacyVegetationRoutes(ctx, '/twin/formal-scene/assets/')
   ctx.provide(formalEnvironmentBindingsService, bindings)

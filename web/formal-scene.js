@@ -133,6 +133,13 @@ async function loadModelExtensions(contributions, signal) {
   const extensions = loaded.filter(Boolean)
   if (!extensions.length) return
   return {
+    entries, extensions,
+    canUpdate(next) { return next?.extensions.length === extensions.length && entries.every((row, i) =>
+      row.extensionModuleUrl === next.entries[i]?.extensionModuleUrl && extensions[i]?.canUpdate?.(next.entries[i].data)) },
+    update(next, assets) {
+      next.entries.forEach((row, i) => extensions[i].update(row.data, assets))
+      this.placementIds = next.placementIds
+    },
     placementIds: new Set(extensions.flatMap(ext => [...ext.placementIds])),
     onInit(core) { for (const ext of extensions) ext.onInit?.(core) },
     attach(asset) { for (const ext of extensions) ext.attach?.(asset) },
@@ -151,14 +158,20 @@ async function applyHotUpdates(previous, fresh, signal) {
     if (key === 'image-adjustments' || key === 'viewport-interaction') {
       await updateWatcher(key, nextState, signal)
     }
-    for (const [instance, slot] of slots) {
+    for (const [instance, slot] of [...slots]) {
       signal.throwIfAborted()
       const next = fresh.slots.find(row => row.baseline.slot.id === slot.id)
       if (next?.baseline.container.id !== slot.containerId || next.baseline.container.generation !== slot.containerGeneration) continue
       const contribution = next.contributions?.[key]
       if (JSON.stringify(slot.contributions[key]) === JSON.stringify(contribution)) continue
       if (contribution?.modelExtension || slot.contributions[key]?.modelExtension) {
-        instance.setModelExtension(await loadModelExtensions(next.contributions, signal))
+        if (instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
+          const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
+          const buffers = createBufferLoader(fresh.assets, lifetime)
+          try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh) }
+          finally { buffers.clear() }
+          continue
+        }
       }
       if (key === 'environment') await instance.setEnvironment(next.baseline)
       if (contribution) slot.contributions[key] = contribution
@@ -301,7 +314,9 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   const note = part.querySelector('.formal-error')
   const issues = part.querySelector('details')
   const { container, slot } = spec.baseline
+  let instance
   const previous = mountedSlots.get(slot.id)
+  const preservedCamera = previous?.camera?.()
   previous?.controller.abort()
   const controller = new AbortController()
   const signal = AbortSignal.any([lifetime, controller.signal])
@@ -313,7 +328,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   previous?.field?.remove()
   let serverIssues = spec.issues
   const runtimeIssues = []
-  mountedSlots.set(slot.id, { part, controller, field: cameras?.parentElement, setServerIssues(issues) {
+  mountedSlots.set(slot.id, { part, controller, camera: () => instance?.currentCamera?.(), field: cameras?.parentElement, setServerIssues(issues) {
     serverIssues = issues
     renderIssues()
   } })
@@ -367,7 +382,6 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     return
   }
 
-  let instance
   let settled = false
   let queued = Promise.resolve()
   function submit(action, object, pick, callerSignal) {
@@ -476,6 +490,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
     cameras?.addEventListener('change', onCameraChange)
     interactionWatcher?.installSlot?.(instance, container.id)
     const mounted = await instance.mount()
+    if (preservedCamera && !signal.aborted) instance.setCamera(preservedCamera)
     signal.throwIfAborted()
     report(mounted.failures)
     settled = true
