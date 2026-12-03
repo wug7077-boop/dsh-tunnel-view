@@ -1,3 +1,4 @@
+import { HttpDomainError } from './domain-error.js'
 import type { Query, Row } from './plugin-storage.js'
 import type { VegetationCatalog, VegetationMesh, VegetationPreset } from './vegetation-contract.js'
 
@@ -69,8 +70,7 @@ function layout(value: object, fields: readonly string[], nested: string[] = [])
     )
   )
 }
-function restore<T>(row: Row, fields: Row): T {
-  const members: Member[] = JSON.parse(String(row.layout))
+function restore<T>(row: Row, fields: Row, members: Member[] = JSON.parse(String(row.layout))): T {
   return Object.fromEntries(
     members.map(([k, s, extra]) => [k, Object.hasOwn(fields, k) ? ordered(fields[k], s) : extra])
   ) as T
@@ -86,7 +86,15 @@ const dirFields = [
   'presets',
   'models',
 ]
-export const directoryLayout = (c: VegetationCatalog) => layout(c, dirFields, ['assetRefs', 'placements'])
+// Keep the provenance flag beside the catalog serialization metadata. Older databases
+// store only the member array here and can upgrade with ordinary DML permissions.
+type DirectoryLayout = { members: Member[]; defaultEdited: boolean }
+export function readDirectoryLayout(row: Row): DirectoryLayout {
+  const stored = JSON.parse(String(row.layout))
+  return Array.isArray(stored) ? { members: stored, defaultEdited: Number(row.revision) !== 1 } : stored
+}
+export const directoryLayout = (c: VegetationCatalog, defaultEdited: boolean) =>
+  JSON.stringify({ members: JSON.parse(layout(c, dirFields, ['assetRefs', 'placements'])), defaultEdited })
 export function decodeCatalog(row: Row, presets: VegetationPreset[], models: CatalogModel[]): VegetationCatalog {
   return restore(row, {
     schemaVersion: 2,
@@ -97,7 +105,7 @@ export function decodeCatalog(row: Row, presets: VegetationPreset[], models: Cat
     placements: json(row.placements),
     presets,
     models,
-  })
+  }, readDirectoryLayout(row).members)
 }
 const presetFields = ['id', 'name', 'config', 'createdAt', 'isBuiltin']
 export function decodePreset(row: Row): VegetationPreset {
@@ -121,15 +129,24 @@ const modelFields = [
   'meshPattern',
   'meshes',
 ]
+export function safeInt(value: unknown, column: string, min = 0): number {
+  if (typeof value === 'bigint' || (typeof value === 'string' && /^\d+$/.test(value))) {
+    const integer = BigInt(value)
+    if (integer >= BigInt(min) && integer <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(integer)
+  } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= min) {
+    return value
+  }
+  throw new RangeError(column + ' must be a safe integer in [' + min + ', ' + Number.MAX_SAFE_INTEGER + ']')
+}
 export function decodeModel(row: Row, meshes: VegetationMesh[]): CatalogModel {
   return restore(row, {
     assetSource: row.asset_source,
-    modelId: Number(row.model_id),
-    versionId: Number(row.version_id),
+    modelId: safeInt(row.model_id, 'model_id', 1),
+    versionId: safeInt(row.version_id, 'version_id', 1),
     modelName: row.model_name,
     version: row.version,
     filePath: row.file_path,
-    fileSize: Number(row.file_size),
+    fileSize: safeInt(row.file_size, 'file_size'),
     sha256: row.sha256,
     meshPattern: row.mesh_pattern,
     meshes,
@@ -166,10 +183,10 @@ export function decodeMesh(row: Row): VegetationMesh {
 
 export const modelIdentity = (m: Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>) => [
   m.assetSource ?? 'assets',
-  m.modelId,
-  m.versionId,
+  safeInt(m.modelId, 'model_id', 1),
+  safeInt(m.versionId, 'version_id', 1),
 ]
-export const meshIdentity = (m: VegetationMesh) => [m.gltfNodeIndex, m.gltfMeshIndex, m.primitiveIndex]
+export const meshIdentity = (m: Pick<VegetationMesh, 'gltfNodeIndex' | 'gltfMeshIndex' | 'primitiveIndex'>) => [m.gltfNodeIndex, m.gltfMeshIndex, m.primitiveIndex]
 export async function putPreset(q: Query, t: Tables, p: VegetationPreset, position: number, revision: number) {
   await q(
     `INSERT INTO ${t.presets}(id,name,is_builtin,config,revision,created_at,updated_at,position,layout)
@@ -197,18 +214,19 @@ export async function putModel(
   sourceHash: string,
   isDefault: boolean
 ) {
-  await q(
+  const rows = await q(
     `INSERT INTO ${t.models}(asset_source,model_id,version_id,model_name,version,file_path,file_size,sha256,
     mesh_pattern,position,source_sha256,layout,default_model) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(asset_source,model_id,version_id) DO UPDATE SET model_name=excluded.model_name,version=excluded.version,
-    file_path=excluded.file_path,file_size=excluded.file_size,sha256=excluded.sha256,mesh_pattern=excluded.mesh_pattern,
-    position=excluded.position,layout=excluded.layout,default_model=excluded.default_model`,
+    file_path=excluded.file_path,file_size=excluded.file_size,mesh_pattern=excluded.mesh_pattern,
+    position=excluded.position,layout=excluded.layout,default_model=excluded.default_model
+    WHERE ${t.models}.sha256=excluded.sha256 RETURNING sha256`,
     [
       ...modelIdentity(m),
       m.modelName,
       m.version,
       m.filePath,
-      m.fileSize,
+      safeInt(m.fileSize, 'file_size'),
       m.sha256,
       m.meshPattern ?? null,
       position,
@@ -217,6 +235,7 @@ export async function putModel(
       isDefault,
     ]
   )
+  if (!rows.length) throw new HttpDomainError(409, '发布版本或 GLB 已变化，请刷新模型目录。')
 }
 export async function putMesh(
   q: Query,

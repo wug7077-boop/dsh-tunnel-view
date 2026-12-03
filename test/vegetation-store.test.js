@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -139,3 +139,107 @@ for (const remote of [false, true]) {
     assert.equal(await b.getContainerBinding('new'), null)
   })
 }
+
+test('PostgreSQL 优先导入已升级的 SQLite 六表状态', { skip: !databaseUrl }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vegetation-cutover-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const stateFile = join(dir, 'state.sqlite')
+  const source = await readFile(fixture, 'utf8')
+  const legacy = new DatabaseSync(stateFile)
+  legacy.exec('CREATE TABLE vegetation (id INTEGER PRIMARY KEY, revision INTEGER, source TEXT, catalog TEXT)')
+  legacy.prepare('INSERT INTO vegetation VALUES(1,19,?,?)').run(source, source)
+  legacy.close()
+
+  const readAll = async (store, id) => ({
+    directory: await store.read(), presets: await store.listPresets(), instances: await store.listInstances(),
+    models: await store.listInstanceModels(id), bindings: await store.listContainerBindings(),
+  })
+  const local = await openVegetationStore({ stateFile }, fixture)
+  let id, expected
+  try {
+    const { revision, catalog } = await local.read()
+    assert.equal(revision, 19)
+    id = (await local.createInstance('二阶段迁移')).id
+    const preset = await local.createPreset({ name: '自定义', config: catalog.presets[0].config })
+    const model = { ...catalog.models[0], assetSource: 'terrain' }
+    await local.setInstanceMeshBinding(id, model, { ...model.meshes[0], presetId: preset.id })
+    await local.saveContainerBinding('A', { instanceId: id, enabled: true, containerGeneration: 'g' })
+    expected = await readAll(local, id)
+  } finally { await local.close() }
+
+  const pg = await postgresFixture(t)
+  const remote = await openVegetationStore({ ...pg.config, stateFile }, join(dir, 'missing.json'))
+  pg.stores.push(remote)
+  assert.equal(expected.directory.revision, 23)
+  assert.deepEqual(await readAll(remote, id), expected)
+  const [model] = expected.models
+  assert.deepEqual((await remote.resolveForContainer('A', model.modelId, model.versionId, 'terrain', 'g')).meshes, model.meshes)
+})
+
+test('默认编辑不能覆盖其他实例单独引用的模型摘要', async t => {
+  const store = await openVegetationStore({ stateFile: ':memory:' }, fixture)
+  t.after(() => store.close())
+  const id = (await store.createInstance('第二实例')).id
+  const { catalog } = await store.read()
+  const model = { ...catalog.models[0], assetSource: 'terrain' }
+  const mesh = model.meshes[0]
+  await store.setInstanceMeshBinding(id, model, mesh)
+  const before = await store.read()
+  await assert.rejects(store.edit(before.revision, next => {
+    next.models.push({ ...model, sha256: '1'.repeat(64) })
+  }), err => conflict(err) && err.message === '发布版本或 GLB 已变化，请刷新模型目录。')
+  assert.deepEqual(await store.read(), before)
+  assert.deepEqual(await store.listInstanceModels(id), [{ ...model, meshes: [mesh] }])
+})
+
+test('实例绑定验证节点编号和图元索引，拒绝后默认编辑仍可写', async t => {
+  const store = await openVegetationStore({ stateFile: ':memory:' }, fixture)
+  t.after(() => store.close())
+  const before = await store.read()
+  const model = before.catalog.models[0]
+  const mesh = { ...model.meshes[0], gltfNodeIndex: 123456 }
+  const bind = m => store.setInstanceMeshBinding('default', model, m)
+  await assert.rejects(bind(mesh), conflict)
+  for (const invalid of [{ meshNodeId: 0 }, { gltfNodeIndex: -1 }, { gltfMeshIndex: 0.5 }, { primitiveIndex: 2 ** 53 }])
+    await assert.rejects(bind({ ...mesh, ...invalid }), err => err.status === 400)
+  assert.deepEqual(await store.read(), before)
+  const { meshNodeId, ...newMesh } = mesh
+  await bind(newMesh)
+  const next = await store.read()
+  const inserted = next.catalog.models[0].meshes.find(m => m.gltfNodeIndex === mesh.gltfNodeIndex)
+  assert.ok(inserted.meshNodeId > 0 && !model.meshes.some(m => m.meshNodeId === inserted.meshNodeId))
+  await store.edit(next.revision, c => { c.presets[0].name += ' 更新' })
+})
+
+test('PostgreSQL 拒绝读取和写入不安全的模型 BIGINT', { skip: !databaseUrl }, async t => {
+  const pg = await postgresFixture(t)
+  const store = await openVegetationStore({ ...pg.config, stateFile: ':memory:' }, fixture)
+  pg.stores.push(store)
+  const { catalog, revision } = await store.read()
+  const model = catalog.models[0]
+  await assert.rejects(store.edit(revision, c => { c.models[0].fileSize = 2 ** 53 }), /file_size.*safe integer/)
+  await pg.database.query('UPDATE tunnel_view.vegetation_models SET file_size = 9007199254740993')
+  await assert.rejects(store.resolve(model.modelId, model.versionId, model.assetSource), /file_size.*safe integer/)
+})
+
+test('非默认实例与容器写入保留 minified 快照摘要，预设变更更新摘要', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'vegetation-pristine-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'snapshot.json')
+  const source = JSON.stringify(JSON.parse(await readFile(fixture, 'utf8')))
+  await writeFile(file, source)
+  const store = await openVegetationStore({ stateFile: join(dir, 'state.sqlite') }, file)
+  t.after(() => store.close())
+  const { models, presets } = (await store.read()).catalog
+  const model = models[0]
+  const provenance = async () => (await store.resolve(model.modelId, model.versionId, model.assetSource)).provenance
+  const original = await provenance()
+  assert.equal(original.catalogEffectiveSha256, digest(source))
+  const id = (await store.createInstance('新实例')).id
+  assert.deepEqual(await provenance(), original)
+  await store.setInstanceMeshBinding(id, model, model.meshes[0])
+  await store.saveContainerBinding('A', { instanceId: id, enabled: true })
+  assert.deepEqual(await provenance(), original)
+  await store.createPreset({ name: '新预设', config: presets[0].config })
+  assert.notEqual((await provenance()).catalogEffectiveSha256, original.catalogEffectiveSha256)
+})

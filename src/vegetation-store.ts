@@ -29,6 +29,8 @@ import {
   createVegetationTables,
   vegetationTables,
   directoryLayout,
+  readDirectoryLayout,
+  safeInt,
   decodeCatalog,
   decodeMesh,
   decodeModel,
@@ -122,7 +124,11 @@ export function referencedSurfaces(presets: VegetationCatalog['presets']) {
 
 const legacyTable = "SELECT name FROM sqlite_master WHERE type='table' AND name='vegetation'"
 const legacyState = 'SELECT revision, source, catalog FROM vegetation WHERE id=1'
-async function externalLegacy(file: string) {
+const localTables = vegetationTables(false)
+type ImportedTable = { key: keyof typeof localTables; rows: Row[] }
+type CutoverSource = { normalized?: ImportedTable[]; legacy?: Row }
+
+async function readCutoverSource(file: string): Promise<CutoverSource | undefined> {
   if (file === ':memory:') return
   try {
     if (!(await stat(file)).isFile()) return
@@ -132,9 +138,34 @@ async function externalLegacy(file: string) {
   }
   const sqlite = new DatabaseSync(file, { readOnly: true })
   try {
-    return sqlite.prepare(legacyTable).get() && sqlite.prepare(legacyState).get()
+    sqlite.exec('BEGIN')
+    const directoryExists = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(localTables.directory)
+    if (directoryExists && sqlite.prepare(`SELECT 1 FROM ${localTables.directory} WHERE id=1`).get()) {
+      const keys = Object.keys(localTables) as (keyof typeof localTables)[]
+      return { normalized: keys.map(key => ({ key, rows: sqlite.prepare(`SELECT * FROM ${localTables[key]}`).all() })) }
+    }
+    return { legacy: sqlite.prepare(legacyTable).get() && sqlite.prepare(legacyState).get() }
   } finally {
     sqlite.close()
+  }
+}
+
+// Keep the stored positions, revisions, layouts and timestamps intact. Table order
+// in vegetationTables places referenced rows before their dependents.
+async function importNormalized(q: Query, tables: typeof localTables, source: ImportedTable[]) {
+  for (const { key, rows } of source) {
+    for (const row of rows) {
+      const columns = Object.keys(row)
+      const identifiers = columns.map(name => '"' + name.replaceAll('"', '""') + '"')
+      const values = columns.map(name => {
+        const value = row[name]
+        if (name === 'model_id' || name === 'version_id') return safeInt(value, name, 1)
+        if (name === 'file_size') return safeInt(value, name)
+        if (typeof value === 'number' || typeof value === 'string' || value === null) return value
+        throw new Error('Unsupported SQLite value in ' + tables[key] + '.' + name)
+      })
+      await q(`INSERT INTO ${tables[key]} (${identifiers.join(',')}) VALUES (${columns.map(() => '?').join(',')})`, values)
+    }
   }
 }
 
@@ -160,6 +191,13 @@ const binding = (r: Row): VegetationContainerBinding => ({
   updatedAt: String(r.updated_at),
   containerGeneration: r.container_generation as string | null,
 })
+type MeshInput = Omit<VegetationMesh, 'meshNodeId'> & { meshNodeId?: number }
+function validateMeshInput(mesh: MeshInput) {
+  if (mesh.meshNodeId !== undefined && !(Number.isSafeInteger(mesh.meshNodeId) && mesh.meshNodeId > 0))
+    fail(400, 'meshNodeId 必须是正的安全整数。')
+  if (!meshIdentity(mesh).every(i => Number.isSafeInteger(i) && i >= 0))
+    fail(400, '图元索引必须是非负安全整数。')
+}
 type Recipe = Pick<VegetationPreset, 'name' | 'config'>
 type ModelKey = Pick<CatalogModel, 'assetSource' | 'modelId' | 'versionId'>
 const keyFilter = 'asset_source=? AND model_id=? AND version_id=?'
@@ -174,8 +212,8 @@ export async function openVegetationStore(
   const enabled = [...new Set(enabledPresetIds)]
   const directory = async (q: Query) => (await q(`SELECT * FROM ${t.directory} WHERE id=1`))[0]
   try {
-    // Read the local legacy file before taking PostgreSQL's initialization lock. Recheck under that lock.
-    let external: Row | undefined
+    // Read a consistent SQLite snapshot before taking PostgreSQL's initialization lock. Recheck under that lock.
+    let external: CutoverSource | undefined
     if (
       db.remote &&
       !(await db.transaction(
@@ -183,7 +221,7 @@ export async function openVegetationStore(
         true
       ))
     ) {
-      external = await externalLegacy(config.stateFile)
+      external = await readCutoverSource(config.stateFile)
     }
     await initializePluginTables(db, 'tunnel_view.vegetation.init', async (q) => {
       const tables = Object.values(t)
@@ -195,8 +233,12 @@ export async function openVegetationStore(
       )
         await createVegetationTables(q, t, db.remote)
       let row = await directory(q)
+      if (!row && external?.normalized) {
+        await importNormalized(q, t, external.normalized)
+        row = await directory(q)
+      }
       if (!row) {
-        const legacy = db.remote ? external : (await q(legacyTable)).length ? (await q(legacyState))[0] : undefined
+        const legacy = db.remote ? external?.legacy : (await q(legacyTable)).length ? (await q(legacyState))[0] : undefined
         const original = legacy ? String(legacy.source) : await readFile(sourceFile, 'utf8')
         const shape: VegetationSnapshot | VegetationCatalog = JSON.parse(original)
         const origin = catalogFrom(shape)
@@ -227,7 +269,7 @@ export async function openVegetationStore(
             digest,
             JSON.stringify(catalog.assetRefs),
             JSON.stringify(catalog.placements),
-            directoryLayout(catalog),
+            directoryLayout(catalog, revision !== 1),
             JSON.stringify(originalIds),
           ]
         )
@@ -241,6 +283,10 @@ export async function openVegetationStore(
           for (const [j, mesh] of m.meshes.entries()) await putMesh(q, t, 'default', m, mesh, j, revision)
         }
         row = await directory(q)
+      }
+      // Freeze the previous hash convention before later instance-only revision bumps.
+      if (Array.isArray(JSON.parse(String(row.layout)))) {
+        await q(`UPDATE ${t.directory} SET layout=? WHERE id=1 AND layout=?`, [JSON.stringify(readDirectoryLayout(row)), String(row.layout)])
       }
       const ids: string[] = JSON.parse(String(row.original_bound_presets))
       for (const id of enabled) assert.ok(ids.includes(id), '验收覆盖需要已绑定的植被预设 ' + id)
@@ -272,8 +318,8 @@ export async function openVegetationStore(
     const rowKey = (r: Row) =>
       vegetationModelKey({
         assetSource: r.asset_source as VegetationAssetSource,
-        modelId: Number(r.model_id),
-        versionId: Number(r.version_id),
+        modelId: safeInt(r.model_id, 'model_id', 1),
+        versionId: safeInt(r.version_id, 'version_id', 1),
       })
     for (const r of meshRows) {
       const key = rowKey(r)
@@ -305,7 +351,7 @@ export async function openVegetationStore(
     if (!model) return null
     for (const p of catalog.presets) if (enabled.includes(p.id)) p.config.enabled = true
     const value = snapshot(catalog, model)
-    const pristine = Number(row.revision) === 1 && !enabled.length && id === 'default'
+    const pristine = !readDirectoryLayout(row).defaultEdited && !enabled.length && id === 'default'
     const sourceSha256 = hashes.get(vegetationModelKey(key))!
     const catalogSourceSha256 = String(row.catalog_source_sha256)
     return {
@@ -336,6 +382,11 @@ export async function openVegetationStore(
       ? String(row.instance_id)
       : null
   }
+  async function markDefaultEdited(q: Query) {
+    const layout = readDirectoryLayout(await directory(q))
+    if (!layout.defaultEdited)
+      await q(`UPDATE ${t.directory} SET layout=? WHERE id=1`, [JSON.stringify({ ...layout, defaultEdited: true })])
+  }
   async function deletePreset(q: Query, id: string) {
     const refs = await q(
       `SELECT DISTINCT i.name FROM ${t.meshes} m JOIN ${t.instances} i ON m.instance_id=i.id WHERE m.preset_id=? ORDER BY i.name`,
@@ -343,6 +394,7 @@ export async function openVegetationStore(
     )
     if (refs.length) fail(409, '预设仍被植被实例引用：' + refs.map((r) => r.name).join('、'))
     await q(`DELETE FROM ${t.presets} WHERE id=?`, [id])
+    await markDefaultEdited(q)
   }
   const touchInstance = (q: Query, id: string, rev: number) =>
     q(`UPDATE ${t.instances} SET revision=?,updated_at=? WHERE id=?`, [rev, new Date().toISOString(), id])
@@ -356,9 +408,11 @@ export async function openVegetationStore(
     }
     const [last] = await q(`SELECT MAX(position) AS pos FROM ${t.presets}`)
     await putPreset(q, t, preset, Number(last.pos ?? -1) + 1, rev)
+    await markDefaultEdited(q)
     return { ...preset, revision: rev }
   }
-  async function setMesh(q: Query, id: string, model: CatalogModel, mesh: VegetationMesh, rev: number) {
+  async function setMesh(q: Query, id: string, model: CatalogModel, mesh: MeshInput, rev: number) {
+    validateMeshInput(mesh)
     await requireInstance(q, id)
     if (mesh.presetId !== null) await getPreset(q, mesh.presetId)
     const [stored] = await q(`SELECT sha256 FROM ${t.models} WHERE ${keyFilter}`, modelIdentity(model))
@@ -367,8 +421,21 @@ export async function openVegetationStore(
       const [last] = await q(`SELECT MAX(position) AS pos FROM ${t.models}`)
       await putModel(q, t, model, Number(last.pos ?? -1) + 1, model.sha256, id === 'default')
     }
+    const siblings = await q(`SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter}`, [id, ...modelIdentity(model)])
+    const current = siblings.find(r => r.gltf_node_index === mesh.gltfNodeIndex && r.primitive_index === mesh.primitiveIndex)
+    if (current && current.gltf_mesh_index !== mesh.gltfMeshIndex) fail(409, '节点的图元已绑定到其他网格。')
+    const used = new Set(siblings.filter(row => row !== current).map(row => Number(row.mesh_node_id)))
+    let meshNodeId = mesh.meshNodeId ?? Number(current?.mesh_node_id ?? 1)
+    if (mesh.meshNodeId === undefined && !current) {
+      while (used.has(meshNodeId)) meshNodeId++
+    }
+    if (used.has(meshNodeId)) fail(409, 'meshNodeId 已由其他图元使用。')
+    const bound = { ...mesh, meshNodeId }
     const position = model.meshes.findIndex((m) => same(meshIdentity(m), meshIdentity(mesh)))
-    await putMesh(q, t, id, model, mesh, position < 0 ? model.meshes.length : position, rev)
+    const nextPosition = position < 0 ? model.meshes.length : position
+    await putMesh(q, t, id, model, bound, nextPosition, rev)
+    if (id === 'default' && (!current || !same(decodeMesh(current), bound) || current.position !== nextPosition))
+      await markDefaultEdited(q)
     await touchInstance(q, id, rev)
   }
   async function checkName(q: Query, id: string, name: string) {
@@ -450,7 +517,7 @@ export async function openVegetationStore(
       change(async (q, revision) => {
         if (!Number.isSafeInteger(expected)) fail(400, '需要有效的 expectRevision。')
         checkRevision(revision - 1, expected as number)
-        const { catalog: before, positions } = await state(q, 'default')
+        const { row, catalog: before, positions } = await state(q, 'default')
         const after = structuredClone(before)
         const presetId = mutate(after)
         validate(after)
@@ -483,7 +550,7 @@ export async function openVegetationStore(
             after.containerRevision,
             JSON.stringify(after.assetRefs),
             JSON.stringify(after.placements),
-            directoryLayout(after),
+            directoryLayout(after, readDirectoryLayout(row).defaultEdited || !same(before, after)),
           ]
         )
         await touchInstance(q, 'default', revision)
@@ -498,6 +565,7 @@ export async function openVegetationStore(
         checkRevision(Number(r.revision), expected)
         const p = { ...decodePreset(r), name: input.name, config: input.config }
         await putPreset(q, t, p, Number(r.position), rev)
+        if (!same(decodePreset(r), p)) await markDefaultEdited(q)
         return { ...p, revision: rev }
       }),
     deletePreset: (id: string, expected?: number) =>
@@ -554,15 +622,16 @@ export async function openVegetationStore(
         await requireInstance(q, id)
         return (await state(q, id)).catalog.models
       }),
-    setInstanceMeshBinding: (id: string, model: CatalogModel, mesh: VegetationMesh) =>
+    setInstanceMeshBinding: (id: string, model: CatalogModel, mesh: MeshInput) =>
       change((q, rev) => setMesh(q, id, model, mesh, rev)),
-    forkPresetAndBind: (id: string, model: CatalogModel, mesh: VegetationMesh, input: Recipe) =>
+    forkPresetAndBind: (id: string, model: CatalogModel, mesh: MeshInput, input: Recipe) =>
       change(async (q, rev) => {
+        validateMeshInput(mesh)
         const [r] = await q(
           `SELECT * FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter} AND gltf_node_index=? AND gltf_mesh_index=? AND primitive_index=?`,
           [id, ...modelIdentity(model), ...meshIdentity(mesh)]
         )
-        if (!r || !mesh.presetId || r.preset_id !== mesh.presetId) fail(409, '此面的原绑定已变化。')
+        if (!r || (mesh.meshNodeId !== undefined && mesh.meshNodeId !== r.mesh_node_id) || !mesh.presetId || r.preset_id !== mesh.presetId) fail(409, '此面的原绑定已变化。')
         const fork = await createRecipe(q, input, rev)
         const current = decodeMesh(r)
         if (!current.materialPresetId || current.materialPresetId === current.presetId) {

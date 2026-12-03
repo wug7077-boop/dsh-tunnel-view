@@ -127,7 +127,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     services: ['tunnelSceneVegetation'], required: ['webServer'], optional: ['tunnelSceneAssets', 'tunnelTerrain', 'seedThreeRenderer'],
     pages: [{ title: '植被配置', path: '/twin/vegetation-config' }, { title: '网格绑定', path: '/twin/vegetation-config?source=mesh' }],
     api: ['/twin/api/vegetation'],
-    configuration: 'snapshotFile 指定初始快照，stateFile 保存 SQLite 修订，acceptanceEnablePresetIds 控制验收覆盖。', bootstrap: true,
+    configuration: 'snapshotFile 指定初始快照，storageConfigFile 指定 PostgreSQL 存储配置，stateFile 指定本地 SQLite 文件，acceptanceEnablePresetIds 控制验收覆盖。', bootstrap: true,
   },
   {
     id: 'dialogue-workbench', name: '会话能力工作台', entry: 'dsh-tunnel-view/dialogue-workbench',
