@@ -103,6 +103,23 @@ function mountAsset(parent, parsed, items) {
 // Keep immutable, unbent source transforms. Replacement GPU buffers are built
 // off-scene and committed together on a granted viewport frame.
 const assetBatches = new WeakMap()
+const assetBounds = new WeakMap()
+const loadReports = new WeakMap()
+
+export function refreshFormalBounds(parent) {
+  const report = loadReports.get(parent)
+  if (!report) return
+  report.loadedBounds.makeEmpty()
+  report.focusBounds.makeEmpty()
+  for (const asset of parent.children) {
+    const box = assetBounds.get(asset)
+    if (!box) continue
+    report.loadedBounds.union(box)
+    if (asset.userData.assetSource !== 'terrain') report.focusBounds.union(box)
+  }
+  return report
+}
+
 function captureBatches(asset, terrain) {
   const templates = asset.children.filter(mesh => mesh.isInstancedMesh).map(mesh => ({
     name: mesh.name, geometry: mesh.geometry, material: mesh.material, data: mesh.userData,
@@ -157,6 +174,7 @@ export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
     }
   }
   for (const group of copies.values()) terrain?.bendObject(group)
+  const box = templates.length ? new Box3().setFromObject(pending) : undefined
   return { asset, cancel() { for (const child of pending.children) if (child.isInstancedMesh) child.dispose() }, commit() {
     for (const child of [...asset.children]) {
       if (child.isInstancedMesh || child.userData.splitPlacement) {
@@ -165,6 +183,7 @@ export function prepareDynamicPlacements(asset, ids = new Set(), hot = false) {
       } else if (child.userData.placementId) child.userData.dynamicPlacementId = next.has(child.userData.placementId) ? child.userData.placementId : undefined
     }
     for (const child of [...pending.children]) asset.add(child)
+    if (box) assetBounds.set(asset, box)
     state.isolated = next
     asset.updateWorldMatrix(true, true)
   } }
@@ -181,6 +200,7 @@ function loadPriority(items) {
 export async function loadFormalModels(parent, entries, load, signal, release, onMounted, terrainExtension, dynamicIds) {
   const assets = grouped(entries).sort((a, b) => loadPriority(a) - loadPriority(b))
   const report = { count: 0, loadedBounds: new Box3(), focusBounds: new Box3(), failures: [], terrainMeshes: 0 }
+  loadReports.set(parent, report)
   let cursor = 0
 
   async function mountNext() {
@@ -225,6 +245,7 @@ export async function loadFormalModels(parent, entries, load, signal, release, o
     }
     setDynamicPlacements(asset, dynamicIds)
     const bounds = new Box3().setFromObject(asset)
+    assetBounds.set(asset, bounds)
     report.loadedBounds.union(bounds)
     if (!isTerrainAsset) report.focusBounds.union(bounds)
     report.count += items.length

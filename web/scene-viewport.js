@@ -1,7 +1,7 @@
 import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
-import { loadFormalModels, prepareDynamicPlacements, setDynamicPlacements } from './formal-scene-models.js'
+import { loadFormalModels, prepareDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
@@ -450,6 +450,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
           for (const asset of assets) next?.attach(asset)
         }
         for (const { asset } of updates) core.registerModel(asset)
+        if (updates.length) {
+          const report = refreshFormalBounds(model)
+          core.setBounds(report.focusBounds, report.loadedBounds)
+          core.shadows.updateBounds(core.bounds)
+          core.recordBounds()
+        }
         if (updates.length && outline) {
           const ids = outline.placementIds
           outline.dispose()

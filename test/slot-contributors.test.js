@@ -96,6 +96,8 @@ async function boardBrowser(read, metadata, options = {}) {
         setInteraction(policy) { this.interaction.push(policy) },
         setImageAdjustments(settings) { this.image.push(settings) },
         canvas: host.querySelector('canvas'), camera: [0, 0, 0],
+        currentCamera() { return structuredClone(this.camera) },
+        setCamera(pose) { this.camera = structuredClone(pose) },
         async mount() { await options.onMount?.(spec); return { failures: [] } },
         dispose() { this.disposed = true; this.buffer.disposed = true } }
       instances.push(viewport)
@@ -182,6 +184,7 @@ test('外部热更新与重建贡献者经真实布局路由进入大屏，并�
   assert.equal(browser.instances.length, 2)
   assert.equal(first.disposed, true)
   assert.notEqual(browser.instances[1].canvas, canvas)
+  assert.deepEqual(browser.instances[1].camera, [1, 2, 3])
   let modelId = 40
   const membership = browser.channels.get('tunnel-scene-contributors')
   const remove = ctx.get(sceneSlotContributorService).register({
