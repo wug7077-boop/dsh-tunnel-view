@@ -12,7 +12,6 @@ import { registerTerrainContributor } from '../dist/terrain-plugin.js'
 import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
 import { openTerrainStore } from '../dist/terrain-store.js'
 import { mountContainerPanel } from '../web/vegetation/container-panel.js'
-import { mountPluginConfigPanel } from '../web/vegetation/config-panel.js'
 
 const fixture = JSON.parse(await readFile(new URL('../fixtures/vegetation/scene-s0.json', import.meta.url)))
 const [asset, other] = fixture.models
@@ -38,7 +37,7 @@ async function host(t, { directory, formalOnline = true, storage = {} } = {}) {
     resolve: async queries => queries.map(() => ({ assets: [geometry, geometry], issues: [],
       models: [{ modelId: asset.modelId, versionId: asset.versionId }] })),
   })
-  ctx.provide('tunnelTerrain', {
+  const removeTerrain = ctx.provide('tunnelTerrain', {
     listPublishedModels: async () => [published(ground)], registerReferenceGuard: () => () => {},
     async withModelReferenceFence(id, work) {
       claims.push(['enter', id])
@@ -74,7 +73,7 @@ async function host(t, { directory, formalOnline = true, storage = {} } = {}) {
   const get = (path, status) => request(root + path, 'GET', undefined, status)
   const write = async (path, method, body = {}, status = 200) => request(root + path, method,
     { expectRevision: (await get('/overview')).revision, ...body }, status)
-  return { ctx, claims, request, get, write, url: 'http://127.0.0.1:' + server.address().port }
+  return { ctx, claims, removeTerrain, request, get, write, url: 'http://127.0.0.1:' + server.address().port }
 }
 
 test('按容器反查工程与地形，三屏同模型独立装配，预设与绑定变更仅影响对应槽', async t => {
@@ -157,7 +156,7 @@ test('植被 REST 原子多面绑定、修订冲突、引用保护和正式目�
   const [old, second] = (await get('/presets')).presets
   const preset = await write('/presets', 'POST', { name: '副本', config: old.config })
   const rows = [asset, ground].map((m, i) => ({ target: target(m, m.meshes[0]), presetId: i ? second.id : preset.id }))
-  const saved = await write(path + '/bindings', 'PUT', { bindings: rows })
+  const saved = await write(path + '/bindings/batch', 'POST', { bindings: rows })
   assert.deepEqual(claims, [['enter', ground.modelId], ['exit', ground.modelId]])
   await write('/containers/a', 'PUT', { expectRevision: saved.revision - 1, enabled: true, instanceId: instance.id }, 409)
   await write(path + '/bindings', 'PUT', { bindings: [{ ...rows[0], presetId: null }, { ...rows[1], presetId: 'missing' }] }, 404)
@@ -422,8 +421,33 @@ test('管理路由在解析请求体前返回 405 和完整的 Allow', async t =
   }
 })
 
+test('地形离线后只允许按已存身份与修订清理实例绑定', async t => {
+  const { get, write, removeTerrain } = await host(t)
+  const path = '/instances/default/bindings'
+  const config = (await get('/presets')).presets[0].config
+  const preset = await write('/presets', 'POST', { name: '历史引用', config })
+  const row = { target: target(ground, ground.meshes[0]), presetId: preset.id }
+  const { revision } = await write(path, 'PUT', row)
+  await removeTerrain()
+  assert.equal((await get('/overview')).terrainOnline, false)
+  await write(path, 'PUT', row, 409)
+  await write(path + '/fork', 'POST', { ...row, name: '无效', config }, 409)
+  await write(path, 'PUT', { ...row, presetId: null, expectRevision: revision - 1 }, 409)
+  await write(path, 'PUT', { target: { ...row.target, sha256: 'b'.repeat(64) }, presetId: null }, 409)
+  await write(path + '/batch', 'POST', { bindings: [{ ...row, presetId: null }] })
+  await write('/presets/' + preset.id, 'DELETE')
+})
+
 test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', async t => {
-  const { ctx, get } = await host(t)
+  const { ctx, get, write } = await host(t)
+  const preset = await write('/presets', 'POST', { name: '待清理', config: fixture.presets[0].config })
+  const mesh = asset.meshes.find(m => m.presetId)
+  const identity = target(asset, mesh)
+  const path = '/instances/default/bindings'
+  await write(path, 'PUT', { target: identity, presetId: preset.id })
+  const sibling = await write('/instances', 'POST', { name: '另一个实例' })
+  const siblingPath = '/instances/' + sibling.id
+  await write(siblingPath + '/bindings', 'PUT', { target: identity, presetId: preset.id })
   const publisher = ctx.get('tunnelSceneAssets')
   const sha256 = 'f'.repeat(64), glbUrl = '/changed.glb'
   const primitive = { ...asset.meshes[0], primitiveIndex: 123 }
@@ -436,33 +460,57 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
     [sha256, glbUrl, [[123, null]]])
   assert.equal(staleBindings.length, 1)
   assert.equal(staleBindings[0].sha256, asset.sha256)
-  assert.deepEqual(staleBindings[0].meshes, asset.meshes.filter(m => m.presetId !== null))
+  assert.ok(staleBindings[0].meshes.some(m => m.presetId === preset.id))
+  assert.equal((await get('/instances/default/meshes')).staleBindings[0].sha256, asset.sha256)
+  await write('/presets/' + preset.id, 'DELETE', {}, 409)
+  await write(path, 'PUT', { target: identity, presetId: preset.id }, 409)
+  await write(path + '/fork', 'POST', { target: identity, presetId: preset.id, name: '无效', config: preset.config }, 409)
+  await write(path + '/batch', 'POST', { bindings: staleBindings[0].meshes.map(m => ({
+    target: target(asset, m), presetId: null,
+  })) })
+  const newBinding = { target: target(live, live.meshes[0]), presetId: preset.id }
+  const blocked = await get('/instances/default/meshes')
+  assert.deepEqual(blocked.staleBindings, [])
+  assert.equal(blocked.models.find(m => m.sha256 === sha256).bindingConflict, true)
+  const siblingBefore = await get(siblingPath + '/meshes')
+  await write(path, 'PUT', newBinding, 409)
+  await write('/admin', 'POST', { operation: 'bind', ...newBinding }, 409)
+  assert.deepEqual(await get(siblingPath + '/meshes'), siblingBefore)
+  assert.equal(siblingBefore.staleBindings[0].meshes[0].presetId, preset.id)
+  await write(siblingPath + '/bindings', 'PUT', { target: identity, presetId: null })
+  const eligible = await get('/instances/default/meshes')
+  assert.equal(eligible.models.find(m => m.sha256 === sha256).bindingConflict, false)
+  await write(path, 'PUT', newBinding)
+  const rebound = await get('/instances/default/meshes')
+  assert.deepEqual(rebound.staleBindings, [])
+  assert.deepEqual(rebound.models.find(m => m.sha256 === sha256).meshes.map(m => [m.primitiveIndex, m.presetId]),
+    [[123, preset.id]])
+  await write(path, 'PUT', { ...newBinding, presetId: null })
+  await write('/presets/' + preset.id, 'DELETE')
 })
 
-for (const mount of [mountContainerPanel, mountPluginConfigPanel]) {
-  test(mount.name + ' 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {
-    const OriginalOption = globalThis.Option
-    globalThis.Option = class {}
-    t.after(() => { if (OriginalOption) globalThis.Option = OriginalOption; else delete globalThis.Option })
-    let click
-    const listen = (_, listener) => { click = listener }
-    const button = { addEventListener: listen }
-    const elements = { select: { replaceChildren() {} }, input: {}, output: {}, button }
-    const bar = { addEventListener: listen, querySelector: key => elements[key] }
-    const controller = new AbortController()
-    const recovering = Promise.withResolvers()
-    let count = 0
-    t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
-      if (++count === 1) return Response.json({ revision: 1, instances: [], containerBindings: [] })
-      if (count === 2) return Response.json({ message: 'conflict' }, { status: 409 })
-      recovering.resolve()
-      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
-    })
-    await mount({ querySelector: () => bar }, { signal: controller.signal, containerId: 'shared' })
-    const saving = click({ target: { closest: () => button } })
-    await recovering.promise
-    controller.abort()
-    await assert.doesNotReject(saving)
-    assert.equal(elements.output.textContent, 'conflict')
+test('容器植被插槽 卸载时中止 409 恢复请求，点击处理器正常结束', async t => {
+  const OriginalOption = globalThis.Option
+  globalThis.Option = class {}
+  t.after(() => { if (OriginalOption) globalThis.Option = OriginalOption; else delete globalThis.Option })
+  let click
+  const listen = (_, listener) => { click = listener }
+  const button = { addEventListener: listen }
+  const elements = { select: { replaceChildren() {} }, input: {}, output: {}, '[data-summary]': {}, button }
+  const bar = { addEventListener: listen, querySelector: key => elements[key] }
+  const controller = new AbortController()
+  const recovering = Promise.withResolvers()
+  let count = 0
+  t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
+    if (++count === 1) return Response.json({ revision: 1, instances: [], presets: [], containerBindings: [] })
+    if (count === 2) return Response.json({ message: 'conflict' }, { status: 409 })
+    recovering.resolve()
+    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
   })
-}
+  await mountContainerPanel({ querySelector: () => bar }, { signal: controller.signal, containerId: 'shared' })
+  const saving = click({ target: { closest: () => button } })
+  await recovering.promise
+  controller.abort()
+  await assert.doesNotReject(saving)
+  assert.equal(elements.output.textContent, 'conflict')
+})

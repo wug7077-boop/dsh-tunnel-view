@@ -3,6 +3,43 @@ import type {} from '@deepseek-ai/cordis'
 export const engineeringObjectsService = 'tunnelEngineeringObjects'
 export const engineeringBusinessService = 'tunnelEngineeringBusiness'
 export const engineeringBusinessPath = '/twin/api/business-objects'
+export const assemblyGroupingsPath = '/twin/api/assembly-groupings'
+
+/** 动态装配分组。最后一层是设备层，设备挂在倒数第二层的节点下。 */
+export interface AssemblyGroupingNode {
+  /** 跨编辑稳定的全局编号，节点改名、移动后仍沿用。 */
+  id: number
+  parentId: number | null
+  name: string
+  /** 只有倒数第二层的节点可持设备，元素为摆放 ID。 */
+  devices: number[]
+}
+
+export interface AssemblyGrouping {
+  id: number
+  name: string
+  /** 至少两层，最后一层是设备层。 */
+  levels: string[]
+  nodes: AssemblyGroupingNode[]
+  revision: number
+}
+
+/** 新节点用负数或零临时编号，父节点可指向它；提交时由服务端换成全局编号。 */
+export type AssemblyGroupingNodeInput = Omit<AssemblyGroupingNode, 'id'> & { id?: number }
+export type AssemblyGroupingInput =
+  Omit<AssemblyGrouping, 'id' | 'revision' | 'nodes'> & { nodes: AssemblyGroupingNodeInput[]; expectRevision?: number }
+export interface AssemblyGroupingDevice {
+  id: number
+  name: string
+  missing: boolean
+}
+/** GET /:id 的详情：deepest 为已展开的节点树，devices 为摆放解析结果。 */
+export interface AssemblyGroupingDetail extends AssemblyGrouping {
+  nodes: Array<AssemblyGroupingNode & { children?: AssemblyGroupingDetail['nodes'] }>
+  devices: AssemblyGroupingDevice[]
+}
+
+export type EngineeringAssemblyChange = { kind: 'space' } | { kind: 'business'; placementId?: number } | { kind: 'grouping' }
 
 export type EngineeringSpaceKind = 'tunnel' | 'line' | 'segment'
 export interface EngineeringSpaceRef { kind: EngineeringSpaceKind; id: number }
@@ -58,6 +95,8 @@ export interface EngineeringObjects {
   listRoots(): Promise<EngineeringSpaceObject[]>
   /** All current Assembly identities, including placements pending ownership. */
   listObjects(): Promise<EngineeringObjectDetail[]>
+  /** 编辑分组时一次读出全部层级与摆放，避免逐台请求。 */
+  listGroupingObjects(): Promise<EngineeringObjectDetail[]>
   get(ref: EngineeringObjectRef): Promise<EngineeringObjectDetail>
   listMembers(ref: EngineeringObjectRef): Promise<EngineeringObject[]>
   expandPlacements(ref: EngineeringObjectRef): Promise<EngineeringPlacementObject[]>
@@ -140,8 +179,6 @@ export interface BusinessInstanceUpdate {
 }
 
 export type BusinessWriteReceipt = Pick<BusinessInstance, 'id' | 'revision'>
-
-export type EngineeringAssemblyChange = { kind: 'space' } | { kind: 'business'; placementId?: number }
 
 export interface EngineeringBusiness {
   listSummaries(refs: EngineeringObjectRef[]): Promise<EngineeringBusinessSummary[]>

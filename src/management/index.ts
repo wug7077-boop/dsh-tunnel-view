@@ -8,6 +8,7 @@ import { allowOrigin, readInput, registerProtectedHandler } from '../web-resourc
 import { openRemoteStorage, readStorageSettings } from './storage.js'
 import { acceptAsset, sendAsset } from './assets.js'
 import { openBusinessStore } from './business-store.js'
+import { openAssemblyGroupingStore, assemblyGroupingPrefix } from './assembly-groupings.js'
 import { engineeringObjectRequest, engineeringObjects } from './engineering-objects.js'
 import { engineeringBusiness } from './engineering-business.js'
 import { spatialRequest, type TunnelSpaceSeed } from './spaces.js'
@@ -78,8 +79,12 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
   const business = engineeringBusiness(catalog, businessStore, changes.subscribe, placementId =>
     changes.publish({ kind: 'business', placementId }), () => ctx.get(dictionariesService))
   const objects = engineeringObjects(catalog, () => ctx.get('tunnelLineSnapshots'))
-  for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects', 'business-objects']) {
-    const prefix = group === 'business-objects' ? engineeringBusinessPath : '/twin/api/' + group
+  const groupings = openAssemblyGroupingStore(config?.dataDir, settings?.databaseUrl, objects)
+  ctx.effect(() => () => { void groupings.close() })
+  await groupings.init()
+  for (const group of ['meta-models', 'models', 'model-versions', 'tags', 'spaces', 'engineering-objects', 'business-objects', 'assembly-groupings']) {
+    const prefix = group === 'business-objects' ? engineeringBusinessPath
+      : group === 'assembly-groupings' ? assemblyGroupingPrefix : '/twin/api/' + group
     ctx.effect(() => registerProtectedHandler(ctx, prefix, async (req, res) => {
       function json(status: number, message: string, data?: unknown) {
         res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
@@ -90,6 +95,14 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
         const path = url.pathname.slice(prefix.length).replace(/\/$/, '')
         const method = req.method ?? 'GET'
         if (group === 'engineering-objects') return json(200, 'ok', await engineeringObjectRequest(objects, path, method))
+        if (group === 'assembly-groupings') {
+          const input = ['POST', 'PUT', 'DELETE'].includes(method)
+            ? await readInput(req, 512 * 1024) : {}
+          if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') allowOrigin(req)
+          const result = await groupings.request(path, method, input as Parameters<typeof groupings.request>[2])
+          if (method !== 'GET' && method !== 'HEAD') changes.publish({ kind: 'grouping' })
+          return json(200, 'ok', result)
+        }
         if (group === 'business-objects') {
           if (path === '/events') {
             if (method !== 'GET') return failure(405, '变更事件接口只支持订阅。')

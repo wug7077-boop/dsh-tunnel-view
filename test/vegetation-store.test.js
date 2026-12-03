@@ -61,6 +61,37 @@ for (const remote of [false, true]) {
     assert.equal((await (await open()).getInstance('default')).name, '更新过的方案')
   })
 
+  test(driver + ' 同级实例替换默认模型摘要后，生效摘要匹配实际目录与快照', { skip: remote && !databaseUrl }, async t => {
+    const dir = await mkdtemp(join(tmpdir(), 'vegetation-replacement-'))
+    t.after(() => rm(dir, { recursive: true, force: true }))
+    const seed = JSON.parse(await readFile(fixture, 'utf8'))
+    const model = seed.models[0]
+    const presetId = model.meshes.find(mesh => mesh.presetId).presetId
+    for (const mesh of model.meshes) {
+      if (mesh.materialPresetId === mesh.presetId) {
+        mesh.materialPresetId = null
+        mesh.bindingSource = 'default'
+      }
+      mesh.presetId = null
+    }
+    const snapshotFile = join(dir, 'snapshot.json')
+    await writeFile(snapshotFile, JSON.stringify(seed, null, 2) + '\n')
+    const pg = remote && await postgresFixture(t)
+    const store = await openVegetationStore({ ...pg.config, stateFile: ':memory:' }, snapshotFile)
+    if (pg) pg.stores.push(store)
+    else t.after(() => store.close())
+
+    const { id } = await store.createInstance('同级实例')
+    const replacement = { ...model, sha256: 'a'.repeat(64) }
+    await store.setInstanceMeshBinding(id, replacement, { ...model.meshes[0], presetId })
+    const { provenance, surfacePresets, ...snapshot } = await store.resolve(model.modelId, model.versionId, model.assetSource)
+    const { catalog } = await store.read()
+    assert.equal(snapshot.sha256, replacement.sha256)
+    assert.deepEqual(snapshot.meshes, [])
+    assert.equal(provenance.catalogEffectiveSha256, hash(catalog))
+    assert.equal(provenance.effectiveSha256, hash(snapshot))
+  })
+
   test(driver + ' 修订与目录位置超出 int32 时回滚', { skip: remote && !databaseUrl }, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'vegetation-int32-'))
     t.after(() => rm(dir, { recursive: true, force: true }))
@@ -316,14 +347,19 @@ test('默认编辑不能覆盖其他实例单独引用的模型摘要', async t 
   const id = (await store.createInstance('第二实例')).id
   const { catalog } = await store.read()
   const model = { ...catalog.models[0], assetSource: 'terrain' }
-  const mesh = model.meshes[0]
+  const mesh = model.meshes.find(m => m.presetId !== null)
   await store.setInstanceMeshBinding(id, model, mesh)
   const before = await store.read()
   await assert.rejects(store.edit(before.revision, next => {
     next.models.push({ ...model, sha256: '1'.repeat(64) })
-  }), err => conflict(err) && err.message === '发布版本或 GLB 已变化，请刷新模型目录。')
+  }), err => conflict(err) && err.message.includes('历史绑定'))
   assert.deepEqual(await store.read(), before)
   assert.deepEqual(await store.listInstanceModels(id), [{ ...model, meshes: [mesh] }])
+  await store.setInstanceMeshBinding(id, model, { ...mesh, presetId: null })
+  const replacement = { ...model, sha256: '1'.repeat(64) }
+  await store.edit((await store.read()).revision, next => { next.models.push(replacement) })
+  assert.deepEqual((await store.read()).catalog.models.at(-1), replacement)
+  assert.deepEqual(await store.listInstanceModels(id), [])
 })
 
 test('实例绑定验证节点编号和图元索引，拒绝后默认编辑仍可写', async t => {

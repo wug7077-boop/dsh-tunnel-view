@@ -249,7 +249,11 @@ function showLocation(focus = false) {
 
 function navigate(url) {
   if (url === location.pathname + location.search + location.hash) return
-  history.pushState(null, '', url)
+  const next = new URL(url, location.origin).searchParams
+  const current = new URLSearchParams(location.search)
+  const vegetationConfig = current.get('tab') === 'config' ? location.search : history.state?.vegetationConfig
+  const retainScope = current.get('plugin') === 'vegetation' && next.get('plugin') === 'vegetation' && next.get('tab') !== 'config'
+  history.pushState(retainScope ? { vegetationConfig } : null, '', url)
   showLocation(true)
 }
 

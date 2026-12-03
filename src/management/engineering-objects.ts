@@ -114,6 +114,7 @@ export function engineeringObjects(catalog: Catalog, readLines: () => TunnelLine
   return {
     async listRoots() { return (await read()).listRoots() },
     async listObjects() { return (await read()).listObjects() },
+    listGroupingObjects() { return this.listObjects() },
     async get(ref) { return (await read()).get(ref) },
     async listMembers(ref) { return (await read()).listMembers(ref) },
     async expandPlacements(ref) { return (await read()).expandPlacements(ref) },
@@ -125,6 +126,7 @@ export async function engineeringObjectRequest(objects: EngineeringObjects, rout
   if (method !== 'GET') return failure(405, '工程对象接口只支持读取。')
   if (!route) return objects.listRoots()
   if (route === '/pending') return objects.listPendingPlacements()
+  if (route === '/grouping-objects') return objects.listGroupingObjects()
   const [, kind, rawId, action, extra] = route.split('/')
   if (!rawId || extra !== undefined || (kind !== 'tunnel' && kind !== 'line' && kind !== 'segment' && kind !== 'placement')) {
     return failure(404, '工程对象接口不存在。')

@@ -396,9 +396,9 @@ const architectures: Record<string, () => string> = {
       title: '页面与接口',
       idPrefix: 'api',
       nodes: [
-        { id: 'page', name: '配置页面', subtitle: '/twin/vegetation-config', description: '内嵌植被编辑器与网格绑定管理。', source: 'src/vegetation-admin-pages.ts#/twin/vegetation-config' },
+        { id: 'page', name: '配置页面', subtitle: '插件配置项', description: '共享预设与 3D 对比、实例与容器 Mesh 绑定。旧入口 302 保留查询。', source: 'src/vegetation-admin-pages.ts#/twin/vegetation-config' },
         { id: 'snapshot', name: '快照接口', subtitle: '/twin/api/vegetation', description: '按来源、模型与版本读取快照。省略来源时读取工程资产。', source: 'src/vegetation-contract.ts#vegetationPath' },
-        { id: 'admin', name: '管理接口', subtitle: '/twin/api/vegetation/admin', description: '读取、编辑与导出植被配置。', source: 'src/vegetation-management.ts#/twin/api/vegetation/admin' },
+        { id: 'admin', name: '管理接口', subtitle: '/twin/api/vegetation/overview', description: '按修订写入共享预设、实例逐面绑定和容器引用。', source: 'src/vegetation-management.ts#/twin/api/vegetation/admin' },
         { id: 'formal', name: '正式场景', subtitle: 'tunnelSceneVegetation', description: '大屏按槽读取容器植被，绑定或引用预设变更时重建受影响的槽。', source: 'src/formal-scene.ts#vegetationService' },
       ],
     },

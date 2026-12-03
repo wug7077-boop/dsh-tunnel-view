@@ -10,14 +10,14 @@ const menu = [
   ['线路工程', [['线路与桩号查询', '/twin/line-query'], ['段布局查看', '/twin/segment-layout'],
     ['里程标定查看', '/twin/mileage-calibration'], ['线路诊断', '/twin/line-diagnostics']]],
   ['场景运维', [['场景验证', '/twin/scene-verification'],
-    ['场景容器', '/twin/scene-containers'], ['植被配置', '/twin/vegetation-config']]],
+    ['场景容器', '/twin/scene-containers']]],
   ['资源管理', [['元模型管理', '/twin/meta-models'], ['模型管理', '/twin/models'], ['空间与对象', '/twin/tags'],
-    ['装配管理', '/twin/assembly-management'], ['网格目录', '/twin/models#/mesh-manager'], ['网格绑定', '/twin/vegetation-config?source=mesh']]],
+    ['装配管理', '/twin/assembly-management'], ['网格目录', '/twin/models#/mesh-manager']]],
   ['系统管理', [['插件管理', '/twin/plugins'], ['数据字典', '/twin/dictionaries']]],
   ['可视化大屏', [['场景大屏', '/twin/scene-stage'], ['全线大屏', '/twin/scene-overview'], ['作业三屏', '/twin/scene-triple']]],
 ]
 const adminPages = ['/twin/line-query',
-  '/twin/vegetation-config', '/twin/scene-containers', '/twin/meta-models', '/twin/assembly-management', '/twin/plugins', '/twin/dictionaries']
+  '/twin/scene-containers', '/twin/meta-models', '/twin/assembly-management', '/twin/plugins', '/twin/dictionaries']
 const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)
 const leaf = path => path.split('/').pop()
@@ -91,7 +91,6 @@ test('390×844：抽屉能开合、链接可达，页面无横向溢出 @packed 
     await expect(nav).toBeVisible()
     expect(await overflow(), path + ' 展开时').toBeLessThanOrEqual(0)
     await recordShot(testInfo, `narrow-${leaf(path)}`, await page.screenshot())
-    // 合上抽屉只核对再点开关：植被配置页沿用自带模板与脚本，不响应 Escape，开关也不带 aria-expanded。
     await toggle.click()
     await expect(nav).toBeHidden()
     await toggle.click()

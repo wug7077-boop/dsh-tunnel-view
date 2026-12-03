@@ -428,16 +428,29 @@ export async function openVegetationStore(
     await markDefaultEdited(q)
     return { ...preset, revision: rev }
   }
+  // Called under the directory write lock, before removing any old mesh rows.
+  async function prepareModel(q: Query, model: CatalogModel, isDefault: boolean) {
+    const identity = modelIdentity(model)
+    const [stored] = await q(`SELECT sha256,position,default_model FROM ${t.models} WHERE ${keyFilter}`, identity)
+    if (stored?.sha256 === model.sha256) return
+    if (stored) {
+      const active = await q(`SELECT 1 FROM ${t.meshes} WHERE ${keyFilter} AND preset_id IS NOT NULL LIMIT 1`, identity)
+      if (active.length) fail(409, '请先清理各实例中旧摘要的历史绑定。')
+      const visibleToDefault = stored.default_model ||
+        (await q(`SELECT 1 FROM ${t.meshes} WHERE instance_id='default' AND ${keyFilter} LIMIT 1`, identity)).length > 0
+      if (visibleToDefault) await markDefaultEdited(q)
+      // Unbound primitives describe the old GLB. Cascade them before inserting the new geometry.
+      await q(`DELETE FROM ${t.models} WHERE ${keyFilter}`, identity)
+    }
+    const position = stored ? int32(stored.position, 'position') :
+      Number((await q(`SELECT MAX(position) AS pos FROM ${t.models}`))[0].pos ?? -1) + 1
+    await putModel(q, t, model, position, model.sha256, isDefault || Boolean(stored?.default_model))
+  }
   async function setMesh(q: Query, id: string, model: CatalogModel, mesh: MeshInput, rev: number) {
     validateMeshInput(mesh)
     await requireInstance(q, id)
     if (mesh.presetId !== null) await getPreset(q, mesh.presetId)
-    const [stored] = await q(`SELECT sha256 FROM ${t.models} WHERE ${keyFilter}`, modelIdentity(model))
-    if (stored && stored.sha256 !== model.sha256) fail(409, '模型摘要已变化。')
-    if (!stored) {
-      const [last] = await q(`SELECT MAX(position) AS pos FROM ${t.models}`)
-      await putModel(q, t, model, Number(last.pos ?? -1) + 1, model.sha256, id === 'default')
-    }
+    await prepareModel(q, model, id === 'default')
     const siblings = await q(`SELECT ${meshColumns} FROM ${t.meshes} WHERE instance_id=? AND ${keyFilter}`, [id, ...modelIdentity(model)])
     const current = siblings.find(row =>
       safeInt(row.gltf_node_index, 'gltf_node_index') === mesh.gltfNodeIndex &&
@@ -614,6 +627,11 @@ export async function openVegetationStore(
         }),
     }
   }
+  async function readCatalog(q: Query, id: string) {
+    await requireInstance(q, id)
+    const { row, catalog } = await state(q, id)
+    return { revision: int32(row.revision, 'revision'), catalog }
+  }
   return {
     close: db.close,
     hasBindings: (modelId: number, versionId: number, assetSource?: VegetationAssetSource, id = 'default') =>
@@ -653,11 +671,18 @@ export async function openVegetationStore(
         const id = await active(q, container, generation)
         return id === null ? null : view(q, id, { modelId, versionId, assetSource })
       }),
-    read: (id = 'default') =>
-      readOnly(async (q) => {
-        await requireInstance(q, id)
-        const { row, catalog } = await state(q, id)
-        return { revision: int32(row.revision, 'revision'), catalog }
+    read: (id = 'default') => readOnly(q => readCatalog(q, id)),
+    readBindingDirectory: (id: string) =>
+      readOnly(async q => {
+        const state = await readCatalog(q, id)
+        const activeDigests = new Map<string, string>()
+        const models = await q(`SELECT DISTINCT m.asset_source,m.model_id,m.version_id,m.sha256
+          FROM ${t.models} m JOIN ${t.meshes} b USING(asset_source,model_id,version_id) WHERE b.preset_id IS NOT NULL`)
+        for (const m of models) activeDigests.set(vegetationModelKey({
+          assetSource: m.asset_source as VegetationAssetSource, modelId: safeInt(m.model_id, 'model_id'),
+          versionId: safeInt(m.version_id, 'version_id'),
+        }), String(m.sha256))
+        return { ...state, activeDigests }
       }),
     edit: (expected: unknown, mutate: (catalog: VegetationCatalog) => string | undefined) =>
       change(async (q, revision) => {
@@ -672,6 +697,10 @@ export async function openVegetationStore(
           const old = previousPresets.get(p.id)
           if (!old || old.name !== p.name || !same(old.config, p.config)) await putPreset(q, t, p, i, revision)
           else if (positions.get(old) !== i) await q(`UPDATE ${t.presets} SET position=? WHERE id=?`, [i, p.id])
+        }
+        for (const model of after.models) {
+          const old = before.models.find(m => vegetationModelKey(m) === vegetationModelKey(model))
+          if (old?.sha256 !== model.sha256) await prepareModel(q, model, true)
         }
         for (const old of before.models) {
           const model = after.models.find((m) => vegetationModelKey(m) === vegetationModelKey(old))
@@ -689,7 +718,7 @@ export async function openVegetationStore(
           if (!old || positions.get(old) !== i || !same({ ...old, meshes: null }, { ...m, meshes: null }))
             await putModel(q, t, m, i, m.sha256, true)
           for (const [j, mesh] of m.meshes.entries())
-            if (!old || positions.get(old.meshes[j]) !== j || !same(old.meshes[j], mesh)) await putMesh(q, t, 'default', m, mesh, j, revision)
+            if (!old || old.sha256 !== m.sha256 || positions.get(old.meshes[j]) !== j || !same(old.meshes[j], mesh)) await putMesh(q, t, 'default', m, mesh, j, revision)
         }
         for (const p of before.presets) if (!after.presets.some((v) => v.id === p.id)) await deletePreset(q, p.id)
         await q(

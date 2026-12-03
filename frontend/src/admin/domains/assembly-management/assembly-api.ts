@@ -1,9 +1,10 @@
 import { isAxiosError } from 'axios'
-import { queryOptions, skipToken } from '@tanstack/react-query'
+import { queryOptions, skipToken, type QueryClient } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
 import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
 import { spaceApi } from '@shared/api/spaceApi'
 import type {
+  AssemblyGrouping, AssemblyGroupingDetail, AssemblyGroupingInput,
   BusinessTypeRef, BusinessTypeSummary, EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef,
   EngineeringPlacementObject, EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
 } from '../../../../../src/engineering-objects-contract'
@@ -11,6 +12,8 @@ import type {
 const prefix = '/engineering-objects'
 export const assemblyKey = ['engineering-assembly'] as const
 export const businessKey = ['engineering-business'] as const
+export const groupingKey = ['assembly-groupings'] as const
+const groupingPrefix = '/assembly-groupings'
 
 export const objectId = (ref: EngineeringObjectRef) => ref.kind + ':' + ref.id
 const address = (ref: EngineeringObjectRef) => prefix + '/' + ref.kind + '/' + ref.id
@@ -39,6 +42,10 @@ export const assemblyQueries = {
     queryFn: async () => (await spaceApi.placement(row.ref.id)).data.positioning,
     enabled: row.ownership.status === 'assigned',
   }),
+  objectsForGrouping: queryOptions({
+    queryKey: [...assemblyKey, 'grouping-objects'],
+    queryFn: () => read<EngineeringObjectDetail[]>(prefix + '/grouping-objects'),
+  }),
 }
 
 export const businessQueries = {
@@ -59,6 +66,34 @@ export const businessQueries = {
     queryKey: [...businessKey, 'detail', id],
     queryFn: id ? () => engineeringBusinessApi.get(id) : skipToken,
   }),
+}
+
+export const groupingApi = {
+  list: async () => read<AssemblyGrouping[]>(groupingPrefix),
+  detail: async (id: number) => read<AssemblyGroupingDetail>(groupingPrefix + '/' + id),
+  create: async (input: AssemblyGroupingInput) =>
+    (await apiClient.post<{ data: AssemblyGrouping }>(groupingPrefix, input)).data,
+  update: async (id: number, input: AssemblyGroupingInput) =>
+    (await apiClient.put<{ data: AssemblyGrouping }>(groupingPrefix + '/' + id, input)).data,
+  remove: async (id: number, expectRevision: number) =>
+    (await apiClient.delete<{ data: { id: number } }>(groupingPrefix + '/' + id,
+      { data: { expectRevision } })).data,
+}
+
+export const groupingQueries = {
+  list: queryOptions({ queryKey: groupingKey, queryFn: groupingApi.list }),
+  detail: (id: number | undefined) => queryOptions({
+    queryKey: [...groupingKey, 'detail', id],
+    queryFn: id ? () => groupingApi.detail(id) : skipToken,
+  }),
+}
+
+/** 重读分组数据：先更新列表，再只重读列表里仍有的分组详情，不去读一个已删除的分组。 */
+export async function refreshGroupings(client: QueryClient) {
+  await client.refetchQueries({ queryKey: groupingKey, exact: true })
+  const rows = client.getQueryData<AssemblyGrouping[]>(groupingKey) ?? []
+  return client.invalidateQueries({ queryKey: [...groupingKey, 'detail'],
+    predicate: query => rows.some(row => row.id === query.queryKey[2]) })
 }
 
 export const assemblyTypeName = { tunnel: '单体', line: '线路', segment: '段', placement: '摆放实例' }

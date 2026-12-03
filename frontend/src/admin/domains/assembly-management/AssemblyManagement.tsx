@@ -4,12 +4,13 @@ import { useSearchParams } from 'react-router-dom'
 import { subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
 import { spaceManagementHref } from '@shared/navigation/engineeringObjects'
 import type {
-  EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
+  AssemblyGroupingDetail, EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
 import {
-  assemblyKey, assemblyQueries, assemblyTypeName, businessKey, businessQueries, businessTypeName, objectId,
-  ownershipProblem, placementType, requestMessage,
+  assemblyKey, assemblyQueries, assemblyTypeName, businessKey, businessQueries, businessTypeName,
+  groupingQueries, objectId, ownershipProblem, placementType, refreshGroupings, requestMessage,
 } from './assembly-api'
+import GroupingDialog from './GroupingDialog'
 import BusinessDetails from './BusinessDetails'
 import { BusinessDirectory, ObjectBusiness } from './ObjectBusiness'
 import PlacementBusiness from './PlacementBusiness'
@@ -17,6 +18,7 @@ import PlacementDetails from './PlacementDetails'
 import './assembly-management.css'
 
 type SelectObject = (ref: EngineeringObjectRef, focusDetails?: boolean) => void
+const isSegment = (row: EngineeringObject): row is EngineeringSpaceObject => row.ref.kind === 'segment'
 
 function parseObject(value: string | null): EngineeringObjectRef | undefined {
   const [kind, rawId, extra] = value?.split(':') ?? []
@@ -33,64 +35,112 @@ function Failure({ error, retry }: { error: unknown; retry: () => unknown }) {
   </div>
 }
 
-type TreeControls = {
-  selected: string | undefined
-  isOpen: (row: EngineeringSpaceObject) => boolean
-  toggle: (row: EngineeringSpaceObject) => void
+function GroupingBranch({ node, depth, detail, select, isOpen, toggle }: {
+  node: AssemblyGroupingDetail['nodes'][number]
+  depth: number
+  detail: AssemblyGroupingDetail
   select: SelectObject
-}
-
-function TreeBranch({ row, controls }: { row: EngineeringSpaceObject; controls: TreeControls }) {
-  const branch = row.ref.kind !== 'segment'
-  const open = branch && controls.isOpen(row)
-  const members = useQuery(assemblyQueries.members(open ? row.ref : undefined))
-  const children = members.data?.filter((child): child is EngineeringSpaceObject => !('businessType' in child)) ?? []
-  const listId = 'assembly-children-' + objectId(row.ref)
+  isOpen: (key: string) => boolean
+  toggle: (key: string) => void
+}) {
+  const key = 'group-node:' + node.id
+  const open = isOpen(key)
+  const children = node.children ?? []
+  const deviceRows = node.devices.map(id => detail.devices.find(item => item.id === id) ?? { id, name: '#' + id, missing: true })
+  const nested = children.length > 0 || deviceRows.length > 0
   return <li>
     <div className="assembly-tree-row">
-      {branch ? <button type="button" className="assembly-disclosure"
-        aria-label={(open ? '收起 ' : '展开 ') + row.name} aria-expanded={open}
-        aria-controls={open ? listId : undefined} onClick={() => controls.toggle(row)} /> : <span />}
-      <button type="button" className="assembly-node" aria-pressed={controls.selected === objectId(row.ref)}
-        onClick={() => controls.select(row.ref, false)}>
-        <span>{row.name}</span><small>{assemblyTypeName[row.ref.kind]}</small>
+      {nested ? <button type="button" className="assembly-disclosure" aria-expanded={open}
+        aria-label={(open ? '收起 ' : '展开 ') + node.name} onClick={() => toggle(key)} /> : <span />}
+      <button type="button" className="assembly-node" onClick={() => toggle(key)}>
+        <span>{node.name}</span><small>{detail.levels[depth - 1]}</small>
       </button>
     </div>
-    {open && <ul className="assembly-list" id={listId}>
-      {members.isError ? <li><Failure error={members.error} retry={members.refetch} /></li>
-        : members.isPending ? <li><p className="assembly-message" role="status">正在读取下级对象…</p></li>
-        : children.length ? children.map(child => <TreeBranch key={objectId(child.ref)} row={child} controls={controls} />)
-        : <li><p className="assembly-message">没有下级空间对象。</p></li>}
+    {open && nested && <ul className="assembly-list">
+      {children.map(child => <GroupingBranch key={child.id} node={child} depth={depth + 1}
+        detail={detail} select={select} isOpen={isOpen} toggle={toggle} />)}
+      {deviceRows.map(device => <li key={device.id}><div className="assembly-tree-row"><span />
+        <button type="button" className="assembly-node" aria-pressed={false}
+          onClick={() => select({ kind: 'placement', id: device.id }, false)}>
+          <span>{device.name}{device.missing ? '（已失效）' : ''}</span><small>{detail.levels.at(-1)}</small>
+        </button></div></li>)}
     </ul>}
   </li>
 }
 
-function AssemblyTree({ roots, selected, reveal, select }: {
+function AssemblyTree({ roots, selected, reveal, select, grouping, groupingOptions, groupingCurrent, switchGrouping, openManager }: {
   roots: UseQueryResult<EngineeringSpaceObject[]>
   selected: string | undefined
   reveal: string
   select: SelectObject
+  grouping: UseQueryResult<AssemblyGroupingDetail | undefined>
+  groupingOptions: Array<{ id: number; name: string }>
+  groupingCurrent: number | undefined
+  switchGrouping: (id: string) => void
+  openManager: () => void
 }) {
   const [overrides, setOverrides] = useState<Record<string, boolean>>({})
-  const root = roots.data?.[0]
-  const defaultOpen = root ? objectId(root.ref) : undefined
+  const rootKey = roots.data?.[0] ? objectId(roots.data[0].ref) : undefined
+  const current = grouping.data
+  const revealKeys = reveal ? reveal.split('/') : []
   useEffect(() => {
-    if (!reveal) return
-    setOverrides(previous => ({ ...previous, ...Object.fromEntries(reveal.split('/').map(id => [id, true])) }))
-  }, [reveal, selected])
-  const isOpen = (row: EngineeringSpaceObject) => overrides[objectId(row.ref)] ?? objectId(row.ref) === defaultOpen
-  const controls: TreeControls = {
-    selected, select, isOpen,
-    toggle: row => setOverrides(previous => ({ ...previous, [objectId(row.ref)]: !isOpen(row) })),
-  }
+    if (!revealKeys.length || current) return
+    setOverrides(previous => ({ ...previous, ...Object.fromEntries(revealKeys.map(key => [key, true])) }))
+  }, [reveal, current])
+  const toggleNode = (key: string) => setOverrides(previous => ({
+    ...previous, [key]: !(previous[key] ?? (key.startsWith('group-node:') || key === rootKey)),
+  }))
   return <section className="panel assembly-tree" aria-labelledby="assembly-tree-title">
-    <h2 id="assembly-tree-title">空间对象</h2>
+    <h2 id="assembly-tree-title">{current?.name ?? groupingOptions.find(row => row.id === groupingCurrent)?.name ?? '空间对象'}</h2>
+    <div className="assembly-group-tools" role="group" aria-label="装配分组">
+      <select data-control-kind="input" aria-label="装配分组" value={String(groupingCurrent ?? '')}
+        onChange={event => switchGrouping(event.target.value)}>
+        <option value="">空间对象</option>
+        {groupingOptions.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+      </select>
+      <button className="btn assembly-mode" type="button" onClick={openManager}>管理</button>
+    </div>
     {roots.isError ? <Failure error={roots.error} retry={roots.refetch} />
-      : roots.isPending ? <p className="assembly-message" role="status">正在读取空间对象…</p>
-      : roots.data?.length ? <ul className="assembly-list">
-        {roots.data.map(row => <TreeBranch key={objectId(row.ref)} row={row} controls={controls} />)}
-      </ul> : <p className="assembly-message">暂无空间对象，请前往「空间管理」导入或创建空间。</p>}
+      : groupingCurrent && grouping.isPending ? <p className="assembly-message" role="status">正在读取分组…</p>
+      : groupingCurrent && grouping.isError && !current ? <Failure error={grouping.error} retry={grouping.refetch} />
+      : current ? <ul className="assembly-list">
+        {current.nodes.map(node => <GroupingBranch key={node.id} node={node} depth={1} detail={current}
+          select={select} isOpen={id => overrides[id] ?? true} toggle={toggleNode} />)}
+      </ul>
+        : roots.data?.length ? <ul className="assembly-list">
+          {roots.data.map(row => <SpaceBranch key={objectId(row.ref)} row={row} selected={selected}
+            select={select} openState={overrides} toggle={toggleNode} />)}
+        </ul> : <p className="assembly-message">暂无空间对象，请前往「空间管理」导入或创建空间。</p>}
   </section>
+}
+
+function SpaceBranch({ row, selected, select, openState, toggle }: {
+  row: EngineeringSpaceObject
+  selected: string | undefined
+  select: SelectObject
+  openState: Record<string, boolean>
+  toggle: (key: string) => void
+}) {
+  const key = objectId(row.ref)
+  const open = openState[key] ?? row.ref.kind === 'tunnel'
+  const members = useQuery(assemblyQueries.members(open ? row.ref : undefined))
+  const children = members.data?.filter((child): child is EngineeringSpaceObject => !('businessType' in child)) ?? []
+  return <li>
+    <div className="assembly-tree-row">
+      <button type="button" className="assembly-disclosure" aria-label={(open ? '收起 ' : '展开 ') + row.name}
+        aria-expanded={open} onClick={() => toggle(key)} />
+      <button type="button" className="assembly-node" aria-pressed={selected === key} onClick={() => select(row.ref, false)}>
+        <span>{row.name}</span><small>{assemblyTypeName[row.ref.kind]}</small>
+      </button>
+    </div>
+    {open && <ul className="assembly-list">
+      {members.isError ? <li><Failure error={members.error} retry={members.refetch} /></li>
+        : members.isPending ? <li><p className="assembly-message" role="status">正在读取下级对象…</p></li>
+          : children.length ? children.map(child => <SpaceBranch key={objectId(child.ref)} row={child}
+            selected={selected} select={select} openState={openState} toggle={toggle} />)
+            : <li><p className="assembly-message">没有下级空间对象。</p></li>}
+    </ul>}
+  </li>
 }
 
 function ObjectLink({ row, select }: { row: EngineeringObject; select: SelectObject }) {
@@ -158,14 +208,26 @@ function Members({ row, expanded, select, switchView }: {
 
 export default function AssemblyManagement() {
   const [params, navigate] = useSearchParams()
+  const [managerOpen, setManagerOpen] = useState(false)
+  const groupParam = params.get('group')
+  const groupId = groupParam && /^[1-9]\d*$/.test(groupParam) ? Number(groupParam) : undefined
   const client = useQueryClient()
   const roots = useQuery(assemblyQueries.roots)
   const pending = useQuery(assemblyQueries.pending)
+  const groupingList = useQuery(groupingQueries.list)
+  // 详情只读列表里仍有的分组：分组被删除后（含在别的窗口删除）不再去读它。
+  const known = groupingList.data?.some(row => row.id === groupId)
+  const grouping = useQuery(groupingQueries.detail(groupId && known ? groupId : undefined))
+  useEffect(() => {
+    if (groupId && groupingList.isSuccess && !known) navigate({}, { replace: true })
+  }, [groupId, groupingList.isSuccess, known, navigate])
   const businessId = params.get('business')
   const showBusiness = params.get('view') === 'business'
   const showPending = params.get('view') === 'pending'
   const ref = showPending || showBusiness || businessId ? undefined : parseObject(params.get('object')) ?? roots.data?.[0]?.ref
   const detail = useQuery(assemblyQueries.detail(ref))
+  const selected = ref && objectId(ref)
+  const revealPath = detail.data?.ancestors.filter(row => row.ref.kind !== 'segment').map(row => objectId(row.ref)).join('/') ?? ''
   const surface = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const refresh = (spaces: boolean) => {
@@ -174,13 +236,20 @@ export default function AssemblyManagement() {
         void client.invalidateQueries({ queryKey: ['assembly-positioning'] })
       }
       void client.invalidateQueries({ queryKey: businessKey })
+      void refreshGroupings(client)
     }
     return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
   }, [client])
 
   const focusSurface = () => surface.current?.focus({ preventScroll: !matchMedia('(max-width: 1050px)').matches })
   const select: SelectObject = (target, focusDetails = true) => {
-    navigate({ object: objectId(target) })
+    navigate(previous => {
+      const next = new URLSearchParams(previous)
+      next.set('object', objectId(target))
+      next.delete('view')
+      next.delete('business')
+      return next
+    })
     if (focusDetails || matchMedia('(max-width: 1050px)').matches) focusSurface()
   }
   const showPendingList = () => {
@@ -191,6 +260,7 @@ export default function AssemblyManagement() {
     navigate(id ? { business: id } : { view: 'business' })
     focusSurface()
   }
+  const switchGrouping = (id: string) => navigate(id ? { group: id } : {}, { replace: true })
   const switchView = (expanded: boolean) => {
     if (!ref) return
     navigate(expanded ? { object: objectId(ref), view: 'expanded' } : { object: objectId(ref) }, { replace: true })
@@ -245,9 +315,11 @@ export default function AssemblyManagement() {
       </div>
     </header>
     <div className="assembly-grid">
-      <AssemblyTree roots={roots} select={select} selected={ref && objectId(ref)}
-        reveal={detail.data?.ancestors.filter(row => row.ref.kind !== 'segment').map(row => objectId(row.ref)).join('/') ?? ''} />
+      <AssemblyTree roots={roots} select={select} selected={selected} reveal={revealPath} grouping={grouping}
+        groupingOptions={groupingList.data ?? []} groupingCurrent={groupId} switchGrouping={switchGrouping}
+        openManager={() => setManagerOpen(true)} />
       <section className="panel assembly-surface" aria-label="装配明细" ref={surface} tabIndex={-1}>{content}</section>
     </div>
+    {managerOpen && <GroupingDialog close={() => setManagerOpen(false)} />}
   </div>
 }

@@ -9,6 +9,12 @@ const newElement = (tag, text = '') => {
 export function pluginUrl(id, tab = 'topology', large = false) {
   if (!id) return page
   const params = new URLSearchParams({ plugin: id, tab })
+  const current = new URLSearchParams(location.search)
+  if (id === 'vegetation' && tab === 'config' && current.get('plugin') === id) {
+    for (const [key, value] of (current.get('tab') === 'config' ? current : new URLSearchParams(history.state?.vegetationConfig))) {
+      if (!['plugin', 'tab', 'diagram'].includes(key)) params.append(key, value)
+    }
+  }
   if (large) params.set('diagram', 'large')
   return `${page}?${params}`
 }
@@ -119,7 +125,7 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     const requestedTab = params.get('tab')
     const tab = panels.has(requestedTab) ? requestedTab : 'topology'
     const large = params.get('diagram') === 'large' && (tab === 'topology' || tab === 'architecture')
-    return id ? { id, tab, large } : null
+    return id ? { id, tab, large, search: location.search } : null
   }
 
   function updateActions() {
@@ -386,7 +392,7 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
 
   function show(next, focus) {
     const idChanged = session?.id !== next?.id
-    if (idChanged || next?.tab !== 'config') unmountConfig()
+    if (idChanged || next?.tab !== 'config' || next.search !== route?.search) unmountConfig()
     route = next
     root.hidden = !next
     document.body.classList.toggle('plugin-diagram-page', Boolean(next?.large))

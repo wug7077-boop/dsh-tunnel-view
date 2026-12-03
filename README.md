@@ -196,11 +196,13 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。在「空间对象」树展开单体和线路后选择节点。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
 
+左面板的分组下拉默认显示「空间对象」（空间管理映射来的内置视图）。其余分组都是为管理方便从装配对象接出来的数据，不在前端写死：点「管理」可新建、编辑和删除分组，层级名称与层数、节点树和每台设备的勾选都保存在数据里，新增分组无需改代码或发版。设备按摆放 ID 记录，编辑时勾选当前摆放；设备删除后在分组详情中标「已失效」，不会静默消失。切换分组不改动明细和已选对象，分组 ID 保存在 URL 的 `group` 参数里。受保护的 `/twin/api/assembly-groupings` 提供列表、详情、新建、按修订更新和删除，变更经装配事件流发布。 [资产插件与存储](docs/reference/plugins.md#资产与空间装配) · [动态分组底稿](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html) · [生成清单](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html.artifact.json)
+
 从「待归属摆放」或成员清单打开实例，点击「调整归属与定位」进入空间管理中的对应摆放表单。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。保存后，已打开的空间管理与装配管理自动重读受影响的列表、详情和路径，事件流重连后补读当前值。若定位待处理，可按诊断核对目标段与锚点后重新保存。
 
 选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。空间管理的详情和列表显示装配对象类型、业务对象类型及只读绑定摘要，也可前往对应的装配详情。
 
-用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
+用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位、接口创建动态分组、弹窗新建与删除全流程，以及同尺寸对照。装配管理页与动态分组弹窗各有一份带合成数据的底稿，由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [装配管理底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [动态分组与弹窗底稿](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html) · [生成清单](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html.artifact.json)
 
 普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。候选分「字典预置」与「自定义类型」两组，前者来自[数据字典](#数据字典)，弹窗里有前往维护的链接。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [空间管理与装配管理设计说明、两页底稿及生成清单](docs/explanation/design/space-assembly-binding/README.md) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
@@ -231,11 +233,11 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome npm run verify:scene-stage
 
 ### 植被配置与按面绑定
 
-装配植被插件后，从「场景运维 → 植被配置」打开 `/twin/vegetation-config`。「新建空白预设」从白橡树开始，总开关和树木开关均关闭，种子为 1，间距 4–8 米，近中远半径为 35、70、0 米。0 表示远景不限距离。先选树种，再用参数搜索查找当前树种、混交行、草、灌木、岩石、枯枝、地表或 LOD。首次保存会创建独立记录。复制已保存模板和复制当前草稿分别保留各自的参数。
+装配植被插件后，从「插件管理 → 植被配置 → 配置项」打开预设库。旧地址 `/twin/vegetation-config` 转到同一配置项并保留深链参数。「新建空白预设」从白橡树开始，总开关和树木开关均关闭，种子为 1，间距 4–8 米，近中远半径为 35、70、0 米。0 表示远景不限距离。先选树种，再用参数搜索查找当前树种、混交行、草、灌木、岩石、枯枝、地表或 LOD。首次保存会创建独立记录。复制已保存模板和复制当前草稿分别保留各自的参数。
 
 新建后选择「树木」，打开「启用树木」即可展开物种参数。默认白橡树有 10 项「形态与树叶」、28 项「高级分枝」、9 项「树叶与材质」和 14 项「优化 / LOD」。第五组「放置与显示范围」另含覆盖与疏密、距离与精度、远景树卡、更远林冠。切换物种或混交行后，控件与默认值随所选物种变化。预设总开关决定绑定面的植被是否生效。
 
-「绑定」列出工程资产和带「地形」标识的独立地形模型。两者的逐面绑定按来源和版本分别保存。地形插件停用后，历史地形绑定只读展示；重新启用后，可继续预览和编辑当前版本。共享预设的更新会影响引用列表里的所有面；只调整一个面时选复制并改绑。保存遇到修订冲突时可保留当前草稿，核对最新内容后再提交。导出文件含已保存的完整植被预设和绑定。使用真实预览需装配所选模型的来源插件和兼容的森林渲染器，并选一个可读取的已发布 GLB 面。[插件装配与数据位置](docs/reference/plugins.md#植被配置插件) · [配置与渲染边界](docs/adr/0002-vegetation-editor.md)
+「植被实例与容器 Mesh 绑定」可新建、复制、重命名实例，按容器筛选模型并逐面选择预设后批量提交。在「场景容器 → 植被」选择实例并保存，可单独启停该容器的植被。模型面列表列出工程资产和带「地形」标识的独立地形模型。两者的逐面绑定按来源和版本分别保存。地形离线、地形版本退役或发布 SHA-256 改变时，历史绑定支持单面或批量解绑。容器只列出当前目录能解析的模型，选择「全部模型（含历史绑定）」可清理此实例的离线地形面。清理按当前修订和原始面身份执行；历史面不能新绑或复制改绑。共享预设的更新会影响引用列表里的所有面；只调整一个面时选复制并改绑。保存遇到修订冲突时可保留当前草稿，核对最新内容后再提交。导出文件含已保存的完整植被预设和绑定。使用真实预览需装配所选模型的来源插件和兼容的森林渲染器，并选一个可读取的已发布 GLB 面。[插件装配与数据位置](docs/reference/plugins.md#植被配置插件) · [配置与渲染边界](docs/adr/0002-vegetation-editor.md)
 
 ## 全线大屏与作业三屏
 

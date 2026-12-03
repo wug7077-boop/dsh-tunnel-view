@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>装配分组 · 装配管理</title>
+  <link rel="stylesheet" href="workbench.css">
+  <link rel="stylesheet" href="assembly-management.css">
+  <link rel="stylesheet" href="assembly-grouping.css">
+</head>
+<body class="dsh tunnel-admin" data-surface="layout">
+  <header class="top admin-topbar">
+    <a class="brand admin-brand" href="./assembly-grouping.html">
+      <b class="mark" aria-hidden="true">D</b>
+      <span><strong>DSH 隧道孪生</strong><small>数字孪生工作台</small></span>
+    </a>
+    <button class="btn" id="menu-toggle" aria-expanded="false" aria-controls="admin-menu">页面导航</button>
+  </header>
+
+  <!-- 原型专用：切换三种画面，不属于正式界面 -->
+  <nav class="prototype-switch" aria-label="原型画面">
+    <span>原型画面</span>
+    <button class="btn" type="button" data-screen="page" aria-pressed="true">页面</button>
+    <button class="btn" type="button" data-screen="manager" aria-pressed="false">管理弹窗</button>
+    <button class="btn" type="button" data-screen="editor" aria-pressed="false">编辑弹窗</button>
+  </nav>
+  <aside class="admin-sidebar">
+    <nav id="admin-menu" aria-label="管理菜单">
+      <section>
+        <h2>线路工程</h2>
+        <span class="admin-menu-link">线路与桩号查询</span>
+        <span class="admin-menu-link">段布局查看</span>
+        <span class="admin-menu-link">里程标定查看</span>
+        <span class="admin-menu-link">线路诊断</span>
+      </section>
+      <section>
+        <h2>场景运维</h2>
+        <span class="admin-menu-link">场景验证</span>
+        <span class="admin-menu-link">场景容器</span>
+        <span class="admin-menu-link">植被配置</span>
+      </section>
+      <section>
+        <h2>资源管理</h2>
+        <span class="admin-menu-link">元模型管理</span>
+        <span class="admin-menu-link">模型管理</span>
+        <span class="admin-menu-link">空间与对象</span>
+        <a class="admin-menu-link" href="./assembly-grouping.html" aria-current="page">装配管理</a>
+        <span class="admin-menu-link">网格目录</span>
+        <span class="admin-menu-link">网格绑定</span>
+      </section>
+      <section>
+        <h2>可视化大屏</h2>
+        <span class="admin-menu-link">场景大屏</span>
+        <span class="admin-menu-link">全线大屏</span>
+        <span class="admin-menu-link">作业三屏</span>
+      </section>
+    </nav>
+  </aside>
+
+  <main class="line-workspace assembly-management">
+    <header class="page-head assembly-page-head">
+      <div>
+        <div class="crumb">资源管理 / 装配管理</div>
+        <h1>装配管理</h1>
+      </div>
+      <div class="assembly-page-actions">
+        <button class="btn assembly-mode" type="button">业务实例</button>
+        <button class="btn assembly-mode" type="button">待归属摆放（5）</button>
+      </div>
+    </header>
+    <div class="assembly-grid">
+      <section class="panel assembly-tree" aria-labelledby="assembly-tree-title">
+        <h2 id="assembly-tree-title">机电设备</h2>
+        <div class="assembly-group-tools" role="group" aria-label="装配分组">
+          <select data-control-kind="input" aria-label="装配分组">
+            <option>空间对象</option>
+            <option selected>机电设备</option>
+            <option>消防设备</option>
+          </select>
+          <button class="btn assembly-mode" type="button" data-open="manager">管理</button>
+        </div>
+        <ul class="assembly-list">
+          <li>
+            <div class="assembly-tree-row">
+              <button class="assembly-disclosure" type="button" aria-label="收起 田东隧道" aria-expanded="true"></button>
+              <button class="assembly-node" type="button" aria-pressed="false">
+                <span>田东隧道</span><small>隧道单体</small>
+              </button>
+            </div>
+            <ul class="assembly-list">
+              <li>
+                <div class="assembly-tree-row">
+                  <button class="assembly-disclosure" type="button" aria-label="收起 左线" aria-expanded="true"></button>
+                  <button class="assembly-node" type="button" aria-pressed="false">
+                    <span>左线</span><small>线路</small>
+                  </button>
+                </div>
+                <ul class="assembly-list">
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="true"><span>轴流风机-001</span><small>风机</small></button></div></li>
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>轴流风机-2</span><small>风机</small></button></div></li>
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>轴流风机-5</span><small>风机</small></button></div></li>
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>轴流风机-6</span><small>风机</small></button></div></li>
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>轴流风机-9</span><small>风机</small></button></div></li>
+                  <li><div class="assembly-tree-row"><span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>轴流风机-10</span><small>风机</small></button></div></li>
+                </ul>
+              </li>
+              <li>
+                <div class="assembly-tree-row">
+                  <button class="assembly-disclosure" type="button" aria-label="展开 右线" aria-expanded="false"></button>
+                  <button class="assembly-node" type="button" aria-pressed="false"><span>右线</span><small>线路</small></button>
+                </div>
+              </li>
+            </ul>
+          </li>
+        </ul>
+      </section>
+
+      <section class="panel assembly-surface" aria-label="装配明细">
+        <nav class="assembly-path" aria-label="工程路径">
+          <span><button class="assembly-link" type="button">田东隧道</button><span aria-hidden="true"> /</span></span>
+          <span><button class="assembly-link" type="button">左线</button><span aria-hidden="true"> /</span></span>
+          <span><button class="assembly-link" type="button">ZK7_670-680</button><span aria-hidden="true"> /</span></span>
+        </nav>
+        <div class="assembly-object-head">
+          <h2>轴流风机-001</h2>
+          <code>placement:9725</code>
+        </div>
+        <section aria-label="摆放详情">
+          <dl class="assembly-facts">
+            <dt>摆放类型</dt><dd>元模型 · 轴流风机（#17）</dd>
+            <dt>模型 ID</dt><dd>#9771</dd>
+            <dt>修订</dt><dd>4</dd>
+            <dt>归属</dt><dd>ZK7_670-680</dd>
+            <dt>定位锚点</dt><dd>线路桩号 · 线路 #4983 · 7675 米 · 横向偏移 -5.6 米 · 高程偏移 -1.16 米 · 朝向偏角 0°</dd>
+            <dt>定位诊断</dt><dd>已校验 · XYZ 28.25, 4.6, -975 米</dd>
+          </dl>
+          <a class="btn" data-variant="primary" href="./assembly-grouping.html">调整归属与定位</a>
+        </section>
+        <section aria-label="业务绑定" class="assembly-business">
+          <div class="assembly-object-head">
+            <h3>业务绑定</h3>
+            <button type="button" class="assembly-link">查看业务实例</button>
+          </div>
+          <dl class="assembly-facts">
+            <dt>装配对象类型</dt><dd>摆放实例</dd>
+            <dt>业务对象类型</dt><dd>轴流风机</dd>
+            <dt>业务实例</dt><dd>轴流风机-001</dd>
+          </dl>
+        </section>
+      </section>
+    </div>
+  </main>
+
+  <!-- 画面二：分组管理弹窗 -->
+  <div class="assembly-dialog-backdrop" id="dialog-manager" hidden>
+    <section class="assembly-dialog assembly-dialog-manager" role="dialog" aria-modal="true" aria-labelledby="manager-title">
+      <header class="assembly-dialog-head">
+        <h2 id="manager-title">装配分组</h2>
+        <p class="assembly-dialog-note">除「空间对象」外，分组都保存在数据里，可随时增删；一个设备可以出现在多个分组中。</p>
+      </header>
+      <div class="assembly-dialog-body">
+        <table class="table assembly-table assembly-grouping-table" aria-label="装配分组">
+          <thead>
+            <tr><th scope="col">名称</th><th scope="col">层级</th><th scope="col">节点</th><th scope="col">设备</th><th scope="col">操作</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="名称"><button type="button" class="assembly-link">机电设备</button></td>
+              <td data-label="层级">隧道单体 › 线路 › 风机</td>
+              <td data-label="节点">3</td>
+              <td data-label="设备">12</td>
+              <td data-label="操作"><div class="assembly-row-actions">
+                <button class="btn assembly-mode" type="button" data-open="editor">编辑</button>
+                <button class="btn assembly-mode" data-variant="danger" type="button">删除</button>
+              </div></td>
+            </tr>
+            <tr>
+              <td data-label="名称"><button type="button" class="assembly-link">消防设备</button></td>
+              <td data-label="层级">隧道单体 › 线路 › 段 › 消火栓</td>
+              <td data-label="节点">12</td>
+              <td data-label="设备">24</td>
+              <td data-label="操作"><div class="assembly-row-actions">
+                <button class="btn assembly-mode" type="button">编辑</button>
+                <button class="btn assembly-mode" data-variant="danger" type="button">删除</button>
+              </div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <footer class="assembly-dialog-foot">
+        <button class="btn" type="button" data-variant="primary" data-open="editor">新建分组</button>
+        <button class="btn" type="button" data-close>关闭</button>
+      </footer>
+    </section>
+  </div>
+
+  <!-- 画面三：编辑分组弹窗 -->
+  <div class="assembly-dialog-backdrop" id="dialog-editor" hidden>
+    <section class="assembly-dialog assembly-dialog-editor" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+      <header class="assembly-dialog-head">
+        <h2 id="editor-title">编辑分组「机电设备」</h2>
+      </header>
+      <div class="assembly-dialog-body">
+        <form class="assembly-editor" id="grouping-form">
+          <div class="assembly-editor-column">
+            <label>分组名称
+              <input data-control-kind="input" name="name" value="机电设备" required maxlength="180">
+            </label>
+
+            <section class="assembly-editor-section" aria-labelledby="levels-title">
+              <div class="assembly-object-head">
+                <h3 id="levels-title">层级</h3>
+                <button class="assembly-link" type="button">添加层级</button>
+              </div>
+              <ol class="assembly-level-list" aria-label="层级顺序">
+                <li class="assembly-level-row">
+                  <span class="assembly-level-index" aria-hidden="true">1</span>
+                  <input data-control-kind="input" aria-label="第 1 层名称" value="隧道单体">
+                  <span class="assembly-row-actions">
+                    <button class="assembly-icon-button" type="button" aria-label="上移 隧道单体" disabled>↑</button>
+                    <button class="assembly-icon-button" type="button" aria-label="下移 隧道单体">↓</button>
+                    <button class="assembly-icon-button" type="button" aria-label="删除层 隧道单体" disabled>×</button>
+                  </span>
+                </li>
+                <li class="assembly-level-row">
+                  <span class="assembly-level-index" aria-hidden="true">2</span>
+                  <input data-control-kind="input" aria-label="第 2 层名称" value="线路">
+                  <span class="assembly-row-actions">
+                    <button class="assembly-icon-button" type="button" aria-label="上移 线路">↑</button>
+                    <button class="assembly-icon-button" type="button" aria-label="下移 线路">↓</button>
+                    <button class="assembly-icon-button" type="button" aria-label="删除层 线路">×</button>
+                  </span>
+                </li>
+                <li class="assembly-level-row is-device-level">
+                  <span class="assembly-level-index" aria-hidden="true">3</span>
+                  <input data-control-kind="input" aria-label="第 3 层名称" value="风机">
+                  <span class="assembly-row-actions">
+                    <button class="assembly-icon-button" type="button" aria-label="上移 风机">↑</button>
+                    <button class="assembly-icon-button" type="button" aria-label="下移 风机" disabled>↓</button>
+                    <button class="assembly-icon-button" type="button" aria-label="删除层 风机" disabled>×</button>
+                  </span>
+                </li>
+              </ol>
+              <p class="assembly-message">最后一层是设备层，设备勾选到上一层的节点下；至少保留两层。</p>
+            </section>
+
+            <section class="assembly-editor-section" aria-labelledby="nodes-title">
+              <div class="assembly-object-head">
+                <h3 id="nodes-title">节点</h3>
+                <span class="assembly-row-actions">
+                  <button class="btn assembly-mode" type="button">添加根节点</button>
+                  <button class="btn assembly-mode" type="button">添加下级</button>
+                  <button class="btn assembly-mode" data-variant="danger" type="button">删除节点</button>
+                </span>
+              </div>
+              <ul class="assembly-list assembly-editor-tree" id="editor-tree">
+                <li>
+                  <div class="assembly-tree-row">
+                    <button class="assembly-disclosure" type="button" aria-label="收起 田东隧道" aria-expanded="true"></button>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>田东隧道</span><small>隧道单体</small></button>
+                  </div>
+                  <ul class="assembly-list">
+                    <li>
+                      <div class="assembly-tree-row">
+                        <button class="assembly-disclosure" type="button" aria-label="收起 左线" aria-expanded="true"></button>
+                        <button class="assembly-node" type="button" aria-pressed="true"><span>左线</span><small>线路 · 6 台</small></button>
+                      </div>
+                      <ul class="assembly-list">
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-001</span><small>风机</small></button></div></li>
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-2</span><small>风机</small></button></div></li>
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-5</span><small>风机</small></button></div></li>
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-6</span><small>风机</small></button></div></li>
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-9</span><small>风机</small></button></div></li>
+                        <li><div class="assembly-tree-row"><span></span>
+                          <button class="assembly-node" type="button"><span>轴流风机-10</span><small>风机</small></button></div></li>
+                      </ul>
+                    </li>
+                    <li>
+                      <div class="assembly-tree-row">
+                        <button class="assembly-disclosure" type="button" aria-label="展开 右线" aria-expanded="false"></button>
+                        <button class="assembly-node" type="button" aria-pressed="false"><span>右线</span><small>线路 · 6 台</small></button>
+                      </div>
+                    </li>
+                  </ul>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <div class="assembly-editor-column">
+            <section class="assembly-editor-section" aria-labelledby="node-title">
+              <div class="assembly-object-head">
+                <h3 id="node-title">所选节点</h3>
+                <span class="assembly-level-tag">第 2 层 · 线路</span>
+              </div>
+              <label>节点名称
+                <input data-control-kind="input" name="node" value="左线" required maxlength="180">
+              </label>
+            </section>
+
+            <section class="assembly-editor-section" aria-labelledby="devices-title">
+              <div class="assembly-object-head">
+                <h3 id="devices-title">设备</h3>
+                <span class="assembly-dialog-note">已勾选 6 台</span>
+              </div>
+              <ul class="assembly-chips" aria-label="已勾选设备">
+                <li><span>轴流风机-001</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-001">×</button></li>
+                <li><span>轴流风机-2</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-2">×</button></li>
+                <li><span>轴流风机-5</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-5">×</button></li>
+                <li><span>轴流风机-6</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-6">×</button></li>
+                <li><span>轴流风机-9</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-9">×</button></li>
+                <li><span>轴流风机-10</span><button class="assembly-icon-button" type="button" aria-label="移除 轴流风机-10">×</button></li>
+              </ul>
+              <label class="assembly-picker-search">添加设备
+                <input data-control-kind="input" type="search" placeholder="搜索设备名称，或按单体、线路、段展开勾选">
+              </label>
+              <ul class="assembly-list assembly-picker" aria-label="可选设备">
+                <li>
+                  <div class="assembly-tree-row assembly-picker-row">
+                    <button class="assembly-disclosure" type="button" aria-label="收起 田东隧道" aria-expanded="true"></button>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>田东隧道</span><small>隧道单体</small></button>
+                  </div>
+                  <ul class="assembly-list">
+                    <li>
+                      <div class="assembly-tree-row assembly-picker-row">
+                        <button class="assembly-disclosure" type="button" aria-label="收起 左线" aria-expanded="true"></button>
+                        <button class="assembly-node" type="button" aria-pressed="false"><span>左线</span><small>线路</small></button>
+                      </div>
+                      <ul class="assembly-list">
+                        <li>
+                          <div class="assembly-tree-row assembly-picker-row">
+                            <button class="assembly-disclosure" type="button" aria-label="收起 ZK7_670-680" aria-expanded="true"></button>
+                            <button class="assembly-node" type="button" aria-pressed="false"><span>ZK7_670-680</span><small>段 · 2 台</small></button>
+                          </div>
+                          <ul class="assembly-list">
+                            <li class="assembly-tree-row assembly-picker-row">
+                              <input type="checkbox" checked aria-label="轴流风机-001">
+                              <span></span>
+                              <label class="assembly-picker-device"><span>轴流风机-001</span><small>轴流风机</small></label>
+                            </li>
+                            <li class="assembly-tree-row assembly-picker-row">
+                              <input type="checkbox" checked aria-label="轴流风机-2">
+                              <span></span>
+                              <label class="assembly-picker-device"><span>轴流风机-2</span><small>轴流风机</small></label>
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <div class="assembly-tree-row assembly-picker-row">
+                            <button class="assembly-disclosure" type="button" aria-label="展开 ZK7_350-360" aria-expanded="false"></button>
+                            <button class="assembly-node" type="button" aria-pressed="false"><span>ZK7_350-360</span><small>段 · 2 台</small></button>
+                          </div>
+                        </li>
+                        <li>
+                          <div class="assembly-tree-row assembly-picker-row">
+                            <button class="assembly-disclosure" type="button" aria-label="展开 ZK7_030-040" aria-expanded="false"></button>
+                            <button class="assembly-node" type="button" aria-pressed="false"><span>ZK7_030-040</span><small>段 · 2 台</small></button>
+                          </div>
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      <div class="assembly-tree-row assembly-picker-row">
+                        <button class="assembly-disclosure" type="button" aria-label="展开 右线" aria-expanded="false"></button>
+                        <button class="assembly-node" type="button" aria-pressed="false"><span>右线</span><small>线路</small></button>
+                      </div>
+                    </li>
+                  </ul>
+                </li>
+                <li>
+                  <div class="assembly-tree-row assembly-picker-row">
+                    <span></span>
+                    <button class="assembly-node" type="button" aria-pressed="false"><span>待归属摆放</span><small>5</small></button>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </form>
+      </div>
+      <footer class="assembly-dialog-foot">
+        <button class="btn" type="button" data-variant="danger">删除分组</button>
+        <span class="assembly-dialog-foot-spacer" aria-hidden="true"></span>
+        <button class="btn" type="button" data-close>取消</button>
+        <button class="btn" type="submit" data-variant="primary" form="grouping-form">保存</button>
+      </footer>
+    </section>
+  </div>
+
+
+  <script>
+    const dialogs = { manager: document.getElementById('dialog-manager'), editor: document.getElementById('dialog-editor') }
+    const screens = [...document.querySelectorAll('[data-screen]')]
+    function show(name) {
+      for (const [key, dialog] of Object.entries(dialogs)) dialog.hidden = key !== name
+      for (const button of screens) button.setAttribute('aria-pressed', String(button.dataset.screen === name))
+    }
+    for (const button of screens) button.addEventListener('click', () => show(button.dataset.screen))
+    document.addEventListener('click', event => {
+      const target = event.target.closest('[data-open], [data-close]')
+      if (!target) return
+      if ('open' in target.dataset) show(target.dataset.open)
+      else show('page')
+    })
+    const editorTree = document.getElementById('editor-tree')
+    editorTree.addEventListener('click', event => {
+      const node = event.target.closest('.assembly-node')
+      if (!node) return
+      for (const other of editorTree.querySelectorAll('.assembly-node')) other.setAttribute('aria-pressed', String(other === node))
+    })
+    document.getElementById('grouping-form').addEventListener('submit', event => event.preventDefault())
+  </script>
+</body>
+</html>
