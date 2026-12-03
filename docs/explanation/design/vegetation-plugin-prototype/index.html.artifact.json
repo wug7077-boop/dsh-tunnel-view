@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "植被预设、实例与容器绑定",
+  "entry": "docs/explanation/design/vegetation-plugin-prototype/index.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "pdf",
+    "zip"
+  ],
+  "createdAt": "2026-12-03T08:36:11.702Z",
+  "updatedAt": "2026-12-03T08:36:11.702Z",
+  "metadata": {
+    "inferred": true,
+    "reconciled": true,
+    "projectId": "dsh-vegetation-109-v3",
+    "conversationId": "a17c53da-1674-4c38-8efe-f251d21399cd",
+    "designRuns": [
+      "435cfe02-c317-4cbf-8169-0d162b3b1810",
+      "7e0fc765-7321-4c08-87ff-99b7029415b6"
+    ],
+    "localAdjustment": "窄屏下保持屏幕阅读器专用列头为 1px，避免不可见表头撑宽页面。"
+  },
+  "supportingFiles": [
+    "editor.css"
+  ],
+  "sourceSkillId": "od:prototype:frontend-design"
+}

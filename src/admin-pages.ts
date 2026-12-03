@@ -116,6 +116,8 @@ const assets = {
     [dialogueWorkbenchPage + '/assets/dialogue-workbench.css', 'dialogue-workbench.css'],
   ],
   pluginManager: [
+    ['/twin/plugins/assets/three.module.min.js', 'three.module.min.js'],
+    ['/twin/plugins/assets/three.core.min.js', 'three.core.min.js'],
     ['/twin/plugins/assets/plugin-manager.js', 'plugin-manager.js'],
     ['/twin/plugins/assets/plugin-manager-detail.js', 'plugin-manager-detail.js'],
     ['/twin/plugins/assets/plugin-manager.css', 'plugin-manager.css'],

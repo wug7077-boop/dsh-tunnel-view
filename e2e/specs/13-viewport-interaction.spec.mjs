@@ -221,6 +221,20 @@ async function trackAnimation(canvas) {
 }
 
 test('AC-B2.4 固定预设下双击配对、限距、拖拽及真实工具打断 @packed @webgl', async ({ page, context: browserContext }, info) => {
+  // Hold the real SSE command at the board until the real pointer gesture starts motion.
+  // Opening the chat brings it forward, which normally finishes a hidden board's animation.
+  await page.addInitScript(() => {
+    const NativeEventSource = window.EventSource
+    window.EventSource = class extends NativeEventSource {
+      addEventListener(type, listener, options) {
+        if (type !== 'request') return super.addEventListener(type, listener, options)
+        super.addEventListener(type, async event => {
+          if (JSON.parse(event.data).data.kind === 'operate') await window.startInterruptibleFocus()
+          return listener.call(this, event)
+        }, options)
+      }
+    }
+  })
   const { front, rear, peer } = seed
   const config = await configureOnBoard(page, { focus: { enabled: true, maxDistance: 45 } })
   const board = canvasFor(page)
@@ -306,10 +320,12 @@ test('AC-B2.4 固定预设下双击配对、限距、拖拽及真实工具打断
   const chat = await browserContext.newPage()
   const send = await openAssemblyChat(chat, host)
   const receipts = observeAssemblyReceipts(browserContext)
-  await page.bringToFront()
   await resetCamera()
-  await beginPair(a)
-  await expect(board).toHaveAttribute('data-camera-animating', 'true')
+  await page.exposeFunction('startInterruptibleFocus', async () => {
+    await page.bringToFront()
+    await beginPair(a)
+    await expect(board).toHaveAttribute('data-camera-animating', 'true')
+  })
   const reply = await send('聚焦' + rear.name)
   expect(reply.tool).toBe('tw_assembly_view')
   expect(reply.result).toMatchObject({ status: 'applied', receipt: { result: { status: 'applied', action: 'focus',

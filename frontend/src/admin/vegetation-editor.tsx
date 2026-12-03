@@ -113,7 +113,11 @@ function Editor({record,onChange}){
     <div ref={area} className="legacy-panel">{editor}</div>
   </div>;
 }
-let root;
+const roots = new WeakMap<HTMLElement, ReturnType<typeof createRoot>>()
+export function disposeVegetationEditor(node: HTMLElement) {
+  roots.get(node)?.unmount()
+  roots.delete(node)
+}
 /** 编辑中的一份预设草稿；config 为服务端原样保存的配置，旧记录可能缺少个别分组。 */
 export interface VegetationPresetDraft { name: string; config: SeedthreePresetConfig }
 /** 植被词表：页面经 `/twin/api/vegetation/vocabulary` 取得后交给 `configure`。 */
@@ -123,7 +127,7 @@ export interface VegetationVocabulary {
   shaders?: Array<{ id: string; name: string }>
   defaultConfig?: SeedthreePresetConfig
 }
-/** DSH 宿主页面（`web/vegetation-admin.js`）经 ESM 导入使用的编辑器契约。 */
+/** DSH 宿主页面（`web/vegetation/config-panel.js`）经 ESM 导入使用的编辑器契约。 */
 export interface VegetationEditor {
   applyConfigChanges: typeof applyConfigChanges
   createDraftStore: typeof createDraftStore
@@ -160,5 +164,5 @@ export const vegEditor: VegetationEditor = {
       ...trees, rings: trees.rings === undefined ? defaults.trees.rings : trees.rings,
     } });
   },
-  draw:(node,key,record,onChange)=>{root??=createRoot(node);root.render(<Editor key={key} record={record} onChange={onChange}/>);},
+  draw:(node,key,record,onChange)=>{const root = roots.get(node) ?? createRoot(node); roots.set(node,root); root.render(<Editor key={key} record={record} onChange={onChange}/>);},
 };

@@ -94,6 +94,9 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
     assert.equal(view.profileConfigSpecs.description, plugin.configuration)
     assert.equal(view.runtimeConfig.profileValues, null)
   }
+  const vegetation = data.plugins.find(plugin => plugin.id === 'vegetation')
+  assert.deepEqual(vegetation.pages, [])
+  assert.equal(vegetation.multiInstance, true)
   assert.match((await detail('seedthree-renderer')).data.architecture, /\/seedthree\/&lt;version&gt;\//)
   assert.equal((await detail('does-not-exist', 404)).data, null)
   const wrongMethod = await request(`${api}/environment/detail`, { method: 'POST' })

@@ -138,7 +138,7 @@
 
 ## 植被配置插件
 
-`dsh-tunnel-view/vegetation` 依赖 WebServer。插件拥有菜单页 `/twin/vegetation-config`、受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按容器代次调用 `resolveForContainer`，每个槽位持有自己的植被输入。`tunnel-vegetation` 广播触发大屏重新核对各槽的绑定及实例指纹。
+`dsh-tunnel-view/vegetation` 依赖 WebServer。插件在 `/twin/plugins?plugin=vegetation&tab=config` 提供预设库与 3D 预览、具名实例与容器 Mesh 绑定。旧地址 `/twin/vegetation-config` 对 GET/HEAD 返回 302，保留来源、实例、容器与目标面参数。插件拥有受保护的编辑器资源、树种词表和管理目录。资产和地形服务均可选，各自提供当前发布的版本、GLB SHA-256、下载地址和逐面身份。管理目录用 `assetSource` 标明来源。工程资产使用 `assets`，地形使用 `terrain`，缺省来源的旧快照和请求归于工程资产。森林服务可选，通过 `seedThreeRenderer.describe()` 提供预览模块和贴图的地址。正式大屏按容器代次调用 `resolveForContainer`，每个槽位持有自己的植被输入。`tunnel-vegetation` 广播触发大屏重新核对各槽的绑定及实例指纹。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -148,7 +148,7 @@
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
 | `GET /twin/api/vegetation/overview` | 目录修订、预设及其引用、实例、容器与孤儿绑定。以下写接口均传此目录的 `expectRevision`，冲突返回 409。 |
 | `/twin/api/vegetation/presets`、`/twin/api/vegetation/instances` | GET 列表、POST 创建、PUT 或 DELETE 指定 ID。创建实例可传 `copyFromInstanceId` 同时复制逐面绑定。 |
-| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型。PUT 单条或批量绑定，POST 派生预设并绑定。 |
+| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/batch`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型。PUT 单条绑定，批量面映射通过 POST bindings/batch 原子提交，POST bindings/fork 派生预设并绑定。 |
 | `/twin/api/vegetation/containers/:id`、`/twin/api/vegetation/orphans/cleanup` | GET、PUT、DELETE 容器绑定。POST 清理已消失或代次失效的绑定。首次装配时，已有正式容器绑定默认实例，新容器手动绑定。 |
 | `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 

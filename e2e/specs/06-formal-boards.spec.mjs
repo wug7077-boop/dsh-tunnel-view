@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 // 06 正式大屏：空目录提示、最小模型首帧、切换视角、空间绑定同步、容器命中清单与 Assembly 视口操作。
 import { expect, pixelDiff, record, recordShot, test } from '../harness/assertions.mjs'
 import { EMPTY_MESSAGE, documentIdentity, markCanvases, openBoard, outlinePixels, readParts, screenPositions } from '../harness/boards.mjs'
@@ -839,5 +840,60 @@ test('两个会话交错保存布局、镜头和空间时保留原表单修订 @
   } finally {
     await json(peer.delete(layoutPath, { data: { expectRevision: (await json(peer.get(layoutPath))).revision } }))
     await json(peer.delete(containerPath, { data: { expectRevision: (await json(peer.get(containerPath))).revision, confirm: true } }))
+  }
+})
+
+test('植被插件详情可复制方案，容器页保存后仅重建三屏中的绑定槽 @packed', async ({ page, context, baseURL }) => {
+  const editorPath = '/twin/plugins?plugin=vegetation&tab=config'
+  const read = async (origin, path) => must(await call(origin, path), 200, path).body
+  const root = '/twin/api/vegetation'
+  const bindingPath = root + '/containers/scene-s2'
+  const original = (await read(baseURL, bindingPath)).binding
+  const name = 'E2E 植被方案 ' + randomUUID()
+  const save = async (path, method, body) => {
+    const { revision } = await read(baseURL, root + '/overview')
+    return must(await call(baseURL, path, { method, body: { ...body, expectRevision: revision } }), 200, path)
+  }
+  let instanceId
+  const board = await context.newPage()
+  try {
+    await page.goto(editorPath + '&source=mesh&container=scene-s2')
+    await page.getByLabel('方案名称').fill(name)
+    await page.getByRole('button', { name: '复制', exact: true }).click()
+    await expect(page.getByText('方案已保存。')).toBeVisible()
+    await expect(page.getByLabel('已有方案')).not.toHaveValue('default')
+    instanceId = await page.getByLabel('已有方案').inputValue()
+    await board.goto('/twin/scene-triple')
+    const parts = board.locator('.formal-part[data-container]')
+    await expect(parts).toHaveCount(3)
+    await parts.evaluateAll(nodes => nodes.forEach(n => { n.dataset.beforeBinding = 'yes' }))
+    await page.goto('/twin/scene-containers?container=scene-s2')
+    await page.getByRole('button', { name: '植被', exact: true }).click()
+    const panel = page.getByRole('group', { name: '植被绑定' })
+    await panel.getByLabel('植被实例').selectOption(instanceId)
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel.getByText('绑定已保存。')).toBeVisible()
+    await expect(board.locator('.formal-part[data-container="scene-s2"]')).not.toHaveAttribute('data-before-binding', 'yes')
+    expect(await parts.evaluateAll(nodes => nodes.filter(n => n.dataset.beforeBinding).map(n => n.dataset.container).sort()))
+      .toEqual(['scene-s1', 'scene-s3'])
+    await parts.evaluateAll(nodes => nodes.forEach(n => { n.dataset.beforeDisable = 'yes' }))
+    await panel.getByLabel('启用植被').uncheck()
+    const reply = page.waitForResponse(r => new URL(r.url()).pathname === bindingPath && r.request().method() === 'PUT')
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    expect((await reply).status()).toBe(200)
+    await expect(panel.locator('[data-summary]')).toContainText('已停用')
+    await expect(board.locator('.formal-part[data-container="scene-s2"]')).not.toHaveAttribute('data-before-disable', 'yes')
+    expect(await parts.evaluateAll(nodes => nodes.filter(n => n.dataset.beforeDisable).map(n => n.dataset.container).sort()))
+      .toEqual(['scene-s1', 'scene-s3'])
+    await page.getByRole('link', { name: '前往实例与容器 Mesh 绑定' }).click()
+    await expect(page.getByLabel('已有方案')).toHaveValue(instanceId)
+    await expect(page.getByLabel('容器筛选')).toHaveValue('scene-s2')
+  } finally {
+    await board.close()
+    if (instanceId) {
+      if (original) await save(bindingPath, 'PUT', { enabled: original.enabled, instanceId: original.instanceId })
+      else await save(bindingPath, 'DELETE', {})
+      await save(root + '/instances/' + instanceId, 'DELETE', {})
+    }
   }
 })

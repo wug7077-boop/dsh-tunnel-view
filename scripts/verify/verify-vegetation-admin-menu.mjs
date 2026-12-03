@@ -21,10 +21,11 @@ async function verifyMenuSave(page, origin, name) {
   const before = await read(api)
   const vocabulary = await read(new URL('/twin/api/vegetation/vocabulary', base).href)
   await page.goto(new URL('/twin/models', base).href)
-  const link = page.locator('#admin-menu').getByRole('link', { name: '植被配置', exact: true })
+  const link = page.locator('#admin-menu').getByRole('link', { name: '插件管理', exact: true })
   if (!await link.isVisible()) await page.locator('#admin-menu-toggle').click()
   await link.click()
-  await page.waitForURL(new URL('/twin/vegetation-config', base).href)
+  await page.locator('[data-plugin="vegetation"] .plugin-card-link').click()
+  await page.getByRole('tab', { name: '配置项' }).click()
   await page.locator('#presets button').first().waitFor()
   await page.locator('#create').click()
   const input = page.getByLabel('预设名称', { exact: true })
@@ -34,19 +35,18 @@ async function verifyMenuSave(page, origin, name) {
     await input.fill(nextName)
     await page.locator('#save').click()
     const [reply] = await Promise.all([
-      page.waitForResponse(response => response.url() === api && response.request().method() === 'POST'),
+      page.waitForResponse(response => response.url().startsWith(new URL('/twin/api/vegetation/presets', base).href) && response.request().method() === (operation === 'create' ? 'POST' : 'PUT')),
       page.locator('#apply').click(),
     ])
     assert.equal(reply.status(), 200)
-    assert.equal(reply.request().postDataJSON().operation, operation)
     await page.waitForFunction(() => document.querySelector('#dirty')?.textContent === '已保存')
     return reply.json()
   }
 
   const created = await save(name, 'create')
-  assert.ok(created.presetId)
+  assert.ok(created.id)
   assert.equal(created.revision, before.revision + 1)
-  assert.deepEqual((await read(api)).presets.find(p => p.id === created.presetId).config, vocabulary.defaultConfig)
+  assert.deepEqual((await read(api)).presets.find(p => p.id === created.id).config, vocabulary.defaultConfig)
   const updatedName = name + ' 已修改'
   const updated = await save(updatedName, 'update')
   assert.equal(updated.revision, created.revision + 1)
@@ -55,10 +55,10 @@ async function verifyMenuSave(page, origin, name) {
   assert.equal(await input.inputValue(), updatedName)
   const exported = await read(api + '/export')
   assert.equal(exported.revision, updated.revision)
-  const saved = exported.vegetationPresets.find(p => p.id === created.presetId)
+  const saved = exported.vegetationPresets.find(p => p.id === created.id)
   assert.equal(saved.name, updatedName)
   assert.deepEqual(saved.config, vocabulary.defaultConfig)
-  return { presetId: created.presetId, createdRevision: created.revision, updatedRevision: updated.revision,
+  return { presetId: created.id, createdRevision: created.revision, updatedRevision: updated.revision,
     name: saved.name, species: saved.config.trees.species, enabled: saved.config.enabled }
 }
 
