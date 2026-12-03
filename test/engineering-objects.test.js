@@ -510,3 +510,103 @@ test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除
   assert.equal(summary.binding.business.id, created.id)
   assert.deepEqual(summary.businessType, (await second.request(business + '/' + created.id)).businessType)
 })
+
+const groupings = '/assembly-groupings'
+const groupingInput = {
+  name: '机电设备',
+  levels: ['隧道单体', '线路', '风机'],
+  nodes: [
+    { id: -1, parentId: null, name: '田东隧道', devices: [] },
+    { id: -2, parentId: -1, name: '左线', devices: [17] },
+    { id: -3, parentId: -1, name: '右线', devices: [18] },
+  ],
+}
+
+async function seedGroupingFixture(t, databaseUrl, seed = seedCatalog()) {
+  legacyFans(seed)
+  const host = await fixture(t, seed, { databaseUrl })
+  await host.request('/spaces/import', 'POST')
+  return host
+}
+
+test('动态装配分组可增删改，节点编号稳定且设备解析标记失效', async t => {
+  const { request, exchange, dataDir } = await seedGroupingFixture(t)
+  assert.deepEqual(await request(groupings), [])
+  const created = await request(groupings, 'POST', groupingInput)
+  assert.equal(created.id, 1)
+  assert.equal(created.revision, 1)
+  assert.ok(created.nodes.every(node => node.id > 0))
+  const [root, left, right] = created.nodes
+  assert.equal(root.parentId, null)
+  assert.equal(left.devices[0], 17)
+  assert.equal(right.devices[0], 18)
+
+  const detail = await request(groupings + '/1')
+  assert.deepEqual(detail.nodes.map(node => node.name), ['田东隧道'])
+  assert.equal(detail.nodes[0].children.length, 2)
+  assert.deepEqual(detail.devices, [
+    { id: 17, name: 'FAN-017', missing: false },
+    { id: 18, name: 'FAN-018', missing: false },
+  ])
+  await request(groupings + '/99', 'GET', undefined, 404)
+
+  const renamed = await request(groupings + '/1', 'PUT', {
+    name: '机电设备（更新）', levels: groupingInput.levels,
+    nodes: [
+      { ...root, name: '田东隧道（改名）' },
+      { ...left, devices: [17, 18] },
+      { ...right, devices: [] },
+    ],
+    expectRevision: created.revision,
+  })
+  assert.equal(renamed.nodes[0].id, root.id, '改名后节点编号保持不变')
+  assert.equal(renamed.revision, 2)
+  assert.equal((await request(groupings + '/1')).devices.length, 2)
+
+  await request(groupings + '/1', 'PUT', {
+    name: '旧修订', levels: groupingInput.levels, nodes: renamed.nodes, expectRevision: 1,
+  }, 409)
+  await request(groupings + '/1', 'PUT', {
+    name: '同一设备', levels: groupingInput.levels,
+    nodes: [{ ...root }, { ...left, devices: [17, 17] }, { ...right, devices: [] }], expectRevision: 2,
+  }, 400)
+  await request(groupings + '/1', 'PUT', {
+    name: '设备放错层', levels: groupingInput.levels,
+    nodes: [{ ...root, devices: [17] }, { ...left, devices: [] }, { ...right, devices: [] }], expectRevision: 2,
+  }, 400)
+  await request(groupings + '/1', 'PUT', {
+    name: '只有一层', levels: ['设备'], nodes: [{ ...root }, { ...left }, { ...right }], expectRevision: 2,
+  }, 400)
+
+  const saved = JSON.parse(await readFile(new URL('file://' + dataDir + '/assembly-groupings.json'), 'utf8'))
+  assert.equal(saved.groupings.length, 1)
+  assert.equal(saved.groupings[0].revision, 2)
+
+  await request(groupings + '/1', 'DELETE', { expectRevision: 2 })
+  assert.deepEqual(await request(groupings), [])
+  assert.equal((await exchange(groupings + '/1', 'DELETE', { expectRevision: 2 })).status, 404)
+})
+
+test('分组变更通过装配事件流发布，设备被移除后详情保留失效记录', async t => {
+  const { ctx, request } = await seedGroupingFixture(t)
+  const service = ctx.get('tunnelEngineeringBusiness')
+  const seen = []
+  const unsubscribe = service.subscribe(change => seen.push(change))
+  t.after(unsubscribe)
+  await request(groupings, 'POST', groupingInput)
+  assert.deepEqual(seen, [{ kind: 'grouping' }])
+
+  const detail = await request(groupings + '/1')
+  assert.equal(detail.devices[0].missing, false)
+  assert.equal(detail.devices[1].name, 'FAN-018')
+  const ordinary = await request('/models', 'POST', { name: '失效设备测试' })
+  const placement = await request(placements, 'POST', { modelId: ordinary.id, spaceId: 3, anchor: null })
+  const transient = await request(groupings, 'POST', { ...groupingInput, name: '失效明细',
+    nodes: [{ id: -1, parentId: null, name: '田东隧道', devices: [] },
+      { id: -2, parentId: -1, name: '左线', devices: [placement.id] }] })
+  assert.equal((await request(groupings + '/' + transient.id)).devices[0].missing, false)
+  await request(placements + '/' + placement.id, 'DELETE', { expectRevision: placement.revision })
+  const stale = await request(groupings + '/' + transient.id)
+  assert.equal(stale.devices[0].name, '#' + placement.id)
+  assert.equal(stale.devices[0].missing, true)
+})

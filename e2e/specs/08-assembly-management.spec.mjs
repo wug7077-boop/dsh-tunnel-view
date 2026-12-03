@@ -5,6 +5,7 @@ import { expect, record, recordShot, settle, test } from '../harness/assertions.
 import { call, ensureModel, leftLine, leftSegments, line, must, segments, tunnel } from '../harness/seed-minimal.mjs'
 
 const pagePath = '/twin/assembly-management'
+const assemblyHrefWith = (query = '') => pagePath + '#/assembly-management' + (query ? '?' + query : '')
 const spacePath = '/twin/tags#/tags'
 const objects = '/twin/api/engineering-objects'
 const placements = '/twin/api/spaces/placements'
@@ -81,6 +82,135 @@ test('AC2：底稿与实包页面在 1440×1000 和 390×844 保持对应布局 
   await record(testInfo, '同尺寸对照', measurements)
   await draft.close()
 })
+
+test('AC2：动态分组经接口创建后按自定义层级展示，不与空间对象树混排 @packed @smoke',
+  async ({ page, baseURL }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    const template = await data(baseURL, metaModels, 'POST', { name: 'AC2 分组风机' })
+    const models = []
+    let grouping
+    try {
+      const created = []
+      for (const [route, segment, fan] of [[leftLine, leftSegments[0], 'AC2-左风机'], [line, segments[0], 'AC2-右风机']]) {
+        const { instanceId } = await data(baseURL, metaModels + '/' + template.id + '/instances', 'POST', { tagName: fan })
+        const row = await data(baseURL, placements + '/' + instanceId)
+        await data(baseURL, placements + '/' + instanceId, 'PUT', { spaceId: segment.tagId,
+          anchor: chainage(route.tagId, 8005), expectRevision: row.revision })
+        models.push(instanceId)
+        created.push({ id: instanceId, name: fan })
+      }
+      grouping = await data(baseURL, '/twin/api/assembly-groupings', 'POST', {
+        name: 'AC2 动态分组', levels: ['单体', '线路', '设备'],
+        nodes: [
+          { id: -1, parentId: null, name: tunnel.name, devices: [] },
+          { id: -2, parentId: -1, name: leftLine.name, devices: [created[0].id] },
+          { id: -3, parentId: -1, name: line.name, devices: [created[1].id] },
+        ],
+      })
+      await page.goto(assemblyHrefWith('group=' + grouping.id))
+      const tree = page.getByRole('region', { name: 'AC2 动态分组' })
+      await expect(tree.getByRole('heading', { level: 2, name: 'AC2 动态分组', exact: true })).toBeVisible()
+      await expect(tree.getByRole('button', { name: new RegExp(leftLine.name + '.*线路') })).toBeVisible()
+      await expect(tree.getByRole('button', { name: /AC2-左风机/ })).toBeVisible()
+      await expect(tree.getByRole('button', { name: /AC2-右风机/ })).toBeVisible()
+      await tree.getByRole('button', { name: /AC2-左风机/ }).click()
+      await expect(view(page).getByRole('heading', { level: 2, name: /AC2-左风机/ })).toBeVisible()
+      await tree.getByRole('combobox', { name: '装配分组' }).selectOption('')
+      await expect(page.getByRole('region', { name: '空间对象' })
+        .getByRole('button', { name: /AC2-左风机/ })).toHaveCount(0)
+      await record(testInfo, '动态装配分组视图', { template: template.id, grouping: grouping.id, instances: models })
+      await page.goto(assemblyHrefWith('group=' + grouping.id))
+      await expect(page.getByRole('region', { name: 'AC2 动态分组' })
+        .getByRole('button', { name: /AC2-左风机/ })).toBeVisible()
+    } finally {
+      await page.goto(pagePath + '#/assembly-management?view=pending')
+      if (grouping) await data(baseURL, '/twin/api/assembly-groupings/' + grouping.id, 'DELETE', { expectRevision: grouping.revision })
+      for (const instanceId of models) await data(baseURL, metaModels + '/instances/' + instanceId, 'DELETE')
+      await data(baseURL, metaModels + '/' + template.id, 'DELETE')
+    }
+  })
+
+test('AC2：装配分组弹窗从页面新建、勾选设备、保存并回退空间对象 @packed @smoke',
+  async ({ page, baseURL }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await data(baseURL, '/twin/api/spaces/import', 'POST')
+    const template = await data(baseURL, metaModels, 'POST', { name: 'AC2 弹窗风机' })
+    const { instanceId, tagName } = await data(baseURL, metaModels + '/' + template.id + '/instances',
+      'POST', { tagName: '弹窗风机-AC2' })
+    const row = await data(baseURL, placements + '/' + instanceId)
+    await data(baseURL, placements + '/' + instanceId, 'PUT', { spaceId: leftSegments[0].tagId,
+      anchor: chainage(leftLine.tagId, 8005), expectRevision: row.revision })
+    const name = 'AC2 弹窗分组'
+    try {
+      await page.goto(pagePath)
+      const tree = page.getByRole('region', { name: '空间对象' })
+      const select = tree.getByRole('combobox', { name: '装配分组' })
+      // 默认页未选中分组时详情查询处于 skipToken：下拉必须仍可选。
+      await expect(select).toBeEnabled()
+      await expect(select.locator('option')).toHaveCount(1)
+      await tree.getByRole('button', { name: '管理', exact: true }).click()
+      const manager = page.getByRole('dialog', { name: '装配分组' })
+      await manager.getByRole('button', { name: '新建分组', exact: true }).click()
+      const editor = page.getByRole('dialog', { name: '新建分组' })
+      await editor.getByRole('textbox', { name: '分组名称' }).fill(name)
+      await editor.getByRole('button', { name: '添加下级', exact: true }).click()
+      await editor.getByRole('button', { name: /^新节点/ }).click()
+      await editor.getByRole('textbox', { name: '节点名称' }).fill(leftLine.name)
+      await recordShot(testInfo, '分组编辑新建', await page.screenshot())
+      // 按设备名搜索时自动展开空间 ancestors，末层节点可直接勾选。
+      await editor.getByRole('searchbox', { name: '添加设备' }).fill(tagName)
+      await editor.getByRole('list', { name: '可选设备' }).getByRole('checkbox', { name: '勾选 ' + tagName }).check()
+      await expect(editor.getByRole('list', { name: '已勾选设备' })).toContainText(tagName)
+      // 编辑弹窗固定八成视口高、按钮区不出视口；窄屏全屏且按钮区贴底。
+      const desktop = await editor.boundingBox()
+      expect(desktop.y).toBeCloseTo(100, 0)
+      expect(desktop.height).toBeCloseTo(800, 0)
+      expect(desktop.y + desktop.height).toBeLessThanOrEqual(1000)
+      await page.setViewportSize({ width: 390, height: 844 })
+      const narrow = await editor.boundingBox()
+      expect(narrow.x).toBeCloseTo(0, 0)
+      expect(narrow.width).toBeCloseTo(390, 0)
+      const narrowFoot = await editor.locator('.ant-modal-footer').boundingBox()
+      expect(narrowFoot.y + narrowFoot.height).toBeCloseTo(844, 0)
+      await recordShot(testInfo, '分组编辑窄屏', await page.screenshot())
+      await page.setViewportSize({ width: 1440, height: 1000 })
+      await editor.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(page.getByRole('dialog', { name: '装配分组' })).toBeVisible()
+      await manager.getByRole('button', { name: '关闭', exact: true }).click()
+      await select.selectOption({ label: name })
+      const grouped = page.getByRole('region', { name })
+      await expect(grouped.getByRole('button', { name: new RegExp(tagName) })).toBeVisible()
+      await grouped.getByRole('button', { name: new RegExp(tagName) }).click()
+      await expect(view(page).getByRole('heading', { level: 2, name: tagName, exact: true })).toBeVisible()
+      await recordShot(testInfo, '分组页面展示', await page.screenshot())
+
+      // 删除确认取消后仍留在编辑器；确认删除后 URL 清掉 group，树回退空间对象。
+      await grouped.getByRole('button', { name: '管理', exact: true }).click()
+      await manager.getByRole('button', { name: '编辑', exact: true }).first().click()
+      const editDialog = page.getByRole('dialog', { name: '编辑分组「' + name + '」' })
+      await expect(editDialog).toBeVisible()
+      await editDialog.getByRole('button', { name: '删除分组', exact: true }).click()
+      await page.getByRole('dialog', { name: '删除分组「' + name + '」' })
+        .getByRole('button', { name: '取 消' }).click()
+      await expect(editDialog).toBeVisible()
+      await editDialog.getByRole('button', { name: '删除分组', exact: true }).click()
+      await page.getByRole('dialog', { name: '删除分组「' + name + '」' })
+        .getByRole('button', { name: '删 除' }).click()
+      await expect(manager).toContainText('暂无动态分组。')
+      await expect(select.locator('option')).toHaveCount(1)
+      await expect(page).toHaveURL(assemblyHrefWith())
+      await manager.getByRole('button', { name: '关闭', exact: true }).click()
+      await expect(page.getByRole('region', { name: '空间对象' })).toBeVisible()
+      await record(testInfo, '弹窗分组全流程', { name, device: instanceId, url: page.url() })
+    } finally {
+      await page.goto(pagePath + '#/assembly-management?view=pending')
+      const rows = await data(baseURL, '/twin/api/assembly-groupings', 'GET')
+      const leftover = rows.find(item => item.name === name)
+      if (leftover) await data(baseURL, '/twin/api/assembly-groupings/' + leftover.id, 'DELETE', { expectRevision: leftover.revision })
+      await data(baseURL, metaModels + '/instances/' + instanceId, 'DELETE')
+      await data(baseURL, metaModels + '/' + template.id, 'DELETE')
+    }
+  })
 
 test('AC2：空间管理保存待归属和跨线改段，装配成员与定位明细自动回读 @packed @smoke',
   async ({ page, context, baseURL, monitor }, testInfo) => {

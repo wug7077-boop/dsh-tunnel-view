@@ -196,11 +196,13 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 装配资产插件后，从「资源管理 → 装配管理」打开 `/twin/assembly-management`。在「空间对象」树展开单体和线路后选择节点。「直属成员」显示下一级对象，「递归摆放」汇集该对象下的摆放。点击摆放名称可沿工程路径反查单体、线路和段，并核对摆放 ID、类型和定位。
 
+左面板的分组下拉默认显示「空间对象」（空间管理映射来的内置视图）。其余分组都是为管理方便从装配对象接出来的数据，不在前端写死：点「管理」可新建、编辑和删除分组，层级名称与层数、节点树和每台设备的勾选都保存在数据里，新增分组无需改代码或发版。设备按摆放 ID 记录，编辑时勾选当前摆放；设备删除后在分组详情中标「已失效」，不会静默消失。切换分组不改动明细和已选对象，分组 ID 保存在 URL 的 `group` 参数里。受保护的 `/twin/api/assembly-groupings` 提供列表、详情、新建、按修订更新和删除，变更经装配事件流发布。 [资产插件与存储](docs/reference/plugins.md#资产与空间装配) · [动态分组底稿](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html) · [生成清单](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html.artifact.json)
+
 从「待归属摆放」或成员清单打开实例，点击「调整归属与定位」进入空间管理中的对应摆放表单。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。保存后，已打开的空间管理与装配管理自动重读受影响的列表、详情和路径，事件流重连后补读当前值。若定位待处理，可按诊断核对目标段与锚点后重新保存。
 
 选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。空间管理的详情和列表显示装配对象类型、业务对象类型及只读绑定摘要，也可前往对应的装配详情。
 
-用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位和同尺寸对照。带合成数据的底稿由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [Open Design 底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [生成清单](docs/explanation/design/assembly-management-prototype/assembly-management.html.artifact.json)
+用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位、接口创建动态分组、弹窗新建与删除全流程，以及同尺寸对照。装配管理页与动态分组弹窗各有一份带合成数据的底稿，由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [装配管理底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [动态分组与弹窗底稿](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html) · [生成清单](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html.artifact.json)
 
 普通模型的每次摆放可在「设置业务对象类型」从目录选用或新增类型，待归属时也能定型。候选分「字典预置」与「自定义类型」两组，前者来自[数据字典](#数据字典)，弹窗里有前往维护的链接。已定型摆放可新建或绑定同类业务实例。元模型摆放首次读取业务数据时沿用元模型类型和原实例号登记，改段或解绑后仍可按原业务身份查询状态与资料。用 `npm run test:e2e:smoke -- 10-assembly-business-binding` 复跑摆放定型与业务详情。 [空间管理与装配管理设计说明、两页底稿及生成清单](docs/explanation/design/space-assembly-binding/README.md) · [同尺寸对照复跑](e2e/README.md#空间业务绑定)
 
