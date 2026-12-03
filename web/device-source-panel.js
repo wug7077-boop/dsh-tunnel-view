@@ -170,7 +170,7 @@ export function mountSourcePanel(container, { signal }, kind) {
     } else {
       url.value = source?.baseUrl ?? ''
       secret.value = ''
-      secret.placeholder = source ? '••••（留空保留）' : ''
+      secret.placeholder = source ? '同源留空保留；更换来源须重填已授权的凭据引用' : ''
       secret.required = !source
     }
     void devices().catch((e) => {

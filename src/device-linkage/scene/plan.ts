@@ -32,14 +32,17 @@ export function resolvePlan(
     let selected: string[]
     if (moduleKey) {
       selected = module?.meshPaths ?? []
+      const confirmation = override?.confirmation ?? (mapping && {
+        moduleKey: mapping.moduleKey, sha256: mapping.confirmedModelSha, moduleRevision: mapping.confirmedModuleRevision,
+      })
       if (
         !module ||
-        !mapping ||
-        mapping.confirmedModelSha !== published.sha256 ||
-        mapping.confirmedModuleRevision !== module.revision ||
+        confirmation?.moduleKey !== moduleKey ||
+        confirmation.sha256 !== published.sha256 ||
+        confirmation.moduleRevision !== module.revision ||
         module.resourceVersionId !== published.versionId
       )
-        diagnostics[role] = '模型摘要、版本或模块修订待复核'
+        diagnostics[role] = '请重新确认所选模块、模型摘要和模块修订'
       if (!selected.length || selected.some((path) => !paths.includes(path))) diagnostics[role] = '模块网格路径缺失'
     } else
       selected = paths.filter((path) =>

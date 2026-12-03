@@ -23,6 +23,9 @@ export interface CommandTarget {
 export function commandBook(bootId: string, timeoutMs: number, onChange: (row: CommandReceipt) => void) {
   const records = new Map<string, CommandReceipt>()
   const requests = new Map<string, { payload: string; row: CommandReceipt }>()
+  // Completion order lets expiry leave every live lock and request intact.
+  const terminal = new Map<string, string>()
+  const requestKeys = new Map<string, string>()
   const locks = new Map<string, string>(),
     timers = new Map<string, ReturnType<typeof setTimeout>>()
   function finish(row: CommandReceipt, status: CommandStatus) {
@@ -31,6 +34,16 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
     if (locks.get(row.deviceId) === row.commandId) locks.delete(row.deviceId)
     clearTimeout(timers.get(row.commandId))
     timers.delete(row.commandId)
+    if (!terminal.has(row.commandId)) {
+      terminal.set(row.commandId, requestKeys.get(row.commandId)!)
+      requestKeys.delete(row.commandId)
+      if (terminal.size > 1024) {
+        const [id, key] = terminal.entries().next().value!
+        terminal.delete(id)
+        records.delete(id)
+        requests.delete(key)
+      }
+    }
     onChange(row)
   }
   function busy(id: string) {
@@ -84,6 +97,7 @@ export function commandBook(bootId: string, timeoutMs: number, onChange: (row: C
         queryUrl: '/twin/api/device-runtime/commands/' + commandId,
       }
       records.set(commandId, row)
+      requestKeys.set(commandId, key)
       requests.set(key, { payload, row })
       locks.set(row.deviceId, commandId)
       timers.set(

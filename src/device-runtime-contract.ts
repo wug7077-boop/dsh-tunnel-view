@@ -34,12 +34,13 @@ export interface DriverSession {
   close(): void
 }
 export interface DeviceDriverFactory {
+  sourceRevision?(id: string): number | undefined
   open(address: DriverAddress, emit: (event: DriverMessage) => void): DriverSession
 }
 export const deviceDriverService = 'tunnelDeviceDrivers'
 export interface DeviceDrivers {
   register(kind: DriverKind, factory: DeviceDriverFactory): () => void
-  sourceChanged(kind: DriverKind, sourceInstanceId: string): void
+  changeSource<T>(kind: DriverKind, sourceInstanceId: string, change: () => Promise<T>): Promise<T>
 }
 export interface SimulatedEngine {
   list(): DeviceSample[]
@@ -77,7 +78,12 @@ export interface DeviceBinding extends DeviceIdentity {
   expectedTypeKey: string
   deviceId: string
   activeEndpointId: string
-  roleOverrides: Record<string, { moduleKey?: string; pivot?: Vector; axis?: Vector }>
+  roleOverrides: Record<string, {
+    moduleKey?: string
+    confirmation?: { moduleKey: string; sha256: string; moduleRevision: number }
+    pivot?: Vector
+    axis?: Vector
+  }>
   enabled: boolean
 }
 export interface DeviceRoleMap extends DeviceIdentity {

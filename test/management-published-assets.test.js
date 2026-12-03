@@ -83,3 +83,18 @@ test('published asset service exposes exact primitive identities from stored GLB
     ],
   })
 })
+
+test('模块快照中每个网格的路径读取总量随网格数线性增长', async () => {
+  let reads = 0
+  const meshes = Array.from({ length: 300 }, (_, id) => ({
+    id, get nodePath() { reads++; return 'mesh/' + id }, primitives: [{ primitiveIndex: 0 }],
+  }))
+  const service = sceneAssets({ read: async () => ({
+    templates: [{ id: 1, modelId: 2, modules: [] }], models: [{ id: 2, currentVersionId: 3 }],
+    resources: [{ id: 3, modelId: 2, sha256: 'sha', meshes }],
+  }) }, () => undefined)
+  const [snapshot] = await service.readModuleSnapshots([1])
+  assert.deepEqual(snapshot.published.primitives.map(p => [p.meshPath, p.assetMeshId]),
+    meshes.map(m => ['mesh/' + m.id, m.id]))
+  assert.ok(reads <= meshes.length * 4, String(reads))
+})

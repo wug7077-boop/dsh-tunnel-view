@@ -9,14 +9,17 @@ const resourceBase = '/twin/api/model-versions/assets/'
 
 type Meshes = NonNullable<Resource['meshes']>
 
-function publishedPrimitives(inspected: Meshes, rows: Meshes) {
-  const byPath = new Map(rows.map(row => [row.nodePath, row]))
-  return inspected.flatMap(mesh => (mesh.primitives ?? []).map(primitive => ({
+function publishedPrimitives(mesh: Meshes[number], byPath: Map<string, Meshes[number]>) {
+  return (mesh.primitives ?? []).map(primitive => ({
     assetMeshId: byPath.get(mesh.nodePath)?.id,
     name: mesh.name,
     glbNodePath: mesh.glbNodePath,
     ...primitive,
-  })))
+  }))
+}
+
+function indexMeshes(resource?: Resource) {
+  return new Map((resource?.meshes ?? []).map(row => [row.nodePath, row]))
 }
 
 async function resolveQuery(state: State, query: SceneAssetQuery, lines?: TunnelLineSnapshots) {
@@ -149,10 +152,11 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
         const model = state.models.find(row => row.id === meta.modelId)
         const resource = state.resources.find(row => row.id === model?.currentVersionId && row.modelId === model.id && row.sha256 && !row.uploadToken)
         const meshes = resource ? await readMeshes(resource) : []
+        const byPath = indexMeshes(resource)
         return { metaModelId: meta.id, modules: meta.modules.map(({ moduleKey, meshPaths, pivot, axis, revision, resourceVersionId }) =>
           ({ moduleKey, meshPaths, pivot, axis, revision, resourceVersionId })),
           published: resource ? { modelId: resource.modelId, versionId: resource.id, sha256: resource.sha256!,
-            primitives: meshes.flatMap(mesh => publishedPrimitives([mesh], resource.meshes ?? []).map(p => ({ ...p, meshPath: mesh.nodePath }))) } : null }
+            primitives: meshes.flatMap(mesh => publishedPrimitives(mesh, byPath).map(p => ({ ...p, meshPath: mesh.nodePath }))) } : null }
       }))
     },
     async listPlacements() {
@@ -176,6 +180,7 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
       const inventory = []
       for (const resource of published) {
         const model = models.get(resource.modelId)!
+        const byPath = indexMeshes(resource)
         inventory.push({
           modelId: model.id,
           modelName: model.name,
@@ -185,7 +190,7 @@ export function sceneAssets(catalog: Catalog, readLines: () => TunnelLineSnapsho
           filePath: resource.objectKey ?? 'glb/' + resource.id,
           fileSize: resource.fileSize,
           glbUrl: resourceBase + resource.id,
-          meshes: publishedPrimitives(await readMeshes(resource), resource.meshes ?? []),
+          meshes: (await readMeshes(resource)).flatMap(mesh => publishedPrimitives(mesh, byPath)),
         })
       }
       return inventory

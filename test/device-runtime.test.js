@@ -9,6 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { databaseUrl, postgresFixture } from './helpers/postgres-store.js'
 import { registerBusinessDetails } from '../dist/business-detail-registry.js'
 import { resolvePlan } from '../dist/device-linkage/scene/plan.js'
+import { isBusinessCard } from '../dist/business-detail-contract.js'
+import { inventoryLookup, listInventoryEntries } from '../frontend/src/admin/domains/device-linkage/inventory.ts'
+import { commandBook } from '../dist/device-linkage/commands.js'
 import { createStreams } from '../dist/device-linkage/stream.js'
 import { EventEmitter } from 'node:events'
 import { SimulatedDeviceAdapter } from '../dist/device-simulator-engine.js'
@@ -396,6 +399,14 @@ test('模型角色匹配校验版本、摘要、三元组重叠与单台稀疏�
   assert.deepEqual(resolved.rule.axis, [1, 0, 0])
   assert.equal(resolved.frozen, false)
   assert.equal(resolvePlan('jet_fan', model, [{ ...mapping, confirmedModelSha: 'old' }], {}).frozen, true)
+  const frame = { ...model.modules[0], moduleKey: 'frame' }
+  const both = { ...model, modules: [...model.modules, frame] }
+  const confirmation = { moduleKey: 'frame', sha256: 'published', moduleRevision: 1 }
+  const plan = (confirmation) => resolvePlan('jet_fan', both, [mapping], { rotor: { moduleKey: 'frame', confirmation } })
+  assert.match(plan().diagnostics.rotor, /重新确认/)
+  assert.equal(plan(confirmation).frozen, false)
+  for (const mismatch of [{ moduleKey: 'blades' }, { sha256: 'old' }, { moduleRevision: 2 }])
+    assert.equal(plan({ ...confirmation, ...mismatch }).frozen, true)
   const roles = ['Front_Arrow', 'Front_Cross', 'Back_Arrow', 'Back_Cross']
   const lane = {
     ...model,
@@ -408,48 +419,56 @@ test('模型角色匹配校验版本、摘要、三元组重叠与单台稀疏�
   lane.published.primitives[1].primitiveIndex = 0
   assert.equal(resolvePlan('lane_indicator', lane, [], {}).diagnostics.Front_Arrow, '动作角色重叠')
 })
-test('SSE 先登记监听后捕获快照，写背压立即断流并释放监听', async () => {
-  let listener,
-    removed = 0,
-    seq = 1,
-    unblock
-  const waiting = new Promise((ok) => {
-    unblock = ok
+function fakeResponse() {
+  return Object.assign(new EventEmitter(), {
+    frames: [], writableEnded: false, destroyed: false,
+    writeHead() { this.headersSent = true },
+    write(frame) { this.frames.push(frame); return Buffer.byteLength(frame) < 65536 },
+    end(frame) { if (frame) this.frames.push(frame); this.writableEnded = true; this.emit('close') },
+    destroy() { this.destroyed = true; this.emit('close') },
   })
-  const runtime = {
-    bootId: 'boot',
-    get seq() {
-      return seq
-    },
-    snapshot: () => [],
-    subscribe(fn) {
-      listener = fn
-      return () => {
-        removed++
-      }
-    },
-  }
-  const streams = createStreams({ get: () => ({ readMembers: () => waiting }) }, runtime)
-  const res = Object.assign(new EventEmitter(), {
-    writeHead() {},
-    write(frame) {
-      this.frame = frame
-      return false
-    },
-    destroy() {
-      this.destroyed = true
-      this.emit('close')
-    },
+}
+test('SSE 大快照等待 drain 后按序发增量，积压超过上限后释放监听', async () => {
+  const rows = Array.from({ length: 240 }, (_, id) => ({ id, diagnostic: 'x'.repeat(400) }))
+  const events = new EventEmitter()
+  const streams = createStreams({}, {
+    bootId: 'boot', seq: 1, snapshot: () => rows,
+    subscribe(fn) { events.on('change', fn); return () => events.off('change', fn) },
   })
-  const run = streams.open(res, new URLSearchParams('view=scene&layoutId=a'))
-  listener({ type: 'patch', states: [], seq: ++seq })
-  unblock(scene)
-  await run
+  const res = fakeResponse()
+  await streams.open(res, new URLSearchParams('view=summary'))
+  assert.equal(res.destroyed, false)
+  assert.equal(JSON.parse(res.frames[0].split('data: ')[1]).states.length, 240)
+  const patch = { type: 'patch', seq: 2, states: [rows[0]] }
+  events.emit('change', patch)
+  assert.equal(res.frames.length, 1)
+  res.emit('drain')
+  assert.match(res.frames[1], /"seq":2/)
+  for (let n = 0; n < 20; n++) events.emit('change', { ...patch, states: rows })
   assert.equal(res.destroyed, true)
-  assert.match(res.frame, /"seq":2/)
-  assert.equal(removed, 1)
+  assert.equal(streams.count, 0)
+  assert.equal(events.listenerCount('change'), 0)
+})
+test('停用插件立即结束等待成员查询的响应并撤销订阅', async () => {
+  const members = Promise.withResolvers()
+  let subscribed = 0
+  const streams = createStreams({ get: () => ({ readMembers: () => members.promise }) }, {
+    subscribe() { subscribed++; return () => subscribed-- },
+    snapshot() { assert.fail('停用后不能生成首帧') },
+  })
+  const res = fakeResponse()
+  const opening = streams.open(res, new URLSearchParams('view=scene&layoutId=a'))
+  assert.equal(streams.count, 1)
+  streams.close()
+  assert.equal(streams.count, 0)
+  assert.equal(subscribed, 0)
+  assert.equal(res.writableEnded, true)
+  members.resolve(scene)
+  await opening
+  assert.equal(res.frames.length, 0)
   assert.equal(streams.count, 0)
 })
+
 for (const backend of ['SQLite', 'PostgreSQL'])
   test(
     backend + ' 六域行修订并发、唯一约束与存储隔离',
@@ -559,6 +578,12 @@ test('平台网关真实 HTTP/SSE 桩：鉴权、关联、断线、晚到、切�
       for await (const chunk of req) chunks.push(chunk)
       const command = JSON.parse(Buffer.concat(chunks).toString())
       posts.push(command)
+      if (posts.length === 3) {
+        // A healthy JSON prefix with a never-ending oversized body must be cancelled immediately.
+        res.writeHead(202).write(JSON.stringify({ gatewayAcceptance: true, commandId: command.commandId }) + ' '.repeat(65536))
+        res.on('close', () => { command.cancelled = true })
+        return
+      }
       res
         .writeHead(202, { 'content-type': 'application/json' })
         .end(JSON.stringify({ gatewayAcceptance: true, commandId: command.commandId }))
@@ -611,7 +636,12 @@ test('平台网关真实 HTTP/SSE 桩：鉴权、关联、断线、晚到、切�
       { bindingId: 'B', action: 'forward', fingerprint: (await f.detail()).fingerprint, clientRequestId: key },
       202,
     )
+  const initialFingerprint = (await f.detail()).fingerprint
+  const change = { ...g, expectRevision: 1, secretRef: '••••' }
+  await f.api(gw + '/sources', 'PUT', { ...change, baseUrl: 'https://elsewhere.invalid' }, 400)
   const first = await send('g1')
+  await f.api(gw + '/sources', 'PUT', { ...change, enabled: false }, 409)
+  await f.api(gw + '/sources', 'PUT', { ...change, baseUrl: g.baseUrl + '/v2' }, 409)
   await until(
     () => f.api(first.queryUrl),
     (r) => r.status === 'awaiting-execution' && r.gatewayAcceptedAt,
@@ -650,11 +680,19 @@ test('平台网关真实 HTTP/SSE 桩：鉴权、关联、断线、晚到、切�
     () => f.api(second.queryUrl),
     (r) => r.status === 'executed',
   )
+  await f.api(gw + '/sources', 'PUT', { ...change, baseUrl: g.baseUrl + '/v2' })
+  await until(() => connections.at(-1), c => c !== reconnect)
+  assert.notEqual((await f.detail()).fingerprint, initialFingerprint)
+  await f.api(base + '/commands', 'POST', {
+    bindingId: 'B', action: 'stop', clientRequestId: 'stale-source', fingerprint: initialFingerprint,
+  }, 409)
   const third = await send('g3')
   await until(
     () => f.api(third.queryUrl),
     (r) => r.status === 'outcome-unknown',
   )
+  await until(() => posts[2], command => command.cancelled)
+  assert.equal((await f.api(third.queryUrl)).gatewayAcceptedAt, undefined)
   await f.api(base + '/bindings', 'PUT', { ...binding, expectRevision: 2 })
   reconnect.emit({ ...sample, seq: 5, online: false })
   assert.equal((await f.detail()).sourceMode, 'simulator')
@@ -698,8 +736,94 @@ test('切源换代清空热态，旧会话、心跳和设备时间不能延长�
   assert.deepEqual((await f.detail()).points, {})
   active.event({ type: 'points', online: true, seq: 1, ts, points })
   assert.equal((await f.detail()).state, 'running_reverse')
+  for (let seq = 2; seq <= 4; seq++) {
+    const extra = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [seq + '-' + i, points.rpm]))
+    active.event({ type: 'points', online: true, seq, ts, points: extra })
+  }
+  assert.deepEqual(Object.keys((await f.detail()).points).sort(), Object.keys(points).sort())
   const restarted = await f.api(
     base + '/commands/12345678-1234-1234-1234-123456789abc.12345678-1234-1234-1234-123456789abc',
   )
   assert.equal(restarted.status, 'outcome-unknown')
+})
+
+test('模拟源修改与命令提交互斥，旧快照不能向新源发送', async t => {
+  const f = await fixture(t, { timeout: 5000 })
+  await f.seed()
+  const before = (await f.detail()).fingerprint
+  const started = Promise.withResolvers(), release = Promise.withResolvers()
+  const changing = f.ctx.get('tunnelDeviceDrivers').changeSource('simulator', 'S', async () => {
+    started.resolve()
+    await release.promise
+  })
+  await started.promise
+  try {
+    await f.api(base + '/commands', 'POST', { bindingId: 'B', action: 'stop', clientRequestId: 'racing', fingerprint: before }, 409)
+  } finally {
+    release.resolve()
+    await changing
+  }
+  const change = { ...f.source, expectRevision: 1, scenario: { ...f.source.scenario, receipt: 'drop' } }
+  await f.api(sim + '/sources', 'PUT', change)
+  const cmd = { bindingId: 'B', clientRequestId: 'dropped', action: 'stop', fingerprint: (await f.detail()).fingerprint }
+  await f.api(base + '/commands', 'POST', cmd, 202)
+  await f.api(sim + '/sources', 'PUT', { ...change, expectRevision: 2, enabled: false }, 409)
+  await f.api(sim + '/sources', 'DELETE', { id: f.source.id, expectRevision: 2 }, 409)
+  assert.equal((await f.detail()).fingerprint, cmd.fingerprint)
+})
+
+test('终态记录和幂等键共同淘汰，在途命令保留锁和查询能力', async t => {
+  const book = commandBook('boot', 30000, () => {})
+  t.after(() => book.dispose())
+  const resolve = id => ({
+    fingerprint: 'fp', diagnostic: 'bound', bindingId: id, deviceId: id, profileKey: 'jet_fan',
+    commandMap: {}, sessionEpoch: id, externalDeviceKey: id, session: { send: async () => ({ accepted: true }) },
+  })
+  const post = (id, key) => book.submit({ bindingId: id, action: 'stop', fingerprint: 'fp', clientRequestId: key }, resolve)
+  const live = post('busy', 'hold')
+  let first
+  for (let i = 0; i < 1025; i++) {
+    const row = post('free', String(i))
+    first ??= row
+    await Promise.resolve()
+    book.receipt(row.commandId, 'free', 'free', true)
+  }
+  assert.throws(() => book.get(first.commandId), { status: 404 })
+  assert.notEqual(post('free', '0').commandId, first.commandId)
+  assert.equal(post('busy', 'hold').commandId, live.commandId)
+  assert.equal(book.busy('busy'), true)
+  assert.equal(book.get(live.commandId).status, 'awaiting-execution')
+})
+
+test('台账实时投影始终关联启用的绑定 ID', () => {
+  const active = { id: 'A', businessId: 'I', enabled: true }, disabled = { ...active, id: 'Z', enabled: false }
+  for (const bindings of [[active, disabled], [disabled, active]]) {
+    for (const states of [[active, disabled], [disabled, active]]) {
+      const lookup = inventoryLookup(bindings, states.map(row => ({ id: row.id, businessInstanceId: 'I' })))
+      assert.equal(lookup('I').live.id, lookup('I').binding.id)
+      assert.equal(lookup('I').binding.id, 'A')
+    }
+  }
+})
+
+test('详情卡逐卡排除无效字段和日期，保留同批正常卡', () => {
+  const good = { title: '状态', badge: 'OK', href: '/twin/device-linkage', fields: [{ label: '状态', value: '好' }], asOf: 0 }
+  const cards = [null, {}, ...[null, {}, [null], [{ label: '状态', value: {} }]].map(fields => ({ ...good, fields })),
+    ...['bad', NaN, Infinity, 1e20].map(asOf => ({ ...good, asOf })), good]
+  assert.deepEqual(cards.filter(isBusinessCard), [good])
+})
+
+test('异常装配保留台账行，重复刷新只查询仍绑定的摆放', async () => {
+  const rows = ['invalid', 'bound'].map((status, id) => ({ id: String(id),
+    binding: { status, objectName: '摆放' + id, object: { kind: 'placement', id } },
+  }))
+  const reads = []
+  for (let refresh = 0; refresh < 2; refresh++) {
+    const entries = await listInventoryEntries(rows, new AbortController().signal, async id => {
+      reads.push(id)
+      return { object: { name: '有效摆放' }, ancestors: [] }
+    })
+    assert.deepEqual(entries.map(row => row.path), ['摆放0', '有效摆放'])
+  }
+  assert.deepEqual(reads, [1, 1])
 })

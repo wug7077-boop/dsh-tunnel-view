@@ -68,12 +68,8 @@ export async function streamScope(ctx: Context, params: URLSearchParams) {
   }
 }
 export function createStreams(ctx: Context, runtime: LinkageRuntime) {
-  const clients = new Map<ServerResponse, () => void>()
-  function send(res: ServerResponse, type: string, payload: unknown) {
-    if (res.destroyed || res.writableEnded) return
-    const frame = 'event: ' + type + '\ndata: ' + JSON.stringify(payload) + '\n\n'
-    if (res.writableNeedDrain || Buffer.byteLength(frame) > 1024 * 1024 || !res.write(frame)) res.destroy()
-  }
+  let closed = false
+  const clients = new Map<ServerResponse, { tick?: () => void; close: () => void }>()
   function stamp() {
     return { bootId: runtime.bootId, seq: runtime.seq, ts: Date.now() }
   }
@@ -86,6 +82,46 @@ export function createStreams(ctx: Context, runtime: LinkageRuntime) {
       return { ...stamp(), states: scope.filter(runtime.snapshot()) }
     },
     async open(res: ServerResponse, params: URLSearchParams) {
+      if (closed) {
+        res.end()
+        return
+      }
+      const maxBytes = 1024 * 1024
+      const frames: { text: string; bytes: number; end: boolean }[] = []
+      let buffered = 0, ending = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      function write(frame: typeof frames[number]) {
+        if (frame.end) res.end(frame.text)
+        else if (!res.write(frame.text)) {
+          timer = setTimeout(() => res.destroy(), 10000)
+          timer.unref()
+          res.once('drain', drain)
+        }
+      }
+      function drain() {
+        clearTimeout(timer)
+        timer = undefined
+        while (!timer && frames.length && !res.destroyed && !res.writableEnded) {
+          const frame = frames.shift()!
+          buffered -= frame.bytes
+          write(frame)
+        }
+      }
+      function send(type: string, payload: unknown, end = false) {
+        if (ending || res.destroyed || res.writableEnded) return
+        ending = end
+        const text = 'event: ' + type + '\ndata: ' + JSON.stringify(payload) + '\n\n'
+        const bytes = Buffer.byteLength(text)
+        if (buffered + bytes > maxBytes || frames.length >= 512) {
+          res.destroy()
+          return
+        }
+        const frame = { text, bytes, end }
+        if (timer) {
+          frames.push(frame)
+          buffered += bytes
+        } else write(frame)
+      }
       let scope: Awaited<ReturnType<typeof streamScope>> | undefined,
         invalidated = false,
         queued = 0,
@@ -97,17 +133,31 @@ export function createStreams(ctx: Context, runtime: LinkageRuntime) {
           return
         }
         if (event.type === 'reset') {
-          send(res, 'reset', stamp())
-          res.end()
+          send('reset', stamp(), true)
           return
         }
         const states = scope.filter(event.states)
-        if (states.length) send(res, event.type, { ...event, states })
+        if (states.length) send(event.type, { ...event, states })
       })
-      res.once('close', () => {
+      function cleanup() {
+        if (!clients.delete(res)) return
         off()
-        clients.delete(res)
-      })
+        clearTimeout(timer)
+        res.off('drain', drain)
+        res.off('close', cleanup)
+        frames.length = 0
+      }
+      const client = {
+        close() {
+          if (timer) res.destroy()
+          else if (scope && res.headersSent) send('disabled', stamp(), true)
+          else res.end()
+          cleanup()
+        },
+        tick: undefined as (() => void) | undefined,
+      }
+      clients.set(res, client)
+      res.once('close', cleanup)
       function begin() {
         res.writeHead(200, {
           'content-type': 'text/event-stream',
@@ -119,26 +169,27 @@ export function createStreams(ctx: Context, runtime: LinkageRuntime) {
         do {
           invalidated = false
           const resolved = await streamScope(ctx, params)
+          if (closed || res.destroyed || res.writableEnded) return
           if (!invalidated) scope = resolved
         } while (!scope && !res.destroyed)
       } catch (error) {
-        off()
+        cleanup()
+        if (closed || res.destroyed || res.writableEnded) return
         if (error instanceof HttpDomainError && error.status === 409 && !res.destroyed) {
           begin()
-          send(res, 'reset', { ...stamp(), reason: 'generation-changed' })
-          res.end()
+          send('reset', { ...stamp(), reason: 'generation-changed' }, true)
           return
         }
         throw error
       }
       if (!scope || res.destroyed) {
-        off()
+        cleanup()
         return
       }
       begin()
-      send(res, 'snapshot', { ...stamp(), states: scope.filter(runtime.snapshot()) })
+      send('snapshot', { ...stamp(), states: scope.filter(runtime.snapshot()) })
       if (res.destroyed || res.writableEnded) return
-      clients.set(res, async () => {
+      client.tick = async () => {
         if (checking) return
         checking = true
         try {
@@ -146,25 +197,21 @@ export function createStreams(ctx: Context, runtime: LinkageRuntime) {
             params.get('view') === 'scene' &&
             (await streamScope(ctx, params)).memberRevision !== scope!.memberRevision
           ) {
-            send(res, 'reset', stamp())
-            res.end()
-          } else send(res, 'heartbeat', stamp())
+            send('reset', stamp(), true)
+          } else send('heartbeat', stamp())
         } catch {
-          send(res, 'reset', stamp())
-          res.end()
+          send('reset', stamp(), true)
         } finally {
           checking = false
         }
-      })
+      }
     },
     heartbeat() {
-      for (const tick of clients.values()) tick()
+      for (const client of clients.values()) client.tick?.()
     },
     close() {
-      for (const res of clients.keys()) {
-        send(res, 'disabled', stamp())
-        res.end()
-      }
+      closed = true
+      for (const client of clients.values()) client.close()
     },
   }
 }

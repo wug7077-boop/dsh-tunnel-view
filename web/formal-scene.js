@@ -168,7 +168,7 @@ async function applyHotUpdates(previous, fresh, signal) {
         if (await instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
           const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
           const buffers = createBufferLoader(fresh.assets, lifetime)
-          try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh) }
+          try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh, { preserveCamera: key === 'device-linkage' }) }
           finally { buffers.clear() }
           continue
         }
@@ -308,7 +308,7 @@ function addCameraSelect(spec, slotId, before) {
   return select
 }
 
-async function mountSlot(spec, assetBuffer, lifetime, data) {
+async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = false } = {}) {
   const part = template.content.firstElementChild.cloneNode(true)
   const host = part.querySelector('.formal-viewport')
   const note = part.querySelector('.formal-error')
@@ -316,7 +316,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   const { container, slot } = spec.baseline
   let instance
   const previous = mountedSlots.get(slot.id)
-  const preservedCamera = previous?.camera?.()
+  const preservedCamera = preserveCamera && previous?.containerId === container.id ? previous.camera() : undefined
   previous?.controller.abort()
   const controller = new AbortController()
   const signal = AbortSignal.any([lifetime, controller.signal])
@@ -325,10 +325,11 @@ async function mountSlot(spec, assetBuffer, lifetime, data) {
   const index = data.slots.indexOf(spec)
   const nextField = data.slots.slice(index + 1).map(row => mountedSlots.get(row.baseline.slot.id)?.field).find(Boolean)
   const cameras = addCameraSelect(spec, slot.id, previous?.field ?? nextField ?? null)
+  if (preservedCamera && cameras && previous.select) cameras.value = previous.select.value
   previous?.field?.remove()
   let serverIssues = spec.issues
   const runtimeIssues = []
-  mountedSlots.set(slot.id, { part, controller, camera: () => instance?.currentCamera?.(), field: cameras?.parentElement, setServerIssues(issues) {
+  mountedSlots.set(slot.id, { part, controller, containerId: container.id, select: cameras, camera: () => instance?.currentCamera?.(), field: cameras?.parentElement, setServerIssues(issues) {
     serverIssues = issues
     renderIssues()
   } })

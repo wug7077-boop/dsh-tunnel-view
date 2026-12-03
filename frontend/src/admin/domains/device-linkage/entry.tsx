@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BindingEditor } from './BindingEditor'
 import Roles from './Roles'
+import { inventoryLookup } from './inventory'
 import Telemetry from './Telemetry'
 import {
   errorText,
@@ -42,8 +43,8 @@ function App() {
     [source, setSource] = useState(''),
     [search, setSearch] = useState(''),
     [chip, setChip] = useState('')
-  const states = new Map<string, Live>(summary.rows.map((s: Live) => [s.businessInstanceId, s]))
   const settings = dir.settings.data
+  const lookup = inventoryLookup(settings?.bindings ?? [], summary.rows)
   const inventory = new Map<string, Entry>(
     (dir.directory.data ?? []).map((entry) => [entry.instance.id, entry]),
   )
@@ -56,10 +57,7 @@ function App() {
       })
   }
   const rows = [...inventory.values()].map((entry: Entry) => {
-    const live = states.get(entry.instance.id),
-      binding =
-        settings?.bindings.find((b) => b.businessId === entry.instance.id && b.enabled) ??
-        settings?.bindings.find((b) => b.businessId === entry.instance.id),
+    const { binding, live } = lookup(entry.instance.id),
       profile = live?.profileKey ?? settings?.devices.find((d) => d.id === binding?.deviceId)?.profileKey
     return { entry, live, binding, profile, tags: categories(!!binding, live) }
   })

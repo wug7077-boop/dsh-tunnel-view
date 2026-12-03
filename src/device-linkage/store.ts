@@ -1,6 +1,6 @@
 import type { LogicalDevice, DeviceEndpoint, DeviceBinding, DeviceRoleMap } from '../device-runtime-contract.js'
 import { deviceProfiles } from '../device-state-rules.js'
-import { field, integer, flag, json, identifier, invalid, record, strings, type TableSpec } from '../revision-table.js'
+import { field, positive, integer, flag, json, identifier, invalid, record, strings, type TableSpec } from '../revision-table.js'
 function choice(options: readonly string[]) {
   return (v: unknown) => (typeof v === 'string' && options.includes(v) ? v : invalid('枚举值无效。'))
 }
@@ -16,10 +16,15 @@ function overrides(v: unknown) {
           invalid('旋转参数无效。')
         return x
       }
+      const confirmation = o.confirmation === undefined ? undefined : record(o.confirmation)
       return [
         identifier(role),
         {
           moduleKey: o.moduleKey === undefined ? undefined : identifier(o.moduleKey),
+          confirmation: confirmation && {
+            moduleKey: identifier(confirmation.moduleKey), sha256: identifier(confirmation.sha256),
+            moduleRevision: positive(confirmation.moduleRevision),
+          },
           pivot: vector(o.pivot, false),
           axis: vector(o.axis, true),
         },

@@ -86,7 +86,7 @@ export default function Roles({
           单台角色覆写 JSON
           <textarea value={draft} onChange={(e) => setEdit({ text: e.target.value, revision })} />
         </label>
-        <small>按角色指定 moduleKey、pivot 或 axis。</small>
+        <small>按角色指定 moduleKey、pivot 或 axis。改选模块时，请核对并填写 confirmation 中的 moduleKey、sha256 和 moduleRevision。</small>
         <div className="actions">
           <button disabled={busy} onClick={() => save(false)}>
             保存单台覆写

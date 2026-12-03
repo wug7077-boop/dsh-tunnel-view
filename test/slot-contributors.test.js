@@ -95,7 +95,8 @@ async function boardBrowser(read, metadata, options = {}) {
       const viewport = { spec, image: [], interaction: [], buffer: {},
         setInteraction(policy) { this.interaction.push(policy) },
         setImageAdjustments(settings) { this.image.push(settings) },
-        canvas: host.querySelector('canvas'), camera: [0, 0, 0],
+        setModelExtension() { return false },
+        canvas: host.querySelector('canvas'), camera: spec.baseline.camera?.position ?? [0, 0, 0],
         currentCamera() { return structuredClone(this.camera) },
         setCamera(pose) { this.camera = structuredClone(pose) },
         async mount() { await options.onMount?.(spec); return { failures: [] } },
@@ -184,7 +185,7 @@ test('外部热更新与重建贡献者经真实布局路由进入大屏，并�
   assert.equal(browser.instances.length, 2)
   assert.equal(first.disposed, true)
   assert.notEqual(browser.instances[1].canvas, canvas)
-  assert.deepEqual(browser.instances[1].camera, [1, 2, 3])
+  assert.deepEqual(browser.instances[1].camera, browser.instances[1].spec.baseline.camera?.position ?? [0, 0, 0])
   let modelId = 40
   const membership = browser.channels.get('tunnel-scene-contributors')
   const remove = ctx.get(sceneSlotContributorService).register({
@@ -430,4 +431,28 @@ test('布局替换期间的广播在新布局挂载后继续核对', async t => 
   release.resolve()
   await browser.settle(3)
   assert.equal(browser.instances.at(-1).spec.geometries[0].modelId, 4)
+})
+
+test('设备扩展受控回退保留镜头，换绑容器和发布新默认镜头使用新预设', async t => {
+  const device = { key: 'device-linkage', broadcastChannel: 'devices', reloadMode: 'hot-update' }
+  const snapshot = twoSlots(1, [device])
+  const slot = snapshot.slots[0]
+  const browser = await boardBrowser(() => snapshot, [device])
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  browser.instances[0].camera = [3, 2, 1]
+  slot.contributions[device.key] = { modelExtension: true, fingerprint: 'on' }
+  notify(browser, 'devices')
+  await browser.settle(2)
+  assert.equal(browser.instances.length, 3)
+  assert.deepEqual(browser.instances.at(-1).camera, [3, 2, 1])
+  slot.baseline.container.id = 'replacement'
+  slot.baseline.camera = { name: 'Overview', position: [4, 5, 6] }
+  notify(browser, 'devices')
+  await browser.settle(3)
+  assert.deepEqual(Array.from(browser.instances.at(-1).camera), [4, 5, 6])
+  slot.baseline.camera.position = [7, 8, 9]
+  notify(browser, 'devices')
+  await browser.settle(4)
+  assert.deepEqual(Array.from(browser.instances.at(-1).camera), [7, 8, 9])
 })

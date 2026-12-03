@@ -72,7 +72,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   })
   ctx.effect(() => () => db.close())
-  const sources = new Map<string, { engine: SimulatedDeviceAdapter; scenario: ReturnType<typeof scenario> }>()
+  const sources = new Map<string, { revision: number; engine: SimulatedDeviceAdapter; scenario: ReturnType<typeof scenario> }>()
   await registerInstanceAssets(ctx, 'device-simulator', ['config-panel.js'])
   const log = diagnostics(ctx, 'device-simulator', async () => ({ tickMs,
     sources: (await db.list('sources')).map(({ id, name, enabled, revision, scenario }) => ({ id, name, enabled, revision, scenario })),
@@ -82,10 +82,11 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (!row.enabled) return
     const engine = new SimulatedDeviceAdapter()
     for (const device of row.scenario.devices) engine.register(device.id, device.profileKey, device.points ?? {})
-    sources.set(row.id, { engine, scenario: row.scenario })
+    sources.set(row.id, { revision: row.revision, engine, scenario: row.scenario })
   }
   for (const row of await db.list('sources')) load(row)
   const factory: DeviceDriverFactory = {
+    sourceRevision: id => sources.get(id)?.revision,
     open(address, emit) {
       const source = sources.get(address.sourceInstanceId)
       if (!source) throw new HttpDomainError(503, '模拟源不可用。')
@@ -157,12 +158,17 @@ export async function apply(ctx: Context, config: Config = {}) {
   deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req) => {
     if (path === '/sources' && method === 'GET') return db.list('sources')
     if (path === '/sources' && (method === 'PUT' || method === 'DELETE')) {
-      const row = await db.mutate('sources', await readInput(req, 65536), method === 'DELETE')
-      if (method === 'DELETE') sources.delete(row.id)
-      else load(row)
-      ctx.get(deviceDriverService, false)?.sourceChanged('simulator', row.id)
-      log('模拟源配置变更')
-      return row
+      const input = await readInput(req, 65536)
+      const id = identifier(input.id)
+      async function change() {
+        const row = await db.mutate('sources', input, method === 'DELETE')
+        if (method === 'DELETE') sources.delete(row.id)
+        else load(row)
+        log('模拟源配置变更')
+        return row
+      }
+      const drivers = ctx.get(deviceDriverService, false)
+      return drivers ? drivers.changeSource('simulator', id, change) : change()
     }
     const input = method === 'POST' ? await readInput(req) : {}
     const source = sources.get(identifier(input.sourceInstanceId ?? params.get('sourceInstanceId')))

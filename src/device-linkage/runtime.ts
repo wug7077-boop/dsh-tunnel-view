@@ -8,6 +8,7 @@ import type { LinkageRows } from './store.js'
 import type { RevisionTables } from '../revision-table.js'
 import {
   reduceDevice,
+  deviceProfiles,
   type DeviceDriverFactory,
   type DeviceSample,
   type DeviceDrivers,
@@ -77,12 +78,19 @@ export function createRuntime(
     const event = { type, states, ts: Date.now(), seq: ++seq, bootId }
     for (const fn of listeners) fn(event)
   }
+  function controlFingerprint(binding: Binding) {
+    const revision = factories.get(binding.sourceMode)?.sourceRevision?.(binding.sourceInstanceId)
+    return createHash('sha256').update(JSON.stringify([
+      binding.fingerprint, revision, sessions.get(binding.id)?.sessionEpoch,
+    ])).digest('hex')
+  }
   function derive(binding: Binding, broadcast: boolean, force = false) {
     const sample = sessions.get(binding.id)?.sample
     const reduced = reduceDevice(binding.profileKey, sample, performance.now(), binding.pointMap, ttl)
     const next = {
       ...binding,
       ...reduced,
+      fingerprint: controlFingerprint(binding),
       points: sample?.points ?? {},
       sampleAt: sample && Object.keys(sample.points).length ? sample.ts : null,
       asOf: Date.now(),
@@ -115,6 +123,7 @@ export function createRuntime(
     if (!factory) return
     const active: Active = { sessionEpoch: bootId + ':' + ++generation, seq: -1 }
     sessions.set(binding.id, active)
+    const knownPoints = new Set([...Object.keys(deviceProfiles[binding.profileKey].points), ...Object.values(binding.pointMap)])
     function receive(event: DriverMessage) {
       if (
         sessions.get(binding.id) !== active ||
@@ -143,7 +152,7 @@ export function createRuntime(
         active.seq = event.seq
         const now = performance.now()
         const patch = Object.fromEntries(
-          Object.entries(event.points).map(([key, point]) => [key, { ...point, receivedAt: now }]),
+          Object.entries(event.points).filter(([key]) => knownPoints.has(key)).map(([key, point]) => [key, { ...point, receivedAt: now }]),
         )
         active.sample = {
           profileKey: binding.profileKey,
@@ -182,7 +191,22 @@ export function createRuntime(
         if (!stopped) reconnect(kind)
       }
     },
-    sourceChanged: reconnect,
+    changeSource(kind, id, change) {
+      writing++
+      return serial(async () => {
+        try {
+          for (const binding of bindings.values()) {
+            if (binding.sourceMode === kind && binding.sourceInstanceId === id && commands.busy(binding.deviceId))
+              throw new HttpDomainError(409, '存在在途指令。')
+          }
+          const result = await change()
+          reconnect(kind, id)
+          return result
+        } finally {
+          writing--
+        }
+      })
+    },
   }
   async function reload() {
     const all = await db.snapshot(),
@@ -324,7 +348,7 @@ export function createRuntime(
         const binding = bindings.get(id),
           active = sessions.get(id)
         if (!binding) throw new HttpDomainError(404, '绑定不存在。')
-        return { ...binding, bindingId: id, sessionEpoch: active?.sessionEpoch ?? '', session: active?.session }
+        return { ...binding, fingerprint: controlFingerprint(binding), bindingId: id, sessionEpoch: active?.sessionEpoch ?? '', session: active?.session }
       })
     },
     getCommand: commands.get,

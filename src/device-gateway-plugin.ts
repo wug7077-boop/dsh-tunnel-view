@@ -99,6 +99,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   const log = diagnostics(ctx, 'device-gateway', () => ({ sources: [...sources.values()].map(publicSource) }), '/twin/device-gateway/assets/config-panel.js')
   const request = config.fetch ?? fetch
   const factory: DeviceDriverFactory = {
+    sourceRevision: id => sources.get(id)?.revision,
     open(address, emit) {
       const row = sources.get(address.sourceInstanceId)
       if (!row?.enabled) throw new HttpDomainError(503, '网关源不可用。')
@@ -192,7 +193,25 @@ export async function apply(ctx: Context, config: Config = {}) {
           })
           if (response.status >= 400 && response.status < 500 && response.status !== 408) return { accepted: false }
           if (response.status !== 202) throw new Error('网关受理结果未知')
-          const ack = (await response.json()) as Record<string, unknown>
+          const reader = response.body?.getReader()
+          if (!reader) throw new Error('网关受理回包为空')
+          const chunks: Uint8Array[] = []
+          let bytes = 0
+          try {
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (done) break
+              bytes += value.byteLength
+              if (bytes > 65536) {
+                void reader.cancel().catch(() => {})
+                throw new Error('网关受理回包超限')
+              }
+              chunks.push(value)
+            }
+          } finally {
+            reader.releaseLock()
+          }
+          const ack = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>
           if (ack.commandId !== command.commandId || typeof ack.gatewayAcceptance !== 'boolean')
             throw new Error('网关受理关联标识不匹配')
           return { accepted: ack.gatewayAcceptance }
@@ -209,13 +228,22 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (path === '/sources' && method === 'GET') return (await db.list('sources')).map(publicSource)
     if (path === '/sources' && (method === 'PUT' || method === 'DELETE')) {
       const input = await readInput(req)
-      if (input.secretRef === '••••') input.secretRef = sources.get(String(input.id))?.secretRef
-      const row = await db.mutate('sources', input, method === 'DELETE')
-      if (method === 'DELETE') sources.delete(row.id)
-      else sources.set(row.id, row)
-      ctx.get(deviceDriverService, false)?.sourceChanged('gateway', row.id)
-      log('网关源配置变更')
-      return publicSource(row)
+      const id = identifier(input.id)
+      async function change() {
+        if (method === 'PUT' && input.secretRef === '••••') {
+          const old = sources.get(id)
+          if (!old || old.revision !== input.expectRevision || new URL(old.baseUrl).origin !== new URL(baseUrl(input.baseUrl)).origin)
+            invalid('网关来源或修订已改变，请重新填写已授权的凭据引用。')
+          input.secretRef = old.secretRef
+        }
+        const row = await db.mutate('sources', input, method === 'DELETE')
+        if (method === 'DELETE') sources.delete(row.id)
+        else sources.set(row.id, row)
+        log('网关源配置变更')
+        return publicSource(row)
+      }
+      const drivers = ctx.get(deviceDriverService, false)
+      return drivers ? drivers.changeSource('gateway', id, change) : change()
     }
     throw new HttpDomainError(404, '接口不存在。')
   })

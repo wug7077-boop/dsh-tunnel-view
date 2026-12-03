@@ -18,6 +18,7 @@ import type {
   DriverKind,
   VisualRule,
 } from '../../../../../src/device-runtime-contract'
+import { listInventoryEntries } from './inventory'
 import { stateLabels } from '../../../../../src/device-state-rules'
 
 export const base = '/device-runtime/'
@@ -149,46 +150,13 @@ export interface Entry {
 }
 async function list(signal: AbortSignal): Promise<Entry[]> {
   const records = (await engineeringBusinessApi.list()).filter((r) => r.businessType.kind !== 'space')
-  const entries: Entry[] = new Array(records.length)
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(8, records.length) }, async () => {
-      while (next < records.length) {
-        signal.throwIfAborted()
-        const i = next++,
-          instance = records[i],
-          ref = instance.binding?.object
-        let detail: EngineeringObjectDetail | undefined
-        if (ref?.kind === 'placement')
-          try {
-            detail = await get('/engineering-objects/placement/' + ref.id, signal)
-          } catch (e) {
-            if (!isAxiosError(e) || e.response?.status !== 404) throw e
-          }
-        const placement = detail && 'modelId' in detail.object ? detail.object : undefined
-        entries[i] = {
-          instance,
-          placement,
-          line: detail?.ancestors.find((a) => a.ref.kind === 'line')?.name ?? '',
-          path: detail
-            ? [
-                ...detail.ancestors.map((a) => a.name),
-                detail.object.name,
-                placement?.anchor?.kind === 'chainage'
-                  ? 'K' +
-                    Math.floor(placement.anchor.metres / 1000) +
-                    '+' +
-                    String(placement.anchor.metres % 1000).padStart(3, '0')
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' / ')
-            : instance.binding?.objectName || '尚未装配',
-        }
-      }
-    }),
-  )
-  return entries
+  return listInventoryEntries(records, signal, async (id) => {
+    try {
+      return await get<EngineeringObjectDetail>('/engineering-objects/placement/' + id, signal)
+    } catch (e) {
+      if (!isAxiosError(e) || e.response?.status !== 404) throw e
+    }
+  })
 }
 export function useDirectory() {
   // Keep HTTP/1.1 connections available for the formal board and assembly detail
