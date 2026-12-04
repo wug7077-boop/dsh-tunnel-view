@@ -128,12 +128,19 @@ function DocumentReference({ document }: { document: BusinessDocument }) {
   return href ? <a href={href} target="_blank" rel="noopener noreferrer">{document.reference}</a> : <span>{document.reference}</span>
 }
 
+/** 按内容定位资料：载入最新修订后远端可能已增删靠前的条目，打开时的下标不能沿用。 */
+const documentIndex = (documents: BusinessDocument[], target: BusinessDocument) =>
+  documents.findIndex(document => document.title === target.title && document.reference === target.reference)
+
 type Edit =
   | { kind: 'status' | 'unbind' | 'rebind' | 'placement-rebind' }
-  | { kind: 'document'; index: number }
-  | { kind: 'document-remove'; index: number }
+  | { kind: 'document'; target?: BusinessDocument }
+  | { kind: 'document-remove'; target: BusinessDocument }
 
-/** 弹窗打开时冻结的编辑目标与实例快照：并发修改照常返回 409；载入最新修订只替换快照，已填内容不动。 */
+/**
+ * 弹窗打开时冻结的编辑目标与实例快照：并发修改照常返回 409；载入最新修订只替换快照，已填内容不动。
+ * 资料编辑与删除记的是目标内容而不是下标，载入后按当前列表重新定位；添加始终追加到最新列表末尾。
+ */
 type Draft = { edit: Edit; record: BusinessInstance }
 
 function InstanceEditor({ draft, close, reload }: { draft: Draft; close: () => void; reload: () => Promise<string> }) {
@@ -154,23 +161,33 @@ function InstanceEditor({ draft, close, reload }: { draft: Draft; close: () => v
     </BusinessForm>
   }
   if (editor.kind === 'document') {
-    const current = record.documents[editor.index]
-    return <BusinessForm title={current ? '编辑资料' : '添加资料'} action="保存资料" close={close} reload={reload} submit={data => {
-      const documents = [...record.documents]
-      documents[editor.index] = { title: formText(data, 'title'), reference: formText(data, 'reference') }
-      return engineeringBusinessApi.update(id, { expectRevision, documents })
-    }}>
-      <label>资料标题<input data-control-kind="input" name="title" required maxLength={180} defaultValue={current?.title} /></label>
-      <label>资料链接或文件引用<input data-control-kind="input" name="reference" required maxLength={2048} defaultValue={current?.reference} /></label>
+    const target = editor.target
+    const index = target ? documentIndex(record.documents, target) : record.documents.length
+    const lost = index < 0
+    return <BusinessForm title={target ? '编辑资料' : '添加资料'} action="保存资料" close={close} reload={reload} disabled={lost}
+      submit={data => {
+        const documents = [...record.documents]
+        documents[index] = { title: formText(data, 'title'), reference: formText(data, 'reference') }
+        return engineeringBusinessApi.update(id, { expectRevision, documents })
+      }}>
+      <label>资料标题<input data-control-kind="input" name="title" required maxLength={180} defaultValue={target?.title} /></label>
+      <label>资料链接或文件引用<input data-control-kind="input" name="reference" required maxLength={2048} defaultValue={target?.reference} /></label>
+      {lost && <p className="assembly-message" data-tone="danger" role="alert">
+        这条资料已被其他窗口修改或删除，请关闭弹窗后重新打开。
+      </p>}
     </BusinessForm>
   }
   if (editor.kind === 'document-remove') {
-    const current = record.documents[editor.index]
-    return <BusinessForm title="删除资料" action="删除" danger close={close} reload={reload}
+    const index = documentIndex(record.documents, editor.target)
+    const lost = index < 0
+    return <BusinessForm title="删除资料" action="删除" danger close={close} reload={reload} disabled={lost}
       submit={() => engineeringBusinessApi.update(id, {
-        expectRevision, documents: record.documents.filter((_, index) => index !== editor.index),
+        expectRevision, documents: record.documents.filter((_, position) => position !== index),
       })}>
-      <p>删除「{current?.title ?? '该资料'}」后不可恢复；业务状态与其他资料不受影响。</p>
+      <p>删除「{editor.target.title}」后不可恢复；业务状态与其他资料不受影响。</p>
+      {lost && <p className="assembly-message" data-tone="danger" role="alert">
+        这条资料已被其他窗口修改或删除，请关闭弹窗后重新打开。
+      </p>}
     </BusinessForm>
   }
   if (editor.kind === 'placement-rebind') {
@@ -239,15 +256,15 @@ function Instance({ record, standalone, selectObject, latest, onDeleted }: {
       <section aria-label="资料">
         <div className="assembly-object-head">
           <h3>资料</h3>
-          <button type="button" className="assembly-link" onClick={() => open({ kind: 'document', index: documents.length })}>添加资料</button>
+          <button type="button" className="assembly-link" onClick={() => open({ kind: 'document' })}>添加资料</button>
         </div>
         {documents.length ? <ul className="assembly-documents">{documents.map((document, index) => <li key={index}>
           <div><strong>{document.title}</strong><br /><DocumentReference document={document} /></div>
           <div className="assembly-row-actions">
             <button type="button" className="assembly-link" aria-label={'编辑资料 ' + document.title}
-              onClick={() => open({ kind: 'document', index })}>编辑</button>
+              onClick={() => open({ kind: 'document', target: document })}>编辑</button>
             <button type="button" className="assembly-link" data-variant="danger" aria-label={'删除资料 ' + document.title}
-              onClick={() => open({ kind: 'document-remove', index })}>删除</button>
+              onClick={() => open({ kind: 'document-remove', target: document })}>删除</button>
           </div>
         </li>)}</ul> : <p className="assembly-message">暂无资料。</p>}
       </section>
@@ -269,7 +286,11 @@ export default function BusinessDetails({ id, standalone = false, selectObject, 
   onDeleted?: () => void
 }) {
   const detail = useQuery(businessQueries.detail(id))
-  const latest = async () => (await detail.refetch()).data
+  // 重取失败时 refetch() 不抛错，只带 isError 返回旧 data；不能把旧修订当成最新修订。
+  const latest = async () => {
+    const result = await detail.refetch()
+    return result.isError ? undefined : result.data
+  }
   return <>
     {detail.isError && <p className="assembly-message" data-tone="danger" role="alert">
       {requestMessage(detail.error)} <button type="button" className="assembly-link" onClick={() => void detail.refetch()}>重试读取</button>

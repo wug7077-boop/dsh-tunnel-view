@@ -359,7 +359,67 @@ test('AC2：摆放类业务实例重绑、删除、资料删除、状态清除�
   await expect(statusDialog).toBeHidden()
   await expect(details.getByText('草稿保留状态', { exact: true })).toBeVisible()
 
-  // 4. 在空间管理删除已绑定摆放时预警业务引用失效，确认删除后实例进入「摆放引用已失效」并重绑到同类型未绑定摆放 B。
+  // 4. 资料编辑在载入最新修订后按内容重新对位：远端删改靠前资料后，保存仍落在原目标上。
+  await details.getByRole('button', { name: '编辑资料 保留资料', exact: true }).click()
+  const editDoc = dialog(page, '编辑资料')
+  await editDoc.getByRole('textbox', { name: '资料标题' }).fill('保留资料（已改）')
+  const beforeDocEdit = await data(baseURL, business + '/' + id)
+  await data(baseURL, business + '/' + id, 'PATCH', { expectRevision: beforeDocEdit.revision, documents: [
+    { title: '新增前置资料', reference: 'https://example.invalid/first-doc' },
+    { title: '保留资料', reference: 'https://example.invalid/keep-doc' },
+  ] })
+  monitor.expectStatus('PATCH', business + '/' + id, 409)
+  await editDoc.getByRole('button', { name: '保存资料', exact: true }).click()
+  await expect(editDoc.getByRole('alert')).toContainText('请刷新后重新编辑')
+  await editDoc.getByRole('button', { name: '载入最新修订', exact: true }).click()
+  await expect(editDoc.getByRole('status')).toContainText('已载入最新修订')
+  await expect(editDoc.getByRole('textbox', { name: '资料标题' })).toHaveValue('保留资料（已改）')
+  await editDoc.getByRole('button', { name: '保存资料', exact: true }).click()
+  await expect(editDoc).toBeHidden()
+  expect((await data(baseURL, business + '/' + id)).documents).toEqual([
+    { title: '新增前置资料', reference: 'https://example.invalid/first-doc' },
+    { title: '保留资料（已改）', reference: 'https://example.invalid/keep-doc' },
+  ])
+
+  // 5. 目标资料在远端被删除时，载入最新修订后提示目标已失效并禁用删除，不会误删另一条。
+  await expect(details.getByText('保留资料（已改）', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: '删除资料 保留资料（已改）', exact: true }).click()
+  const lostDoc = dialog(page, '删除资料')
+  const beforeLost = await data(baseURL, business + '/' + id)
+  await data(baseURL, business + '/' + id, 'PATCH', { expectRevision: beforeLost.revision, documents: [] })
+  monitor.expectStatus('PATCH', business + '/' + id, 409)
+  await lostDoc.getByRole('button', { name: /^删\s*除$/ }).click()
+  await expect(lostDoc.getByRole('alert')).toContainText('请刷新后重新编辑')
+  await lostDoc.getByRole('button', { name: '载入最新修订', exact: true }).click()
+  await expect(lostDoc.getByRole('status')).toContainText('已载入最新修订')
+  await expect(lostDoc.getByRole('alert')).toContainText('已被其他窗口修改或删除')
+  await expect(lostDoc.getByRole('button', { name: /^删\s*除$/ })).toBeDisabled()
+  await lostDoc.getByRole('button', { name: /^取\s*消$/ }).click()
+  await expect(lostDoc).toBeHidden()
+  expect((await data(baseURL, business + '/' + id)).documents).toEqual([])
+
+  // 6. 「添加资料」在载入最新修订后追加到最新列表末尾，不覆盖远端新加的资料。
+  await details.getByRole('button', { name: '添加资料', exact: true }).click()
+  const addDoc = dialog(page, '添加资料')
+  await addDoc.getByRole('textbox', { name: '资料标题' }).fill('A 窗口新资料')
+  await addDoc.getByRole('textbox', { name: '资料链接或文件引用' }).fill('https://example.invalid/a-doc')
+  const beforeAdd = await data(baseURL, business + '/' + id)
+  await data(baseURL, business + '/' + id, 'PATCH', { expectRevision: beforeAdd.revision, documents: [
+    { title: '远端新资料', reference: 'https://example.invalid/remote-doc' },
+  ] })
+  monitor.expectStatus('PATCH', business + '/' + id, 409)
+  await addDoc.getByRole('button', { name: '保存资料', exact: true }).click()
+  await expect(addDoc.getByRole('alert')).toContainText('请刷新后重新编辑')
+  await addDoc.getByRole('button', { name: '载入最新修订', exact: true }).click()
+  await expect(addDoc.getByRole('status')).toContainText('已载入最新修订')
+  await addDoc.getByRole('button', { name: '保存资料', exact: true }).click()
+  await expect(addDoc).toBeHidden()
+  expect((await data(baseURL, business + '/' + id)).documents).toEqual([
+    { title: '远端新资料', reference: 'https://example.invalid/remote-doc' },
+    { title: 'A 窗口新资料', reference: 'https://example.invalid/a-doc' },
+  ])
+
+  // 7. 在空间管理删除已绑定摆放时预警业务引用失效，确认删除后实例进入「摆放引用已失效」并重绑到同类型未绑定摆放 B。
   const space = await context.newPage()
   await space.goto('/twin/tags#/tags?space=' + segment.id + '&view=placements')
   const rowA = space.getByRole('region', { name: '空间详情' }).getByRole('row')
@@ -384,7 +444,7 @@ test('AC2：摆放类业务实例重绑、删除、资料删除、状态清除�
   await expect(details.getByText('placement:' + signB.id, { exact: true })).toBeVisible()
   await expect(details.getByRole('button', { name: '删除业务实例', exact: true })).toHaveCount(0)
 
-  // 5. 解绑后删除业务实例，返回目录且后端返回 404。
+  // 8. 解绑后删除业务实例，返回目录且后端返回 404。
   await details.getByRole('button', { name: '解除绑定', exact: true }).click()
   await dialog(page, '解除业务绑定').getByRole('button', { name: '解除绑定', exact: true }).click()
   await expect(details.getByText('未绑定', { exact: true })).toBeVisible()

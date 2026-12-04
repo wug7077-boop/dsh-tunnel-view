@@ -77,7 +77,11 @@ function assemblyView(state: State) {
   }
   function summary(row: BusinessRecord): BusinessInstanceSummary {
     const { id, name, businessType, revision } = row
-    return { id, name, businessType, revision, binding: binding(row) }
+    // 空间类型名按现名现算：早期实例落库的是改名前的「工程单体 / 工程线路」。
+    const type = businessType.kind === 'space'
+      ? { ...businessType, name: spaceNames[businessType.spaceKind] ?? businessType.name }
+      : businessType
+    return { id, name, businessType: type, revision, binding: binding(row) }
   }
   return { object, bindingTarget, binding, summary }
 }

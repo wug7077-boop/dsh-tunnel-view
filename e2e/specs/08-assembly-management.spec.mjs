@@ -136,6 +136,14 @@ test('AC2：动态分组经接口创建后按自定义层级展示，不与空�
       await expect(page).toHaveURL(groupedPlacementUrl)
       await expect(page.getByRole('region', { name: 'AC2 动态分组' })).toBeVisible()
       await expect(view(page).getByRole('heading', { level: 2, name: /AC2-左风机/ })).toBeVisible()
+      // 分组详情里的设备名由服务端按摆放现算：空间管理改名后应随 space 事件重读，不用刷新页面。
+      const beforeRename = await data(baseURL, placements + '/' + created[0].id)
+      await data(baseURL, placements + '/' + created[0].id, 'PUT', {
+        name: 'AC2-改名风机', spaceId: beforeRename.spaceId, anchor: beforeRename.anchor, expectRevision: beforeRename.revision,
+      })
+      const renamedTree = page.getByRole('region', { name: 'AC2 动态分组' })
+      await expect(renamedTree.getByRole('button', { name: /AC2-改名风机/ })).toBeVisible()
+      await expect(renamedTree.getByRole('button', { name: /AC2-左风机/ })).toHaveCount(0)
     } finally {
       await page.goto(pagePath + '#/assembly-management?view=pending')
       if (grouping) await data(baseURL, '/twin/api/assembly-groupings/' + grouping.id, 'DELETE', { expectRevision: grouping.revision })

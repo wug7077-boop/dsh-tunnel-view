@@ -74,7 +74,8 @@ export default function PlacementBusiness({ row, openInstance, selectObject }: {
       reload={async () => {
         const result = await summary.refetch()
         const remote = result.data
-        if (!remote) return '未能读取远端最新修订，请稍后重试。'
+        // 重取失败时 refetch() 不抛错，只带 isError 返回旧 data；不能把旧修订当成最新修订。
+        if (result.isError || !remote) return '未能读取远端最新修订，请稍后重试。'
         setEditing(current => current && { ...current, revision: remote.typeRevision ?? 0 })
         return '已载入最新修订 #' + (remote.typeRevision ?? 0) + '；远端业务对象类型：' + businessTypeName(remote.businessType)
       }} />}

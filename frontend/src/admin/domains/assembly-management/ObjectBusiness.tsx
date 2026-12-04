@@ -23,7 +23,8 @@ function BindPicker({ object, type, close }: {
   const reload = async () => {
     const [listResult] = await Promise.all([instances.refetch(), selectedId ? detail.refetch() : Promise.resolve()])
     const rows = listResult.data
-    if (!rows) return '未能读取远端最新状态，请稍后重试。'
+    // 重取失败时 refetch() 不抛错，只带 isError 返回旧 data；不能把旧修订当成最新修订。
+    if (listResult.isError || !rows) return '未能读取远端最新状态，请稍后重试。'
     const latest = rows.find(row => row.id === selectedId)
     if (!latest) return selectedId ? '该业务实例已不存在或已被其他对象绑定，请重新选择。' : '已载入最新的业务实例列表。'
     return '已载入最新修订 #' + latest.revision + '；远端状态：' + (latest.binding ? businessBindingText(latest) : '未绑定')

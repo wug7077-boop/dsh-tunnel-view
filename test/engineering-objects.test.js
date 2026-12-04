@@ -465,6 +465,22 @@ test('业务实例删除只允许未绑定或引用失效，显式删除的元�
   assert.equal((await restarted.request(path(keeper.id))).binding.status, 'bound')
 })
 
+test('空间业务实例的类型名按现名读取，旧数据里的「工程单体」不会回显', async t => {
+  const first = await fixture(t, seedCatalog())
+  const created = await first.request(business, 'POST', { object: { kind: 'tunnel', id: 1 }, name: '旧名空间实例' })
+  const file = join(first.dataDir, 'business-objects.json')
+  const saved = JSON.parse(await readFile(file, 'utf8'))
+  saved.instances = saved.instances.map(row => row.id === created.id
+    ? { ...row, businessType: { ...row.businessType, name: '工程单体' } }
+    : row)
+  await writeFile(file, JSON.stringify(saved))
+
+  const restarted = await fixture(t, undefined, { directory: first.dataDir })
+  assert.deepEqual((await restarted.request(business + '/' + created.id)).businessType,
+    { kind: 'space', spaceKind: 'tunnel', name: '隧道单体' })
+  assert.deepEqual((await restarted.request(business + '?spaceKind=tunnel')).map(row => row.businessType.name), ['隧道单体'])
+})
+
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
 test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除使用提交时的空间引用', { skip: !databaseUrl }, async t => {
   const admin = new pg.Pool({ connectionString: databaseUrl })
@@ -568,6 +584,7 @@ test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除
   const doomed = await first.request(business, 'POST', { object: segment(spare.id), name: 'PG 待删空间业务' })
   await second.request('/spaces/' + spare.id, 'DELETE', { expectRevision: spare.revision })
   assert.equal((await first.request(business + '/' + doomed.id)).binding.status, 'invalid')
+  await first.request(business + '/' + doomed.id, 'DELETE', { expectRevision: doomed.revision + 1 }, 409)
   await first.request(business + '/' + doomed.id, 'DELETE', { expectRevision: doomed.revision })
   await second.request(business + '/' + doomed.id, 'GET', undefined, 404)
   await second.request(business + '/404-not-found', 'DELETE', { expectRevision: 1 }, 404)

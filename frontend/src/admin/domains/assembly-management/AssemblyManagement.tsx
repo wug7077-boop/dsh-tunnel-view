@@ -268,7 +268,8 @@ export default function AssemblyManagement() {
         void refreshQueries(client, { queryKey: businessKey })
         if (kind !== 'business') void refreshQueries(client, { queryKey: ['assembly-positioning'] })
       }
-      if (kind === 'grouping' || kind === 'reconnect') void refreshGroupings(client)
+      // 摆放改名、移段与删除都走 space 事件，分组详情里的设备名与「已失效」标记要随之重读。
+      if (kind !== 'business') void refreshGroupings(client)
     }
     return subscribeEngineeringAssembly({
       onChange: change => refresh(change.kind),
