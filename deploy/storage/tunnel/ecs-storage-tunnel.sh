@@ -16,6 +16,7 @@ REMOTE_CONSOLE_PORT="${REMOTE_CONSOLE_PORT:-59001}"
 CTRL_SOCKET="${XDG_RUNTIME_DIR:-/tmp}/dsh-ecs-storage-${ECS_HOST}.sock"
 
 ssh_args=(
+  -C
   -o ExitOnForwardFailure=yes
   -o ServerAliveInterval=30
   -o ServerAliveCountMax=3

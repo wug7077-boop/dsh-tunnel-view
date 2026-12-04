@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/ssh -NT -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -L 127.0.0.1:15432:127.0.0.1:55432 -L 127.0.0.1:19000:127.0.0.1:59000 -L 127.0.0.1:19001:127.0.0.1:59001 aliyun-jump
+ExecStart=/usr/bin/ssh -CNT -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -L 127.0.0.1:15432:127.0.0.1:55432 -L 127.0.0.1:19000:127.0.0.1:59000 -L 127.0.0.1:19001:127.0.0.1:59001 aliyun-jump
 Restart=always
 RestartSec=5
 
