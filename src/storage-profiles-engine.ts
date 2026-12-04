@@ -135,15 +135,17 @@ async function listSchemaTables(client: pg.Client): Promise<string[]> {
   return rows.map(r => r.tablename)
 }
 
-async function readTableColumns(client: pg.Client, tableName: string): Promise<TableColumnDef[]> {
+async function readAllSchemaColumns(client: pg.Client): Promise<Map<string, TableColumnDef[]>> {
   const { rows } = await client.query<{
+    table_name: string
     name: string
     type_sql: string
     not_null: boolean
     identity: string
     default_sql: string | null
   }>(
-    `SELECT a.attname AS name,
+    `SELECT c.relname AS table_name,
+            a.attname AS name,
             format_type(a.atttypid, a.atttypmod) AS type_sql,
             a.attnotnull AS not_null,
             a.attidentity::text AS identity,
@@ -152,49 +154,63 @@ async function readTableColumns(client: pg.Client, tableName: string): Promise<T
      JOIN pg_class c ON c.oid = a.attrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
      LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-     WHERE n.nspname = $1 AND c.relname = $2 AND a.attnum > 0 AND NOT a.attisdropped
-     ORDER BY a.attnum`,
-    [targetSchema, tableName],
+     WHERE n.nspname = $1 AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
+     ORDER BY c.relname, a.attnum`,
+    [targetSchema],
   )
-  return rows.map(r => ({
-    name: r.name,
-    typeSql: r.type_sql,
-    notNull: Boolean(r.not_null),
-    identity: (r.identity === 'a' || r.identity === 'd') ? r.identity : '',
-    defaultSql: r.default_sql,
-    isJson: r.type_sql === 'json' || r.type_sql === 'jsonb',
-  }))
+  const grouped = new Map<string, TableColumnDef[]>()
+  for (const r of rows) {
+    const list = grouped.get(r.table_name) ?? []
+    list.push({
+      name: r.name,
+      typeSql: r.type_sql,
+      notNull: Boolean(r.not_null),
+      identity: (r.identity === 'a' || r.identity === 'd') ? r.identity : '',
+      defaultSql: r.default_sql,
+      isJson: r.type_sql === 'json' || r.type_sql === 'jsonb',
+    })
+    grouped.set(r.table_name, list)
+  }
+  return grouped
 }
 
-async function readTableConstraints(client: pg.Client, tableName: string): Promise<TableConstraintDef[]> {
-  const { rows } = await client.query<{ name: string; contype: string; definition: string }>(
-    `SELECT con.conname AS name, con.contype::text AS contype, pg_get_constraintdef(con.oid) AS definition
+async function readAllSchemaConstraints(client: pg.Client): Promise<Map<string, TableConstraintDef[]>> {
+  const { rows } = await client.query<{ table_name: string; name: string; contype: string; definition: string }>(
+    `SELECT c.relname AS table_name, con.conname AS name, con.contype::text AS contype, pg_get_constraintdef(con.oid) AS definition
      FROM pg_constraint con
      JOIN pg_class c ON c.oid = con.conrelid
      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = $1 AND c.relname = $2 AND con.contype IN ('p', 'u', 'c', 'f')
-     ORDER BY con.contype, con.conname`,
-    [targetSchema, tableName],
+     WHERE n.nspname = $1 AND con.contype IN ('p', 'u', 'c', 'f')
+     ORDER BY c.relname, con.contype, con.conname`,
+    [targetSchema],
   )
-  return rows.map(r => ({
-    name: r.name,
-    type: r.contype as TableConstraintDef['type'],
-    definition: r.definition,
-  }))
+  const grouped = new Map<string, TableConstraintDef[]>()
+  for (const r of rows) {
+    const list = grouped.get(r.table_name) ?? []
+    list.push({ name: r.name, type: r.contype as TableConstraintDef['type'], definition: r.definition })
+    grouped.set(r.table_name, list)
+  }
+  return grouped
 }
 
-async function readTableIndexes(client: pg.Client, tableName: string): Promise<string[]> {
-  const { rows } = await client.query<{ indexdef: string }>(
-    `SELECT pg_get_indexdef(idx.indexrelid) AS indexdef
+async function readAllSchemaIndexes(client: pg.Client): Promise<Map<string, string[]>> {
+  const { rows } = await client.query<{ table_name: string; indexdef: string }>(
+    `SELECT tbl.relname AS table_name, pg_get_indexdef(idx.indexrelid) AS indexdef
      FROM pg_index idx
      JOIN pg_class tbl ON tbl.oid = idx.indrelid
      JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
      LEFT JOIN pg_constraint con ON con.conindid = idx.indexrelid
-     WHERE ns.nspname = $1 AND tbl.relname = $2 AND con.oid IS NULL
-     ORDER BY idx.indexrelid`,
-    [targetSchema, tableName],
+     WHERE ns.nspname = $1 AND con.oid IS NULL
+     ORDER BY tbl.relname, idx.indexrelid`,
+    [targetSchema],
   )
-  return rows.map(r => r.indexdef)
+  const grouped = new Map<string, string[]>()
+  for (const r of rows) {
+    const list = grouped.get(r.table_name) ?? []
+    list.push(r.indexdef)
+    grouped.set(r.table_name, list)
+  }
+  return grouped
 }
 
 async function readForeignKeys(client: pg.Client): Promise<TableForeignKeyEdge[]> {
@@ -243,24 +259,27 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
             const tables: StorageTableSummary[] = []
             if (schemaExists) {
               const names = await listSchemaTables(client)
-              for (const name of names) {
-                const columns = await readTableColumns(client, name)
-                const hasRevision = columns.some(col => col.name === 'revision')
-                const revExpr = hasRevision ? 'MAX("revision")::text' : 'NULL::text'
-                const { rows } = await client.query<{ cnt: number; max_rev: string | null; digest: string }>(
-                  `SELECT COUNT(*)::int AS cnt,
-                          ${revExpr} AS max_rev,
-                          md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY to_jsonb(t)::text), '')) AS digest
-                   FROM ${qualifiedTable(name)} AS t`,
-                )
-                const row = rows[0]
-                const parsedRev = row?.max_rev !== null && row?.max_rev !== undefined ? Number(row.max_rev) : null
-                tables.push({
-                  name,
-                  rows: Number(row?.cnt ?? 0),
-                  maxRevision: parsedRev !== null && Number.isFinite(parsedRev) ? parsedRev : null,
-                  digest: row?.digest ? row.digest.slice(0, 16) : null,
-                })
+              if (names.length > 0) {
+                const columnsByTable = await readAllSchemaColumns(client)
+                // 单条 UNION ALL 一次往返汇总全部表的行数、最大修订与规范化内容摘要，大幅降低远端高延迟下的校验耗时。
+                const unionSql = names.map(name => {
+                  const hasRevision = (columnsByTable.get(name) ?? []).some(col => col.name === 'revision')
+                  const revExpr = hasRevision ? 'MAX("revision")::text' : 'NULL::text'
+                  const literalName = `'${name.replace(/'/g, "''")}'`
+                  return `SELECT ${literalName} AS name, COUNT(*)::int AS cnt, ${revExpr} AS max_rev, md5(COALESCE(string_agg(to_jsonb(t)::text, E'\\n' ORDER BY to_jsonb(t)::text), '')) AS digest FROM ${qualifiedTable(name)} AS t`
+                }).join('\nUNION ALL\n')
+                const { rows } = await client.query<{ name: string; cnt: number; max_rev: string | null; digest: string }>(unionSql)
+                const byName = new Map(rows.map(r => [r.name, r]))
+                for (const name of names) {
+                  const row = byName.get(name)
+                  const parsedRev = row?.max_rev !== null && row?.max_rev !== undefined ? Number(row.max_rev) : null
+                  tables.push({
+                    name,
+                    rows: Number(row?.cnt ?? 0),
+                    maxRevision: parsedRev !== null && Number.isFinite(parsedRev) ? parsedRev : null,
+                    digest: row?.digest ? row.digest.slice(0, 16) : null,
+                  })
+                }
               }
             }
             await client.query('COMMIT')
@@ -372,15 +391,19 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
           }
           const tableNames = await listSchemaTables(client)
           const foreignKeys = await readForeignKeys(client)
+          const columnsByTable = await readAllSchemaColumns(client)
+          const constraintsByTable = await readAllSchemaConstraints(client)
+          const indexesByTable = await readAllSchemaIndexes(client)
           const tables: TableSnapshot[] = []
           for (const name of tableNames) {
-            const [columns, constraints, indexes, result] = await Promise.all([
-              readTableColumns(client, name),
-              readTableConstraints(client, name),
-              readTableIndexes(client, name),
-              client.query<Record<string, unknown>>(`SELECT * FROM ${qualifiedTable(name)}`),
-            ])
-            tables.push({ name, columns, constraints, indexes, rows: result.rows })
+            const result = await client.query<Record<string, unknown>>(`SELECT * FROM ${qualifiedTable(name)}`)
+            tables.push({
+              name,
+              columns: columnsByTable.get(name) ?? [],
+              constraints: constraintsByTable.get(name) ?? [],
+              indexes: indexesByTable.get(name) ?? [],
+              rows: result.rows,
+            })
           }
           await client.query('COMMIT')
           return { schemaExists: true, tables, foreignKeys }
