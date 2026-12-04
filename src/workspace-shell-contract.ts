@@ -22,9 +22,21 @@ export interface WorkspaceContribution {
   entries: WorkspaceMenuEntry[]
 }
 
+/** 顶栏环境标识徽章，用于提示当前连接的数据源角色与名称。 */
+export interface WorkspaceEnvironmentBadge {
+  label: string
+  tone: 'local' | 'remote' | 'neutral'
+  href: string
+  title?: string
+}
+
 export interface WorkspaceShellService {
   /** 登记一个插件的菜单项，返回的函数用于撤销登记。 */
   register(contribution: WorkspaceContribution): () => void
+  /** 设置或清除顶栏环境徽章（数据源管理插件使用）。 */
+  setEnvironmentBadge(badge: WorkspaceEnvironmentBadge | null): void
+  /** 读取当前顶栏环境徽章。 */
+  getEnvironmentBadge(): WorkspaceEnvironmentBadge | null
   /** 顶栏、侧边栏和菜单开关脚本；`menuScript` 是当前页面取 workspace-menu.js 的地址。 */
   renderChrome(currentPath: string, menuScript: string): string
   /** 只有侧边栏，供沿用自带顶栏和菜单开关的页面使用。 */

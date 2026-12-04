@@ -3,7 +3,7 @@ import pg from 'pg'
 import type { StorageSettings } from '../storage-settings.js'
 import { failure, type State } from './store.js'
 
-export { readStorageSettings, type StorageSettings } from '../storage-settings.js'
+export { readStorageSettings, resolveEffectiveStorageConfigFile, type StorageSettings } from '../storage-settings.js'
 
 function checkState(value: State | undefined): State | undefined {
   if (value && (value.schemaVersion !== 1 || !Number.isSafeInteger(value.nextId) ||

@@ -134,6 +134,14 @@
     "./vegetation-contract": {
       "types": "./dist/vegetation-contract.d.ts",
       "default": "./dist/vegetation-contract.js"
+    },
+    "./storage-profiles": {
+      "types": "./dist/storage-profiles-plugin.d.ts",
+      "default": "./dist/storage-profiles-plugin.js"
+    },
+    "./storage-profiles-contract": {
+      "types": "./dist/storage-profiles-contract.d.ts",
+      "default": "./dist/storage-profiles-contract.js"
     }
   },
   "files": [
@@ -154,6 +162,7 @@
     "!web/device-source-panel.js",
     "!web/plugin-instance-panels.js",
     "!web/terrain",
+    "!web/storage-profiles",
     "!web/environment",
     "!web/vegetation",
     "!web/vegetation-admin-*.css",

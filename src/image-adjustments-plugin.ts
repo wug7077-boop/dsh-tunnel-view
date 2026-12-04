@@ -16,7 +16,7 @@ export interface Config { stateFile?: string; storageConfigFile?: string }
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
-  const store = await openImageAdjustmentsStore({ ...config, stateFile: config?.stateFile ?? join(home, 'data', 'image-adjustments.sqlite') })
+  const store = await openImageAdjustmentsStore({ ...config, root: ctx.root, stateFile: config?.stateFile ?? join(home, 'data', 'image-adjustments.sqlite') })
   ctx.effect(() => () => store.close())
   if (ctx.get(imageAdjustmentsService, false)) throw new Error('图像调整插件已在当前作用域装配，请勿重复挂载。')
   async function read(): Promise<ImageAdjustmentsSnapshot> {

@@ -28,7 +28,7 @@ export interface Config {
 
 export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(formalEnvironmentBindingsService, false)) throw new Error('正式场景插件已在当前作用域装配，请勿重复挂载。')
-  const store = await openFormalSceneStore(config ?? {}, () => ctx.get(containerConfigRegistryService, false))
+  const store = await openFormalSceneStore({ ...(config ?? {}), root: ctx.root }, () => ctx.get(containerConfigRegistryService, false))
   ctx.effect(() => store.close)
   const listContainers = async () => (await store.listContainers()).map(({ id, name, enabled, templateKind, revision, generation }) =>
     ({ id, name: name.replace('|', '与'), enabled, templateKind, revision, generation }))

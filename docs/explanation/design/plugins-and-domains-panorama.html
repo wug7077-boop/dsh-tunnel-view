@@ -642,7 +642,7 @@
   {
     "schemaVersion": 1,
     "packages": [
-      { "name": "dsh-tunnel-view", "version": "0.4.0", "pluginCount": 16, "contractCount": 16, "defaultBundle": ["core", "image-adjustments", "viewport-interaction", "plugin-manager", "dictionaries", "device-linkage", "device-gateway"] },
+      { "name": "dsh-tunnel-view", "version": "0.4.0", "pluginCount": 17, "contractCount": 17, "defaultBundle": ["core", "image-adjustments", "viewport-interaction", "plugin-manager", "storage-profiles", "dictionaries", "device-linkage", "device-gateway"] },
       { "name": "dsh-seedthree-renderer", "version": "1.2.0", "pluginCount": 1, "contractCount": 1, "defaultBundle": ["seedthree-renderer"] }
     ],
     "plugins": [
@@ -850,7 +850,19 @@
         "storage": "无持久化库（读取 Cordis 根注册表实时状态）",
         "channels": ["BC tunnel-scene-contributors (启停后通知大屏)"],
         "l3Domains": ["L3:pluginManager"],
-        "summary": "查看全仓 17 个插件的 Cordis 运行状态、架构双图、配置面板与诊断，执行串行热启停与依赖影响确认。"
+        "summary": "查看全仓 18 个插件的 Cordis 运行状态、架构双图、配置面板与诊断，执行串行热启停与依赖影响确认。"
+      },
+      {
+        "id": "storage-profiles", "name": "数据源管理", "entry": "dsh-tunnel-view/storage-profiles", "runtimeName": "dsh-tunnel-storage-profiles",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": [],
+        "services": ["tunnelStorageProfiles"],
+        "registries": ["tunnelWorkspaceShell (顶栏环境徽章)", "tunnelPluginDetails (配置面板与诊断)"], "guards": ["切远端库与写入远端库二次确认守卫"],
+        "pages": [], "api": ["/twin/api/storage-profiles", "/twin/storage-profiles/assets/config-panel.js"],
+        "storage": "本地 JSON storage-profiles.json + active-storage-profile.json（仅存仓库外配置文件路径，不存明文凭据）",
+        "channels": ["BC tunnel-storage-profile", "BC tunnel-workspace-navigation", "BC tunnel-scene-contributors"],
+        "l3Domains": ["L3:storageProfiles"],
+        "summary": "管理本地与远程 PostgreSQL/MinIO 数据源，提供连通与结构校验、预检热切、顶栏环境徽章、双库对账与本地↔远程双向覆盖同步。"
       },
       {
         "id": "seedthree-renderer", "name": "SeedThree 森林渲染", "entry": "dsh-seedthree-renderer", "runtimeName": "dsh-seedthree-renderer",
@@ -982,6 +994,10 @@
       { "from": "plugin-manager", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「系统管理 → 插件管理」菜单项，启停后实时重渲染最新侧栏菜单。" },
       { "from": "plugin-manager", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "聚合各在线插件登记的四 Tab 详情、配置面板地址与专属诊断。" },
 
+      { "from": "storage-profiles", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/storage-profiles 接口与配置面板静态模块。" },
+      { "from": "storage-profiles", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "设置管理台顶栏环境徽章（本地库/远程库标识）。" },
+      { "from": "storage-profiles", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记数据源管理配置面板 /twin/storage-profiles/assets/config-panel.js、脱敏摘要与运行诊断。" },
+
       { "from": "seedthree-renderer", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "packages/dsh-seedthree-renderer/src/plugin.ts", "detail": "注册受保护的版本化静态路由 /seedthree/<version>/{renderer.js,seedthree-assets/*.png}。" }
     ],
     "containerPlugins": [
@@ -1033,6 +1049,7 @@
       { "export": "dsh-tunnel-view/vegetation-contract", "source": "src/vegetation-contract.ts", "services": ["tunnelSceneVegetation"], "note": "资产/地形双源植被解析、预设、实例与容器绑定契约" },
       { "export": "dsh-tunnel-view/dialogue-workbench-contract", "source": "src/dialogue-workbench-contract.ts", "services": ["tunnelDialogueCapabilities", "tunnelDialogueWorkbench"], "note": "会话能力登记表与版本化用例评测工作台契约" },
       { "export": "dsh-tunnel-view/dictionaries-contract", "source": "src/dictionaries-contract.ts", "services": ["tunnelDictionaries"], "note": "数据字典类别、条目、摆放对象类型与订阅契约" },
+      { "export": "dsh-tunnel-view/storage-profiles-contract", "source": "src/storage-profiles-contract.ts", "services": ["tunnelStorageProfiles"], "note": "命名数据源管理、连通校验、切库热重载、双库对账与双向同步契约" },
       { "export": "dsh-seedthree-renderer/contract", "source": "packages/dsh-seedthree-renderer/src/contract.ts", "services": ["seedThreeRenderer"], "note": "独立森林渲染器版本发现与 apiMajor=1 契约" }
     ],
     "internalContracts": [
@@ -1066,6 +1083,7 @@
       { "name": "tunnelSceneVegetation", "kind": "业务服务", "provider": "vegetation", "note": "按模型版本或容器代次解析植被绑定" },
       { "name": "tunnelDialogueWorkbench", "kind": "业务服务", "provider": "dialogue-workbench", "note": "会话用例、回归集与运行证据" },
       { "name": "tunnelDictionaries", "kind": "业务服务", "provider": "dictionaries", "note": "字典类别/条目查询与变更订阅" },
+      { "name": "tunnelStorageProfiles", "kind": "业务服务", "provider": "storage-profiles", "note": "数据源清单、连通校验、热切、双库对账与本地↔远程双向同步" },
       { "name": "seedThreeRenderer", "kind": "独立渲染服务", "provider": "seedthree-renderer", "note": "版本化森林模块与贴图根地址发现" }
     ],
     "serverPluginLayers": {
@@ -1101,6 +1119,7 @@
       "L3:workbench": ["src/dialogue-workbench-plugin.ts", "src/dialogue-workbench.ts", "src/dialogue-workbench-store.ts"],
       "L3:dictionaries": ["src/dictionaries-plugin.ts", "src/dictionaries-store.ts"],
       "L3:pluginManager": ["src/plugin-manager-plugin.ts", "src/plugin-manager-catalog.ts", "src/plugin-manager-runtime.ts"],
+      "L3:storageProfiles": ["src/storage-profiles-plugin.ts", "src/storage-profiles-store.ts", "src/storage-profiles-engine.ts", "src/storage-profiles-reloader.ts"],
       "L4": ["src/index.ts", "src/legacy-bundle-plugin.ts"]
     },
     "storageTables": [
@@ -1117,10 +1136,12 @@
       { "domain": "viewport-interaction", "driver": "SQLite / PostgreSQL", "tables": ["viewport_interaction_instances", "viewport_interaction_container_bindings", "viewport_interaction_revision"], "note": "复用 L2 plugin-instance-store + 内存遥测" },
       { "domain": "vegetation", "driver": "SQLite / PostgreSQL", "tables": ["vegetation_presets", "vegetation_instances", "vegetation_models", "vegetation_instance_mesh_bindings", "vegetation_container_bindings", "vegetation_directory"], "note": "6 张规范化表，preset 外键 ON DELETE RESTRICT" },
       { "domain": "dictionaries", "driver": "JSON / PostgreSQL", "tables": ["dictionaries", "dictionary_items"], "note": "内置三类种子防删保护" },
-      { "domain": "dialogue-workbench / scene-verification", "driver": "本地文件 / :memory:", "tables": [], "note": "dialogue-workbench.json 原子写回；验证舞台使用 .lock.sqlite 与 runsDir" }
+      { "domain": "dialogue-workbench / scene-verification", "driver": "本地文件 / :memory:", "tables": [], "note": "dialogue-workbench.json 原子写回；验证舞台使用 .lock.sqlite 与 runsDir" },
+      { "domain": "storage-profiles", "driver": "本地 JSON / :memory:", "tables": [], "note": "storage-profiles.json 与 active-storage-profile.json（仅保存外部配置文件路径与元数据）" }
     ],
     "communications": [
       { "kind": "BroadcastChannel", "name": "tunnel-scene-contributors", "owner": "plugin-manager → formal-scene", "note": "插件热启停后通知大屏重建槽位贡献者订阅" },
+      { "kind": "BroadcastChannel", "name": "tunnel-storage-profile", "owner": "storage-profiles → 全工作台顶栏", "note": "切库后跨标签页即时刷新管理台顶栏环境徽章" },
       { "kind": "BroadcastChannel", "name": "tunnel-formal-space-bindings", "owner": "scene-containers → formal-scene", "note": "容器空间绑定、镜头或布局保存后刷新大屏" },
       { "kind": "BroadcastChannel", "name": "tunnel-environment", "owner": "environment → formal-scene", "note": "环境实例或容器绑定变更，大屏原地热更新" },
       { "kind": "BroadcastChannel", "name": "tunnel-terrain", "owner": "terrain → formal-scene", "note": "地形实例或版本变更，大屏按槽位重建" },

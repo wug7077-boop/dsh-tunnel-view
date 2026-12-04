@@ -6,9 +6,10 @@ import { HttpDomainError } from './domain-error.js'
 import { registerProtectedHandler, allowOrigin } from './web-resource.js'
 import type { PluginDiagnosticEvent, PluginDetailJson } from './plugin-detail-contract.js'
 import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
-export function storageFor(plugin: string, config: { stateFile?: string; storageConfigFile?: string }) {
+export function storageFor(plugin: string, config: { stateFile?: string; storageConfigFile?: string }, root?: object) {
   return {
     ...config,
+    root,
     stateFile:
       config.stateFile ??
       join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'data', plugin + '.sqlite'),

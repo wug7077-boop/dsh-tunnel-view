@@ -32,7 +32,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   const defaultName = config?.snapshotFile ? 'vegetation-' + createHash('sha256').update(config.snapshotFile).digest('hex').slice(0,16) + '.sqlite' : 'vegetation.sqlite'
   const stateFile = config?.stateFile ?? join(defaultRoot, 'data', defaultName)
   if (stateFile !== ':memory:' && !isAbsolute(stateFile)) throw new Error('vegetation.stateFile 需要绝对路径。')
-  const service = await openVegetationStore({ storageConfigFile: config?.storageConfigFile, stateFile }, file, config?.acceptanceEnablePresetIds ?? [])
+  const service = await openVegetationStore({ storageConfigFile: config?.storageConfigFile, stateFile, root: ctx.root }, file, config?.acceptanceEnablePresetIds ?? [])
   ctx.effect(() => service.close)
   registerVegetationAdminPages(ctx)
   registerVegetationVocabulary(ctx)

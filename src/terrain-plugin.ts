@@ -105,7 +105,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const type = filename.endsWith('.css') ? 'text/css' : 'application/javascript'
     return { path, body, type }
   }))
-  const store = await openTerrainStore(config)
+  const store = await openTerrainStore({ ...config, root: ctx.root })
   const stopping = new AbortController()
   const requests = new Map<IncomingMessage, Promise<void>>()
   const referenceWrites = new Set<Promise<unknown>>()

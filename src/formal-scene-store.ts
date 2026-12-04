@@ -115,10 +115,10 @@ function layout(row: Row) {
 }
 
 export async function openFormalSceneStore(config: {
-  stateFile?: string; storageConfigFile?: string; catalogFile?: string; spaceBindingsFile?: string; environmentBindingsFile?: string
+  stateFile?: string; storageConfigFile?: string; catalogFile?: string; spaceBindingsFile?: string; environmentBindingsFile?: string; root?: object
 }, registry: () => ContainerConfigRegistry | undefined) {
   const stateFile = config.stateFile ?? join(process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view'), 'data', 'formal-scene.sqlite')
-  const target = await resolvePluginStorage({ stateFile, storageConfigFile: config.storageConfigFile })
+  const target = await resolvePluginStorage({ stateFile, storageConfigFile: config.storageConfigFile, root: config.root })
   const db = await openPluginStorage(target)
   const localFile = db.localFile
   let lockPool: pg.Pool | undefined

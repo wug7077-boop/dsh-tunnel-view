@@ -82,7 +82,7 @@ async function consumeEvents(response: Response, consume: (v: Record<string, unk
   }
 }
 export async function apply(ctx: Context, config: Config = {}) {
-  const db = await openRevisionTables<{ sources: GatewaySource }>(storageFor('device-gateway', config), {
+  const db = await openRevisionTables<{ sources: GatewaySource }>(storageFor('device-gateway', config, ctx.root), {
     sources: {
       table: 'dg_sources',
       fields: {

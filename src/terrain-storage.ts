@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, mkdtemp, open, realpath, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, realpath, rename, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -7,12 +7,13 @@ import type { Readable } from 'node:stream'
 import { Client } from 'minio'
 import pg from 'pg'
 import { serializeFileWrite } from './scene-config-write.js'
-import { readStorageSettings } from './storage-settings.js'
+import { readStorageSettings, resolveEffectiveStorageConfigFile } from './storage-settings.js'
 
 export interface TerrainStorageConfig {
   storageConfigFile?: string
   stateFile?: string
   maxUploadBytes?: number
+  root?: object
 }
 
 type Param = string | number | boolean | null
@@ -39,17 +40,12 @@ function dshHome() {
 
 /** Try the configured locations in precedence order. Never mask a malformed or unreadable config. */
 export async function resolveTerrainStorageConfig(config: TerrainStorageConfig) {
-  const candidates = [config.storageConfigFile, process.env.DSH_TUNNEL_STORAGE_CONFIG, join(dshHome(), 'storage-config.json')]
-  for (const candidate of candidates) {
-    if (candidate === undefined) continue
-    if (!isAbsolute(candidate)) throw new Error('地形存储配置须使用绝对路径。')
-    try {
-      await access(candidate)
-      return candidate
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-  }
+  return resolveEffectiveStorageConfigFile({
+    root: config.root,
+    explicitFile: config.storageConfigFile,
+    ephemeral: config.stateFile === ':memory:',
+    pathErrorMessage: '地形存储配置须使用绝对路径。',
+  })
 }
 
 export async function connectTerrainStorage(config: TerrainStorageConfig): Promise<TerrainStorage> {

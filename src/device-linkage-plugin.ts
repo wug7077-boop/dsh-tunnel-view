@@ -32,7 +32,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     pulse = config.heartbeatMs ?? 15000
   if (![ttl, timeout, pulse].every((v) => Number.isSafeInteger(v) && v >= 1)) throw new Error('计时参数无效。')
   if (ctx.get(deviceDriverService, false)) throw new Error('设备联动已装配。')
-  const db = await openRevisionTables<LinkageRows>(storageFor('device-linkage', config), linkageTables)
+  const db = await openRevisionTables<LinkageRows>(storageFor('device-linkage', config, ctx.root), linkageTables)
   ctx.effect(() => () => db.close())
   const log = diagnostics(ctx, 'device-linkage', () => ({
     staleMs: ttl,

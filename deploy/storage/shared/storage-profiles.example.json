@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "activeProfileId": null,
+  "profiles": [
+    {
+      "id": "local-pg",
+      "name": "本地调试库",
+      "role": "local",
+      "mode": "postgres-minio",
+      "storageConfigFile": "/home/YOUR_USER/dsh-tunnel-view-data/storage/storage-config.local.json",
+      "description": "本机 Docker PostgreSQL (55432) + MinIO (59000)",
+      "revision": 1,
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "ecs-remote",
+      "name": "阿里云 ECS 远程库",
+      "role": "remote",
+      "mode": "postgres-minio",
+      "storageConfigFile": "/home/YOUR_USER/dsh-tunnel-view-data/storage/storage-config.ecs.json",
+      "description": "阿里云 ECS（经本机 SSH 加密隧道 15432 / 19000 访问）",
+      "revision": 1,
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "local-fallback",
+      "name": "本地内置 SQLite / 文件",
+      "role": "local",
+      "mode": "local-fallback",
+      "storageConfigFile": null,
+      "description": "离线轻量模式，不连接 PostgreSQL 与 MinIO",
+      "revision": 1,
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ]
+}
