@@ -16,7 +16,10 @@ import {
   storageProfilesService,
 } from 'dsh-tunnel-view/storage-profiles-contract'
 import {
+  areObjectsEquivalent,
   compareInventories,
+  isMultipartEtag,
+  isPlainMd5Etag,
   redactDatabaseUrl,
   redactObjectStore,
   topologicalSortTables,
@@ -267,6 +270,77 @@ test('数据源纯规则：ID 校验、凭据脱敏、外键拓扑排序与环�
   assert.equal(diff.objectStore.matchedCount, 1)
   assert.deepEqual(diff.objectStore.sourceOnly.map(x => x.key), ['b.glb'])
   assert.deepEqual(diff.objectStore.targetOnly.map(x => x.key), ['extra.glb'])
+
+  // 多段上传 ETag (-N) 与单段 MD5 ETag 核验规则
+  const plainMd5 = 'ca1452f5fb7b1717c0cc64193eb82ea2'
+  const multipartEtag = '3d0df81d25a994ba0a97896b35f2d3c4-4'
+  assert.equal(isMultipartEtag(multipartEtag), true)
+  assert.equal(isMultipartEtag(plainMd5), false)
+  assert.equal(isPlainMd5Etag(plainMd5), true)
+  assert.equal(isPlainMd5Etag(multipartEtag), false)
+
+  // 未经核验时 ETag 不同视为不一致
+  assert.equal(
+    areObjectsEquivalent(
+      { key: 'big.glb', size: 52896840, etag: multipartEtag },
+      { key: 'big.glb', size: 52896840, etag: plainMd5 },
+      false,
+      true,
+    ),
+    false,
+  )
+  // 经 contentMd5 核验一致后视为相同
+  assert.equal(
+    areObjectsEquivalent(
+      { key: 'big.glb', size: 52896840, etag: multipartEtag, contentMd5: plainMd5 },
+      { key: 'big.glb', size: 52896840, etag: plainMd5, contentMd5: plainMd5 },
+      false,
+      true,
+    ),
+    true,
+  )
+  // 经双向 sourceEtag 元数据核验一致后视为相同（双向对称）
+  assert.equal(
+    areObjectsEquivalent(
+      { key: 'huge.glb', size: 100_000_000, etag: 'aaa-7' },
+      { key: 'huge.glb', size: 100_000_000, etag: 'bbb-2', sourceEtag: 'aaa-7' },
+      false,
+      true,
+    ),
+    true,
+  )
+  assert.equal(
+    areObjectsEquivalent(
+      { key: 'huge.glb', size: 100_000_000, etag: 'bbb-2', sourceEtag: 'aaa-7' },
+      { key: 'huge.glb', size: 100_000_000, etag: 'aaa-7' },
+      false,
+      true,
+    ),
+    true,
+  )
+  // 同尺寸但 contentMd5 不同时仍判定有差异
+  assert.equal(
+    areObjectsEquivalent(
+      { key: 'big.glb', size: 52896840, etag: multipartEtag, contentMd5: '00000000000000000000000000000000' },
+      { key: 'big.glb', size: 52896840, etag: plainMd5, contentMd5: plainMd5 },
+      false,
+      true,
+    ),
+    false,
+  )
+
+  const reconciledDiff = compareInventories(
+    { id: 'local', name: '本地库', role: 'local' },
+    { id: 'remote', name: '远程库', role: 'remote' },
+    [{ name: 't1', rows: 1, maxRevision: 1, digest: 'aaa' }],
+    [{ name: 't1', rows: 1, maxRevision: 1, digest: 'aaa' }],
+    [{ key: 'big.glb', size: 52896840, etag: multipartEtag, contentMd5: plainMd5 }],
+    [{ key: 'big.glb', size: 52896840, etag: plainMd5, contentMd5: plainMd5 }],
+    false,
+  )
+  assert.equal(reconciledDiff.inSync, true)
+  assert.equal(reconciledDiff.objectStore.matchedCount, 1)
+  assert.equal(reconciledDiff.objectStore.differing.length, 0)
 })
 
 test('数据源 CRUD、凭据脱敏、预检切库、二次确认、热重载业务插件与顶栏徽章', async t => {

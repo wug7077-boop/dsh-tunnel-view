@@ -158,6 +158,33 @@ export interface ObjectRecord {
   size: number
   etag?: string | null
   sha256?: string | null
+  /** 标准化内容 MD5（单段 ETag 或从对象元数据/内容摘要核验得到），用于消除多段上传 ETag 差异 */
+  contentMd5?: string | null
+  /** 同步写入时记录的源对象 ETag（x-amz-meta-dtv-source-etag） */
+  sourceEtag?: string | null
+}
+
+export function isMultipartEtag(etag: string | null | undefined): boolean {
+  return Boolean(etag && /-\d+$/.test(etag))
+}
+
+export function isPlainMd5Etag(etag: string | null | undefined): boolean {
+  return Boolean(etag && /^[a-f0-9]{32}$/i.test(etag))
+}
+
+export function areObjectsEquivalent(
+  a: ObjectRecord,
+  b: ObjectRecord,
+  verifySha256: boolean,
+  requireEtag = false,
+): boolean {
+  if (a.size !== b.size) return false
+  if (verifySha256) return Boolean(a.sha256 && b.sha256 && a.sha256 === b.sha256)
+  if (!a.etag || !b.etag) return !requireEtag
+  if (a.etag === b.etag) return true
+  if (a.contentMd5 && b.contentMd5) return a.contentMd5.toLowerCase() === b.contentMd5.toLowerCase()
+  if ((a.sourceEtag && a.sourceEtag === b.etag) || (b.sourceEtag && b.sourceEtag === a.etag)) return true
+  return false
 }
 
 export function describeSyncDirection(
@@ -247,9 +274,7 @@ export function compareInventories(
         sourceSha256: null, targetSha256: d.sha256 ?? null,
       })
     } else if (s && d) {
-      const same = verifySha256
-        ? s.size === d.size && s.sha256 === d.sha256
-        : s.size === d.size && (!s.etag || !d.etag || s.etag === d.etag)
+      const same = areObjectsEquivalent(s, d, verifySha256, false)
       if (same) {
         matchedCount++
       } else {
