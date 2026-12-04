@@ -3,6 +3,24 @@ const toggle = document.getElementById('admin-menu-toggle')
 const layout = document.body
 let currentPage = menu.querySelector('[aria-current="page"]')
 
+const lineEngineeringPaths = new Set([
+  '/twin/line-query',
+  '/twin/segment-layout',
+  '/twin/mileage-calibration',
+  '/twin/line-diagnostics',
+])
+
+function syncLineLinks() {
+  const lineTagId = new URLSearchParams(location.search).get('lineTagId')
+  if (!lineTagId) return
+  for (const link of menu.querySelectorAll('.admin-menu-link')) {
+    const url = new URL(link.href, location.origin)
+    if (!lineEngineeringPaths.has(url.pathname)) continue
+    url.searchParams.set('lineTagId', lineTagId)
+    link.href = `${url.pathname}${url.search}${url.hash}`
+  }
+}
+
 const hashRouteToHref = [
   ['#/mesh-manager', '/twin/models#/mesh-manager'],
   ['#/meta-models', '/twin/meta-models'],
@@ -73,6 +91,7 @@ if (typeof BroadcastChannel !== 'undefined') {
       menu.replaceChildren(...fresh.childNodes)
       currentPage = menu.querySelector('[aria-current="page"]')
       markCurrent()
+      syncLineLinks()
     } catch { /* Keep the current navigation during reconnection. */ }
   }
   const storageChannel = new BroadcastChannel('tunnel-storage-profile')

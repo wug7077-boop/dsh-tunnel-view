@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { environmentService } from './scene-environment-contract.js'
 import { dialogueWorkbenchPage } from './dialogue-workbench-contract.js'
 import { dictionariesPage } from './dictionaries-contract.js'
-import type { WorkspaceMenuEntry } from './workspace-shell-contract.js'
+import type { MenuGroupId, WorkspaceMenuEntry } from './workspace-shell-contract.js'
 import { formalViewportModuleUrl } from './formal-scene-contract.js'
 import { ensureWorkspaceShell } from './workspace-shell.js'
 import { registerProtectedResource } from './web-resource.js'
@@ -81,6 +81,14 @@ const scopes: Record<Scope, ScopePages> = {
     ],
     shortcuts: [{ path: '/twin/models#/mesh-manager', title: '网格目录', group: 'asset-mgmt', order: 40 }],
   },
+}
+
+const groupTitles: Record<MenuGroupId, string> = {
+  'line-engineering': '线路工程',
+  'scene-ops': '场景运维',
+  'asset-mgmt': '资源管理',
+  'system-mgmt': '系统管理',
+  'stage-screen': '可视化大屏',
 }
 
 // 各作用域自己的脚本与样式，地址与页面模板里写的一致。
@@ -211,6 +219,7 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
   for (const page of pageRoutes) {
     const template = files.get(page.file)!.replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.route ?? page.path)
+      .replaceAll('{{admin-group}}', groupTitles[page.group] ?? '')
     ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
       .replace('{{admin-menu}}', shell.renderChrome(page.path, sharedRoute(scope, 'workspace-menu.js')))
       .replaceAll('{{admin-home}}', shell.homePath(page.path))

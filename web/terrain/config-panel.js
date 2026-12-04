@@ -12,9 +12,18 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   if (signal?.aborted) return
   const lifetime = new AbortController()
   const active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal
-  let snapshot = { models: [], versions: [], instances: [], orphans: [] }
+  let snapshot = { models: [], versions: [], instances: [], bindings: [], containers: [], orphans: [] }
   let busy = false
   let upload = null
+  const dirtyInstances = new Set()
+  const meshName = entry => typeof entry === 'string' ? entry : String(entry?.name ?? '')
+  const modelMeshes = modelId => {
+    const model = (snapshot.models || []).find(row => String(row.id) === String(modelId))
+    if (!model?.currentVersionId) return []
+    const version = (snapshot.versions || []).find(row => row.id === model.currentVersionId)
+    if (!Array.isArray(version?.meshes)) return []
+    return [...new Set(version.meshes.map(meshName).filter(Boolean))]
+  }
   const style = document.createElement('link')
   style.rel = 'stylesheet'
   style.href = new URL('./config-panel.css', import.meta.url).href
@@ -36,10 +45,15 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   }
   const request = (path, options) => requestTerrain(path, active, options)
   const render = () => {
+    dirtyInstances.clear()
     const models = snapshot.models || []
     const versions = snapshot.versions || []
+    const bindings = snapshot.bindings || []
+    const containerNames = new Map((snapshot.containers || []).map(c => [c.id, c.name || c.id]))
     const modelCards = models.map(model => {
       const current = versions.find(version => version.id === model.currentVersionId)
+      const currentMeshes = Array.isArray(current?.meshes) ? [...new Set(current.meshes.map(meshName).filter(Boolean))] : []
+      const refInstances = (snapshot.instances || []).filter(item => item.modelId === model.id)
       const rows = versions.filter(version => version.modelId === model.id).map(version => {
         const meshCount = Array.isArray(version.meshes) ? version.meshes.length : 0
         const switchButton = version.sha256 && version.id !== model.currentVersionId
@@ -51,17 +65,25 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
           ${switchButton}
         </div>`
       }).join('')
+      const meshPreview = currentMeshes.length
+        ? `<p class="terrain-muted terrain-meshes-hint">当前版本网格（${currentMeshes.length}）：${escape(currentMeshes.slice(0, 8).join('、'))}${currentMeshes.length > 8 ? ` 等 ${currentMeshes.length} 个` : ''}</p>`
+        : ''
+      const instanceHint = refInstances.length
+        ? `引用实例：${escape(refInstances.map(item => item.name).join('、'))}`
+        : '暂无地形实例引用'
       return `<article class="terrain-card">
         <div class="terrain-section-heading">
           <div><h4>${escape(model.name)}</h4>
-            <span class="terrain-muted">当前版本 ${escape(current?.version || '未发布')}</span>
+            <span class="terrain-muted">当前版本 ${escape(current?.version || '未发布')} · ${instanceHint}</span>
           </div>
           <button type="button" class="terrain-danger" data-delete="${escape(model.id)}">删除模型</button>
         </div>
+        ${meshPreview}
         <form class="terrain-inline" data-upload="${escape(model.id)}">
           <label>版本号<input name="version" required></label>
           <label>GLB 文件<input type="file" name="file" accept=".glb" required></label>
           <button>上传版本</button>
+          <button type="button" class="terrain-secondary" data-cancel-upload hidden>取消上传</button>
         </form>
         <progress aria-label="GLB 上传进度" hidden max="100" value="0"></progress>
         <div class="terrain-versions">${rows}</div>
@@ -71,6 +93,17 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       const bend = { ...defaultBend, ...item.bend }
       const options = models.map(model => `<option value="${escape(model.id)}"
         ${model.id === item.modelId ? 'selected' : ''}>${escape(model.name)}</option>`).join('')
+      const meshes = modelMeshes(item.modelId)
+      const listId = `terrain-meshes-${escape(item.id)}`
+      const datalist = `<datalist id="${listId}">${meshes.map(name => `<option value="${escape(name)}"></option>`).join('')}</datalist>`
+      const refContainers = bindings.filter(row => row.instanceId === item.id)
+      const refHtml = refContainers.length
+        ? `<div class="terrain-refs"><span class="terrain-muted">引用容器：</span>${refContainers.map(row => {
+            const name = containerNames.get(row.containerId) ?? row.containerId
+            const href = `/twin/scene-containers?container=${encodeURIComponent(row.containerId)}&tab=terrain`
+            return `<a class="terrain-ref-link" href="${escape(href)}">${escape(name)}${row.enabled ? '' : '（已停用）'}</a>`
+          }).join('')}</div>`
+        : '<div class="terrain-refs"><span class="terrain-muted">暂无场景容器绑定此实例</span></div>'
       const bendFields = [
         ['bendStart', '起始距离'], ['radius', '曲率半径'],
         ['fadeStart', '淡出起始'], ['fadeEnd', '淡出结束'],
@@ -81,15 +114,19 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
         <div class="terrain-section-heading">
           <label>实例名称<input name="name" required maxlength="255" value="${escape(item.name)}"></label>
         </div>
+        ${refHtml}
         <div class="terrain-grid">
           <label>地形模型<select name="modelId"><option value="">未选择</option>${options}</select></label>
-          <label>网格名前缀（可选）<input name="meshPattern" value="${escape(item.meshPattern || '')}" placeholder="全部网格"></label>
-          <label>位置 X, Y, Z<input name="position" value="${escape(vector(item.position))}"></label>
-          <label>旋转 X, Y, Z<input name="rotation" value="${escape(vector(item.rotation))}"></label>
+          <label>网格名前缀（可选）<input name="meshPattern" list="${listId}" value="${escape(item.meshPattern || '')}" placeholder="全部网格">${datalist}</label>
+          <label>位置 X, Y, Z（m）<input name="position" value="${escape(vector(item.position))}"></label>
+          <label>旋转 X, Y, Z（弧度 rad）<input name="rotation" value="${escape(vector(item.rotation))}"></label>
         </div>
         <h4>远距弯曲</h4>
-        <label class="terrain-check"><input type="checkbox" name="bendEnabled" ${bend.enabled ? 'checked' : ''}>启用弯曲</label>
-        <div class="terrain-grid terrain-bend">${bendFields}</div>
+        <div class="terrain-bend-head">
+          <label class="terrain-check"><input type="checkbox" name="bendEnabled" ${bend.enabled ? 'checked' : ''}>启用弯曲</label>
+          <span class="terrain-muted" data-bend-note ${bend.enabled ? 'hidden' : ''}>未启用弯曲，以下参数暂不生效</span>
+        </div>
+        <div class="terrain-grid terrain-bend${bend.enabled ? '' : ' is-inactive'}">${bendFields}</div>
         <div class="terrain-actions"><button type="button" data-copy="${escape(item.id)}">复制实例</button> <button type="button" class="terrain-danger" data-remove="${escape(item.id)}">删除实例</button> <button>保存实例</button></div>
       </form>`
     }).join('')
@@ -179,8 +216,14 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
           version: fields.get('version'),
           expectRevision: model.revision,
         })
+        const cancelButton = form.querySelector('[data-cancel-upload]')
+        if (cancelButton) cancelButton.hidden = false
         announce('正在上传地形文件…')
-        await uploadFile(reservation.uploadUrl, file, form.parentElement.querySelector('progress'))
+        try {
+          await uploadFile(reservation.uploadUrl, file, form.parentElement.querySelector('progress'))
+        } finally {
+          if (cancelButton) cancelButton.hidden = true
+        }
         announce('地形版本已上传。')
         broadcast()
       } else if (form.hasAttribute('data-new-instance')) {
@@ -211,10 +254,35 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       upload = null
     }
   }, { signal: active })
+  const markInstanceDirty = event => {
+    const form = event.target.closest('form[data-instance]')
+    if (!form) return
+    dirtyInstances.add(form.dataset.instance)
+    if (event.target.name === 'modelId') {
+      const list = form.querySelector('datalist')
+      if (list) {
+        const meshes = modelMeshes(event.target.value)
+        list.innerHTML = meshes.map(name => `<option value="${escape(name)}"></option>`).join('')
+      }
+    } else if (event.target.name === 'bendEnabled') {
+      const enabled = event.target.checked
+      form.querySelector('.terrain-bend')?.classList.toggle('is-inactive', !enabled)
+      const note = form.querySelector('[data-bend-note]')
+      if (note) note.hidden = enabled
+    }
+  }
+  container.addEventListener('input', markInstanceDirty, { signal: active })
+  container.addEventListener('change', markInstanceDirty, { signal: active })
   container.addEventListener('click', async event => {
-    const button = event.target.closest('button[data-delete], button[data-switch], button[data-refresh], button[data-copy], button[data-remove], button[data-clean]')
-    if (!button || busy) return
+    const button = event.target.closest('button[data-cancel-upload], button[data-delete], button[data-switch], button[data-refresh], button[data-copy], button[data-remove], button[data-clean]')
+    if (!button) return
+    if (button.hasAttribute('data-cancel-upload')) {
+      upload?.abort()
+      return
+    }
+    if (busy) return
     if (button.hasAttribute('data-refresh')) {
+      if (dirtyInstances.size && typeof confirm === 'function' && !confirm('当前地形实例有未保存修改，刷新将丢弃草稿，是否继续？')) return
       busy = true
       try {
         if (await refresh()) announce('')
@@ -229,6 +297,12 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     const model = snapshot.models.find(row => String(row.id) === (button.dataset.delete || button.dataset.model))
     if (button.dataset.delete && !confirm(`删除地形模型「${model.name}」及其版本？`)) return
     if (button.dataset.remove && !confirm(`删除实例「${instance.name}」？`)) return
+    if (button.dataset.switch && model) {
+      const refs = (snapshot.instances || []).filter(row => row.modelId === model.id)
+      if (refs.length && !confirm(`切换模型「${model.name}」的当前版本会影响以下地形实例及关联植被绑定：${refs.map(row => row.name).join('、')}。确认切换？`)) {
+        return
+      }
+    }
     busy = true
     try {
       if (button.dataset.copy) {
@@ -259,8 +333,15 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       busy = false
     }
   }, { signal: active })
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', event => {
+      if (dirtyInstances.size) { event.preventDefault(); event.returnValue = '' }
+    }, { signal: active })
+  }
   active.addEventListener('abort', () => { upload?.abort(); style.remove(); panel.remove() }, { once: true })
   announce('正在加载地形配置…')
   refresh().then(applied => { if (applied) announce('') }).catch(error => { if (!active.aborted) announce(`加载失败。${error.message} 请刷新配置重试。`, true) })
-  return () => lifetime.abort()
+  const dispose = () => lifetime.abort()
+  dispose.hasUnsavedChanges = () => dirtyInstances.size > 0
+  return dispose
 }
