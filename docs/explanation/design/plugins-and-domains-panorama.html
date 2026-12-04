@@ -1,0 +1,1461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>插件、服务与业务域依赖全景图 — DSH 插件装配、依赖矩阵与容器级同构</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --muted: #f1f5f9;
+      --fg: #0f172a;
+      --fg-sub: #475569;
+      --border: #e2e8f0;
+      --radius: 10px;
+      --c-core: #2563eb;
+      --c-biz: #0d9488;
+      --c-slot: #7c3aed;
+      --c-opt: #d97706;
+      --c-render: #dc2626;
+      --c-compat: #64748b;
+      --c-reg: #0284c7;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      line-height: 1.55;
+    }
+    .shell {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--muted);
+      color: #334155;
+      border: 1px solid var(--border);
+      margin-bottom: 8px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+    h2 { margin: 0; font-size: 17px; font-weight: 700; }
+    h3 { margin: 0 0 8px; font-size: 14px; font-weight: 700; }
+    .subtitle { margin: 0; font-size: 14px; color: var(--fg-sub); max-width: 980px; }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .hint { font-size: 12px; color: var(--fg-sub); }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+    .kpi {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border-left: 4px solid var(--c-core);
+    }
+    .kpi.k-biz { border-left-color: var(--c-biz); }
+    .kpi.k-slot { border-left-color: var(--c-slot); }
+    .kpi.k-opt { border-left-color: var(--c-opt); }
+    .kpi.k-render { border-left-color: var(--c-render); }
+    .kpi.k-reg { border-left-color: var(--c-reg); }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; }
+    .kpi-num { font-family: var(--mono); font-size: 13px; color: var(--fg); }
+    .kpi-desc { margin-top: 4px; font-size: 12px; color: var(--fg-sub); }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
+      gap: 18px;
+      align-items: stretch;
+    }
+    @media (max-width: 980px) {
+      .split-grid { grid-template-columns: 1fr; }
+    }
+    .svg-wrap {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow-x: auto;
+    }
+    svg.diagram { width: 100%; min-width: 660px; height: auto; display: block; user-select: none; }
+    .node-btn { cursor: pointer; transition: opacity 0.14s ease; }
+    .node-btn:hover { opacity: 0.9; }
+    .node-btn.active rect.node-frame { stroke-width: 2.6; filter: drop-shadow(0 2px 6px rgba(15,23,42,0.16)); }
+
+    .detail-box {
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .detail-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: #334155;
+      font-family: var(--mono);
+    }
+    .pill.p-req { border-color: #fecaca; background: #fef2f2; color: #b91c1c; }
+    .pill.p-opt { border-color: #bae6fd; background: #f0f9ff; color: #0369a1; }
+    .pill.p-reg { border-color: #ddd6fe; background: #f5f3ff; color: #6d28d9; }
+    .pill.p-guard { border-color: #fde68a; background: #fffbeb; color: #b45309; }
+    .pill.p-mount { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+    .pill.p-excl { border-color: #fbcfe8; background: #fdf2f8; color: #be185d; }
+    .pill.p-slot { border-color: #c4b5fd; background: #ede9fe; color: #5b21b6; }
+
+    .kv-list {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr);
+      gap: 6px 10px;
+      font-size: 12px;
+    }
+    .kv-k { color: var(--fg-sub); font-weight: 600; }
+    .kv-v { color: var(--fg); word-break: break-word; }
+
+    .file-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 175px;
+      overflow-y: auto;
+    }
+    .file-item {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 11.5px;
+      font-family: var(--mono);
+      word-break: break-all;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--muted);
+      color: #334155;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--fg);
+      color: #fff;
+      border-color: var(--fg);
+    }
+    .search-input {
+      margin-left: auto;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 12px;
+      min-width: 240px;
+      background: #fff;
+      color: var(--fg);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--fg-sub);
+    }
+    .matrix-scroll {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fff;
+    }
+    table.matrix {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 11px;
+    }
+    table.matrix th, table.matrix td {
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 4px 3px;
+      text-align: center;
+      vertical-align: middle;
+    }
+    table.matrix thead th {
+      background: var(--muted);
+      font-weight: 700;
+      color: #334155;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      min-width: 48px;
+      line-height: 1.25;
+    }
+    table.matrix thead th.col-head-group {
+      background: #e2e8f0;
+      font-size: 11px;
+      padding: 4px 6px;
+    }
+    table.matrix th.row-head {
+      text-align: left;
+      padding: 6px 9px;
+      background: var(--muted);
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      min-width: 168px;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    table.matrix thead th.corner {
+      left: 0;
+      z-index: 3;
+      text-align: left;
+      padding: 6px 9px;
+      min-width: 168px;
+    }
+    table.matrix td.self-cell {
+      background: #f8fafc;
+      color: #cbd5e1;
+      font-family: var(--mono);
+    }
+    table.matrix td.empty-cell { color: #e2e8f0; }
+    table.matrix td.has-edge { cursor: pointer; transition: background 0.12s ease; }
+    table.matrix td.has-edge:hover, table.matrix td.hl-cell { background: #eef2ff; }
+    table.matrix tr.hl-row td:not(.hl-cell):not(.selected-cell),
+    table.matrix tr.hl-row th.row-head { background: #f8fafc; }
+    table.matrix td.hl-col:not(.hl-cell):not(.selected-cell),
+    table.matrix th.hl-col { background: #f1f5f9; }
+    table.matrix td.selected-cell {
+      background: #dbeafe !important;
+      outline: 2px solid #2563eb;
+      outline-offset: -2px;
+    }
+    .edge-stack { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+    .m-chip {
+      display: inline-block;
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.35;
+      border: 1px solid transparent;
+    }
+    .m-req { background: #fee2e2; color: #b91c1c; border-color: #fca5a5; }
+    .m-opt { background: #e0f2fe; color: #0369a1; border-color: #7dd3fc; }
+    .m-reg { background: #ede9fe; color: #6d28d9; border-color: #c4b5fd; }
+    .m-guard { background: #fef3c7; color: #b45309; border-color: #fcd34d; }
+    .m-mount { background: #d1fae5; color: #047857; border-color: #6ee7b7; }
+    .m-excl { background: #fce7f3; color: #be185d; border-color: #f9a8d4; border-style: dashed; }
+
+    .inspector {
+      margin-top: 12px;
+      background: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 12.5px;
+    }
+    .inspector-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .inspector-item {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 9px 12px;
+    }
+
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    table.data-table th, table.data-table td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    table.data-table th {
+      background: var(--muted);
+      font-weight: 700;
+      color: #334155;
+      white-space: nowrap;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      background: var(--muted);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .gov-box {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 4px solid #d97706;
+      border-radius: 8px;
+      padding: 14px 16px;
+      font-size: 13px;
+    }
+    .gov-box ul { margin: 8px 0 0; padding-left: 20px; }
+    .gov-box li { margin: 4px 0; }
+    .foot { font-size: 12px; color: var(--fg-sub); text-align: right; }
+    .foot a { color: #2563eb; text-decoration: none; }
+    .foot a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="card">
+      <span class="badge">dsh-tunnel-view · 架构全景（插件、服务与业务域依赖）</span>
+      <h1>插件、服务与业务域依赖全景图</h1>
+      <p class="subtitle">
+        与 <code>non-plugin-modules-panorama.html</code>（服务端 L0～L2 + 前端/视口底座）和 <code>scripts-and-testing-panorama.html</code>（脚本与测试体系）配套，补齐整个仓库 2 个 npm 包、17 个 DSH 插件、17+4 份公共契约、25 个 Cordis 服务、15 个 L3 业务域 + 2 个 L4 组合入口、33 张 PostgreSQL 独立表与 10 条 BroadcastChannel / 3 条 SSE 的依赖全景。点击拓扑节点或依赖矩阵单元格可查看精确契约、服务名与离线降级语义。
+      </p>
+      <div class="kpis" id="kpi-strip"></div>
+    </header>
+
+    <!-- 板块一：全仓插件与业务域协作拓扑 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>一、全仓插件与业务域协作拓扑</h2>
+        <span class="hint">点击左侧任意插件或渲染包节点查看详情；L3 同层 15 个业务域严禁横向导入，跨插件仅经 L1 契约与 Cordis 服务协作</span>
+      </div>
+      <div class="split-grid">
+        <div class="svg-wrap">
+          <svg class="diagram" viewBox="0 0 760 610" role="img" aria-label="全仓插件与业务域协作拓扑图">
+            <!-- 外部 DSH 宿主 -->
+            <rect x="14" y="10" width="732" height="52" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="5 3" />
+            <text x="26" y="27" font-size="11" font-weight="700" fill="#475569">外部 DSH 宿主层（由 @deepseek-ai/dsh-host-webserver 与 DSH 对话运行时提供）</text>
+            <rect x="26" y="33" width="336" height="22" rx="5" fill="#fff" stroke="#cbd5e1" />
+            <text x="36" y="48" font-size="11" font-weight="600" fill="#1e293b">webServer（受保护 HTTP 路由与鉴权）</text>
+            <rect x="374" y="33" width="360" height="22" rx="5" fill="#fff" stroke="#cbd5e1" />
+            <text x="384" y="48" font-size="11" font-weight="600" fill="#1e293b">tools / agents（DSH 对话工具注册与回合边界）</text>
+
+            <!-- L4 组合入口 -->
+            <rect x="14" y="72" width="732" height="66" rx="8" fill="#eff6ff" stroke="#93c5fd" />
+            <text x="26" y="89" font-size="11" font-weight="700" fill="#1d4ed8">L4 组合装配入口（与下方 L3 插件按 Profile 组合；core ↔ legacy-bundle 双向互斥）</text>
+            <g class="node-btn active" data-plugin="core">
+              <rect class="node-frame" x="26" y="96" width="340" height="34" rx="6" fill="#fff" stroke="#2563eb" stroke-width="1.6" />
+              <text x="36" y="112" font-size="12" font-weight="700" fill="#1e40af">core · 线路与业务组合（L3:line + L4）</text>
+              <text x="36" y="125" font-size="10" fill="#475569">tunnelLineSnapshots · 里程标定 · 4 线路页</text>
+            </g>
+            <g class="node-btn" data-plugin="legacy-bundle">
+              <rect class="node-frame" x="394" y="96" width="340" height="34" rx="6" fill="#fff" stroke="#64748b" stroke-width="1.5" stroke-dasharray="4 2" />
+              <text x="404" y="112" font-size="12" font-weight="700" fill="#334155">legacy-bundle · 旧组合兼容（L4）</text>
+              <text x="404" y="125" font-size="10" fill="#64748b">按旧配置装配 assets / formal / verification</text>
+            </g>
+            <line x1="366" y1="113" x2="394" y2="113" stroke="#be185d" stroke-width="1.6" stroke-dasharray="3 2" />
+
+            <!-- L3 主数据与宿主 -->
+            <rect x="14" y="148" width="732" height="84" rx="8" fill="#f0fdfa" stroke="#99f6e4" />
+            <text x="26" y="165" font-size="11" font-weight="700" fill="#0f766e">L3 主数据、正式容器宿主与系统底座</text>
+            <g class="node-btn" data-plugin="assets">
+              <rect class="node-frame" x="26" y="173" width="226" height="50" rx="6" fill="#fff" stroke="#0d9488" stroke-width="1.6" />
+              <text x="36" y="190" font-size="12" font-weight="700" fill="#115e59">assets · 资产与空间管理</text>
+              <text x="36" y="205" font-size="10" fill="#475569">SceneAssets · EngObjects · Business</text>
+              <text x="36" y="217" font-size="9.5" fill="#0f766e">业务详情卡片槽位 · 装配分组 · MinIO</text>
+            </g>
+            <g class="node-btn" data-plugin="formal-scene">
+              <rect class="node-frame" x="266" y="173" width="242" height="50" rx="6" fill="#fff" stroke="#0d9488" stroke-width="1.8" />
+              <text x="276" y="190" font-size="12" font-weight="700" fill="#115e59">formal-scene · 正式场景宿主</text>
+              <text x="276" y="205" font-size="10" fill="#475569">容器目录 · 布局 · 插槽汇总 · 对话工具</text>
+              <text x="276" y="217" font-size="9.5" fill="#b91c1c">必需依赖：webServer + tunnelSceneAssets</text>
+            </g>
+            <g class="node-btn" data-plugin="plugin-manager">
+              <rect class="node-frame" x="522" y="173" width="212" height="50" rx="6" fill="#fff" stroke="#2563eb" stroke-width="1.6" />
+              <text x="532" y="190" font-size="12" font-weight="700" fill="#1e40af">plugin-manager · 插件管理</text>
+              <text x="532" y="205" font-size="10" fill="#475569">Cordis 运行态启停 · 详情四 Tab</text>
+              <text x="532" y="217" font-size="9.5" fill="#1d4ed8">消费 tunnelPluginDetails + 菜单同步</text>
+            </g>
+
+            <!-- L3 五个容器级多实例插槽插件 -->
+            <rect x="14" y="242" width="732" height="90" rx="8" fill="#f5f3ff" stroke="#c4b5fd" />
+            <text x="26" y="259" font-size="11" font-weight="700" fill="#5b21b6">L3 容器级多实例插件（5 个 100% 同构：插件配置项维护实例 + 场景容器 Tab 纯引用 + 槽位贡献者）</text>
+            <g class="node-btn" data-plugin="environment">
+              <rect class="node-frame" x="26" y="267" width="134" height="56" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.6" />
+              <text x="34" y="284" font-size="11.5" font-weight="700" fill="#4c1d95">environment</text>
+              <text x="34" y="298" font-size="10" fill="#475569">环境预设 · 序 10</text>
+              <text x="34" y="312" font-size="9.5" fill="#6d28d9">hot-update · 守卫</text>
+            </g>
+            <g class="node-btn" data-plugin="terrain">
+              <rect class="node-frame" x="169" y="267" width="134" height="56" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.6" />
+              <text x="177" y="284" font-size="11.5" font-weight="700" fill="#4c1d95">terrain</text>
+              <text x="177" y="298" font-size="10" fill="#475569">独立地形 · 序 20</text>
+              <text x="177" y="312" font-size="9.5" fill="#6d28d9">rebuild-slot · 守卫</text>
+            </g>
+            <g class="node-btn" data-plugin="image-adjustments">
+              <rect class="node-frame" x="312" y="267" width="136" height="56" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.6" />
+              <text x="320" y="284" font-size="11.5" font-weight="700" fill="#4c1d95">image-adjust.</text>
+              <text x="320" y="298" font-size="10" fill="#475569">图像调整 · 序 30</text>
+              <text x="320" y="312" font-size="9.5" fill="#6d28d9">hot-update</text>
+            </g>
+            <g class="node-btn" data-plugin="viewport-interaction">
+              <rect class="node-frame" x="457" y="267" width="136" height="56" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.6" />
+              <text x="465" y="284" font-size="11.5" font-weight="700" fill="#4c1d95">viewport-inter.</text>
+              <text x="465" y="298" font-size="10" fill="#475569">视口交互 · 序 40</text>
+              <text x="465" y="312" font-size="9.5" fill="#6d28d9">hot-update</text>
+            </g>
+            <g class="node-btn" data-plugin="vegetation">
+              <rect class="node-frame" x="602" y="267" width="132" height="56" rx="6" fill="#fff" stroke="#7c3aed" stroke-width="1.6" />
+              <text x="610" y="284" font-size="11.5" font-weight="700" fill="#4c1d95">vegetation</text>
+              <text x="610" y="298" font-size="10" fill="#475569">植被配置 · 序 40</text>
+              <text x="610" y="312" font-size="9.5" fill="#6d28d9">rebuild-slot · 双源</text>
+            </g>
+
+            <!-- L3 设备实时联动域（ADR 0005：1 核心 + 2 驱动源） -->
+            <rect x="14" y="342" width="732" height="74" rx="8" fill="#ecfdf5" stroke="#6ee7b7" />
+            <text x="26" y="359" font-size="11" font-weight="700" fill="#047857">L3 实时设备联动域（ADR 0005：核心运行时 + 可插拔驱动源；贡献视口动画槽位与业务详情卡片）</text>
+            <g class="node-btn" data-plugin="device-linkage">
+              <rect class="node-frame" x="26" y="366" width="268" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.7" />
+              <text x="36" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-linkage · 设备联动</text>
+              <text x="36" y="398" font-size="9.5" fill="#047857">tunnelDeviceDrivers · 槽位贡献 · 业务卡片 · SSE</text>
+            </g>
+            <g class="node-btn" data-plugin="device-simulator">
+              <rect class="node-frame" x="308" y="366" width="206" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.5" />
+              <text x="318" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-simulator · 设备模拟源</text>
+              <text x="318" y="398" font-size="9.5" fill="#047857">注册 simulator 驱动 · ds_sources</text>
+            </g>
+            <g class="node-btn" data-plugin="device-gateway">
+              <rect class="node-frame" x="528" y="366" width="206" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.5" />
+              <text x="538" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-gateway · 平台网关</text>
+              <text x="538" y="398" font-size="9.5" fill="#047857">注册 gateway 驱动 · HTTP/SSE · dg_sources</text>
+            </g>
+
+            <!-- L3 其他可选域 + 独立渲染包 -->
+            <rect x="14" y="426" width="504" height="74" rx="8" fill="#fffbeb" stroke="#fcd34d" />
+            <text x="26" y="443" font-size="11" font-weight="700" fill="#92400e">L3 平行验证沙箱、会话治理与枚举主数据（单例可选插件）</text>
+            <g class="node-btn" data-plugin="scene-verification">
+              <rect class="node-frame" x="26" y="450" width="156" height="42" rx="6" fill="#fff" stroke="#d97706" stroke-width="1.5" />
+              <text x="34" y="467" font-size="11.5" font-weight="700" fill="#92400e">scene-verification</text>
+              <text x="34" y="482" font-size="9.5" fill="#78350f">验证大屏 · 反向保护环境</text>
+            </g>
+            <g class="node-btn" data-plugin="dialogue-workbench">
+              <rect class="node-frame" x="190" y="450" width="164" height="42" rx="6" fill="#fff" stroke="#d97706" stroke-width="1.5" />
+              <text x="198" y="467" font-size="11.5" font-weight="700" fill="#92400e">dialogue-workbench</text>
+              <text x="198" y="482" font-size="9.5" fill="#78350f">会话用例 · 回归评测台</text>
+            </g>
+            <g class="node-btn" data-plugin="dictionaries">
+              <rect class="node-frame" x="362" y="450" width="144" height="42" rx="6" fill="#fff" stroke="#d97706" stroke-width="1.5" />
+              <text x="370" y="467" font-size="11.5" font-weight="700" fill="#92400e">dictionaries</text>
+              <text x="370" y="482" font-size="9.5" fill="#78350f">数据字典 · 订阅联动资产</text>
+            </g>
+
+            <!-- 独立渲染包 -->
+            <rect x="530" y="426" width="216" height="74" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-dasharray="5 3" />
+            <text x="540" y="443" font-size="11" font-weight="700" fill="#991b1b">独立 npm 渲染包（零主仓依赖）</text>
+            <g class="node-btn" data-plugin="seedthree-renderer">
+              <rect class="node-frame" x="540" y="450" width="196" height="42" rx="6" fill="#fff" stroke="#dc2626" stroke-width="1.6" />
+              <text x="548" y="467" font-size="11.5" font-weight="700" fill="#991b1b">seedthree-renderer</text>
+              <text x="548" y="482" font-size="9.5" fill="#7f1d1d">describe() · 20 树种 · 远卡流送</text>
+            </g>
+
+            <!-- L2 根作用域六张登记表 + L1/L0 底座 -->
+            <rect x="14" y="510" width="732" height="90" rx="8" fill="#f0f9ff" stroke="#7dd3fc" />
+            <text x="26" y="528" font-size="11" font-weight="700" fill="#0369a1">L2 根作用域六张跨插件登记表 + L1 公开契约（17+4）+ L0 纯领域（6）（详见 non-plugin-modules-panorama.html）</text>
+            <rect x="26" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="34" y="552" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelWorkspaceShell（5 菜单组）</text>
+            <rect x="264" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="272" y="552" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelPluginDetails（详情四 Tab）</text>
+            <rect x="502" y="536" width="232" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="510" y="552" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelContainerConfig（容器插槽 Tab）</text>
+            <rect x="26" y="566" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="34" y="582" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelSceneSlotContributors（大屏槽位）</text>
+            <rect x="264" y="566" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="272" y="582" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelDialogueCapabilities（会话目录）</text>
+            <rect x="502" y="566" width="232" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
+            <text x="510" y="582" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelBusinessDetailContributions（卡片）</text>
+          </svg>
+        </div>
+        <div class="detail-box" id="plugin-detail"></div>
+      </div>
+    </section>
+
+    <!-- 板块二：业务域依赖矩阵 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>二、17 个 DSH 插件 × 业务域依赖矩阵（消费方 → 被依赖方）</h2>
+        <span class="hint">行 = 消费方插件，列 = 被依赖插件 / 外部宿主 / L2 根登记表；悬停高亮行列，点击有标记的单元格或行首查看详细契约与离线降级行为</span>
+      </div>
+      <div class="toolbar" id="matrix-filters">
+        <button class="tab-btn active" data-mode="all">全部关系（插件 + 宿主 + 根登记表）</button>
+        <button class="tab-btn" data-mode="plugins">仅 17×17 插件间业务依赖</button>
+        <button class="tab-btn" data-mode="container">容器级装配与大屏槽位链</button>
+        <button class="tab-btn" data-mode="device">实时设备联动与业务卡片链</button>
+        <button class="tab-btn" data-mode="guards">反向守卫、订阅回流与组合互斥</button>
+      </div>
+      <div class="legend">
+        <strong>图例：</strong>
+        <span class="m-chip m-req">必</span> <code>inject</code> 必需强依赖
+        <span class="m-chip m-opt">选</span> 可选服务消费（离线优雅降级）
+        <span class="m-chip m-reg">登</span> 向根作用域登记表注册 / 消费
+        <span class="m-chip m-guard">守</span> 反向引用守卫 / 订阅回流
+        <span class="m-chip m-mount">装</span> L4 组合挂载子插件
+        <span class="m-chip m-excl">斥</span> 双向互斥（不可同装）
+      </div>
+      <div class="matrix-scroll">
+        <table class="matrix" id="dep-matrix"></table>
+      </div>
+      <div class="inspector" id="matrix-inspector"></div>
+    </section>
+
+    <!-- 板块三：五个容器级多实例插槽插件同构总表 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>三、容器级多实例插槽插件 100% 同构对照（5 个）</h2>
+        <span class="hint">遵循 ADR 0004：单 Fiber 托管多具名逻辑实例，插件配置项编辑参数，「场景容器」插槽 Tab 仅存实例引用与开关（注：<code>device-linkage</code> 按业务对象绑定，另通过 <code>tunnelSceneSlotContributors</code> 向正式视口贡献动画流，但不设容器插槽）</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>插件 ID</th>
+              <th>容器 Tab · 顺序</th>
+              <th>槽位刷新模式</th>
+              <th>BroadcastChannel</th>
+              <th>面板与视口扩展模块</th>
+              <th>独立存储表（PG <code>tunnel_view.*</code> / SQLite）</th>
+              <th>引用保护与孤儿清理</th>
+            </tr>
+          </thead>
+          <tbody id="container-plugins-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 板块四：全量契约、服务、L3/L4 模块、库表与通信检索表 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>四、全量插件、公共契约、Cordis 服务、L3/L4 模块、库表与通信清单（可筛选）</h2>
+        <span class="hint">与 <code>plugin-manager-catalog.ts</code>、<code>check-architecture.mjs</code> 与两份 <code>package.json</code> 机检同步</span>
+      </div>
+      <div class="toolbar" id="inventory-tabs">
+        <button class="tab-btn active" data-tab="all">全部</button>
+        <button class="tab-btn" data-tab="plugins">17 个 DSH 插件</button>
+        <button class="tab-btn" data-tab="contracts">17+4 公共契约</button>
+        <button class="tab-btn" data-tab="services">25 个 Cordis 服务</button>
+        <button class="tab-btn" data-tab="layers">L3 15 域 + L4 模块</button>
+        <button class="tab-btn" data-tab="storage">存储库表（33 PG 表）</button>
+        <button class="tab-btn" data-tab="comms">通信总线（10 BC · 3 SSE · 工具）</button>
+        <input class="search-input" id="inv-search" type="search" placeholder="按插件名、服务名、表名或路径筛选…" />
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>分类</th>
+              <th>名称 / 路径</th>
+              <th>归属与接口 / 协议</th>
+              <th>职责与边界说明</th>
+            </tr>
+          </thead>
+          <tbody id="inv-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 板块五：更新规范与机检约束 -->
+    <section class="card">
+      <div class="card-head">
+        <h2>五、全景图更新规范与机检约束</h2>
+        <span class="hint">权威落点：<code>docs/document-governance.md</code> · <code>AGENTS.md</code> · <code>test/panorama-docs.test.js</code></span>
+      </div>
+      <div class="gov-box">
+        <strong>必须同步更新本全景图（含内嵌 <code>#panorama-manifest</code>）的触发条件：</strong>
+        <ul>
+          <li><strong>插件目录与装配变动</strong>：增删 DSH 插件入口，或变更 <code>src/plugin-manager-catalog.ts</code> 中的 <code>required</code> / <code>optional</code> / <code>services</code> / <code>multiInstance</code> / <code>exclusiveWith</code>。</li>
+          <li><strong>L3 业务域、L4 入口或公开契约变动</strong>：在 <code>scripts/checks/check-architecture.mjs</code> 增删 <code>L3:*</code> / <code>L4</code> 模块，在 <code>src/management/</code> 增删文件，或在两份 <code>package.json</code> 增删 <code>*-contract</code> / <code>contract</code> 公开导出。</li>
+          <li><strong>跨插件依赖、反向守卫或通信总线变动</strong>：调整服务消费方向、容器插槽或业务卡片登记、反向引用守卫、独立库表或 BroadcastChannel / SSE 通道时同步更新依赖矩阵与清单。</li>
+          <li><strong>机检强约束</strong>：<code>test/panorama-docs.test.js</code> 已纳入 <code>npm test</code>，自动比对本页 <code>#panorama-manifest</code> 与 <code>pluginDirectory</code>、<code>check-architecture.mjs</code>（全部 L3/L4 模块及 <code>src/management/</code>）、两份 <code>package.json</code> 契约导出以及依赖矩阵边完整性；漂移将直接阻断测试。</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="foot">
+      基线文档位置：<code>docs/explanation/design/plugins-and-domains-panorama.html</code> ·
+      配套全景：<a href="non-plugin-modules-panorama.html">非插件模块全景图</a> ·
+      <a href="scripts-and-testing-panorama.html">脚本与测试体系全景图</a>
+    </div>
+  </div>
+
+  <!-- 单一事实源清单：由页面渲染与 test/panorama-docs.test.js 共同读取 -->
+  <script type="application/json" id="panorama-manifest">
+  {
+    "schemaVersion": 1,
+    "packages": [
+      { "name": "dsh-tunnel-view", "version": "0.4.0", "pluginCount": 16, "contractCount": 16, "defaultBundle": ["core", "image-adjustments", "viewport-interaction", "plugin-manager", "dictionaries", "device-linkage", "device-gateway"] },
+      { "name": "dsh-seedthree-renderer", "version": "1.2.0", "pluginCount": 1, "contractCount": 1, "defaultBundle": ["seedthree-renderer"] }
+    ],
+    "plugins": [
+      {
+        "id": "core", "name": "线路与业务组合", "entry": "dsh-tunnel-view", "runtimeName": "dsh-tunnel-view",
+        "layer": "核心", "multiInstance": false, "exclusiveWith": "legacy-bundle",
+        "required": ["webServer"], "optional": ["tunnelSceneEnvironment", "tunnelSceneAssets"],
+        "services": ["tunnelLineSnapshots"],
+        "registries": ["tunnelWorkspaceShell"], "guards": [],
+        "pages": ["/twin/line-query", "/twin/segment-layout", "/twin/mileage-calibration", "/twin/line-diagnostics"],
+        "api": ["/twin/api/lines", "/twin/api/linear-spans", "/twin/api/chainage", "/twin/api/segment-detail", "/twin/api/mileage-calibration", "/twin/api/mileage-config", "/twin/api/reference-point", "/twin/api/linear-bend-config"],
+        "storage": "SQLite / PG tunnel_view.mileage_calibrations + 只读线路快照 JSON",
+        "channels": [],
+        "l3Domains": ["L3:line"],
+        "summary": "加载线路快照与里程标定（全局物理坐标系单一事实源），并按 Profile 的 modules 字段委托 legacy-bundle 装配旧组合。"
+      },
+      {
+        "id": "legacy-bundle", "name": "旧组合兼容", "entry": "dsh-tunnel-view/legacy-bundle", "runtimeName": "dsh-tunnel-view-legacy-bundle",
+        "layer": "兼容", "multiInstance": false, "exclusiveWith": "core",
+        "required": ["webServer"], "optional": ["tunnelSceneEnvironment", "tunnelSceneAssets"],
+        "services": [],
+        "registries": [], "guards": ["environment.registerReferenceProvider (离线舞台目录)"],
+        "pages": [], "api": [],
+        "storage": "无独立存储（透传子插件配置）",
+        "channels": [],
+        "l3Domains": [],
+        "summary": "兼容旧 Profile 的资产、正式场景与验证组合壳（不含线路域），与 core 双向互斥。"
+      },
+      {
+        "id": "assets", "name": "资产与空间管理", "entry": "dsh-tunnel-view/assets", "runtimeName": "dsh-tunnel-assets",
+        "layer": "业务", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelLineSnapshots", "tunnelDictionaries"],
+        "services": ["tunnelSceneAssets", "tunnelEngineeringObjects", "tunnelEngineeringBusiness"],
+        "registries": ["tunnelWorkspaceShell", "tunnelBusinessDetailContributions (托管业务详情卡片路由)"], "guards": ["dictionaries.subscribe (字典变更触发业务事件流)"],
+        "pages": ["/twin/meta-models", "/twin/models", "/twin/tags", "/twin/assembly-management", "/twin/models#/mesh-manager"],
+        "api": ["/twin/api/meta-models", "/twin/api/models", "/twin/api/model-versions", "/twin/api/tags", "/twin/api/spaces", "/twin/api/engineering-objects", "/twin/api/business-objects", "/twin/api/assembly-groupings"],
+        "storage": "PG tunnel_view.catalog (单行JSONB+咨询锁) / business_instances / business_types / business_placement_types / assembly_groupings + MinIO",
+        "channels": ["SSE /twin/api/business-objects/events"],
+        "l3Domains": ["L3:assets"],
+        "summary": "管理元模型、模型版本、Mesh、空间树、摆放、工程对象、装配分组与业务实例，并托管业务详情扩展卡片聚合。"
+      },
+      {
+        "id": "formal-scene", "name": "正式场景", "entry": "dsh-tunnel-view/formal-scene", "runtimeName": "dsh-tunnel-formal-scene",
+        "layer": "业务", "multiInstance": false,
+        "required": ["webServer", "tunnelSceneAssets"],
+        "optional": ["tunnelTerrain", "tunnelSceneEnvironment", "tunnelSceneVegetation", "tunnelImageAdjustments", "tunnelViewportInteraction", "seedThreeRenderer", "tools", "agents", "tunnelEngineeringObjects", "tunnelLineSnapshots"],
+        "services": ["tunnelFormalContainerDirectory", "tunnelFormalEnvironmentBindings", "tunnelDialogueCapabilities"],
+        "registries": ["tunnelWorkspaceShell", "tunnelContainerConfig (消费)", "tunnelSceneSlotContributors (消费)", "tunnelDialogueCapabilities (登记 tw_assembly_view)"],
+        "guards": [],
+        "pages": ["/twin/scene-containers", "/twin/scene-overview", "/twin/scene-triple", "/twin/scene"],
+        "api": ["/twin/api/formal-scene", "/twin/api/formal-scene/containers", "/twin/api/formal-scene/layouts", "/twin/api/formal-scene/contributors", "/twin/api/formal-scene/container-slots", "/twin/api/formal-scene/client"],
+        "storage": "SQLite / PG tunnel_view.scene_containers / scene_layouts / scene_directory_state",
+        "channels": ["BC tunnel-formal-space-bindings", "BC tunnel-scene-contributors (监听)", "SSE /twin/api/formal-scene/client", "DSH tool tw_assembly_view"],
+        "l3Domains": ["L3:formal"],
+        "summary": "正式容器、镜头、空间微调与大屏布局宿主；聚合容器配置插槽与槽位贡献者（含设备实时视口扩展），并向 DSH 对话注册视口控制工具。"
+      },
+      {
+        "id": "scene-verification", "name": "场景验证", "entry": "dsh-tunnel-view/scene-verification", "runtimeName": "dsh-tunnel-scene-verification",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelSceneEnvironment"],
+        "services": ["tunnelSceneStageCatalog"],
+        "registries": ["tunnelWorkspaceShell"], "guards": ["environment.registerReferenceProvider (验证容器引用保护)"],
+        "pages": ["/twin/scene-verification", "/twin/scene-stage"],
+        "api": ["/twin/api/scene-verification/", "/twin/api/scene-stage"],
+        "storage": "只读基线 JSON + 舞台 catalogFile/editableCatalogFile (.lock.sqlite) + runsDir 不可变回执",
+        "channels": [],
+        "l3Domains": ["L3:verification"],
+        "summary": "与正式场景隔离的单模型验证与验证大屏沙箱，记录不可变首帧与聚焦回执，反向保护环境预设引用。"
+      },
+      {
+        "id": "environment", "name": "环境预设", "entry": "dsh-tunnel-view/environment", "runtimeName": "dsh-tunnel-view-environment",
+        "layer": "可选", "multiInstance": true,
+        "required": [], "optional": ["webServer", "tunnelFormalContainerDirectory"],
+        "services": ["tunnelSceneEnvironment"],
+        "registries": ["tunnelPluginDetails", "tunnelContainerConfig (序10)", "tunnelSceneSlotContributors (hot-update)"],
+        "guards": ["提供 registerReferenceProvider 反向引用守卫协议"],
+        "pages": [], "api": ["/twin/api/environment-presets"],
+        "storage": "SQLite / PG tunnel_view.environment_instances / environment_container_bindings / environment_binding_versions / environment_binding_directory / environment_migrations / environment_stage_sources / environment_pending_formal",
+        "channels": ["BC tunnel-environment"],
+        "l3Domains": ["L3:environment"],
+        "summary": "托管灯光、阴影、雾、云、天空、风场与环境声逻辑实例；可无 webServer 装配，删除预设前检查所有在线与离线反向引用。"
+      },
+      {
+        "id": "terrain", "name": "地形", "entry": "dsh-tunnel-view/terrain", "runtimeName": "dsh-tunnel-terrain",
+        "layer": "可选", "multiInstance": true,
+        "required": ["webServer"], "optional": ["tunnelFormalContainerDirectory"],
+        "services": ["tunnelTerrain"],
+        "registries": ["tunnelPluginDetails", "tunnelContainerConfig (序20)", "tunnelSceneSlotContributors (rebuild-slot)"],
+        "guards": ["提供 registerReferenceGuard 删除守卫协议"],
+        "pages": [], "api": ["/twin/api/terrain", "/twin/terrain/assets/viewport-extension.js", "/twin/terrain/assets/config-panel.js", "/twin/terrain/assets/container-panel.js"],
+        "storage": "SQLite / PG tunnel_view.terrain_models / terrain_versions / terrain_instances / terrain_container_bindings + 本地/MinIO terrain/*.glb",
+        "channels": ["BC tunnel-terrain"],
+        "l3Domains": ["L3:terrain"],
+        "summary": "管理共享地形 GLB 版本库与具名地形实例（位姿 + 远距弯曲），向正式视口注入独立地形扩展与逐面元数据。"
+      },
+      {
+        "id": "image-adjustments", "name": "图像调整", "entry": "dsh-tunnel-view/image-adjustments", "runtimeName": "dsh-tunnel-image-adjustments",
+        "layer": "可选", "multiInstance": true,
+        "required": ["webServer"], "optional": ["tunnelFormalContainerDirectory"],
+        "services": ["tunnelImageAdjustments"],
+        "registries": ["tunnelPluginDetails", "tunnelContainerConfig (序30)", "tunnelSceneSlotContributors (hot-update)"],
+        "guards": [],
+        "pages": [], "api": ["/twin/api/image-adjustments", "/twin/api/image-adjustments/instances", "/twin/api/image-adjustments/bindings/:containerId"],
+        "storage": "SQLite / PG tunnel_view.image_adjustment_instances / image_adjustment_container_bindings / image_adjustment_revision",
+        "channels": ["BC tunnel-image-adjustments"],
+        "l3Domains": ["L3:imageAdjustments"],
+        "summary": "维护 SMAA 抗锯齿与 Bloom 辉光画质实例，通过容器插槽与热更新向正式视口供数。"
+      },
+      {
+        "id": "device-linkage", "name": "设备联动", "entry": "dsh-tunnel-view/device-linkage", "runtimeName": "dsh-tunnel-device-linkage",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelEngineeringBusiness", "tunnelEngineeringObjects", "tunnelSceneAssets", "tunnelFormalContainerDirectory"],
+        "services": ["tunnelDeviceDrivers"],
+        "registries": ["tunnelWorkspaceShell", "tunnelPluginDetails", "tunnelSceneSlotContributors (hot-update · modelExtension)", "tunnelBusinessDetailContributions (物理实时状态卡片)"],
+        "guards": ["engineeringBusiness.subscribe (业务变更自动重校验设备绑定)"],
+        "pages": ["/twin/device-linkage"], "api": ["/twin/api/device-runtime"],
+        "storage": "SQLite / PG tunnel_view.dl_devices / dl_endpoints / dl_bindings / dl_role_maps (经 L2 revision-table)",
+        "channels": ["BC tunnel-device-linkage", "SSE GET /twin/api/device-runtime/stream"],
+        "l3Domains": ["L3:deviceLinkage"],
+        "summary": "管理逻辑设备、端点、业务绑定与动作角色映射，提供设备命令去重与回执机，并向正式视口贡献实时动作扩展、向装配管理贡献状态卡片。"
+      },
+      {
+        "id": "device-simulator", "name": "设备模拟源", "entry": "dsh-tunnel-view/device-simulator", "runtimeName": "dsh-tunnel-device-simulator",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelDeviceDrivers"],
+        "services": [],
+        "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 simulator 驱动工厂"],
+        "pages": [], "api": ["/twin/api/device-simulator"],
+        "storage": "SQLite / PG tunnel_view.ds_sources (经 L2 revision-table)",
+        "channels": [],
+        "l3Domains": ["L3:deviceSimulator"],
+        "summary": "维护模拟设备种子与回执延迟策略，在设备联动上线时注册 simulator 驱动，用于离线联调与回归验证。"
+      },
+      {
+        "id": "device-gateway", "name": "平台网关", "entry": "dsh-tunnel-view/device-gateway", "runtimeName": "dsh-tunnel-device-gateway",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelDeviceDrivers"],
+        "services": [],
+        "registries": ["tunnelPluginDetails (脱敏凭据配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 gateway 驱动工厂"],
+        "pages": [], "api": ["/twin/api/device-gateway"],
+        "storage": "SQLite / PG tunnel_view.dg_sources (经 L2 revision-table)",
+        "channels": [],
+        "l3Domains": ["L3:deviceGateway"],
+        "summary": "通过认证 HTTPS/本机 HTTP 与 SSE 对接外部物联网平台网关，凭据按环境变量引用脱敏展示。"
+      },
+      {
+        "id": "viewport-interaction", "name": "视口交互", "entry": "dsh-tunnel-view/viewport-interaction", "runtimeName": "dsh-tunnel-viewport-interaction",
+        "layer": "可选", "multiInstance": true,
+        "required": ["webServer"], "optional": ["tunnelFormalContainerDirectory", "tunnelEngineeringObjects", "tunnelSceneAssets"],
+        "services": ["tunnelViewportInteraction"],
+        "registries": ["tunnelPluginDetails", "tunnelContainerConfig (序40)", "tunnelSceneSlotContributors (hot-update)"],
+        "guards": [],
+        "pages": [], "api": ["/twin/api/viewport-interaction", "/twin/api/viewport-interaction/instances", "/twin/api/viewport-interaction/bindings/:containerId", "/twin/viewport-interaction/assets/viewport-extension.js", "/twin/viewport-interaction/assets/config-panel.js"],
+        "storage": "SQLite / PG tunnel_view.viewport_interaction_instances / viewport_interaction_container_bindings / viewport_interaction_revision + 内存200条遥测",
+        "channels": ["BC tunnel-viewport-interaction"],
+        "l3Domains": ["L3:viewportInteraction"],
+        "summary": "维护正式视口拾取排除、选中颗粒度与双击聚焦策略实例，按需提供浏览器拾取扩展与实时调试日志。"
+      },
+      {
+        "id": "vegetation", "name": "植被配置", "entry": "dsh-tunnel-view/vegetation", "runtimeName": "dsh-tunnel-vegetation",
+        "layer": "可选", "multiInstance": true,
+        "required": ["webServer"], "optional": ["tunnelSceneAssets", "tunnelTerrain", "seedThreeRenderer", "tunnelFormalContainerDirectory"],
+        "services": ["tunnelSceneVegetation"],
+        "registries": ["tunnelPluginDetails", "tunnelContainerConfig (序40)", "tunnelSceneSlotContributors (rebuild-slot)"],
+        "guards": ["terrain.registerReferenceGuard (阻止删除仍有植被绑定的地形模型)"],
+        "pages": [], "api": ["/twin/api/vegetation", "/twin/api/vegetation/overview", "/twin/api/vegetation/presets", "/twin/api/vegetation/instances", "/twin/api/vegetation/instances/:id/meshes", "/twin/api/vegetation/instances/:id/bindings/batch", "/twin/api/vegetation/containers", "/twin/api/vegetation/orphans/cleanup", "/twin/vegetation/assets/config-panel.js", "/twin/vegetation/assets/container-panel.js"],
+        "storage": "SQLite / PG tunnel_view.vegetation_presets / vegetation_instances / vegetation_models / vegetation_instance_mesh_bindings / vegetation_container_bindings / vegetation_directory",
+        "channels": ["BC tunnel-vegetation", "BC twin-stage-seedthree-far-card", "BC twin-stage-seedthree-outer-ring"],
+        "l3Domains": ["L3:vegetation"],
+        "summary": "共享 60+ 参数植被预设库 + 具名植被实例（按资产/地形双源逐面绑定）+ 容器纯引用插槽，已完成 100% 容器级同构。"
+      },
+      {
+        "id": "dialogue-workbench", "name": "会话能力工作台", "entry": "dsh-tunnel-view/dialogue-workbench", "runtimeName": "dsh-tunnel-dialogue-workbench",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": ["tunnelEngineeringObjects"],
+        "services": ["tunnelDialogueWorkbench", "tunnelDialogueCapabilities"],
+        "registries": ["tunnelWorkspaceShell", "tunnelDialogueCapabilities (聚合消费)"],
+        "guards": [],
+        "pages": ["/twin/dialogue-workbench"], "api": ["/twin/api/dialogue-workbench"],
+        "storage": "本地 JSON dialogue-workbench.json / :memory:（对接隔离 dialogue:runner）",
+        "channels": [],
+        "l3Domains": ["L3:workbench"],
+        "summary": "汇总各插件登记的会话能力目录，管理版本化用例、回归集与隔离运行器逐轮证据。"
+      },
+      {
+        "id": "dictionaries", "name": "数据字典", "entry": "dsh-tunnel-view/dictionaries", "runtimeName": "dsh-tunnel-dictionaries",
+        "layer": "可选", "multiInstance": false,
+        "required": ["webServer"], "optional": [],
+        "services": ["tunnelDictionaries"],
+        "registries": ["tunnelWorkspaceShell"], "guards": ["提供 subscribe 变更通知（供 assets 刷新业务类型候选）"],
+        "pages": ["/twin/dictionaries"], "api": ["/twin/api/dictionaries"],
+        "storage": "本地 JSON dictionaries.json / PG tunnel_view.dictionaries / dictionary_items",
+        "channels": [],
+        "l3Domains": ["L3:dictionaries"],
+        "summary": "维护系统级字典类别与条目（内置顶层/设备/设施构件三类种子），经只读服务向资产域提供对象类型候选。"
+      },
+      {
+        "id": "plugin-manager", "name": "插件管理", "entry": "dsh-tunnel-view/plugin-manager", "runtimeName": "dsh-tunnel-plugin-manager",
+        "layer": "核心", "multiInstance": false,
+        "required": ["webServer"], "optional": [],
+        "services": ["tunnelPluginDetails"],
+        "registries": ["tunnelWorkspaceShell", "tunnelPluginDetails (聚合消费)"],
+        "guards": [],
+        "pages": ["/twin/plugins"], "api": ["/twin/api/plugins"],
+        "storage": "无持久化库（读取 Cordis 根注册表实时状态）",
+        "channels": ["BC tunnel-scene-contributors (启停后通知大屏)"],
+        "l3Domains": ["L3:pluginManager"],
+        "summary": "查看全仓 17 个插件的 Cordis 运行状态、架构双图、配置面板与诊断，执行串行热启停与依赖影响确认。"
+      },
+      {
+        "id": "seedthree-renderer", "name": "SeedThree 森林渲染", "entry": "dsh-seedthree-renderer", "runtimeName": "dsh-seedthree-renderer",
+        "layer": "独立渲染", "multiInstance": false,
+        "required": ["webServer"], "optional": [],
+        "services": ["seedThreeRenderer"],
+        "registries": [], "guards": [],
+        "pages": [], "api": ["/seedthree/<version>/"],
+        "storage": "无持久化库（独立 npm 包静态版本化 ESM 与贴图 PNG）",
+        "channels": [],
+        "l3Domains": [],
+        "summary": "独立打包发行的森林 WebGL 渲染运行时（20 树种、近中远卡流送、显存预算、5 套地表着色器），与主仓零源码耦合。"
+      }
+    ],
+    "externalTargets": [
+      { "id": "host:webServer", "short": "webSrv", "name": "宿主 WebServer", "group": "host" },
+      { "id": "host:dialogue", "short": "tools", "name": "DSH 对话运行时", "group": "host" },
+      { "id": "reg:shell", "short": "Shell", "name": "tunnelWorkspaceShell", "group": "registry" },
+      { "id": "reg:detail", "short": "Detail", "name": "tunnelPluginDetails", "group": "registry" },
+      { "id": "reg:container", "short": "容器Tab", "name": "tunnelContainerConfig", "group": "registry" },
+      { "id": "reg:slot", "short": "大屏槽位", "name": "tunnelSceneSlotContributors", "group": "registry" },
+      { "id": "reg:dialogueCap", "short": "会话目录", "name": "tunnelDialogueCapabilities", "group": "registry" },
+      { "id": "reg:businessDetail", "short": "业务卡片", "name": "tunnelBusinessDetailContributions", "group": "registry" }
+    ],
+    "dependencyEdges": [
+      { "from": "core", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册线路 4 页、/twin/api/lines 等 8 组受保护接口与里程标定写接口。" },
+      { "from": "core", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记主工作台首页（primary）与「线路工程」菜单分组。" },
+      { "from": "core", "to": "legacy-bundle", "kind": "exclusive", "service": "claimAssembly", "contract": "src/legacy-bundle-plugin.ts", "detail": "同作用域与 legacy-bundle 双向互斥，避免重复挂载组合子插件。" },
+      { "from": "core", "to": "assets", "kind": "mount", "service": "tunnelSceneAssets", "contract": "src/scene-assets-contract.ts", "detail": "当 Profile 未设 modules.assets=false 时，委托 legacy-bundle 组合挂载资产插件，并可选检查 tunnelSceneAssets。" },
+      { "from": "core", "to": "formal-scene", "kind": "mount", "service": "legacy-bundle", "contract": "src/legacy-bundle-plugin.ts", "detail": "当 Profile 未设 modules.formal=false 时，组合挂载正式场景插件。" },
+      { "from": "core", "to": "scene-verification", "kind": "mount", "service": "legacy-bundle", "contract": "src/legacy-bundle-plugin.ts", "detail": "当配置了 sceneVerification 或 sceneStage 时，组合挂载验证插件。" },
+      { "from": "core", "to": "environment", "kind": "optional", "service": "tunnelSceneEnvironment", "contract": "src/scene-environment-contract.ts", "detail": "管理页模板探测环境服务是否在线；旧组合模式下向环境插件登记离线验证舞台引用守卫与历史迁移。" },
+
+      { "from": "legacy-bundle", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "组合装配必需的宿主 WebServer。" },
+      { "from": "legacy-bundle", "to": "core", "kind": "exclusive", "service": "claimAssembly", "contract": "src/legacy-bundle-plugin.ts", "detail": "与主插件 core 双向互斥。" },
+      { "from": "legacy-bundle", "to": "assets", "kind": "mount", "service": "tunnelSceneAssets", "contract": "src/scene-assets-contract.ts", "detail": "按旧配置挂载资产子插件，并在挂载正式场景前检查 tunnelSceneAssets。" },
+      { "from": "legacy-bundle", "to": "formal-scene", "kind": "mount", "service": "legacyFormal", "contract": "src/legacy-bundle-plugin.ts", "detail": "按旧配置挂载正式场景子插件。" },
+      { "from": "legacy-bundle", "to": "scene-verification", "kind": "mount", "service": "legacyVerification", "contract": "src/legacy-bundle-plugin.ts", "detail": "按旧配置挂载场景验证子插件。" },
+      { "from": "legacy-bundle", "to": "environment", "kind": "guard", "service": "tunnelSceneEnvironment", "contract": "src/scene-environment-contract.ts", "detail": "通过 registerReferenceProvider 登记离线舞台预设引用保护，并在正式场景离线时完成历史环境绑定迁移。" },
+
+      { "from": "assets", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册资产管理 5 路由与 8 组受保护 API（含模型流式上传下载与业务 SSE）。" },
+      { "from": "assets", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「资源管理」菜单分组（元模型、模型、空间与对象、装配管理、网格目录）。" },
+      { "from": "assets", "to": "reg:businessDetail", "kind": "registry", "service": "tunnelBusinessDetailContributions", "contract": "src/business-detail-contract.ts", "detail": "注册业务详情卡片聚合路由，供装配管理页展示其他插件（如设备联动）的实时状态卡片。" },
+      { "from": "assets", "to": "core", "kind": "optional", "service": "tunnelLineSnapshots", "contract": "src/line-snapshots-contract.ts", "detail": "可选读取线路快照与实时里程标定，用于按桩号定位摆放与工程段序；离线时退回坐标定位。" },
+      { "from": "assets", "to": "dictionaries", "kind": "guard", "service": "tunnelDictionaries", "contract": "src/dictionaries-contract.ts", "detail": "可选消费并订阅字典变更，把启用条目同步为业务对象类型候选并广播 SSE；离线时退回自有类型表。" },
+
+      { "from": "formal-scene", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册场景容器页、全线大屏/作业三屏及全部 /twin/api/formal-scene 路由。" },
+      { "from": "formal-scene", "to": "assets", "kind": "required", "service": "tunnelSceneAssets", "contract": "src/scene-assets-contract.ts", "detail": "强依赖：解析每个正式容器命中的空间、摆放与工程模型资产清单。" },
+      { "from": "formal-scene", "to": "assets", "kind": "optional", "service": "tunnelEngineeringObjects", "contract": "src/engineering-objects-contract.ts", "detail": "供 tw_assembly_view 对话工具展开单体/线路/段/摆放成员。" },
+      { "from": "formal-scene", "to": "core", "kind": "optional", "service": "tunnelLineSnapshots", "contract": "src/line-snapshots-contract.ts", "detail": "供 tw_assembly_view 解析 ZK/YK 工程桩号并定位重叠段。" },
+      { "from": "formal-scene", "to": "host:dialogue", "kind": "optional", "service": "tools / agents", "contract": "src/dsh-dialogue-contract.ts", "detail": "可选向 DSH 工具表注册 tw_assembly_view，并借助 agents.turnBoundaryOf 防同回合续办重放。" },
+      { "from": "formal-scene", "to": "environment", "kind": "optional", "service": "tunnelSceneEnvironment", "contract": "src/scene-environment-contract.ts", "detail": "迁移历史环境绑定、代理环境声音频与预设目录读取；大屏运行时经槽位贡献获取环境。" },
+      { "from": "formal-scene", "to": "terrain", "kind": "optional", "service": "tunnelTerrain", "contract": "src/terrain-contract.ts", "detail": "大屏布局经 tunnelSceneSlotContributors 汇总每格地形几何、弯曲参数与扩展 URL。" },
+      { "from": "formal-scene", "to": "image-adjustments", "kind": "optional", "service": "tunnelImageAdjustments", "contract": "src/image-adjustments-contract.ts", "detail": "大屏布局经 tunnelSceneSlotContributors 汇总每格 SMAA/Bloom 快照。" },
+      { "from": "formal-scene", "to": "viewport-interaction", "kind": "optional", "service": "tunnelViewportInteraction", "contract": "src/viewport-interaction-contract.ts", "detail": "大屏布局经 tunnelSceneSlotContributors 汇总每格拾取/聚焦策略与扩展模块。" },
+      { "from": "formal-scene", "to": "vegetation", "kind": "optional", "service": "tunnelSceneVegetation", "contract": "src/vegetation-contract.ts", "detail": "预览与正式大屏按容器代次调用 resolveForContainer 获取资产与地形双源植被绑定，并结合槽位贡献指纹。" },
+      { "from": "formal-scene", "to": "seedthree-renderer", "kind": "optional", "service": "seedThreeRenderer", "contract": "packages/dsh-seedthree-renderer/src/contract.ts", "detail": "经 L2 vegetation-renderer.ts 发现兼容主版本（apiMajor=1）的森林模块与贴图根 URL，未装配时返回 null 优雅降级。" },
+      { "from": "formal-scene", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「场景容器」菜单以及「可视化大屏」组下的全线大屏/作业三屏。" },
+      { "from": "formal-scene", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "消费所有在线容器插件登记的 Tab 插槽，并在删除容器落墓碑后触发幂等清理。" },
+      { "from": "formal-scene", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "大屏装配器并行调用所有已登记槽位贡献者的 resolveForLayout（含 5 容器插件与 device-linkage 实时扩展）。" },
+      { "from": "formal-scene", "to": "reg:dialogueCap", "kind": "registry", "service": "tunnelDialogueCapabilities", "contract": "src/dialogue-workbench-contract.ts", "detail": "向能力目录登记 tw_assembly_view 的选中/聚焦例句与依赖声明。" },
+
+      { "from": "scene-verification", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册单模型验证页、验证大屏页及验证运行与舞台 API。" },
+      { "from": "scene-verification", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「场景验证」与「场景大屏」菜单项。" },
+      { "from": "scene-verification", "to": "environment", "kind": "optional", "service": "tunnelSceneEnvironment", "contract": "src/scene-environment-contract.ts", "detail": "可选消费环境预设用于单模型验证与舞台对照；离线时退回基础照明。" },
+      { "from": "scene-verification", "to": "environment", "kind": "guard", "service": "registerReferenceProvider", "contract": "src/scene-environment-contract.ts", "detail": "向环境服务注册舞台容器的反向引用提供方，防止删除仍被验证容器引用的预设。" },
+
+      { "from": "environment", "to": "host:webServer", "kind": "optional", "service": "webServer", "contract": "src/web-resource.ts", "detail": "可选依赖：在线时注册管理接口、面板静态资源与旧页 302 跳转；无 webServer 时仍可纯服务运行。" },
+      { "from": "environment", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "保存容器绑定与清理孤儿前实时校验容器存在性并获取写锁围栏。" },
+      { "from": "environment", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记环境预设业务配置面板 panelModuleUrl。" },
+      { "from": "environment", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "向「场景容器」贡献「环境」Tab（order=10）、绑定摘要与墓碑清理。" },
+      { "from": "environment", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记环境槽位贡献者（hot-update，频道 tunnel-environment）。" },
+
+      { "from": "terrain", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册地形管理 API、GLB 上传下载路由及面板/视口扩展模块。" },
+      { "from": "terrain", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "保存容器绑定与清理孤儿绑定前实时核对正式容器目录；离线时仍可维护模型与实例。" },
+      { "from": "terrain", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记地形专属架构图、配置面板与 200 条遥测诊断。" },
+      { "from": "terrain", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "向「场景容器」贡献「地形」Tab（order=20）、绑定摘要与墓碑清理。" },
+      { "from": "terrain", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记地形槽位贡献者（rebuild-slot，频道 tunnel-terrain），向槽位追加 assetSource=terrain 几何与弯曲扩展。" },
+
+      { "from": "image-adjustments", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册画质实例与绑定 CRUD 接口、旧页 302 跳转及面板静态资源。" },
+      { "from": "image-adjustments", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "经 L2 plugin-instance-management 校验容器存在性与清理孤儿绑定。" },
+      { "from": "image-adjustments", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记画质配置面板 panelModuleUrl。" },
+      { "from": "image-adjustments", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "向「场景容器」贡献「图像调整」Tab（order=30）、绑定摘要与墓碑清理。" },
+      { "from": "image-adjustments", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记画质槽位贡献者（hot-update，频道 tunnel-image-adjustments）。" },
+
+      { "from": "device-linkage", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册设备联动工作台页、/twin/api/device-runtime（CRUD/命令/回执/SSE）与视口扩展模块。" },
+      { "from": "device-linkage", "to": "assets", "kind": "optional", "service": "tunnelEngineeringBusiness / Objects / SceneAssets", "contract": "src/engineering-objects-contract.ts", "detail": "读取业务实例、摆放与元模型模块快照，用于校验设备绑定、确认动作角色与生成 3D 动作计划。" },
+      { "from": "device-linkage", "to": "assets", "kind": "guard", "service": "tunnelEngineeringBusiness.subscribe", "contract": "src/engineering-objects-contract.ts", "detail": "订阅业务实例与摆放变更，自动重算设备绑定有效性并推送 SSE 刷新。" },
+      { "from": "device-linkage", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "按布局/容器与代次解析场景成员摆放 ID（readMembers），限定 scene 视图 SSE 推送范围。" },
+      { "from": "device-linkage", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「设备联动」工作台页面（/twin/device-linkage）。" },
+      { "from": "device-linkage", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "经 device-plugin-support 登记运行诊断（超时、活跃流数与事件日志）。" },
+      { "from": "device-linkage", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记设备联动槽位贡献者（hot-update，频道 tunnel-device-linkage，附 modelExtension 视口动作扩展与 SSE 地址）。" },
+      { "from": "device-linkage", "to": "reg:businessDetail", "kind": "registry", "service": "tunnelBusinessDetailContributions", "contract": "src/business-detail-contract.ts", "detail": "向装配管理业务详情页贡献「物理实时状态」卡片（端点、来源、质量与深链）。" },
+
+      { "from": "device-simulator", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-simulator 模拟源管理接口与配置面板模块。" },
+      { "from": "device-simulator", "to": "device-linkage", "kind": "guard", "service": "tunnelDeviceDrivers", "contract": "src/device-runtime-contract.ts", "detail": "向设备联动注册 simulator 驱动工厂；变更源配置时经 changeSource 串行切换会话；联动离线时独立保存模拟源。" },
+      { "from": "device-simulator", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记模拟源配置面板 /twin/device-simulator/assets/config-panel.js 与诊断。" },
+
+      { "from": "device-gateway", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-gateway 网关源管理接口与配置面板模块。" },
+      { "from": "device-gateway", "to": "device-linkage", "kind": "guard", "service": "tunnelDeviceDrivers", "contract": "src/device-runtime-contract.ts", "detail": "向设备联动注册 gateway 驱动工厂，对接外部认证 HTTP+SSE 平台网关；联动离线时独立保存网关配置。" },
+      { "from": "device-gateway", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记网关脱敏配置面板 /twin/device-gateway/assets/config-panel.js 与诊断。" },
+
+      { "from": "viewport-interaction", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册交互实例/绑定/候选/遥测 API 以及面板与拾取视口扩展模块。" },
+      { "from": "viewport-interaction", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "获取在线容器摘要、校验容器绑定并清理孤儿。" },
+      { "from": "viewport-interaction", "to": "assets", "kind": "optional", "service": "tunnelSceneAssets / tunnelEngineeringObjects", "contract": "src/scene-assets-contract.ts", "detail": "提供元模型/模型/摆放拾取候选（过滤装饰摆放）并展开段/单体成员；资产离线时返回空候选。" },
+      { "from": "viewport-interaction", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记专属拓扑/功能图、配置面板与 200 条交互调试日志。" },
+      { "from": "viewport-interaction", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "向「场景容器」贡献「视口交互」Tab（order=40）、绑定摘要与墓碑清理。" },
+      { "from": "viewport-interaction", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记交互槽位贡献者（hot-update，频道 tunnel-viewport-interaction）。" },
+
+      { "from": "vegetation", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册植被读数、预设/实例/绑定管理 API、树种词表、3D 预览资源与配置面板。" },
+      { "from": "vegetation", "to": "assets", "kind": "optional", "service": "tunnelSceneAssets", "contract": "src/scene-assets-contract.ts", "detail": "获取工程资产已发布模型与逐面 primitive 身份（assetSource=assets）。" },
+      { "from": "vegetation", "to": "terrain", "kind": "optional", "service": "tunnelTerrain", "contract": "src/terrain-contract.ts", "detail": "获取独立地形已发布版本与逐面身份（assetSource=terrain），写入绑定时持有地形引用围栏。" },
+      { "from": "vegetation", "to": "terrain", "kind": "guard", "service": "registerReferenceGuard", "contract": "src/terrain-contract.ts", "detail": "向地形服务登记删除守卫：任一版本仍有植被绑定时删除地形模型返回 HTTP 409。" },
+      { "from": "vegetation", "to": "seedthree-renderer", "kind": "optional", "service": "seedThreeRenderer", "contract": "packages/dsh-seedthree-renderer/src/contract.ts", "detail": "向植被配置面板提供 3D 预览模块与贴图根目录；未装配时退化为纯参数与绑定表单。" },
+      { "from": "vegetation", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "校验容器绑定与孤儿清理，并在首次上线时按在线容器自动回填默认植被绑定。" },
+      { "from": "vegetation", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记植被配置与 3D 预览面板 panelModuleUrl。" },
+      { "from": "vegetation", "to": "reg:container", "kind": "registry", "service": "tunnelContainerConfig", "contract": "src/container-config-contract.ts", "detail": "向「场景容器」贡献「植被」Tab（order=40）、实例绑定摘要与墓碑清理。" },
+      { "from": "vegetation", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记植被槽位贡献者（rebuild-slot，频道 tunnel-vegetation），按容器输出实例绑定与内容摘要。" },
+
+      { "from": "dialogue-workbench", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册工作台页面与 /twin/api/dialogue-workbench 路由。" },
+      { "from": "dialogue-workbench", "to": "assets", "kind": "optional", "service": "tunnelEngineeringObjects", "contract": "src/engineering-objects-contract.ts", "detail": "可选读取工程对象目录，供用例目标候选与断言核对。" },
+      { "from": "dialogue-workbench", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「场景运维 → 会话能力」菜单项。" },
+      { "from": "dialogue-workbench", "to": "reg:dialogueCap", "kind": "registry", "service": "tunnelDialogueCapabilities", "contract": "src/dialogue-workbench-contract.ts", "detail": "聚合读取所有在线插件登记的会话能力目录。" },
+
+      { "from": "dictionaries", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册数据字典管理页与 /twin/api/dictionaries 路由。" },
+      { "from": "dictionaries", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「系统管理 → 数据字典」菜单项。" },
+
+      { "from": "plugin-manager", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册插件管理页与 /twin/api/plugins 启停/详情/清诊断接口。" },
+      { "from": "plugin-manager", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「系统管理 → 插件管理」菜单项，启停后实时重渲染最新侧栏菜单。" },
+      { "from": "plugin-manager", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "聚合各在线插件登记的四 Tab 详情、配置面板地址与专属诊断。" },
+
+      { "from": "seedthree-renderer", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "packages/dsh-seedthree-renderer/src/plugin.ts", "detail": "注册受保护的版本化静态路由 /seedthree/<version>/{renderer.js,seedthree-assets/*.png}。" }
+    ],
+    "containerPlugins": [
+      {
+        "id": "environment", "tab": "环境 · order 10", "reloadMode": "hot-update", "channel": "tunnel-environment",
+        "assets": "web/environment/{config-panel,container-panel}.js + environment-editor.js",
+        "tables": "environment_instances, environment_container_bindings, environment_binding_versions, environment_binding_directory, environment_migrations, environment_stage_sources, environment_pending_formal",
+        "protection": "反向引用守卫 registerReferenceProvider（涵盖正式与验证舞台）+ 墓碑清理 + 孤儿清理"
+      },
+      {
+        "id": "terrain", "tab": "地形 · order 20", "reloadMode": "rebuild-slot", "channel": "tunnel-terrain",
+        "assets": "web/terrain/{config-panel,container-panel,viewport-extension}.js",
+        "tables": "terrain_models, terrain_versions, terrain_instances, terrain_container_bindings (+ MinIO/本地 GLB)",
+        "protection": "删除模型前调用 registerReferenceGuard（拦截仍有植被绑定）+ 实例引用守卫 + 孤儿清理"
+      },
+      {
+        "id": "image-adjustments", "tab": "图像调整 · order 30", "reloadMode": "hot-update", "channel": "tunnel-image-adjustments",
+        "assets": "web/image-adjustments/{config-panel,container-panel}.js",
+        "tables": "image_adjustment_instances, image_adjustment_container_bindings, image_adjustment_revision",
+        "protection": "复用 L2 plugin-instance-management 实例删除 409 引用校验 + 墓碑清理 + 孤儿清理"
+      },
+      {
+        "id": "viewport-interaction", "tab": "视口交互 · order 40", "reloadMode": "hot-update", "channel": "tunnel-viewport-interaction",
+        "assets": "web/viewport-interaction/{config-panel,container-panel}.js + web/viewport-extension.js",
+        "tables": "viewport_interaction_instances, viewport_interaction_container_bindings, viewport_interaction_revision",
+        "protection": "复用 L2 plugin-instance-management 实例删除 409 引用校验 + 墓碑清理 + 孤儿清理"
+      },
+      {
+        "id": "vegetation", "tab": "植被 · order 40", "reloadMode": "rebuild-slot", "channel": "tunnel-vegetation",
+        "assets": "web/vegetation/{config-panel,container-panel}.js + vegetation-editor.js + vegetation-preview.js",
+        "tables": "vegetation_presets, vegetation_instances, vegetation_models, vegetation_instance_mesh_bindings, vegetation_container_bindings, vegetation_directory",
+        "protection": "预设 ON DELETE RESTRICT + 实例被容器引用 409 + 向地形登记删除守卫 + 墓碑清理 + 孤儿清理"
+      }
+    ],
+    "publicContracts": [
+      { "export": "dsh-tunnel-view/formal-scene-contract", "source": "src/formal-scene-contract.ts", "services": ["tunnelFormalContainerDirectory"], "note": "正式容器实时只读目录、成员读取、写锁围栏与视口操作契约" },
+      { "export": "dsh-tunnel-view/slot-contributor-contract", "source": "src/slot-contributor-contract.ts", "services": ["tunnelSceneSlotContributors"], "note": "正式大屏槽位贡献者、刷新模式、模型扩展标记与广播协议" },
+      { "export": "dsh-tunnel-view/container-config-contract", "source": "src/container-config-contract.ts", "services": ["tunnelContainerConfig"], "note": "场景容器配置插槽 Tab 与墓碑幂等清理协议" },
+      { "export": "dsh-tunnel-view/workspace-shell-contract", "source": "src/workspace-shell-contract.ts", "services": ["tunnelWorkspaceShell"], "note": "微内核工作台 5 菜单分组与壳层渲染协议" },
+      { "export": "dsh-tunnel-view/plugin-detail-contract", "source": "src/plugin-detail-contract.ts", "services": ["tunnelPluginDetails"], "note": "插件详情四 Tab 提供方与动态配置面板协议" },
+      { "export": "dsh-tunnel-view/business-detail-contract", "source": "src/business-detail-contract.ts", "services": ["tunnelBusinessDetailContributions"], "note": "装配管理业务详情页扩展状态卡片贡献协议" },
+      { "export": "dsh-tunnel-view/device-runtime-contract", "source": "src/device-runtime-contract.ts", "services": ["tunnelDeviceDrivers"], "note": "实时设备驱动工厂、逻辑设备/端点/绑定/角色映射与命令回执契约" },
+      { "export": "dsh-tunnel-view/scene-assets-contract", "source": "src/scene-assets-contract.ts", "services": ["tunnelSceneAssets"], "note": "空间目录、摆放解析、模块快照与发布模型清单契约" },
+      { "export": "dsh-tunnel-view/engineering-objects-contract", "source": "src/engineering-objects-contract.ts", "services": ["tunnelEngineeringObjects", "tunnelEngineeringBusiness"], "note": "工程对象层级、Assembly 成员、装配分组与业务实例契约" },
+      { "export": "dsh-tunnel-view/environment-contract", "source": "src/scene-environment-contract.ts", "services": ["tunnelSceneEnvironment"], "note": "环境解析服务与 PresetReferenceProvider 反向引用协议" },
+      { "export": "dsh-tunnel-view/terrain-contract", "source": "src/terrain-contract.ts", "services": ["tunnelTerrain"], "note": "地形容器解析、发布模型清单与删除引用守卫协议" },
+      { "export": "dsh-tunnel-view/image-adjustments-contract", "source": "src/image-adjustments-contract.ts", "services": ["tunnelImageAdjustments"], "note": "图像调整只读快照服务契约" },
+      { "export": "dsh-tunnel-view/viewport-interaction-contract", "source": "src/viewport-interaction-contract.ts", "services": ["tunnelViewportInteraction"], "note": "视口交互配置、候选与调试事件契约" },
+      { "export": "dsh-tunnel-view/vegetation-contract", "source": "src/vegetation-contract.ts", "services": ["tunnelSceneVegetation"], "note": "资产/地形双源植被解析、预设、实例与容器绑定契约" },
+      { "export": "dsh-tunnel-view/dialogue-workbench-contract", "source": "src/dialogue-workbench-contract.ts", "services": ["tunnelDialogueCapabilities", "tunnelDialogueWorkbench"], "note": "会话能力登记表与版本化用例评测工作台契约" },
+      { "export": "dsh-tunnel-view/dictionaries-contract", "source": "src/dictionaries-contract.ts", "services": ["tunnelDictionaries"], "note": "数据字典类别、条目、摆放对象类型与订阅契约" },
+      { "export": "dsh-seedthree-renderer/contract", "source": "packages/dsh-seedthree-renderer/src/contract.ts", "services": ["seedThreeRenderer"], "note": "独立森林渲染器版本发现与 apiMajor=1 契约" }
+    ],
+    "internalContracts": [
+      { "source": "src/domain-error.ts", "note": "跨插件统一 HttpDomainError 与对象记录校验" },
+      { "source": "src/scene-types.ts", "note": "场景容器、布局与视口共享领域类型" },
+      { "source": "src/line-snapshots-contract.ts", "note": "线路快照服务 tunnelLineSnapshots 类型声明" },
+      { "source": "src/dsh-dialogue-contract.ts", "note": "DSH 宿主 tools 与 agents 扩展类型声明" }
+    ],
+    "cordisServices": [
+      { "name": "webServer", "kind": "外部宿主", "provider": "@deepseek-ai/dsh-host-webserver", "note": "受保护 HTTP 路由注册与认证" },
+      { "name": "tools", "kind": "外部宿主", "provider": "DSH 对话运行时", "note": "工具注册表（注册 tw_assembly_view）" },
+      { "name": "agents", "kind": "外部宿主", "provider": "DSH 对话运行时", "note": "会话回合边界 turnBoundaryOf" },
+      { "name": "tunnelWorkspaceShell", "kind": "根登记表 (L2)", "provider": "src/workspace-shell.ts", "note": "工作台 5 分组侧栏与顶栏动态壳层" },
+      { "name": "tunnelPluginDetails", "kind": "根登记表 (L2)", "provider": "src/plugin-detail-registry.ts", "note": "插件管理详情四 Tab 提供方登记" },
+      { "name": "tunnelContainerConfig", "kind": "根登记表 (L2)", "provider": "src/container-config-registry.ts", "note": "场景容器配置插槽 Tab 登记与墓碑清理" },
+      { "name": "tunnelSceneSlotContributors", "kind": "根登记表 (L2)", "provider": "src/slot-contributor-registry.ts", "note": "正式大屏槽位贡献者并行解析" },
+      { "name": "tunnelDialogueCapabilities", "kind": "根登记表 (L2)", "provider": "src/dialogue-capability-registry.ts", "note": "跨插件会话能力目录登记" },
+      { "name": "tunnelBusinessDetailContributions", "kind": "根登记表 (L2)", "provider": "src/business-detail-registry.ts", "note": "装配管理业务详情页扩展状态卡片登记与聚合" },
+      { "name": "tunnelLineSnapshots", "kind": "业务服务", "provider": "core", "note": "线路快照、参考点、弯曲配置与里程标定" },
+      { "name": "tunnelSceneAssets", "kind": "业务服务", "provider": "assets", "note": "空间目录、场景摆放解析、模块快照与已发布模型" },
+      { "name": "tunnelEngineeringObjects", "kind": "业务服务", "provider": "assets", "note": "工程对象树与 Assembly 成员查询" },
+      { "name": "tunnelEngineeringBusiness", "kind": "业务服务", "provider": "assets", "note": "业务实例、定型与提交事件订阅" },
+      { "name": "tunnelFormalContainerDirectory", "kind": "业务服务", "provider": "formal-scene", "note": "正式容器实时目录、成员读取与写锁围栏" },
+      { "name": "tunnelFormalEnvironmentBindings", "kind": "业务服务", "provider": "formal-scene", "note": "正式容器历史环境绑定兼容服务" },
+      { "name": "tunnelSceneStageCatalog", "kind": "业务服务", "provider": "scene-verification", "note": "验证大屏容器与舞台目录服务" },
+      { "name": "tunnelSceneEnvironment", "kind": "业务服务", "provider": "environment", "note": "环境解析、音频与反向引用守卫" },
+      { "name": "tunnelTerrain", "kind": "业务服务", "provider": "terrain", "note": "地形容器解析、发布清单与删除守卫" },
+      { "name": "tunnelImageAdjustments", "kind": "业务服务", "provider": "image-adjustments", "note": "画质 SMAA/Bloom 只读快照" },
+      { "name": "tunnelDeviceDrivers", "kind": "业务服务", "provider": "device-linkage", "note": "设备驱动工厂注册与源配置串行切换服务" },
+      { "name": "tunnelViewportInteraction", "kind": "业务服务", "provider": "viewport-interaction", "note": "拾取/聚焦策略只读快照" },
+      { "name": "tunnelSceneVegetation", "kind": "业务服务", "provider": "vegetation", "note": "按模型版本或容器代次解析植被绑定" },
+      { "name": "tunnelDialogueWorkbench", "kind": "业务服务", "provider": "dialogue-workbench", "note": "会话用例、回归集与运行证据" },
+      { "name": "tunnelDictionaries", "kind": "业务服务", "provider": "dictionaries", "note": "字典类别/条目查询与变更订阅" },
+      { "name": "seedThreeRenderer", "kind": "独立渲染服务", "provider": "seedthree-renderer", "note": "版本化森林模块与贴图根地址发现" }
+    ],
+    "serverPluginLayers": {
+      "L3:line": ["src/line-snapshot.ts", "src/linear-span-query.ts", "src/mileage-config-store.ts", "src/mileage-config-http.ts"],
+      "L3:assets": [
+        "src/management-plugin.ts",
+        "src/management/assembly-groupings.ts", "src/management/assets.ts", "src/management/business-store.ts",
+        "src/management/engineering-business.ts", "src/management/engineering-objects.ts", "src/management/engineering-spaces.ts",
+        "src/management/index.ts", "src/management/meta-models.ts", "src/management/model-bounds.ts",
+        "src/management/models.ts", "src/management/scene-assets.ts", "src/management/spaces.ts",
+        "src/management/storage.ts", "src/management/store.ts"
+      ],
+      "L3:formal": [
+        "src/formal-scene-plugin.ts", "src/formal-scene.ts", "src/formal-scene-store.ts",
+        "src/scene-space-bindings.ts", "src/assembly-target.ts", "src/formal-scene-tools.ts",
+        "src/formal-viewport-clients.ts", "src/formal-dialogue-capabilities.ts"
+      ],
+      "L3:verification": ["src/scene-verification-plugin.ts", "src/scene-verification.ts", "src/scene-stage.ts", "src/scene-presets.ts"],
+      "L3:environment": ["src/scene-environment-plugin.ts", "src/environment-store.ts", "src/environment-preset-admin.ts"],
+      "L3:terrain": ["src/terrain-plugin.ts", "src/terrain-store.ts", "src/terrain-storage.ts", "src/terrain-detail-diagrams.ts"],
+      "L3:imageAdjustments": ["src/image-adjustments-plugin.ts", "src/image-adjustments-store.ts"],
+      "L3:deviceLinkage": [
+        "src/device-linkage-plugin.ts", "src/device-linkage/store.ts", "src/device-linkage/runtime.ts",
+        "src/device-linkage/commands.ts", "src/device-linkage/scene/plan.ts", "src/device-linkage/stream.ts"
+      ],
+      "L3:deviceSimulator": ["src/device-simulator-plugin.ts", "src/device-simulator-engine.ts"],
+      "L3:deviceGateway": ["src/device-gateway-plugin.ts"],
+      "L3:viewportInteraction": ["src/viewport-interaction-plugin.ts", "src/viewport-interaction-store.ts", "src/viewport-interaction-detail-diagrams.ts"],
+      "L3:vegetation": [
+        "src/vegetation-plugin.ts", "src/vegetation-store.ts", "src/vegetation-tables.ts",
+        "src/vegetation-management.ts", "src/vegetation-admin-pages.ts", "src/vegetation-vocabulary.ts"
+      ],
+      "L3:workbench": ["src/dialogue-workbench-plugin.ts", "src/dialogue-workbench.ts", "src/dialogue-workbench-store.ts"],
+      "L3:dictionaries": ["src/dictionaries-plugin.ts", "src/dictionaries-store.ts"],
+      "L3:pluginManager": ["src/plugin-manager-plugin.ts", "src/plugin-manager-catalog.ts", "src/plugin-manager-runtime.ts"],
+      "L4": ["src/index.ts", "src/legacy-bundle-plugin.ts"]
+    },
+    "storageTables": [
+      { "domain": "core (里程标定)", "driver": "SQLite / PostgreSQL", "tables": ["mileage_calibrations"], "note": "按线路 ID 覆写快照标定，带修订乐观锁" },
+      { "domain": "assets (资产目录)", "driver": "JSON / PostgreSQL + MinIO", "tables": ["catalog"], "note": "id=1 单行 JSONB + 咨询锁 (20261123, 4178)，顶级字段冻结" },
+      { "domain": "assets (业务与装配分组)", "driver": "JSON / PostgreSQL", "tables": ["business_instances", "business_types", "business_placement_types", "assembly_groupings"], "note": "独立行级修订乐观锁，与 catalog 写锁解耦" },
+      { "domain": "formal-scene", "driver": "SQLite / PostgreSQL", "tables": ["scene_containers", "scene_layouts", "scene_directory_state"], "note": "容器代次与墓碑清理状态" },
+      { "domain": "environment", "driver": "SQLite / PostgreSQL", "tables": ["environment_instances", "environment_container_bindings", "environment_binding_versions", "environment_binding_directory", "environment_migrations", "environment_stage_sources", "environment_pending_formal"], "note": "PG 咨询锁 (20261202, 88) + 离线舞台来源登记" },
+      { "domain": "terrain", "driver": "SQLite+本地 / PG+MinIO", "tables": ["terrain_models", "terrain_versions", "terrain_instances", "terrain_container_bindings"], "note": "对象键 terrain/<uuid>.glb" },
+      { "domain": "image-adjustments", "driver": "SQLite / PostgreSQL", "tables": ["image_adjustment_instances", "image_adjustment_container_bindings", "image_adjustment_revision"], "note": "复用 L2 plugin-instance-store" },
+      { "domain": "device-linkage", "driver": "SQLite / PostgreSQL", "tables": ["dl_devices", "dl_endpoints", "dl_bindings", "dl_role_maps"], "note": "复用 L2 revision-table，启用态业务/设备唯一局部索引" },
+      { "domain": "device-simulator", "driver": "SQLite / PostgreSQL", "tables": ["ds_sources"], "note": "复用 L2 revision-table，保存模拟场景与回执策略" },
+      { "domain": "device-gateway", "driver": "SQLite / PostgreSQL", "tables": ["dg_sources"], "note": "复用 L2 revision-table，保存网关地址与凭据引用名" },
+      { "domain": "viewport-interaction", "driver": "SQLite / PostgreSQL", "tables": ["viewport_interaction_instances", "viewport_interaction_container_bindings", "viewport_interaction_revision"], "note": "复用 L2 plugin-instance-store + 内存遥测" },
+      { "domain": "vegetation", "driver": "SQLite / PostgreSQL", "tables": ["vegetation_presets", "vegetation_instances", "vegetation_models", "vegetation_instance_mesh_bindings", "vegetation_container_bindings", "vegetation_directory"], "note": "6 张规范化表，preset 外键 ON DELETE RESTRICT" },
+      { "domain": "dictionaries", "driver": "JSON / PostgreSQL", "tables": ["dictionaries", "dictionary_items"], "note": "内置三类种子防删保护" },
+      { "domain": "dialogue-workbench / scene-verification", "driver": "本地文件 / :memory:", "tables": [], "note": "dialogue-workbench.json 原子写回；验证舞台使用 .lock.sqlite 与 runsDir" }
+    ],
+    "communications": [
+      { "kind": "BroadcastChannel", "name": "tunnel-scene-contributors", "owner": "plugin-manager → formal-scene", "note": "插件热启停后通知大屏重建槽位贡献者订阅" },
+      { "kind": "BroadcastChannel", "name": "tunnel-formal-space-bindings", "owner": "scene-containers → formal-scene", "note": "容器空间绑定、镜头或布局保存后刷新大屏" },
+      { "kind": "BroadcastChannel", "name": "tunnel-environment", "owner": "environment → formal-scene", "note": "环境实例或容器绑定变更，大屏原地热更新" },
+      { "kind": "BroadcastChannel", "name": "tunnel-terrain", "owner": "terrain → formal-scene", "note": "地形实例或版本变更，大屏按槽位重建" },
+      { "kind": "BroadcastChannel", "name": "tunnel-image-adjustments", "owner": "image-adjustments → formal-scene", "note": "画质开关变更，大屏原地热更新后处理" },
+      { "kind": "BroadcastChannel", "name": "tunnel-viewport-interaction", "owner": "viewport-interaction → formal-scene", "note": "拾取与聚焦策略变更，大屏原地热更新" },
+      { "kind": "BroadcastChannel", "name": "tunnel-vegetation", "owner": "vegetation → formal-scene", "note": "植被实例或容器绑定变更，大屏按槽位重建" },
+      { "kind": "BroadcastChannel", "name": "tunnel-device-linkage", "owner": "device-linkage → formal-scene", "note": "设备绑定或角色映射变更，大屏热更新设备动作扩展" },
+      { "kind": "BroadcastChannel", "name": "twin-stage-seedthree-far-card", "owner": "seedthree-renderer → vegetation 面板", "note": "大屏远卡运行状态回放通道" },
+      { "kind": "BroadcastChannel", "name": "twin-stage-seedthree-outer-ring", "owner": "seedthree-renderer → vegetation 面板", "note": "大屏更远环运行状态回放通道" },
+      { "kind": "SSE 事件流", "name": "GET /twin/api/formal-scene/client?layout=…", "owner": "formal-scene ↔ 大屏页面", "note": "DSH 对话向唯一窗口下发 select/focus/clear 并回传 POST 执行回执" },
+      { "kind": "SSE 事件流", "name": "GET /twin/api/business-objects/events", "owner": "assets → 装配管理页", "note": "空间、业务实例、装配分组与字典变更实时推送" },
+      { "kind": "SSE 事件流", "name": "GET /twin/api/device-runtime/stream", "owner": "device-linkage → 工作台 / 正式大屏", "note": "按 view=summary|detail|scene 推送设备遥测状态、质量与执行回执" },
+      { "kind": "DSH 对话工具", "name": "tw_assembly_view", "owner": "formal-scene → DSH tools", "note": "按对象名、ID 或 ZK/YK 桩号操控正式视口，含歧义续办与回合防重放" }
+    ]
+  }
+  </script>
+
+  <script>
+    const manifest = JSON.parse(document.getElementById('panorama-manifest').textContent)
+    const pluginMap = new Map(manifest.plugins.map(p => [p.id, p]))
+    const extMap = new Map(manifest.externalTargets.map(t => [t.id, t]))
+    const totalL3L4 = Object.values(manifest.serverPluginLayers).reduce((s, list) => s + list.length, 0)
+    const totalPgTables = manifest.storageTables.reduce((s, row) => s + row.tables.length, 0)
+    const multiCount = manifest.plugins.filter(p => p.multiInstance).length
+    const bcCount = manifest.communications.filter(c => c.kind === 'BroadcastChannel').length
+    const sseCount = manifest.communications.filter(c => c.kind === 'SSE 事件流').length
+
+    const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+
+    const kpis = [
+      { cls: '', title: 'DSH 插件入口', num: manifest.plugins.length + ' 个 / 2 包', desc: '主包 16 个 + 独立森林渲染包 1 个' },
+      { cls: 'k-slot', title: '容器级多实例插槽', num: multiCount + ' 个同构', desc: '环境 / 地形 / 画质 / 交互 / 植被全收口' },
+      { cls: 'k-biz', title: '公共契约导出', num: manifest.publicContracts.length + ' 对外 + ' + manifest.internalContracts.length + ' 内部', desc: '零 node:* 依赖，跨插件唯一语言' },
+      { cls: 'k-reg', title: 'Cordis 服务', num: manifest.cordisServices.length + ' 个', desc: '3 宿主 + 6 根登记表 + 16 业务/渲染' },
+      { cls: 'k-opt', title: 'L3 业务域 + L4', num: '15 域 · ' + totalL3L4 + ' 模块', desc: '严禁 L3 横向互引（全仓 src 共 121 模块）' },
+      { cls: 'k-render', title: '存储与实时总线', num: totalPgTables + ' PG 表 · ' + bcCount + ' BC', desc: '独立乐观锁表 + ' + sseCount + ' 条 SSE + 1 对话工具' },
+    ]
+    document.getElementById('kpi-strip').innerHTML = kpis.map(k =>
+      `<div class="kpi ${k.cls}"><div class="kpi-top"><span>${esc(k.title)}</span><span class="kpi-num">${esc(k.num)}</span></div><div class="kpi-desc">${esc(k.desc)}</div></div>`
+    ).join('')
+
+    const detailBox = document.getElementById('plugin-detail')
+    function renderPluginDetail(id) {
+      const p = pluginMap.get(id)
+      if (!p) return
+      const files = p.l3Domains.flatMap(d => manifest.serverPluginLayers[d] ?? [])
+        .concat(id === 'core' ? ['src/index.ts'] : id === 'legacy-bundle' ? ['src/legacy-bundle-plugin.ts'] : id === 'seedthree-renderer' ? ['packages/dsh-seedthree-renderer/src/plugin.ts', 'packages/dsh-seedthree-renderer/src/contract.ts', 'packages/dsh-seedthree-renderer/src/browser.ts'] : [])
+      const outEdges = manifest.dependencyEdges.filter(e => e.from === id)
+      const inEdges = manifest.dependencyEdges.filter(e => e.to === id)
+      detailBox.innerHTML = `
+        <div>
+          <h3>${esc(p.name)} <code>${esc(p.id)}</code></h3>
+          <div class="detail-meta">
+            <span class="pill">${esc(p.layer)}</span>
+            <span class="pill">${esc(p.entry)}</span>
+            ${p.multiInstance ? '<span class="pill p-slot">容器级多实例 · 插槽 Tab</span>' : '<span class="pill">单例插件</span>'}
+            ${p.exclusiveWith ? `<span class="pill p-excl">互斥: ${esc(p.exclusiveWith)}</span>` : ''}
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:var(--fg-sub);">${esc(p.summary)}</div>
+        <div class="kv-list">
+          <div class="kv-k">Cordis 名称</div><div class="kv-v"><code>${esc(p.runtimeName)}</code></div>
+          <div class="kv-k">提供服务</div><div class="kv-v">${p.services.length ? p.services.map(s => `<code>${esc(s)}</code>`).join(' ') : '无'}</div>
+          <div class="kv-k">必需依赖</div><div class="kv-v">${p.required.length ? p.required.map(s => `<span class="pill p-req">${esc(s)}</span>`).join(' ') : '无（可独立运行）'}</div>
+          <div class="kv-k">可选依赖</div><div class="kv-v">${p.optional.length ? p.optional.map(s => `<span class="pill p-opt">${esc(s)}</span>`).join(' ') : '无'}</div>
+          <div class="kv-k">根登记 / 守卫</div><div class="kv-v">${[...p.registries, ...p.guards].length ? [...p.registries.map(x => `<span class="pill p-reg">${esc(x)}</span>`), ...p.guards.map(x => `<span class="pill p-guard">${esc(x)}</span>`)].join(' ') : '无'}</div>
+          <div class="kv-k">持久化存储</div><div class="kv-v">${esc(p.storage)}</div>
+          <div class="kv-k">页面 / 频道</div><div class="kv-v">${[...p.pages, ...p.channels].length ? [...p.pages, ...p.channels].map(x => `<code>${esc(x)}</code>`).join(' ') : '无独立页面（经插件配置项或纯服务运行）'}</div>
+          <div class="kv-k">依赖统计</div><div class="kv-v">出边 <strong>${outEdges.length}</strong> 条 · 被其他插件引用 <strong>${inEdges.length}</strong> 条</div>
+        </div>
+        <div>
+          <div class="hint" style="margin-bottom:5px;">所属核心源码模块（${files.length} 个）：</div>
+          <ul class="file-list">${files.map(f => `<li class="file-item">${esc(f)}</li>`).join('')}</ul>
+        </div>
+      `
+      document.querySelectorAll('.node-btn').forEach(el => el.classList.toggle('active', el.dataset.plugin === id))
+    }
+    document.querySelectorAll('.node-btn').forEach(el => el.addEventListener('click', () => renderPluginDetail(el.dataset.plugin)))
+    renderPluginDetail('core')
+
+    const kindMeta = {
+      required: { short: '必', label: '必需强依赖 (inject)', cls: 'm-req', pill: 'p-req' },
+      optional: { short: '选', label: '可选消费 (降级安全)', cls: 'm-opt', pill: 'p-opt' },
+      registry: { short: '登', label: '根作用域登记表', cls: 'm-reg', pill: 'p-reg' },
+      guard: { short: '守', label: '反向守卫 / 订阅回流', cls: 'm-guard', pill: 'p-guard' },
+      mount: { short: '装', label: 'L4 组合挂载', cls: 'm-mount', pill: 'p-mount' },
+      exclusive: { short: '斥', label: '双向互斥', cls: 'm-excl', pill: 'p-excl' },
+    }
+    const shortPluginLabel = {
+      'core': 'core', 'legacy-bundle': 'legacy', 'assets': 'assets', 'formal-scene': 'formal',
+      'scene-verification': 'verify', 'environment': 'env', 'terrain': 'terrain',
+      'image-adjustments': 'image', 'device-linkage': 'devLink', 'device-simulator': 'devSim',
+      'device-gateway': 'devGw', 'viewport-interaction': 'interact', 'vegetation': 'veget.',
+      'dialogue-workbench': 'dialogue', 'dictionaries': 'dict', 'plugin-manager': 'pm', 'seedthree-renderer': 'seed3',
+    }
+    const containerIds = new Set(['formal-scene', 'environment', 'terrain', 'image-adjustments', 'viewport-interaction', 'vegetation', 'seedthree-renderer', 'assets', 'device-linkage'])
+    const deviceIds = new Set(['device-linkage', 'device-simulator', 'device-gateway', 'assets', 'formal-scene'])
+
+    let matrixMode = 'all'
+    let selectedPair = null
+
+    function edgesFor(from, to, mode) {
+      return manifest.dependencyEdges.filter(e => {
+        if (e.from !== from || e.to !== to) return false
+        if (mode === 'guards') return ['guard', 'mount', 'exclusive'].includes(e.kind)
+        return true
+      })
+    }
+
+    function targetLabel(id) {
+      if (pluginMap.has(id)) return pluginMap.get(id).name + ' (' + id + ')'
+      if (extMap.has(id)) return extMap.get(id).name
+      return id
+    }
+
+    function renderInspector(title, edges) {
+      const box = document.getElementById('matrix-inspector')
+      if (!edges.length) {
+        box.innerHTML = `<strong>依赖边检视器：</strong>${esc(title)}（点击矩阵中任意带颜色徽标的单元格或左侧插件名，查看详细契约、服务与降级行为）`
+        return
+      }
+      box.innerHTML = `
+        <div><strong>${esc(title)}</strong> · 共 ${edges.length} 条关系</div>
+        <div class="inspector-list">
+          ${edges.map(e => {
+            const m = kindMeta[e.kind]
+            return `<div class="inspector-item">
+              <div class="detail-meta" style="margin-bottom:5px;">
+                <span class="pill ${m.pill}">${esc(m.label)}</span>
+                <span class="pill">${esc(e.from)} → ${esc(e.to)}</span>
+              </div>
+              <div style="font-size:12px;margin-bottom:4px;"><strong>服务 / 协议：</strong><code>${esc(e.service)}</code> · <code>${esc(e.contract)}</code></div>
+              <div style="font-size:12px;color:var(--fg-sub);">${esc(e.detail)}</div>
+            </div>`
+          }).join('')}
+        </div>
+      `
+    }
+
+    function renderMatrix() {
+      let rows = manifest.plugins.map(p => p.id)
+      let pluginCols = manifest.plugins.map(p => p.id)
+      let extCols = manifest.externalTargets.map(t => t.id)
+
+      if (matrixMode === 'plugins') {
+        extCols = []
+      } else if (matrixMode === 'container') {
+        rows = rows.filter(id => containerIds.has(id) && id !== 'assets')
+        pluginCols = pluginCols.filter(id => containerIds.has(id))
+        extCols = ['reg:container', 'reg:slot', 'reg:detail']
+      } else if (matrixMode === 'device') {
+        rows = rows.filter(id => deviceIds.has(id))
+        pluginCols = pluginCols.filter(id => deviceIds.has(id))
+        extCols = ['reg:slot', 'reg:businessDetail', 'reg:detail']
+      } else if (matrixMode === 'guards') {
+        const active = new Set()
+        manifest.dependencyEdges.filter(e => ['guard', 'mount', 'exclusive'].includes(e.kind)).forEach(e => { active.add(e.from); active.add(e.to) })
+        rows = rows.filter(id => active.has(id))
+        pluginCols = pluginCols.filter(id => active.has(id))
+        extCols = []
+      }
+
+      const cols = [...pluginCols, ...extCols]
+      const hostCols = extCols.filter(id => id.startsWith('host:'))
+      const regCols = extCols.filter(id => id.startsWith('reg:'))
+
+      let headGroup = ''
+      if (extCols.length) {
+        headGroup = `<tr>
+          <th class="corner col-head-group">消费方 ↓ \\ 目标 →</th>
+          <th class="col-head-group" colspan="${pluginCols.length}">本仓 DSH 插件（${pluginCols.length}）</th>
+          ${hostCols.length ? `<th class="col-head-group" colspan="${hostCols.length}">外部宿主</th>` : ''}
+          ${regCols.length ? `<th class="col-head-group" colspan="${regCols.length}">L2 根登记表</th>` : ''}
+        </tr>`
+      }
+
+      const headCols = `<tr>
+        <th class="corner">${extCols.length ? '插件（点击看全行）' : '消费方 ↓ \\ 目标 →'}</th>
+        ${cols.map((c, ci) => {
+          const text = pluginMap.has(c) ? shortPluginLabel[c] : extMap.get(c).short
+          const title = targetLabel(c)
+          return `<th data-col="${ci}" title="${esc(title)}">${esc(text)}</th>`
+        }).join('')}
+      </tr>`
+
+      const bodyRows = rows.map((r, ri) => {
+        const p = pluginMap.get(r)
+        const cells = cols.map((c, ci) => {
+          if (r === c) return `<td class="self-cell" data-row="${ri}" data-col="${ci}">—</td>`
+          const es = edgesFor(r, c, matrixMode)
+          if (!es.length) return `<td class="empty-cell" data-row="${ri}" data-col="${ci}">·</td>`
+          const selected = selectedPair && selectedPair.from === r && selectedPair.to === c ? ' selected-cell' : ''
+          const chips = es.map(e => `<span class="m-chip ${kindMeta[e.kind].cls}">${kindMeta[e.kind].short}</span>`).join('')
+          return `<td class="has-edge${selected}" data-row="${ri}" data-col="${ci}" data-from="${esc(r)}" data-to="${esc(c)}" title="${esc(p.name + ' → ' + targetLabel(c))}">
+            <span class="edge-stack">${chips}</span>
+          </td>`
+        }).join('')
+        return `<tr data-row="${ri}">
+          <th class="row-head" data-row-plugin="${esc(r)}" title="${esc(p.entry)}">
+            <strong>${esc(p.id)}</strong> <span style="color:var(--fg-sub);font-weight:400;">${esc(p.name)}</span>
+          </th>
+          ${cells}
+        </tr>`
+      }).join('')
+
+      const table = document.getElementById('dep-matrix')
+      table.innerHTML = `<thead>${headGroup}${headCols}</thead><tbody>${bodyRows}</tbody>`
+
+      const clearHl = () => table.querySelectorAll('.hl-row,.hl-col,.hl-cell').forEach(el => el.classList.remove('hl-row', 'hl-col', 'hl-cell'))
+      table.querySelectorAll('tbody td').forEach(td => {
+        td.addEventListener('mouseenter', () => {
+          clearHl()
+          const c = td.dataset.col
+          td.parentElement.classList.add('hl-row')
+          table.querySelectorAll(`[data-col="${c}"]`).forEach(el => el.classList.add('hl-col'))
+          td.classList.add('hl-cell')
+        })
+        if (td.classList.contains('has-edge')) {
+          td.addEventListener('click', () => {
+            selectedPair = { from: td.dataset.from, to: td.dataset.to }
+            table.querySelectorAll('.selected-cell').forEach(el => el.classList.remove('selected-cell'))
+            td.classList.add('selected-cell')
+            renderInspector(`${targetLabel(td.dataset.from)} → ${targetLabel(td.dataset.to)}`, edgesFor(td.dataset.from, td.dataset.to, matrixMode))
+          })
+        }
+      })
+      table.addEventListener('mouseleave', clearHl)
+      table.querySelectorAll('th.row-head').forEach(th => {
+        th.addEventListener('click', () => {
+          const id = th.dataset.rowPlugin
+          selectedPair = null
+          table.querySelectorAll('.selected-cell').forEach(el => el.classList.remove('selected-cell'))
+          const out = manifest.dependencyEdges.filter(e => e.from === id && (matrixMode !== 'guards' || ['guard', 'mount', 'exclusive'].includes(e.kind)))
+          renderInspector(`${targetLabel(id)} 的全部出向依赖`, out)
+          renderPluginDetail(id)
+        })
+      })
+
+      renderInspector('当前视图默认展示', manifest.dependencyEdges.filter(e => (e.from === 'formal-scene' && (e.to === 'assets' || e.to === 'reg:slot')) || (e.from === 'device-linkage' && e.to === 'reg:businessDetail')).slice(0, 3))
+    }
+
+    document.querySelectorAll('#matrix-filters .tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        matrixMode = btn.dataset.mode
+        selectedPair = null
+        document.querySelectorAll('#matrix-filters .tab-btn').forEach(b => b.classList.toggle('active', b === btn))
+        renderMatrix()
+      })
+    })
+    renderMatrix()
+
+    document.getElementById('container-plugins-tbody').innerHTML = manifest.containerPlugins.map(row => `
+      <tr>
+        <td><strong><code>${esc(row.id)}</code></strong></td>
+        <td>${esc(row.tab)}</td>
+        <td><span class="pill ${row.reloadMode === 'hot-update' ? 'p-mount' : 'p-guard'}">${esc(row.reloadMode)}</span></td>
+        <td><code>${esc(row.channel)}</code></td>
+        <td><code>${esc(row.assets)}</code></td>
+        <td><code>${esc(row.tables)}</code></td>
+        <td>${esc(row.protection)}</td>
+      </tr>
+    `).join('')
+
+    const invRows = [
+      ...manifest.plugins.map(p => ({
+        tab: 'plugins', cat: 'DSH 插件 · ' + p.layer,
+        name: `${p.id} (${p.entry})`,
+        meta: `服务：${p.services.join(', ') || '无'} ｜ 依赖：${[...p.required.map(r => '必:' + r), ...p.optional.map(o => '选:' + o)].join(', ') || '无'}`,
+        desc: p.summary + (p.multiInstance ? ' 【容器级多实例】' : ''),
+      })),
+      ...manifest.publicContracts.map(c => ({
+        tab: 'contracts', cat: '对外公开契约',
+        name: `${c.export} (${c.source})`,
+        meta: '声明服务：' + c.services.join(', '),
+        desc: c.note,
+      })),
+      ...manifest.internalContracts.map(c => ({
+        tab: 'contracts', cat: '仓内共享契约',
+        name: c.source,
+        meta: 'L1 零 node:* 内部契约',
+        desc: c.note,
+      })),
+      ...manifest.cordisServices.map(s => ({
+        tab: 'services', cat: 'Cordis 服务 · ' + s.kind,
+        name: s.name,
+        meta: '提供方：' + s.provider,
+        desc: s.note,
+      })),
+      ...Object.entries(manifest.serverPluginLayers).flatMap(([layer, files]) => files.map(f => ({
+        tab: 'layers', cat: '服务端 ' + layer,
+        name: f,
+        meta: layer === 'L4' ? '组合装配入口（仅允许向下依赖）' : 'L3 独立域（严禁横向导入其他 L3 或 L4）',
+        desc: '由 scripts/checks/check-architecture.mjs 默认拒绝白名单校验。',
+      }))),
+      ...manifest.storageTables.map(s => ({
+        tab: 'storage', cat: '持久化 · ' + s.driver,
+        name: s.tables.length ? s.tables.map(t => 'tunnel_view.' + t).join(', ') : s.domain,
+        meta: '归属域：' + s.domain,
+        desc: s.note,
+      })),
+      ...manifest.communications.map(c => ({
+        tab: 'comms', cat: c.kind,
+        name: c.name,
+        meta: '方向：' + c.owner,
+        desc: c.note,
+      })),
+    ]
+
+    let invTab = 'all'
+    const invBody = document.getElementById('inv-tbody')
+    const invSearch = document.getElementById('inv-search')
+    function renderInv() {
+      const q = invSearch.value.trim().toLowerCase()
+      const filtered = invRows.filter(r =>
+        (invTab === 'all' || r.tab === invTab) &&
+        (!q || (r.cat + ' ' + r.name + ' ' + r.meta + ' ' + r.desc).toLowerCase().includes(q))
+      )
+      invBody.innerHTML = filtered.length
+        ? filtered.map(r => `<tr>
+            <td><span class="pill">${esc(r.cat)}</span></td>
+            <td><code>${esc(r.name)}</code></td>
+            <td style="font-size:12px;">${esc(r.meta)}</td>
+            <td style="color:var(--fg-sub);">${esc(r.desc)}</td>
+          </tr>`).join('')
+        : '<tr><td colspan="4" style="text-align:center;color:var(--fg-sub);padding:18px;">没有匹配的条目。</td></tr>'
+    }
+    document.querySelectorAll('#inventory-tabs .tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        invTab = btn.dataset.tab
+        document.querySelectorAll('#inventory-tabs .tab-btn').forEach(b => b.classList.toggle('active', b === btn))
+        renderInv()
+      })
+    })
+    invSearch.addEventListener('input', renderInv)
+    renderInv()
+  </script>
+</body>
+</html>
