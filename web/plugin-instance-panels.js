@@ -5,8 +5,14 @@ export function client(id, signal) {
       method, signal, cache: 'no-store',
       ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     })
-    const result = await response.json()
-    if (!response.ok) throw Object.assign(new Error(result.message), { status: response.status })
+    let result = null
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      try { result = await response.json() } catch { result = null }
+    }
+    if (!response.ok || result === null) {
+      throw Object.assign(new Error(result?.message || `请求失败（HTTP ${response.status}）`), { status: response.status })
+    }
     return id === 'viewport-interaction' ? result.data : result
   }
 }
@@ -25,6 +31,7 @@ export async function mountInstances(host, { signal }, id, mountEditor) {
     <button type="button" data-action="create">新建</button> <button type="button" data-action="copy">复制</button>
     <button type="button" data-action="rename">重命名</button> <button type="button" data-action="delete">删除实例</button>
     <button type="button" data-action="cleanup">清理孤儿绑定</button>
+    <button type="button" data-action="refresh">刷新列表</button>
     <output role="status"></output></fieldset><section></section>`
   const bar = host.querySelector('fieldset')
   const select = bar.querySelector('select')
@@ -40,6 +47,11 @@ export async function mountInstances(host, { signal }, id, mountEditor) {
     session = new AbortController()
     const row = rows.find(item => item.id === select.value)
     name.value = row?.name ?? ''
+    const delBtn = bar.querySelector('[data-action="delete"]')
+    if (delBtn) {
+      delBtn.disabled = !row || row.id === 'default'
+      delBtn.title = row?.id === 'default' ? '默认实例受保护，不可删除' : ''
+    }
     updateEditorRevision = row && mountEditor(editor, row, AbortSignal.any([signal, session.signal]), saved => Object.assign(row, saved))
   }
   async function load(selected) {
@@ -58,7 +70,17 @@ export async function mountInstances(host, { signal }, id, mountEditor) {
     bar.disabled = true
     try {
       let selected = select.value
-      if (action === 'cleanup') {
+      if (action === 'refresh') {
+        await load(selected)
+        feedback.textContent = '已刷新实例列表。'
+      } else if (action === 'cleanup') {
+        const orphans = await request('/orphans')
+        if (!Array.isArray(orphans) || orphans.length === 0) {
+          feedback.textContent = '当前没有需要清理的孤儿绑定。'
+          return
+        }
+        const ids = orphans.map(item => item.containerId ?? item.id ?? String(item)).join('、')
+        if (!confirm(`发现 ${orphans.length} 条孤儿容器绑定（${ids}），确认清理吗？`)) return
         const cleaned = await request('/orphans/cleanup', 'POST', {})
         feedback.textContent = '已清理孤儿绑定 ' + cleaned.length + ' 条。'
       } else {
@@ -70,24 +92,38 @@ export async function mountInstances(host, { signal }, id, mountEditor) {
           select.selectedOptions[0].text = saved.name
           updateEditorRevision?.(saved.revision)
         } else if (action === 'delete') {
-          if (!row || !confirm('删除实例「' + row.name + '」？')) return
+          if (!row) return
+          if (row.id === 'default') throw new Error('默认实例受保护，不可删除。')
+          if (!confirm('删除实例「' + row.name + '」？')) return
           await request(path, 'DELETE', body)
         } else {
           if (action !== 'create' && !row) throw new Error('请先选择实例。')
+          let nextName = name.value.trim()
+          if (action === 'create') {
+            if (!nextName || (row && nextName === row.name)) {
+              throw new Error('请先在「实例名称」输入新的名称后再新建。')
+            }
+          } else if (action === 'copy' && (!nextName || nextName === row.name)) {
+            nextName = `${row.name} 副本`
+          }
           const route = action === 'create' ? '/instances' : path + '/copy'
-          selected = (await request(route, 'POST', body)).id
+          selected = (await request(route, 'POST', { ...body, name: nextName })).id
         }
         if (action !== 'rename') await load(selected)
         feedback.textContent = '已保存。'
       }
       announce(id)
-    } catch (error) { if (!signal.aborted) feedback.textContent = error.message }
+    } catch (error) {
+      if (!signal.aborted) {
+        feedback.textContent = error.status === 409 ? `${error.message}（可点击「刷新列表」同步最新修订）` : error.message
+      }
+    }
     finally { bar.disabled = false }
   }, { signal })
   await load()
 }
 
-export async function mountBinding(host, { containerId, editable, signal }, id, summarize) {
+export async function mountBinding(host, { containerId, editable, signal, notifyChanged }, id, summarize) {
   const request = client(id, signal)
   const path = '/bindings/' + encodeURIComponent(containerId)
   host.innerHTML = `<fieldset><legend>容器绑定</legend><label><input type="checkbox"> 启用</label>
@@ -139,6 +175,7 @@ export async function mountBinding(host, { containerId, editable, signal }, id, 
       const row = await request(path, event.target === save ? 'PUT' : 'DELETE',
         { expectRevision: revision, instanceId: select.value, enabled: enabled.checked })
       announce(id, row?.revision)
+      notifyChanged?.()
       await load()
       status.textContent = '已保存。'
     } catch (error) {

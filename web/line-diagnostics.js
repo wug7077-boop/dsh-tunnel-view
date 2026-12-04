@@ -21,6 +21,9 @@ const labels = new Map([
   ['bend-partial-coverage', '部分段缺少曲线'],
   ['bend-degenerate', '线路弯曲未生效'],
   ['bend-params-unrecognized', '存在未识别的弯曲参数'],
+  ['anchor-unknown', '定位锚点引用未知对象'],
+  ['anchor-cycle', '定位锚点存在循环依赖'],
+  ['duplicate-anchor', '定位锚点重复定义'],
 ])
 let request
 
@@ -71,8 +74,13 @@ async function showDiagnostics() {
       if (code.startsWith('mileage-')) return calibrationPage
       return null
     })
-    if (conflicts.length || diagnostics.length) {
-      feedback(`发现 ${conflicts.length} 项布局冲突，${diagnostics.length} 项线路告警。`, conflicts.length ? 'danger' : 'warning')
+    if (conflicts.length) {
+      feedback(
+        `发现 ${conflicts.length} 项布局冲突（因布局冲突，逐段里程与弯曲检查暂未执行，请先修复段布局）。`,
+        'danger',
+      )
+    } else if (diagnostics.length) {
+      feedback(`发现 0 项布局冲突，${diagnostics.length} 项线路告警。`, 'warning')
     } else {
       feedback('当前线路未发现布局冲突或里程告警。')
     }

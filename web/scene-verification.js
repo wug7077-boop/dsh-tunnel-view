@@ -298,7 +298,7 @@ historySelect.addEventListener('change', showSelected)
 void initStageEditor().catch(error => { element('stage-editor-status').textContent = error.message })
 try {
   const [history, catalog, source] = await Promise.all([read('runs'), read('presets'), read('source?' + sourceParams)])
-  const sourceLabel = source.kind === 'dedicated' ? '专用验证容器' : '大屏容器'
+  const sourceLabel = source.kind === 'dedicated' ? '专用验证容器' : '验证大屏容器'
   element('scene-heading').textContent = sourceLabel + ' · ' + source.container.name
   environmentAvailable = catalog.live === true
   element('scene-environment-controls').hidden = !environmentAvailable
@@ -329,7 +329,10 @@ async function initStageEditor() {
   const layoutForm = get('container-layout-form')
   const containerForm = get('container-form')
   const status = get('stage-editor-status')
-  const feedback = message => { status.textContent = message }
+  const feedback = (message, tone = '') => {
+    status.textContent = message
+    status.dataset.tone = tone
+  }
   // 验证运行可使用临时对照预设，持久容器只能引用环境插件的原始预设。
   let presets = []
   let catalog

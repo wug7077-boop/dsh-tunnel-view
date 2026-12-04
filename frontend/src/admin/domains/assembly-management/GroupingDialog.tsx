@@ -67,30 +67,34 @@ function RemoveGrouping({ row, close, done }: { row: AssemblyGrouping; close: ()
 }
 
 function LevelEditor({ levels, change }: { levels: string[]; change: (levels: string[]) => void }) {
+  const lastIndex = levels.length - 1
   const rename = (index: number, value: string) => change(levels.map((row, i) => i === index ? value : row))
   const move = (index: number, delta: number) => {
     const target = index + delta
-    if (target < 0 || target >= levels.length) return
+    if (index === lastIndex || target < 0 || target >= lastIndex) return
     const next = [...levels]
     ;[next[index], next[target]] = [next[target], next[index]]
     change(next)
   }
   return <>
-    <ol className="assembly-level-list">{levels.map((level, index) => <li key={index}
-      className={index === levels.length - 1 ? 'assembly-level-row is-device-level' : 'assembly-level-row'}>
-      <span className="assembly-level-index" aria-hidden="true">{index + 1}</span>
-      <input data-control-kind="input" aria-label={'第 ' + (index + 1) + ' 层名称'} value={level}
-        onChange={event => rename(index, event.target.value)} />
-      <span className="assembly-row-actions">
-        <button className="assembly-icon-button" type="button" aria-label={'上移第 ' + (index + 1) + ' 层'}
-          disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
-        <button className="assembly-icon-button" type="button" aria-label={'下移第 ' + (index + 1) + ' 层'}
-          disabled={index === levels.length - 1} onClick={() => move(index, 1)}>↓</button>
-        <button className="assembly-icon-button" type="button" aria-label={'删除第 ' + (index + 1) + ' 层'}
-          disabled={levels.length <= 2} onClick={() => change(levels.filter((_, i) => i !== index))}>×</button>
-      </span>
-    </li>)}</ol>
-    <p className="assembly-message">最后一层是设备层，设备勾选到上一层的节点下；至少保留两层。</p>
+    <ol className="assembly-level-list">{levels.map((level, index) => {
+      const isDeviceLevel = index === lastIndex
+      return <li key={index}
+        className={isDeviceLevel ? 'assembly-level-row is-device-level' : 'assembly-level-row'}>
+        <span className="assembly-level-index" aria-hidden="true">{index + 1}</span>
+        <input data-control-kind="input" aria-label={'第 ' + (index + 1) + ' 层名称'} value={level}
+          onChange={event => rename(index, event.target.value)} />
+        <span className="assembly-row-actions">
+          <button className="assembly-icon-button" type="button" aria-label={'上移第 ' + (index + 1) + ' 层'}
+            disabled={index === 0 || isDeviceLevel} onClick={() => move(index, -1)}>↑</button>
+          <button className="assembly-icon-button" type="button" aria-label={'下移第 ' + (index + 1) + ' 层'}
+            disabled={index >= lastIndex - 1} onClick={() => move(index, 1)}>↓</button>
+          <button className="assembly-icon-button" type="button" aria-label={'删除第 ' + (index + 1) + ' 层'}
+            disabled={levels.length <= 2 || isDeviceLevel} onClick={() => change(levels.filter((_, i) => i !== index))}>×</button>
+        </span>
+      </li>
+    })}</ol>
+    <p className="assembly-message">最后一层固定为设备层（不可移动或删除），设备勾选到倒数第二层的节点下；至少保留两层。</p>
   </>
 }
 
@@ -144,16 +148,18 @@ function DevicePicker({ objects, selected, pick }: {
 }) {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const needle = query.trim().toLowerCase()
   const keyOf = (row: ObjectRow) => row.object.ref.kind + ':' + row.object.ref.id
-  const text = (row: ObjectRow) => row.object.name + row.ancestors.map(item => item.name).join(' ')
+  const text = (row: ObjectRow) => (row.object.name + ' ' + row.ancestors.map(item => item.name).join(' ')).toLowerCase()
   const devices = objects.filter(isDevice)
+  const matchedDevices = needle ? devices.filter(row => text(row).includes(needle)) : devices
   const parents = new Set<string>()
-  for (const row of devices.filter(row => text(row).includes(query))) {
+  for (const row of matchedDevices) {
     for (const item of row.ancestors) parents.add(item.ref.kind + ':' + item.ref.id)
   }
-  const spaces = objects.filter(row => !isDevice(row) && (!query || parents.has(keyOf(row)) || text(row).includes(query)))
+  const spaces = objects.filter(row => !isDevice(row) && (!needle || parents.has(keyOf(row)) || text(row).includes(needle)))
   const bySpace = new Map<number, ObjectRow[]>()
-  for (const row of devices) {
+  for (const row of matchedDevices) {
     const key = parentOf(row)
     if (key === null) continue
     const list = bySpace.get(key) ?? []
@@ -199,8 +205,8 @@ function DevicePicker({ objects, selected, pick }: {
       </ul>}
     </li>
   }
-  const pending = devices.filter(row => !row.ancestors.length && (!query || text(row).includes(query)))
-  const pendingOpen = Boolean(query) || Boolean(open.pending)
+  const pending = matchedDevices.filter(row => !row.ancestors.length)
+  const pendingOpen = Boolean(needle) || Boolean(open.pending)
   return <>
     <label>添加设备
       <input data-control-kind="input" type="search" placeholder="搜索设备名称，或按单体、线路、段展开勾选"
@@ -264,9 +270,22 @@ function GroupingEditor({ row, close, remove }: {
     setNodes(previous => [...previous, { id, parentId, name: '新节点', devices: [] }])
     setSelectedNode(id)
   }
-  // 删掉后选中它的上级；删的是根节点时不再选中任何节点。
+  // 递归删除当前节点及全部后代，避免深层子树留下不可见孤儿导致保存 400。
   const dropNode = () => {
-    setNodes(previous => previous.filter(node => node.id !== selectedNode && node.parentId !== selectedNode))
+    setNodes(previous => {
+      const removed = new Set<number>([selectedNode])
+      let added = true
+      while (added) {
+        added = false
+        for (const node of previous) {
+          if (node.id != null && !removed.has(node.id) && node.parentId != null && removed.has(node.parentId)) {
+            removed.add(node.id)
+            added = true
+          }
+        }
+      }
+      return previous.filter(node => node.id == null || !removed.has(node.id))
+    })
     setSelectedNode(nodes.find(node => node.id === active?.parentId && node.id !== selectedNode)?.id ?? -1)
     setDropping(false)
   }
@@ -291,7 +310,7 @@ function GroupingEditor({ row, close, remove }: {
         <section className="assembly-editor-section">
           <div className="assembly-object-head"><h3>层级</h3>
             <button type="button" className="assembly-link" disabled={levels.length >= 6}
-              onClick={() => setLevels([...levels, '新层级'])}>添加层级</button>
+              onClick={() => setLevels([...levels.slice(0, -1), '新层级', levels.at(-1) ?? '设备'])}>添加层级</button>
           </div>
           <LevelEditor levels={levels} change={setLevels} />
         </section>
@@ -301,7 +320,8 @@ function GroupingEditor({ row, close, remove }: {
               disabled={nodes.some(node => node.parentId === null)} onClick={() => newNode(null)}>添加根节点</button>
             <button type="button" className="btn assembly-mode" disabled={!active || depth >= holder}
               onClick={() => newNode(selectedNode)}>添加下级</button>
-            <button type="button" className="btn assembly-mode" data-variant="danger" disabled={!active || nodes.length <= 1}
+            <button type="button" className="assembly-mode btn" data-variant="danger"
+              disabled={!active || nodes.length <= 1 || (active.parentId === null && nodes.filter(node => node.parentId === null).length <= 1)}
               onClick={() => childrenOf(selectedNode).length ? setDropping(true) : dropNode()}>删除节点</button>
           </div></div>
           <NodeTree nodes={nodes} levels={levels} selected={selectedNode} choose={setSelectedNode} deviceName={deviceName} />

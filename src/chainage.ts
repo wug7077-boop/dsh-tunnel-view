@@ -2,8 +2,18 @@ import type { LinearSpanPayloadDto } from './linear-span.js'
 
 export function parseChainageExpression(text: string): number | null {
   const raw = text.trim()
-  const plus = raw.match(/^[Kk]?(\d+)\+(\d{1,3})$/)
-  const plain = raw.match(/^[Kk]?(\d+)$/)
+  const plusDecimal = raw.match(/^(?:[ZzYy])?[Kk]?(\d+)\+(\d{3}\.\d+)$/)
+  if (plusDecimal) {
+    const meters = Number(plusDecimal[1]) * 1000 + Number(plusDecimal[2])
+    return Number.isFinite(meters) && meters <= Number.MAX_SAFE_INTEGER ? Math.round(meters * 1000) / 1000 : null
+  }
+  const plus = raw.match(/^(?:[ZzYy])?[Kk]?(\d+)\+(\d{1,3})$/)
+  const plainDecimal = raw.match(/^(?:[ZzYy])?[Kk]?(\d+\.\d+)$/)
+  if (plainDecimal) {
+    const meters = Number(plainDecimal[1])
+    return Number.isFinite(meters) && meters <= Number.MAX_SAFE_INTEGER ? Math.round(meters * 1000) / 1000 : null
+  }
+  const plain = raw.match(/^(?:[ZzYy])?[Kk]?(\d+)$/)
   // 桩号米位按右侧补零，K6+69 表示 K6+690。
   const meters = plus
     ? Number(plus[1]) * 1000 + Number(plus[2].padEnd(3, '0'))

@@ -2,13 +2,39 @@ const menu = document.getElementById('admin-menu')
 const toggle = document.getElementById('admin-menu-toggle')
 const layout = document.body
 let currentPage = menu.querySelector('[aria-current="page"]')
-let meshDirectory = menu.querySelector('a[href$="#/mesh-manager"]')
+
+const hashRouteToHref = [
+  ['#/mesh-manager', '/twin/models#/mesh-manager'],
+  ['#/meta-models', '/twin/meta-models'],
+  ['#/models', '/twin/models'],
+  ['#/tags', '/twin/tags'],
+  ['#/assembly-management', '/twin/assembly-management'],
+]
+
+function resolveSelectedLink() {
+  const hashRoute = location.hash.split('?')[0]
+  if (hashRoute) {
+    const matched = hashRouteToHref.find(([prefix]) => hashRoute === prefix || hashRoute.startsWith(prefix + '/'))
+    if (matched) {
+      const target = [...menu.querySelectorAll('.admin-menu-link')].find(link => {
+        const url = new URL(link.href, location.origin)
+        return `${url.pathname}${url.hash}` === matched[1]
+      })
+      if (target) return target
+    }
+  }
+  return currentPage
+}
 
 function markCurrent() {
-  const selected = location.hash.split('?')[0] === '#/mesh-manager' ? meshDirectory : currentPage
-  for (const link of [currentPage, meshDirectory]) {
-    if (link === selected) link?.setAttribute('aria-current', 'page')
-    else link?.removeAttribute('aria-current')
+  const selected = resolveSelectedLink()
+  for (const link of menu.querySelectorAll('.admin-menu-link')) {
+    if (link === selected) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  if (selected && location.hash) {
+    const titleText = selected.textContent?.trim()
+    if (titleText) document.title = `${titleText} · DSH 隧道孪生`
   }
 }
 
@@ -46,7 +72,6 @@ if (typeof BroadcastChannel !== 'undefined') {
       if (request !== generation || !fresh) return
       menu.replaceChildren(...fresh.childNodes)
       currentPage = menu.querySelector('[aria-current="page"]')
-      meshDirectory = menu.querySelector('a[href$="#/mesh-manager"]')
       markCurrent()
     } catch { /* Keep the current navigation during reconnection. */ }
   }

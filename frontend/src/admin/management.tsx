@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
-import { HashRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { HashRouter, Navigate, Outlet, Route, Routes, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App, ConfigProvider } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
@@ -22,6 +22,12 @@ function ManagementCard() {
   return <section className="base-card" data-surface="card"><Outlet /></section>
 }
 
+function TagIdRedirect() {
+  const { id } = useParams()
+  const valid = id && /^\d+$/.test(id)
+  return <Navigate to={valid ? `/tags?space=${id}` : '/tags'} replace />
+}
+
 const mount = document.getElementById('management-root')
 if (!mount) throw new Error('管理页面缺少挂载节点。')
 
@@ -38,6 +44,7 @@ createRoot(mount).render(
                 <Route path="/meta-models" element={<MetaModelList />} />
                 <Route path="/meta-models/:id" element={<MetaModelDetail />} />
                 <Route path="/tags" element={<SpaceManagement />} />
+                <Route path="/tags/:id" element={<TagIdRedirect />} />
               </Route>
               <Route path="/models" element={<ModelList />} />
               <Route path="/models/upload" element={<ModelUpload />} />

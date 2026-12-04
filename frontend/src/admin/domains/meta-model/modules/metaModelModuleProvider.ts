@@ -7,8 +7,18 @@ export const ANIMATION_DOMAIN_PENDING_MESSAGE =
 export interface MetaModelModuleProvider {
   readonly kind: 'mock' | 'http'
   list(metaModelId: number): Promise<MetaModelModule[]>
-  save(metaModelId: number, input: MetaModelModuleInput, selfKey?: string): Promise<MetaModelModule>
-  remove(metaModelId: number, moduleKey: string): Promise<void>
+  save(
+    metaModelId: number,
+    input: MetaModelModuleInput,
+    selfKey?: string,
+    baseline?: MetaModelModule[],
+  ): Promise<MetaModelModule>
+  saveBatch?(
+    metaModelId: number,
+    inputs: MetaModelModuleInput[],
+    baseline?: MetaModelModule[],
+  ): Promise<MetaModelModule[]>
+  remove(metaModelId: number, moduleKey: string, baseline?: MetaModelModule[]): Promise<void>
 }
 
 /** 后端出参（D-23 规范：`pivot`/`axis` = 元组；缺省字段**不出现**；不含 `metaModelId`） */
@@ -110,9 +120,8 @@ export function createHttpMetaModelModuleProvider(): MetaModelModuleProvider {
   return {
     kind: 'http',
     list: readAll,
-    async save(metaModelId, input, selfKey) {
-      const current = await readAll(metaModelId)
-      // 编辑时以旧键定位（改显示名不改 key；旧键项由全量替换语义改写为新键项）
+    async save(metaModelId, input, selfKey, baseline) {
+      const current = baseline ?? (await readAll(metaModelId))
       const previousKey = selfKey ?? input.moduleKey
       const previous = current.find(m => m.moduleKey === previousKey)
       const next: MetaModelModule = {
@@ -122,11 +131,7 @@ export function createHttpMetaModelModuleProvider(): MetaModelModuleProvider {
         meshNodeIds: [...input.meshNodeIds],
         pivot: input.pivot ?? null,
         axis: input.axis ?? null,
-        // 修订号由本层递增：服务端全量替换按传入值落库，**不自增**
         revision: (previous?.revision ?? 0) + 1,
-        // U6（2026-10-03 升级批，冻结契约 §2.10-6「既有模块保存路径不因新字段破坏」）：
-        // 关键词辅助两字段 = 输入显式提供（重解析确认流）> 继承该模块既有值（人工编辑
-        // 不清除规则——人工调整映射不会被后台规则覆盖，方案 §5.1）> 缺省（新模块）。
         ...(input.selectionRule !== undefined
           ? { selectionRule: input.selectionRule }
           : previous?.selectionRule !== undefined
@@ -144,8 +149,42 @@ export function createHttpMetaModelModuleProvider(): MetaModelModuleProvider {
       ], current)
       return saved.find(m => m.moduleKey === next.moduleKey) ?? next
     },
-    async remove(metaModelId, moduleKey) {
-      const current = await readAll(metaModelId)
+    async saveBatch(metaModelId, inputs, baseline) {
+      const current = baseline ?? (await readAll(metaModelId))
+      const byKey = new Map(current.map(m => [m.moduleKey, m]))
+      const nextList: MetaModelModule[] = inputs.map(input => {
+        const previous = byKey.get(input.moduleKey)
+        const changed =
+          !previous ||
+          previous.name !== input.name ||
+          previous.meshNodeIds.length !== input.meshNodeIds.length ||
+          previous.meshNodeIds.some((id, idx) => id !== input.meshNodeIds[idx]) ||
+          input.selectionRule !== undefined ||
+          input.selectionSourceFingerprint !== undefined
+        return {
+          metaModelId,
+          moduleKey: input.moduleKey,
+          name: input.name,
+          meshNodeIds: [...input.meshNodeIds],
+          pivot: input.pivot ?? previous?.pivot ?? null,
+          axis: input.axis ?? previous?.axis ?? null,
+          revision: changed ? (previous?.revision ?? 0) + 1 : previous.revision,
+          ...(input.selectionRule !== undefined
+            ? { selectionRule: input.selectionRule }
+            : previous?.selectionRule !== undefined
+              ? { selectionRule: previous.selectionRule }
+              : {}),
+          ...(input.selectionSourceFingerprint !== undefined
+            ? { selectionSourceFingerprint: input.selectionSourceFingerprint }
+            : previous?.selectionSourceFingerprint != null
+              ? { selectionSourceFingerprint: previous.selectionSourceFingerprint }
+              : {}),
+        }
+      })
+      return replaceAll(metaModelId, nextList, current)
+    },
+    async remove(metaModelId, moduleKey, baseline) {
+      const current = baseline ?? (await readAll(metaModelId))
       await replaceAll(
         metaModelId,
         current.filter(m => m.moduleKey !== moduleKey),

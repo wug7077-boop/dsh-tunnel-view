@@ -452,7 +452,14 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     const saved = rows().find(x => x.id === active)
     if (active !== 'new' && !saved) return notice('预设已删除', ['服务器中已找不到此预设。草稿仍保留，可复制草稿后另存。'])
     const diverged = saved && !equal({ name: saved.name, config: saved.config }, base())
-    const lines = [`此修改将影响 ${saved?.boundMeshCount ?? 0} 个绑定面。`, ...refs(active).map(label)]
+    const currentRefs = refs(active).map(label)
+    const instanceRefs = (saved?.boundInstances ?? [])
+      .map(item => `实例「${item.name ?? item.id}」：${item.boundMeshCount ?? item.count ?? 0} 个面`)
+    const lines = [
+      `此修改将影响全部实例共 ${saved?.boundMeshCount ?? 0} 个绑定面。`,
+      ...(instanceRefs.length ? ['跨实例引用分布：' + instanceRefs.join('；')] : []),
+      ...(currentRefs.length ? ['当前筛选范围明细：', ...currentRefs] : []),
+    ]
     if (diverged) lines.unshift('服务器版本自草稿建立以来已变化。继续将用当前草稿覆盖最新共享预设。')
     notice(diverged ? '确认覆盖最新版本' : active === 'new' ? '保存新预设' : '保存共享预设', lines,
       () => mutate({ operation: active === 'new' ? 'create' : 'update', ...(active === 'new' ? {} : { presetId: active }), ...value }), diverged ? '覆盖最新版本' : '确认保存')

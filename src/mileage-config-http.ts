@@ -78,7 +78,23 @@ function preview(input: ProjectLinearSpanInput, draft: MileageConfigDraft) {
       deltaMidMeters: currentRange && draftRange ? draftRange.mid - currentRange.mid : null,
     }]
   })
-  return { currentSummary: summary(current), draftSummary: summary(proposed), sampleSpans }
+  const currentIssues = current.diagnostics.filter(item => item.code.startsWith('mileage-'))
+  const draftIssues = proposed.diagnostics.filter(item => item.code.startsWith('mileage-'))
+  const currentSet = new Set(currentIssues.map(item => JSON.stringify(item)))
+  const draftSet = new Set(draftIssues.map(item => JSON.stringify(item)))
+  const allAdded = draftIssues.filter(item => !currentSet.has(JSON.stringify(item)))
+  const allRemoved = currentIssues.filter(item => !draftSet.has(JSON.stringify(item)))
+  return {
+    currentSummary: summary(current),
+    draftSummary: summary(proposed),
+    sampleSpans,
+    diagnosticChanges: {
+      added: allAdded.slice(0, 20),
+      removed: allRemoved.slice(0, 20),
+      addedTotal: allAdded.length,
+      removedTotal: allRemoved.length,
+    },
+  }
 }
 
 async function externalBaseline(ctx: Context, id: number): Promise<LineBaseline | null> {

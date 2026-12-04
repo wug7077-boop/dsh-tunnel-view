@@ -60,6 +60,8 @@ interface Props {
    * 缺省/null ⇒ 候选为空并给出显式空态，仍允许手工录入 mesh id（`mode="tags"` 兜底）。
    */
   modelId?: number | null
+  /** 当前发布版本 ID：换版发布后 modelId 不变，依赖 versionKey 刷新 mesh 候选与重解析状态 */
+  versionKey?: number | null
   /** provider 选择（与 Assembly 页一致：默认 http，可由查询串切 mock） */
   providerKind?: 'mock' | 'http'
   /**
@@ -105,6 +107,7 @@ interface Props {
 export default function ModuleEditorPanel({
   metaModelId,
   modelId,
+  versionKey = null,
   providerKind = 'http',
   onDirtyChange,
   onModulesChanged,
@@ -204,7 +207,7 @@ export default function ModuleEditorPanel({
     return () => {
       cancelled = true
     }
-  }, [modelId])
+  }, [modelId, versionKey])
 
   // t113：空态不得静默——拿不到模型 id / 加载失败 / 无候选 三种都给明确文案（均保留手工录入兜底）
   const meshHint = !modelId
@@ -361,7 +364,7 @@ export default function ModuleEditorPanel({
       }
       setReparseChecking(false)
     })()
-  }, [modules, metaModelId, standalone])
+  }, [modules, metaModelId, standalone, versionKey])
 
   /* ───────────── 切片 C（2026-10-04）：独立承载「部件定义」工作面（模块卡片化） ─────────────
    * 依据：docs/归档/plans/实施方案/2026-10-04-assembly-object-workbench-implementation.md §3-17~18
@@ -565,34 +568,53 @@ export default function ModuleEditorPanel({
     }
     setCardsSaving(true)
     try {
-      let savedCount = 0
-      for (const m of modules) {
-        const next = cardDraft[m.moduleKey] ?? []
-        if (sameMeshIds(next, m.meshNodeIds)) continue
-        const meta = cardMeta[m.moduleKey]
-        await provider.save(
-          metaModelId,
-          {
-            moduleKey: m.moduleKey,
-            name: m.name,
-            meshNodeIds: next,
-            pivot: m.pivot,
-            axis: m.axis,
-            // U6/切片 C 纪律：已采纳提议的模块随保存显式携带规则与指纹；纯手工调整则省略
-            // ⇒ provider 保存层继承该模块既有值（人工编辑不清除规则）
-            ...(meta
-              ? { selectionRule: meta.rule, selectionSourceFingerprint: meta.fingerprint }
-              : {}),
-          },
-          m.moduleKey,
-        )
-        savedCount += 1
-      }
-      setCardMeta({})
-      if (savedCount > 0) {
-        // 保真 18：保存成功 ⇒ 聚合侧旧预览失效联动（消费方经 onModulesChanged 处理）+ 显式提示
+      const hasChanges = modules.some(m => !sameMeshIds(cardDraft[m.moduleKey] ?? [], m.meshNodeIds))
+      if (hasChanges) {
+        if (provider.saveBatch) {
+          await provider.saveBatch(
+            metaModelId,
+            modules.map(m => {
+              const next = cardDraft[m.moduleKey] ?? []
+              const meta = cardMeta[m.moduleKey]
+              return {
+                moduleKey: m.moduleKey,
+                name: m.name,
+                meshNodeIds: next,
+                pivot: m.pivot,
+                axis: m.axis,
+                ...(meta
+                  ? { selectionRule: meta.rule, selectionSourceFingerprint: meta.fingerprint }
+                  : {}),
+              }
+            }),
+            modules,
+          )
+        } else {
+          for (const m of modules) {
+            const next = cardDraft[m.moduleKey] ?? []
+            if (sameMeshIds(next, m.meshNodeIds)) continue
+            const meta = cardMeta[m.moduleKey]
+            await provider.save(
+              metaModelId,
+              {
+                moduleKey: m.moduleKey,
+                name: m.name,
+                meshNodeIds: next,
+                pivot: m.pivot,
+                axis: m.axis,
+                ...(meta
+                  ? { selectionRule: meta.rule, selectionSourceFingerprint: meta.fingerprint }
+                  : {}),
+              },
+              m.moduleKey,
+              modules,
+            )
+          }
+        }
+        setCardMeta({})
         message.success('部件定义已更新；返回聚合后请重新预览')
       } else {
+        setCardMeta({})
         message.info('部件定义无变化，未产生新修订')
       }
       await reload()

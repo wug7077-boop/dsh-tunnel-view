@@ -175,6 +175,7 @@ function MetaModelDetailPageContents() {
               <ModuleEditorPanel
                 metaModelId={metaModelId}
                 modelId={detail?.currentVersion?.modelId ?? null}
+                versionKey={detail?.currentVersion?.id ?? null}
                 providerKind={moduleProviderKindFromLocation()}
                 standalone={returnTo != null}
                 returnTo={returnTo}
@@ -594,8 +595,8 @@ function InstanceTab({
       title: '摆放实例',
       key: 'tag',
       render: (_: any, record: MetaModelInstance) => (
-        <Link to={`/tags/${record.tagId}`}>
-          <LinkOutlined /> Tag: {record.tag?.name ?? `#${record.tagId}`}
+        <Link to={`/tags?placement=${record.id}`}>
+          <LinkOutlined /> 摆放: {record.tag?.name ?? `#${record.id}`}
         </Link>
       ),
     },
@@ -817,7 +818,10 @@ function InstanceTab({
               min={1}
               max={100}
               value={batchCount}
-              onChange={e => setBatchCount(Number(e.target.value))}
+              onChange={e => {
+                const raw = Math.trunc(Number(e.target.value))
+                setBatchCount(Number.isFinite(raw) ? Math.max(1, Math.min(100, raw)) : 1)
+              }}
             />
           </div>
         </div>
@@ -825,7 +829,7 @@ function InstanceTab({
         {detail?.codePrefix && batchCount >= 1 && (
           <div>
             <div style={{ marginBottom: 4, color: 'var(--muted)' }}>
-              预览（将创建 {batchCount} 个摆放实例）：
+              预览（将创建 {Math.min(100, Math.max(1, Math.trunc(batchCount)))} 个摆放实例）：
             </div>
             <div
               style={{
@@ -836,7 +840,7 @@ function InstanceTab({
                 borderRadius: 4,
               }}
             >
-              {Array.from({ length: batchCount }, (_, i) => {
+              {Array.from({ length: Math.min(100, Math.max(1, Math.trunc(batchCount))) }, (_, i) => {
                 const base =
                   batchStartInput.trim() === ''
                     ? nextInstanceCode(instances, detail.codePrefix!)
@@ -844,7 +848,7 @@ function InstanceTab({
                 const num = base + i
                 return (
                   <Tag key={num} style={{ marginBottom: 4 }}>
-                    {detail.codePrefix}-{String(num).padStart(3, '0')}
+                    {detail.codePrefix}-{num}
                   </Tag>
                 )
               })}

@@ -148,12 +148,17 @@ function renderCases() {
       const last = row.lastRun
       const enrolled = row.suiteRevision !== null
       const publishDisabled = !row.canPublish || row.suiteRevision === row.revision || state.busy
+      const publishReason = row.suiteRevision === row.revision
+        ? '当前版本已在回归集中'
+        : !row.canPublish
+          ? `需先试跑 v${row.revision} 通过后方可加入回归集`
+          : ''
       return `<article class="db-case-row" data-case="${row.id}">
         <div>
           <h3>${escapeHtml(row.name)}</h3>
           <p class="db-row-meta">${escapeHtml(capabilityTitle(row.capability))} · v${row.revision} ·
             ${row.roundCount} 轮${enrolled ? ` · 已入组 v${row.suiteRevision}` : ' · 未入组'}${
-            last ? ` · 最近运行 ${badge(last.passed ? '通过' : '失败', tone(last.passed))}` : ''}</p>
+            last ? ` · 最近运行${last.version != null ? ` v${last.version}` : ''} ${badge(last.passed ? '通过' : '失败', tone(last.passed))}` : ''}</p>
           <p class="db-row-meta">${last ? `RUN-${String(last.id).padStart(4, '0')} · ${formatTime(last.createdAt)}` : '还没有运行记录'}</p>
         </div>
         <div class="db-button-group">
@@ -162,7 +167,7 @@ function renderCases() {
           <button type="button" class="btn" data-control-kind="button" data-action="try-case"
             data-id="${row.id}" data-revision="${row.revision}"${state.busy || !state.runner?.configured || !capabilityOf(row.capability)?.available ? ' disabled' : ''}>试跑 v${row.revision}</button>
           <button type="button" class="btn" data-control-kind="button" data-action="publish-case"
-            data-id="${row.id}" data-revision="${row.revision}"${publishDisabled ? ' disabled' : ''}>加入回归集</button>
+            data-id="${row.id}" data-revision="${row.revision}"${publishReason ? ` title="${escapeHtml(publishReason)}"` : ''}${publishDisabled ? ' disabled' : ''}>加入回归集</button>
         </div>
       </article>`
     }).join('')
@@ -392,11 +397,19 @@ function renderRuns() {
       ${run.cases.length > 1 ? `<p class="muted">${escapeHtml(environmentText(selected.environment ?? run.environment))}</p>` : ''}
     </div>
     <div class="db-button-group" style="margin: 12px 0">
+      ${(() => {
+        const caseRow = state.cases.find(item => item.id === selected.caseId)
+        const canEnroll = selected.passed && caseRow && caseRow.revision === selected.version && caseRow.canPublish && caseRow.suiteRevision !== selected.version
+        return canEnroll
+          ? `<button type="button" class="btn" data-variant="primary" data-control-kind="button" data-action="publish-case"
+              data-id="${selected.caseId}" data-revision="${selected.version}"${state.busy ? ' disabled' : ''}>将 v${selected.version} 加入回归集</button>`
+          : ''
+      })()}
       <button type="button" class="btn" data-control-kind="button" data-action="rerun"
         data-id="${run.id}" data-case="${selected.caseId}" data-version="${selected.version}"
         ${state.busy || !state.runner?.configured || !capabilityOf(selected.capability)?.available ? 'disabled' : ''}>复跑当前版本</button>
       <button type="button" class="btn" data-control-kind="button" data-action="retry-failed"
-        data-id="${run.id}"${state.busy || !state.runner?.configured || !failed.length ? ' disabled' : ''}>仅重跑失败项</button>
+        data-id="${run.id}" title="按原失败批次记录的版本复跑"${state.busy || !state.runner?.configured || !failed.length ? ' disabled' : ''}>仅重跑失败项</button>
       <button type="button" class="btn" data-control-kind="button" data-action="compare"
         data-id="${run.id}" data-case="${selected.caseId}"${state.busy || !hasEarlierRun ? ' disabled' : ''}>与上次比较</button>
     </div>

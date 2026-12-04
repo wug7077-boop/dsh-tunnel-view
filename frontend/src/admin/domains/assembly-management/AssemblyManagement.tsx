@@ -181,7 +181,7 @@ function MemberTable({ rows, select, label, pending = false }: {
             {summary ? businessTypeName(summary.businessType) : summaries.isPending ? '读取中…' : '—'}
             {placement && <small>{placementType(row)}</small>}
           </div></td>
-          <td data-label="业务绑定">{summary ? summary.binding ? '已绑定' : '未绑定' : '—'}</td>
+          <td data-label="业务绑定">{summary ? (summary.binding ? (summary.binding.status === 'bound' ? '已绑定' : '引用失效') : '未绑定') : '—'}</td>
           <td data-label="对象 ID"><code>{ref}</code></td>
         </tr>
       })}</tbody>

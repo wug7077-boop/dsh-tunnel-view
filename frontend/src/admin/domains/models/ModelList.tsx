@@ -181,20 +181,24 @@ export default function ModelList() {
 
   const confirmBatchDelete = () => {
     if (selectedIds.length === 0) return
+    const deletableIds = selectedIds.filter(id => !models.find(m => m.id === id)?.isInstance)
+    const instCount = selectedIds.length - deletableIds.length
+    if (deletableIds.length === 0) {
+      message.warning('所选均为元模型共享资产，须前往「元模型管理」维护，不可在此删除。')
+      return
+    }
     const nameById = new Map(models.map(m => [m.id, m.name]))
-    const names = selectedIds.map(id => nameById.get(id) ?? `#${id}`)
+    const names = deletableIds.map(id => nameById.get(id) ?? `#${id}`)
     const preview = names.slice(0, 5).join('、') + (names.length > 5 ? ' …' : '')
-    const refCount = selectedIds.filter(id => (refsByModel.get(id)?.length ?? 0) > 0).length
-    // 实例模型：删除会级联删除对应实例与其标签（用户口径：删关联模型 → 删实例+标签）
-    const instCount = selectedIds.filter(id => models.find(m => m.id === id)?.isInstance).length
+    const refCount = deletableIds.filter(id => (refsByModel.get(id)?.length ?? 0) > 0).length
     modal.confirm({
-      title: `批量删除 ${selectedIds.length} 个模型`,
+      title: `批量删除 ${deletableIds.length} 个模型`,
       okText: '确认删除',
       okButtonProps: { danger: true },
       cancelText: '取消',
       content: (
         <div>
-          <div>将同时删除所有版本及关联数据，此操作不可撤销。</div>
+          <div>将同时删除所选普通模型的所有版本及关联数据（被摆放引用的模型将被跳过），此操作不可撤销。</div>
           <div style={{ marginTop: 8, color: 'var(--muted)', wordBreak: 'break-all' }}>
             {preview}
           </div>
@@ -205,12 +209,12 @@ export default function ModelList() {
           )}
           {instCount > 0 && (
             <div style={{ marginTop: 8, color: 'var(--color-warning)' }}>
-              其中 {instCount} 个是元模型实例的内部模型，删除后对应实例与其标签将一并删除。
+              已自动跳过 {instCount} 个元模型共享资产（请前往「元模型管理」删除）。
             </div>
           )}
         </div>
       ),
-      onOk: () => batchDelete(selectedIds),
+      onOk: () => batchDelete(deletableIds),
     })
   }
 

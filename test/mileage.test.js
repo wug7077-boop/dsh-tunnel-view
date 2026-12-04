@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { parseChainageExpression } from '../dist/chainage.js'
+import { station } from '../web/admin-query.js'
 import {
   buildMileageDiagnostics,
   deriveSegmentMileage,
@@ -125,4 +127,16 @@ test('标定写入和试算共用字段闭集、有限数和非负容差约束',
     assert.throws(() => parseMileageExpectRevision(value), MileageValidationError)
     assert.throws(() => validateMileageConfigWrite({ ...draft, expectRevision: value }), MileageValidationError)
   }
+})
+
+test('桩号解析兼容左右线前缀与小数米，负数桩号格式化保留负号', () => {
+  assert.equal(parseChainageExpression('K6+69'), 6690)
+  assert.equal(parseChainageExpression('ZK8+005'), 8005)
+  assert.equal(parseChainageExpression('yk8+005.5'), 8005.5)
+  assert.equal(parseChainageExpression('8005.25'), 8005.25)
+  assert.equal(parseChainageExpression('K6+6900'), null)
+  assert.equal(station(8005), 'K8+005')
+  assert.equal(station(8005.5), 'K8+005.5')
+  assert.equal(station(-50), '-K0+050')
+  assert.equal(station(-1050.5), '-K1+050.5')
 })

@@ -251,6 +251,10 @@ function navigate(url) {
   if (url === location.pathname + location.search + location.hash) return
   const next = new URL(url, location.origin).searchParams
   const current = new URLSearchParams(location.search)
+  const leavingConfig = current.get('tab') === 'config' && (next.get('tab') !== 'config' || next.get('plugin') !== current.get('plugin'))
+  if (leavingConfig && detailView.hasUnsavedConfig() && !confirm('当前插件配置存在未保存的修改，切换页面将放弃草稿。确认离开吗？')) {
+    return
+  }
   const vegetationConfig = current.get('tab') === 'config' ? location.search : history.state?.vegetationConfig
   const retainScope = current.get('plugin') === 'vegetation' && next.get('plugin') === 'vegetation' && next.get('tab') !== 'config'
   history.pushState(retainScope ? { vegetationConfig } : null, '', url)

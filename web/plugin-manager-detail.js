@@ -76,7 +76,10 @@ function graphNode(element) {
 }
 
 function dispose(cleanup) {
-  try { cleanup?.() } catch (error) { console.warn('卸载业务配置面板失败', error) }
+  try {
+    if (typeof cleanup === 'function') cleanup()
+    else cleanup?.dispose?.()
+  } catch (error) { console.warn('卸载业务配置面板失败', error) }
 }
 
 export function createPluginDetail({ request, api, labels, impactText, change, busy, navigate }) {
@@ -460,5 +463,13 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   reload.addEventListener('click', () => void refresh({ supersede: true, manual: true }))
   clear.addEventListener('click', () => void clearEvents())
   level.addEventListener('change', renderEvents)
-  return { readLocation, show, refresh, announceAction, updateActions }
+  function hasUnsavedConfig() {
+    try {
+      return Boolean(configPanel?.cleanup?.hasUnsavedChanges?.())
+    } catch {
+      return false
+    }
+  }
+
+  return { readLocation, show, refresh, announceAction, updateActions, hasUnsavedConfig }
 }

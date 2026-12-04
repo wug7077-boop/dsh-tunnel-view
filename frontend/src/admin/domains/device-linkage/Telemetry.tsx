@@ -15,17 +15,38 @@ const receipts: Record<CommandStatus, string> = {
   'late-executed': '晚到回执 · 执行成功',
   'late-failed': '晚到回执 · 执行失败',
 }
-function Controls({ live, connected }: { live: Live; connected: boolean }) {
+const MAX_FAN_RPM = 3000
+const receiptHeadings: Record<CommandStatus, string> = {
+  created: '202 已受理',
+  sending: '202 发送中',
+  'awaiting-execution': '202 等待执行',
+  executed: '执行成功',
+  'execution-failed': '执行失败',
+  'rejected-before-execution': '执行前被拒绝',
+  'outcome-unknown': '结果未知 · 已锁定',
+  'late-executed': '晚到回执 · 执行成功',
+  'late-failed': '晚到回执 · 执行失败',
+}
+const diagnosticReasons: Record<string, string> = {
+  'placement-drift': '装配摆放已变更，请重新保存绑定以更新预期摆放。',
+  'type-drift': '业务对象类型已变更，请核对逻辑设备档案后重新保存绑定。',
+  disabled: '当前逻辑设备或绑定已停用，控制与实时驱动已暂停。',
+  'source-offline': '数据源离线或未启用，请检查网关/模拟源配置。',
+}
+function Controls({ live, entry, connected }: { live: Live; entry: Entry; connected: boolean }) {
   const client = useQueryClient()
   const receiptKey = ['last-device-command', live.id, live.activeEndpointId]
   const [rpm, setRpm] = useState('600'),
     [submitted, setSubmitted] = useState<CommandReceipt>(() =>
       client.getQueryData<CommandReceipt>(receiptKey),
     ),
+    [unlockedCommandId, setUnlockedCommandId] = useState<string | null>(null),
     [message, setMessage] = useState(''),
     [posting, setPosting] = useState(false)
   const inFlight = useRef(false)
   const fan = live.profileKey === 'jet_fan'
+  const isGateway = live.sourceMode === 'gateway'
+  const isFault = live.state === 'fault'
   const query = useQuery({
     queryKey: ['linkage-command', submitted?.commandId],
     enabled: !!submitted,
@@ -44,8 +65,30 @@ function Controls({ live, connected }: { live: Live; connected: boolean }) {
   const receipt = query.data ?? submitted
   const active =
     posting || (!!receipt && ['created', 'sending', 'awaiting-execution'].includes(receipt.status))
-  async function send(action: string) {
+  const outcomeLocked =
+    !!receipt && receipt.status === 'outcome-unknown' && unlockedCommandId !== receipt.commandId
+  const parsedRpm = Number(rpm)
+  const rpmInvalid =
+    !rpm.trim() || !Number.isFinite(parsedRpm) || parsedRpm < 0 || parsedRpm > MAX_FAN_RPM
+  async function send(action: string, actionLabel: string) {
     if (inFlight.current) return
+    const reverseInterlock =
+      fan &&
+      ((live.state === 'running_forward' && action === 'reverse') ||
+        (live.state === 'running_reverse' && action === 'forward'))
+    if (reverseInterlock) {
+      const ok = window.confirm(
+        `安全联锁提醒：风机「${entry.instance.name}」当前处于${label(live.state)}状态，直接切换为「${actionLabel}」可能导致叶轮过载或气流逆转，建议先执行「停机」。\n\n确认仍要直接下发「${actionLabel}」指令吗？`,
+      )
+      if (!ok) return
+    }
+    if (isGateway) {
+      const detail = fan && action !== 'stop' ? `${actionLabel}（目标 ${parsedRpm} RPM）` : actionLabel
+      const ok = window.confirm(
+        `生产物理网关二次确认：\n\n设备：${entry.instance.name}\n物理 ID：${live.externalDeviceKey ?? '—'}\n当前状态：${label(live.state)}\n目标动作：${detail}\n\n指令将直接下发至现场设备，确认执行吗？`,
+      )
+      if (!ok) return
+    }
     inFlight.current = true
     setPosting(true)
     setMessage('')
@@ -55,10 +98,11 @@ function Controls({ live, connected }: { live: Live; connected: boolean }) {
         fingerprint: live.fingerprint,
         clientRequestId: crypto.randomUUID(),
         action,
-        ...(fan && action !== 'stop' ? { rpm: Number(rpm) } : {}),
+        ...(fan && action !== 'stop' ? { rpm: parsedRpm } : {}),
       })
       client.setQueryData(receiptKey, result.data)
       setSubmitted(result.data)
+      setUnlockedCommandId(null)
     } catch (e) {
       setMessage(errorText(e) + '；可核对设备状态后手动操作。')
     } finally {
@@ -66,14 +110,31 @@ function Controls({ live, connected }: { live: Live; connected: boolean }) {
       inFlight.current = false
     }
   }
+  const safeFaultActions = new Set(['stop', 'prohibited', 'off'])
   return (
     <div className="subsection">
       <h3>控制指令</h3>
+      {isGateway && (
+        <p className="notice" role="note">
+          当前为生产物理网关（{live.sourceInstanceId}），控制指令将直接作用于现场设备，执行前需二次确认。
+        </p>
+      )}
+      {isFault && (
+        <p className="notice" role="alert">
+          设备处于故障告警状态，已禁用启动与调向指令（仅保留安全停机/禁行/关闭操作）。
+        </p>
+      )}
       <div className="ctrlbox">
         {fan && (
           <label>
             目标 RPM
-            <input type="number" min="0" value={rpm} onChange={(e) => setRpm(e.target.value)} />
+            <input
+              type="number"
+              min="0"
+              max={MAX_FAN_RPM}
+              value={rpm}
+              onChange={(e) => setRpm(e.target.value)}
+            />
           </label>
         )}
         {(fan
@@ -95,26 +156,38 @@ function Controls({ live, connected }: { live: Live; connected: boolean }) {
             disabled={
               !connected ||
               active ||
+              outcomeLocked ||
               live.diagnostic !== 'bound' ||
               live.quality !== 'good' ||
-              (fan && v !== 'stop' && (!rpm || Number(rpm) < 0))
+              (isFault && !safeFaultActions.has(v)) ||
+              (fan && v !== 'stop' && rpmInvalid)
             }
-            onClick={() => send(v)}
+            onClick={() => send(v, n)}
           >
             {n}
           </button>
         ))}
       </div>
+      {fan && rpmInvalid && (
+        <p role="alert">目标转速须在 0 至 {MAX_FAN_RPM} RPM 之间。</p>
+      )}
       <div className="receipt" role="status">
         {receipt ? (
           <>
-            <strong>202 已受理</strong> · <code>{receipt.commandId}</code>
+            <strong>{receiptHeadings[receipt.status] ?? '已提交'}</strong> · <code>{receipt.commandId}</code>
             <div className="timeline">
               {receipt.gatewayAcceptedAt && <span>网关已受理 · 等待设备执行回执</span>}
               <span>
                 {receipts[receipt.status]} ({receipt.status})
               </span>
             </div>
+            {outcomeLocked && (
+              <div className="actions">
+                <button type="button" onClick={() => setUnlockedCommandId(receipt.commandId)}>
+                  我已核对现场状态，解锁继续操作
+                </button>
+              </div>
+            )}
           </>
         ) : (
           '本次会话暂无指令'
@@ -241,6 +314,11 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
         {live && <Instrument live={live} />}
       </div>
       {error && <p className="notice">{error}</p>}
+      {live && live.diagnostic !== 'bound' && (
+        <p className="notice" role="alert">
+          绑定诊断异常（{live.diagnostic}）：{diagnosticReasons[live.diagnostic] ?? '请核对装配与设备绑定配置。'}
+        </p>
+      )}
       {live && (
         <>
           <div className="subsection">
@@ -285,7 +363,7 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               </tbody>
             </table>
           </div>
-          <Controls key={live.id + '-' + live.activeEndpointId} live={live} connected={!error} />
+          <Controls key={live.id + '-' + live.activeEndpointId} live={live} entry={entry} connected={!error} />
           {live.sourceMode === 'simulator' && live.diagnostic === 'bound' && (
             <Simulator key={live.activeEndpointId} live={live} />
           )}

@@ -82,10 +82,17 @@ export default function SpaceManagement() {
   const [treeExpanded, expandTree] = useState(false)
   const [spaceForm] = Form.useForm<SpaceDraft & { referencePosition: string; referenceRotation: string }>()
   const reference = useMutation({ mutationFn: (remove: boolean) => {
-    return spaceApi.save({ expectRevision: spaceDraft!.revision, reference: remove ? null : {
-      position: parseVector(spaceForm.getFieldValue('referencePosition')),
-      rotation: parseVector(spaceForm.getFieldValue('referenceRotation')),
-    } }, spaceDraft!.id)
+    const values = spaceForm.getFieldsValue()
+    return spaceApi.save({
+      name: values.name?.trim() || spaceDraft!.name,
+      kind: spaceDraft!.kind,
+      parentId: spaceDraft!.kind === 'tunnel' ? null : (values.parentId ?? spaceDraft!.parentId ?? null),
+      expectRevision: spaceDraft!.revision,
+      reference: remove ? null : {
+        position: parseVector(values.referencePosition),
+        rotation: parseVector(values.referenceRotation),
+      },
+    }, spaceDraft!.id)
   }, onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
   const openSpace = (draft: SpaceDraft) => {
     const current = draft.reference
@@ -97,9 +104,25 @@ export default function SpaceManagement() {
     await refresh()
     message.success('已核对并导入 ' + response.data.spaces + ' 个空间。')
   }, onError: error => message.error(errorMessage(error)) })
-  const save = useMutation({ mutationFn: (values: SpaceDraft) => spaceApi.save({
-    name: values.name, kind: spaceDraft!.kind, parentId: values.parentId ?? null, expectRevision: spaceDraft!.revision,
-  }, spaceDraft!.id), onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
+  const save = useMutation({ mutationFn: (values: SpaceDraft & { referencePosition?: string; referenceRotation?: string }) => {
+    const refPos = values.referencePosition?.trim() ?? ''
+    const hasRefEdit = Boolean(spaceDraft?.id) && (refPos.length > 0 || Boolean(spaceDraft?.reference))
+    const referencePayload = !hasRefEdit
+      ? undefined
+      : refPos.length === 0
+        ? null
+        : {
+            position: parseVector(refPos),
+            rotation: parseVector(values.referenceRotation?.trim() || '0, 0, 0'),
+          }
+    return spaceApi.save({
+      name: values.name,
+      kind: spaceDraft!.kind,
+      parentId: values.parentId ?? null,
+      expectRevision: spaceDraft!.revision,
+      ...(referencePayload !== undefined ? { reference: referencePayload } : {}),
+    }, spaceDraft!.id)
+  }, onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
   const remove = useMutation({ mutationFn: spaceApi.remove, onSuccess: async () => { select({}); await refresh() },
     onError: error => message.error(errorMessage(error)) })
   const removePlacement = useMutation({ mutationFn: spaceApi.removePlacement, onSuccess: async (_, row) => {
@@ -152,8 +175,10 @@ export default function SpaceManagement() {
           <div id="space-management-tree-content">
             <WorkbenchTree tags={tags} view="space" scopeId={selected?.id ?? null}
               selectedKey={selected ? 'tag:' + selected.id : null}
-              content={tab === 'children' ? 'space' : 'member'} pendingKind={tab === 'unassigned' ? 'no-space' : null}
+              content={tab === 'unassigned' ? 'pending' : tab === 'children' ? 'space' : 'member'}
+              pendingKind={tab === 'unassigned' ? 'no-space' : null}
               pendingCounts={{ ...pending, 'no-space': waiting.length }} layoutLineTagIds={knownLines}
+              hideLegacyControls
               onScopeChange={id => { if (id !== null) scope(id) }} onSelectEntity={row => { if (row) scope(row.id) }}
               onOpenPending={() => setTab('unassigned')} />
           </div>

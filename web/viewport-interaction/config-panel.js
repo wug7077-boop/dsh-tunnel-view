@@ -10,10 +10,10 @@ const ruleTypes = {
 }
 const focusFields = [
   ['doubleClickMs', '双击间隔', 'ms', 1, 1],
-  ['sizeFactor', '尺寸系数', '×', 0, 'any'],
-  ['minDistance', '最小距离', 'm', 0, 'any'],
-  ['maxDistance', '最大距离', 'm', 0, 'any'],
-  ['fallbackDistance', '回退距离', 'm', 0, 'any'],
+  ['sizeFactor', '尺寸系数', '×', 0.001, 'any'],
+  ['minDistance', '最小距离', 'm', 0.001, 'any'],
+  ['maxDistance', '最大距离', 'm', 0.001, 'any'],
+  ['fallbackDistance', '回退距离', 'm', 0.001, 'any'],
   ['minHeightAbove', '最小抬升高度', 'm', 0, 'any'],
   ['transitionMs', '过渡时长', 'ms', 0, 1],
 ]
@@ -251,7 +251,7 @@ function mountEditor(container, instance, active, updated) {
     control('selectionGranularity').value = config.selectionGranularity
     control('focusEnabled').checked = config.focus.enabled
     for (const input of fields) input.value = config.focus[input.name]
-    rules = config.rules
+    rules = config.rules.map(rule => ({ ...rule }))
     renderRules()
     renderChoices()
 
@@ -260,6 +260,9 @@ function mountEditor(container, instance, active, updated) {
   function readDraft() {
     const focus = { enabled: control('focusEnabled').checked }
     for (const input of fields) focus[input.name] = input.valueAsNumber
+    if (Number.isFinite(focus.minDistance) && Number.isFinite(focus.maxDistance) && focus.maxDistance < focus.minDistance) {
+      throw new Error('最大距离不能小于最小距离。')
+    }
     return parseViewportInteractionConfig({
       mode: control('mode').value, selectionGranularity: control('selectionGranularity').value, rules, focus, containerOverrides: {},
     })
@@ -274,6 +277,7 @@ function mountEditor(container, instance, active, updated) {
       if (active.aborted) return
       if (keepDraft) {
         setRevision(snapshot.revision)
+        updated({ ...instance, revision: snapshot.revision })
         show('已读取最新修订，草稿仍保留。请核对后保存，当前表单将覆盖服务器配置。')
       } else {
         showSnapshot(snapshot)
