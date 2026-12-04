@@ -8,6 +8,7 @@ import type {
   BusinessTypeRef, BusinessTypeSummary, EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef,
   EngineeringPlacementObject, EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
 } from '../../../../../src/engineering-objects-contract'
+import { refreshQueries } from './refresh-queries'
 
 const prefix = '/engineering-objects'
 export const assemblyKey = ['engineering-assembly'] as const
@@ -57,7 +58,7 @@ export const businessQueries = {
     queryKey: [...businessKey, 'summary', ref],
     queryFn: async () => (await engineeringBusinessApi.summaries([ref]))[0] ?? null,
   }),
-  types: queryOptions({ queryKey: [...businessKey, 'types'], queryFn: engineeringBusinessApi.types }),
+  types: queryOptions({ queryKey: [...businessKey, 'types'], queryFn: ({ signal }) => engineeringBusinessApi.types(signal) }),
   list: (filter?: BusinessTypeRef | EngineeringSpaceKind) => queryOptions({
     queryKey: [...businessKey, 'list', filter],
     queryFn: () => engineeringBusinessApi.list(filter),
@@ -90,9 +91,9 @@ export const groupingQueries = {
 
 /** 重读分组数据：先更新列表，再只重读列表里仍有的分组详情，不去读一个已删除的分组。 */
 export async function refreshGroupings(client: QueryClient) {
-  await client.refetchQueries({ queryKey: groupingKey, exact: true })
+  await refreshQueries(client, { queryKey: groupingKey, exact: true }, 'all')
   const rows = client.getQueryData<AssemblyGrouping[]>(groupingKey) ?? []
-  return client.invalidateQueries({ queryKey: [...groupingKey, 'detail'],
+  return refreshQueries(client, { queryKey: [...groupingKey, 'detail'],
     predicate: query => rows.some(row => row.id === query.queryKey[2]) })
 }
 

@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
+import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import pg from 'pg'
 import * as assets from 'dsh-tunnel-view/assets'
 import { engineeringBusinessService, engineeringObjectsService } from 'dsh-tunnel-view/engineering-objects-contract'
+import { refreshQueries } from '../frontend/src/admin/domains/assembly-management/refresh-queries.ts'
 
 const ref = (kind, id) => ({ kind, id })
 const refs = rows => rows.map(row => row.ref)
@@ -609,4 +611,28 @@ test('分组变更通过装配事件流发布，设备被移除后详情保留�
   const stale = await request(groupings + '/' + transient.id)
   assert.equal(stale.devices[0].name, '#' + placement.id)
   assert.equal(stale.devices[0].missing, true)
+})
+
+test('装配变更在首次查询期间抵达时，刷新结果保留，迟到的旧响应被丢弃', async t => {
+  const client = new QueryClient()
+  const queryKey = ['engineering-business', 'types']
+  const first = Promise.withResolvers()
+  let requests = 0
+  const observer = new QueryObserver(client, {
+    queryKey,
+    queryFn: async () => {
+      requests += 1
+      return requests === 1 ? first.promise : []
+    },
+  })
+  const unsubscribe = observer.subscribe(() => {})
+  t.after(() => { unsubscribe(); client.clear() })
+  assert.equal(observer.getCurrentResult().fetchStatus, 'fetching')
+  assert.equal(observer.getCurrentResult().data, undefined)
+
+  const refresh = refreshQueries(client, { queryKey: ['engineering-business'] })
+  first.resolve(['交通信号灯'])
+  await refresh
+  assert.equal(requests, 2)
+  assert.deepEqual(observer.getCurrentResult().data, [])
 })
