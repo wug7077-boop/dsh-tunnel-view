@@ -49,13 +49,16 @@ export function resolvePlan(
       )
         diagnostics[role] = '请重新确认所选模块、模型摘要和模块修订'
       if (!selected.length || selected.some((path) => !paths.includes(path))) diagnostics[role] = '模块网格路径缺失'
+    } else if (actionRoles) {
+      selected = []
+      diagnostics[role] = '动作角色尚未确认模型模块映射'
     } else
       selected = paths.filter((path) =>
         role === 'rotor'
           ? /rotor|impeller|blade|leaf|叶轮|叶片/i.test(path)
           : path.toLowerCase().includes(role.toLowerCase()),
       )
-    if (actionRoles && !selected.length) diagnostics[role] = '动作模块缺失'
+    if (actionRoles && !selected.length) diagnostics[role] ??= '动作模块缺失'
     if (role === 'rotor' && !selected.length && paths.length > 1) diagnostics[role] = '无法确定叶轮模块'
     roles[role] = selected
     for (const p of published.primitives.filter((p) => selected.includes(p.meshPath))) {

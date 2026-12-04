@@ -26,7 +26,7 @@ function normalizePoints(profile: string, input: unknown, ts: number) {
   const schema = Object.hasOwn(deviceProfiles, profile) ? deviceTemplate(profile)!.points : {}
   for (const [key, raw] of Object.entries(input)) {
     identifier(key)
-    const { value, quality } = typeof raw === 'object' ? asRecord(raw) : { value: raw, quality: 'good' }
+    const { value, quality = 'good' } = typeof raw === 'object' ? asRecord(raw) : { value: raw, quality: 'good' }
     if (
       !['string', 'boolean', 'number'].includes(typeof value) ||
       (typeof value === 'number' && !Number.isFinite(value)) ||
@@ -56,7 +56,7 @@ export class SimulatedDeviceAdapter {
         const old = previous?.points[def.pointKey]
         return [
           def.pointKey,
-          old && matchesPoint(def, old.value) ? old : { value: def.initialValue!, quality: 'good' as const, ts },
+          old && matchesPoint(def, old.value) ? old : { value: def.initialValue!, quality: def.quality ?? 'good', ts },
         ]
       }),
     )

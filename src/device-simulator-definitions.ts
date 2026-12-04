@@ -46,6 +46,7 @@ export function templatePoints(template: string, initial: Record<string, unknown
       type: Array.isArray(values) ? 'enum' : typeof value,
       access: 'ro',
       initialValue: value,
+      quality: typeof raw === 'object' ? record(raw).quality : undefined,
       enumValues: values,
       unit: pointKey === 'coPpm' ? 'ppm' : pointKey === 'rpm' ? 'rpm' : '',
     })
@@ -62,7 +63,6 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
         template: field('template', (v) => (v === '' ? '' : identifier(v))),
         enabled: flag,
       },
-      constraints: ['UNIQUE(source_id,external_device_key)'],
     },
     points: {
       table: 'sim_points',
@@ -71,10 +71,6 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
         pointKey: field('point_key'),
         definition: json('definition', (v) => pointDefinition(record(v))),
       },
-      constraints: [
-        'UNIQUE(device_id,point_key)',
-        'FOREIGN KEY(device_id) REFERENCES @sim_devices(id) ON DELETE CASCADE',
-      ],
     },
     seeds: { table: 'sim_seed_imports', fields: { sourceId: field('source_id') } },
   })
@@ -138,7 +134,14 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
     savePoint,
     saveDevice,
     directory,
-    sourceIds: async () => [...new Set((await db.list('devices')).map((d) => d.sourceId))],
+    async removeSource(id: string) {
+      await db.atomic(async () => {
+        for (const device of await db.list('devices'))
+          if (device.sourceId === id) await db.mutate('devices', { id: device.id, expectRevision: device.revision }, true)
+        for (const seed of await db.list('seeds'))
+          if (seed.sourceId === id) await db.mutate('seeds', { id: seed.id, expectRevision: seed.revision }, true)
+      })
+    },
     async seed(id: string, seeds: Record<string, unknown>[]) {
       await db.atomic(async () => {
         if ((await db.list('seeds')).some((s) => s.id === stable(id))) return

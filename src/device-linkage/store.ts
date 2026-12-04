@@ -68,11 +68,6 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
       pointMap: json('point_map_json', strings),
       commandMap: json('command_map_json', strings),
     },
-    constraints: [
-      'FOREIGN KEY(device_id) REFERENCES @dl_devices(id)',
-      'UNIQUE(id,device_id)',
-      'UNIQUE(driver_kind,source_instance_id,external_device_key)',
-    ],
   },
   bindings: {
     table: 'dl_bindings',
@@ -86,12 +81,6 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
       roleOverrides: json('role_overrides_json', overrides),
       enabled: flag,
     },
-    constraints: ['FOREIGN KEY(active_endpoint_id,device_id) REFERENCES @dl_endpoints(id,device_id)'],
-    additions: { pairing_json: "TEXT NOT NULL DEFAULT 'null'" },
-    indexes: [
-      'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_business ON @dl_bindings(business_id) WHERE enabled=1',
-      'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_device ON @dl_bindings(device_id) WHERE enabled=1',
-    ],
   },
   'role-maps': {
     table: 'dl_role_maps',
@@ -103,6 +92,5 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
       confirmedModelSha: field('confirmed_model_sha'),
       confirmedModuleRevision: integer('confirmed_module_revision'),
     },
-    constraints: ['UNIQUE(meta_model_id,action_preset,role_key)'],
   },
 }

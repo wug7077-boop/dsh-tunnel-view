@@ -258,21 +258,29 @@ function Policy({
   refresh: () => Promise<void>
   report: (text: string) => void
 }) {
-  const cfg = source.scenario,
-    [draft, setDraft] = useState(cfg),
-    [pending, setPending] = useState(false)
+  const [edit, setEdit] = useState<{ revision: number; base: Scenario; draft: Scenario } | null>(null)
+  const [pending, setPending] = useState(false)
+  const draft = edit?.draft ?? source.scenario
+  const conflict = edit !== null && edit.revision !== source.revision
+  function change(next: Scenario) {
+    const base = edit?.base ?? source.scenario
+    const dirty = next.receipt !== base.receipt || next.delayMs !== base.delayMs || next.acceptanceDelayMs !== base.acceptanceDelayMs
+    setEdit(dirty ? { revision: edit?.revision ?? source.revision, base, draft: next } : null)
+  }
   async function save(next: Scenario) {
-    setDraft(next)
+    if (conflict || pending) return
+    change(next)
     setPending(true)
     try {
       await mutate(base + 'sources', 'put', {
         id: source.id,
         name: source.name,
         enabled: source.enabled,
-        expectRevision: source.revision,
+        expectRevision: edit?.revision ?? source.revision,
         scenario: next,
       })
       await refresh()
+      setEdit(null)
       report('已保存回执策略')
     } catch (e) {
       report(message(e))
@@ -285,7 +293,7 @@ function Policy({
     <div className="fields">
       <Field label="回执策略">
         <select
-          disabled={pending}
+          disabled={pending || conflict}
           value={draft.receipt}
           onChange={(e) => save({ ...draft, receipt: e.target.value })}
         >
@@ -302,14 +310,17 @@ function Policy({
             type="number"
             min="0"
             max="300000"
+            disabled={pending}
             value={draft[key]}
-            onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })}
+            onChange={(e) => change({ ...draft, [key]: Number(e.target.value) })}
           />
         </Field>
       ))}
-      <button disabled={pending} onClick={() => save(draft)}>
+      <button disabled={pending || conflict} onClick={() => save(draft)}>
         保存延迟
       </button>
+      {conflict && <span role="alert">远端策略已更新，当前草稿已保留。</span>}
+      {edit && <button disabled={pending} onClick={() => setEdit(null)}>放弃草稿并重新加载最新策略</button>}
     </div>
   )
 }
@@ -384,7 +395,7 @@ function Console({
           {source.managed === false ? (
             <small>数据源管理离线，可继续现场仿真。</small>
           ) : (
-            <Policy key={source.revision} source={source} refresh={reload} report={report} />
+            <Policy source={source} refresh={reload} report={report} />
           )}
         </div>
         <div className="row">

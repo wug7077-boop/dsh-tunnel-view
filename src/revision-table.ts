@@ -4,8 +4,10 @@ import {
   sharePluginTransaction,
   initializePluginTables,
   type PluginStorageConfig,
+  type PluginStorage,
   type Query,
 } from './plugin-storage.js'
+import { deviceSchemaPlan } from './device-table-schema.js'
 import { HttpDomainError } from './domain-error.js'
 
 export function invalid(message: string): never {
@@ -41,15 +43,28 @@ export const json = (column: string, normalize: (v: unknown) => unknown): Field 
 export interface TableSpec {
   table: string
   fields: Fields
-  constraints?: string[]
-  indexes?: string[]
-  additions?: Record<string, string>
 }
 export interface RevisionRow {
   id: string
   revision: number
 }
 type RowMap<T> = { [K in keyof T]: RevisionRow }
+export async function ensureDeviceTables(db: PluginStorage, names: string[]) {
+  const schema = db.remote ? 'tunnel_view' : undefined
+  const inspect = (q: Query) => deviceSchemaPlan(q, names, schema)
+  const { missing } = await db.transaction(inspect, true)
+  if (!missing.length) return
+  try {
+    await initializePluginTables(db, names[0], async q => {
+      for (const statement of (await inspect(q)).statements) await q(statement)
+    })
+  } catch (error) {
+    if (db.remote && (error as { code?: string }).code === '42501')
+      throw new Error('缺少设备表或列（或当前角色不可见）：' + missing.join(', ') +
+        '。请先使用迁移或管理员角色运行 scripts/tools/provision-device-tables.mjs 并指定 --runtime-role，再重启插件。', { cause: error })
+    throw error
+  }
+}
 export async function openRevisionTables<T extends RowMap<T>>(
   config: PluginStorageConfig,
   specs: Record<keyof T, TableSpec>,
@@ -59,45 +74,7 @@ export async function openRevisionTables<T extends RowMap<T>>(
   const db = await connectPluginStorage(config)
   const qualify = (value: string) => value.replace(/@(\w+)/g, (_, table) => (db.remote ? 'tunnel_view.' : '') + table)
   try {
-    const ready =
-      db.remote &&
-      (await db.transaction(async (q) => {
-        for (const spec of tables)
-          if (!(await q('SELECT to_regclass(?) AS t', [qualify('@' + spec.table)]))[0].t) return false
-        return true
-      }, true))
-    if (!ready)
-      await initializePluginTables(db, tables[0].table, async (q) => {
-        for (const { table, fields, constraints = [], indexes = [] } of tables) {
-          const cols = Object.values(fields).map(
-            (f) => f.column + (f.read === Number || f === flag ? ' INTEGER' : ' TEXT') + ' NOT NULL',
-          )
-          await q(
-            qualify(
-              'CREATE TABLE IF NOT EXISTS @' +
-                table +
-                ' (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,' +
-                [...cols, ...constraints].join(',') +
-                ')',
-            ),
-          )
-          for (const index of indexes) await q(qualify(index))
-        }
-      })
-    for (const { table, additions } of tables) {
-      if (!additions) continue
-      await db.transaction(async (q) => {
-        const columns = db.remote
-          ? await q(
-              "SELECT column_name AS name FROM information_schema.columns WHERE table_schema='tunnel_view' AND table_name=?",
-              [table],
-            )
-          : await q('PRAGMA table_info(' + table + ')')
-        for (const [column, definition] of Object.entries(additions))
-          if (!columns.some((c) => c.name === column))
-            await q('ALTER TABLE ' + qualify('@' + table) + ' ADD COLUMN ' + column + ' ' + definition)
-      })
-    }
+    await ensureDeviceTables(db, tables.map(spec => spec.table))
   } catch (error) {
     await db.close()
     throw error

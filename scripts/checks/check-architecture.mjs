@@ -31,7 +31,7 @@ const srcLayers = new Map([
     'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract', 'plugin-detail-contract',
     'viewport-interaction-contract', 'viewport-interaction-rules', 'terrain-contract', 'terrain-rules', 'storage-profiles-contract', 'storage-profiles-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
     .map(name => ['src/' + name + '.ts', 'L1']),
-  ...['revision-table', 'device-plugin-support', 'business-detail-registry', 'web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
+  ...['device-table-schema', 'revision-table', 'device-plugin-support', 'business-detail-registry', 'web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
     'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),

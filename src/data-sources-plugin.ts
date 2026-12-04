@@ -13,6 +13,7 @@ import {
   type ReferenceContributor,
   type PhysicalAddress,
   type SourceRecord,
+  type SourceCommand,
 } from './data-sources-contract.js'
 import { sourceStore } from './data-sources/store.js'
 import { deviceRoutes, diagnostics, rawStream, storageFor, streaming } from './device-plugin-support.js'
@@ -36,16 +37,54 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   })
   const contributors = new Set<ReferenceContributor>()
   const listeners = new Set<Parameters<DataSources['subscribe']>[0]>()
-  const locks = new Set<string>()
+  const locks = new Map<string, { done: Promise<void>; importing: boolean }>()
   const clients = new Set<import('node:http').ServerResponse>()
   const log = diagnostics(ctx, 'data-sources', () => ({ drivers: [...factories.keys()], sessions: sessions.size }))
   interface PhysicalSession {
     raw: RawState
     session?: DriverSession
     listeners: Set<(event: DriverMessage) => void>
-    pending?: { id: string; timeout: ReturnType<typeof setTimeout> }
+    writing?: boolean
+    pending?: { id: string; timeout?: ReturnType<typeof setTimeout> }
   }
   const sessions = new Map<string, PhysicalSession>()
+  async function guardSource<T>(kind: string, id: string, run: () => Promise<T>, importing = false) {
+    const key = JSON.stringify([kind, id])
+    let previous
+    while ((previous = locks.get(key))) {
+      if (!importing && !previous.importing) throw new HttpDomainError(409, '源配置正在变更。')
+      await previous.done
+    }
+    let release!: () => void
+    locks.set(key, { done: new Promise<void>(resolve => { release = resolve }), importing })
+    try { return await run() } finally { locks.delete(key); release() }
+  }
+
+  const conflict = () => new HttpDomainError(409, '设备已有在途命令或写点。')
+  function releaseCommand(state: PhysicalSession, id: string) {
+    if (state.pending?.id !== id) return
+    clearTimeout(state.pending.timeout)
+    state.pending = undefined
+  }
+  async function sendPhysical(state: PhysicalSession, command: SourceCommand, watched: boolean) {
+    const raw = state.raw
+    if (state.pending || state.writing || service.changing(raw.driverKind, raw.sourceId)) throw conflict()
+    if (!watched && [...contributors].some(c => c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey))) throw conflict()
+    const pending: NonNullable<PhysicalSession['pending']> = { id: command.commandId }
+    state.pending = pending
+    try {
+      const ack = await state.session!.send(command)
+      if (!ack.accepted) releaseCommand(state, command.commandId)
+      else if (state.pending === pending && (!watched || ![...contributors].some(c => c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey)))) {
+        pending.timeout = setTimeout(() => releaseCommand(state, command.commandId), 10000)
+        pending.timeout.unref()
+      }
+      return ack
+    } catch (error) {
+      releaseCommand(state, command.commandId)
+      throw error
+    }
+  }
   function notify(type: 'sample' | 'reset', kind: string, sourceId?: string, message?: DriverMessage) {
     for (const listener of listeners) listener({ type, kind, sourceId, message })
   }
@@ -118,6 +157,8 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     return (await Promise.all([...contributors].map((c) => c.list()))).flat()
   }
   async function catalog(kind: string, id: string, device?: string) {
+    const source = await store.get(kind, id)
+    if (!source || source.removed) return []
     const [rows, refs] = await Promise.all([store.catalog(kind, id, device), references()])
     return rows.map((row) => ({
       ...row,
@@ -151,11 +192,22 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     async importSources(kind, rows) {
       const factory = factories.get(kind)
       if (!factory?.adapter) throw unavailable()
-      for (const row of rows) await store.save(kind, { ...row }, factory.adapter, false, true)
-      for (const row of await store.list(kind)) {
-        await factory.adapter.configure(row, false)
-        reset(kind, row.id)
-        await service.refreshDirectory(kind, row.id)
+      for (const row of rows) {
+        await guardSource(kind, row.id, async () => {
+          if (factories.get(kind) === factory) await store.save(kind, { ...row }, factory.adapter!, false, true)
+        }, true)
+      }
+      for (const id of await store.sourceIds(kind)) {
+        await guardSource(kind, id, async () => {
+          if (factories.get(kind) !== factory) return
+          const current = await store.get(kind, id)
+          if (!current) return
+          if (current.removed || factory.sourceRevision?.(id) !== current.source.revision) {
+            await factory.adapter!.configure(current.source, current.removed)
+            reset(kind, id)
+          }
+          await service.refreshDirectory(kind, id)
+        }, true)
       }
     },
     listDrivers: () =>
@@ -217,16 +269,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       )
         throw new HttpDomainError(409, '该地址正在被业务绑定引用。')
     },
-    async guardReferences(kind, id, operation) {
-      const lock = JSON.stringify([kind, id])
-      if (locks.has(lock)) throw new HttpDomainError(409, '源配置正在变更。')
-      locks.add(lock)
-      try {
-        return await operation()
-      } finally {
-        locks.delete(lock)
-      }
-    },
+    guardReferences: guardSource,
     registerReferenceContributor(c) {
       contributors.add(c)
       return () => {
@@ -235,21 +278,15 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     },
     changing: (kind, id) => locks.has(JSON.stringify([kind, id])),
     async changeSource(kind, id, change) {
-      const lock = JSON.stringify([kind, id])
-      if (
-        locks.has(lock) ||
-        [...sessions.values()].some((s) => s.pending && s.raw.driverKind === kind && s.raw.sourceId === id) ||
-        [...contributors].some((c) => c.busy(kind, id))
-      )
-        throw new HttpDomainError(409, '配置更新或指令执行中。')
-      locks.add(lock)
-      try {
+      return guardSource(kind, id, async () => {
+        if (
+          [...sessions.values()].some(s => (s.pending || s.writing) && s.raw.driverKind === kind && s.raw.sourceId === id) ||
+          [...contributors].some(c => c.busy(kind, id))
+        ) throw new HttpDomainError(409, '配置更新或指令执行中。')
         const result = await change()
         reset(kind, id)
         return result
-      } finally {
-        locks.delete(lock)
-      }
+      })
     },
     snapshot: () => structuredClone([...sessions.values()].map((s) => s.raw)),
     subscribe(fn) {
@@ -271,17 +308,17 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           closed = true
           state.listeners.delete(listener)
         },
+        busy: () => Boolean(state.pending || state.writing || service.changing(kind, raw.sourceId)),
+        releaseCommand: (id) => releaseCommand(state, id),
         async send(command) {
           if (
             closed ||
             command.sessionEpoch !== address.sessionEpoch ||
             command.externalDeviceKey !== raw.externalDeviceKey ||
-            sessions.get(key(raw)) !== state ||
-            service.changing(kind, raw.sourceId) ||
-            state.pending
+            sessions.get(key(raw)) !== state
           )
             throw unavailable()
-          return state.session!.send({ ...command, sessionEpoch: raw.sessionEpoch })
+          return sendPhysical(state, { ...command, sessionEpoch: raw.sessionEpoch }, true)
         },
       }
     },
@@ -290,29 +327,18 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       if (
         !state?.session ||
         command.sessionEpoch !== state.raw.sessionEpoch ||
-        command.externalDeviceKey !== a.externalDeviceKey ||
-        service.changing(a.driverKind, a.sourceId)
+        command.externalDeviceKey !== a.externalDeviceKey
       )
         throw unavailable()
-      if (state.pending || [...contributors].some((c) => c.busy(a.driverKind, a.sourceId)))
-        throw new HttpDomainError(409, '设备已有在途命令。')
-      const pending = {
-        id: command.commandId,
-        timeout: setTimeout(() => {
-          if (state.pending === pending) state.pending = undefined
-        }, 10000),
-      }
-      pending.timeout.unref()
-      state.pending = pending
-      const result = await state.session.send(command)
-      if (!result.accepted && state.pending === pending) {
-        clearTimeout(pending.timeout)
-        state.pending = undefined
-      }
-      return result
+      return sendPhysical(state, command, false)
     },
     async writePoint(a, value) {
-      return service.guardReferences(a.driverKind, a.sourceId, async () => {
+      const state = sessions.get(key(a))
+      if (service.changing(a.driverKind, a.sourceId) || state?.pending || state?.writing ||
+          [...contributors].some(c => c.busy(a.driverKind, a.sourceId, a.externalDeviceKey))) throw conflict()
+      if (!state) throw unavailable()
+      state.writing = true
+      try {
         const defs = await store.catalog(a.driverKind, a.sourceId, a.externalDeviceKey)
         const def = defs.find((p) => p.pointKey === a.pointKey && !p.retired)
         if (!def || def.access !== 'rw') throw new HttpDomainError(403, '该点位不可写。')
@@ -322,10 +348,9 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
             : typeof value !== def.type || (typeof value === 'number' && !Number.isFinite(value))
         )
           throw new HttpDomainError(400, '点值类型不匹配。')
-        const state = sessions.get(key(a))
-        if (!state?.session?.writePoint || !state.raw.online) throw unavailable()
+        if (sessions.get(key(a)) !== state || !state.session?.writePoint || !state.raw.online) throw unavailable()
         await state.session.writePoint(a.pointKey, value)
-      })
+      } finally { state.writing = false }
     },
   }
   ctx.provide(dataSourcesService, service)

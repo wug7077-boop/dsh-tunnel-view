@@ -239,10 +239,8 @@ export function mountSourcePanel(container, { signal }, kind) {
       message.textContent = '已保存数据源 · r' + row.revision
     })
   }
-  void run(async () => {
-    await load()
-    select('')
-  })
+  select('')
+  void run(load)
   return () => {
     selection++
     loading++

@@ -49,7 +49,7 @@ export interface Reference extends PhysicalAddress {
 }
 export interface ReferenceContributor {
   list(): Promise<Reference[]>
-  busy(kind: string, sourceId: string): boolean
+  busy(kind: string, sourceId: string, externalDeviceKey?: string): boolean
 }
 export interface DeviceCommand {
   action: string
@@ -75,6 +75,8 @@ export type DriverMessage = { sessionEpoch: string; externalDeviceKey: string } 
   | { type: 'disconnected' }
 )
 export interface DriverSession {
+  busy?(): boolean
+  releaseCommand?(commandId: string): void
   send(command: SourceCommand): Promise<{ accepted: boolean }>
   writePoint?(key: string, value: PointValue): Promise<void>
   close(): void

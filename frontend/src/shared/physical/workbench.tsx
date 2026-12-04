@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { isAxiosError } from 'axios'
 import { apiClient, resolveApiUrl } from '../api/client'
 import type { RawState, DriverMessage, SourceRecord } from '../../../../src/data-sources-contract'
+import { mergeRaw, rawSnapshot } from './raw-state'
 import './workbench.css'
 
 export type Source = SourceRecord & {
@@ -63,31 +64,13 @@ export function useRaw(source?: { driverKind: string; sourceId: string }, reset?
     : ''
   useEffect(() => set({}), [path])
   const error = useEvents(path, {
-    snapshot: (rows: RawState[]) => set(Object.fromEntries(rows.map((r) => [r.externalDeviceKey, r]))),
+    snapshot: (rows: RawState[]) => set(rawSnapshot(rows)),
     reset: () => {
       set({})
       reset?.()
     },
     sample: ({ message: m }: { message: DriverMessage }) => {
-      if (!source || m.type === 'receipt') return
-      set((prev) => {
-        const id = m.externalDeviceKey,
-          old = prev[id],
-          same = old?.sessionEpoch === m.sessionEpoch
-        if (same && m.type === 'points' && m.seq <= old.seq) return prev
-        return {
-          ...prev,
-          [id]: {
-            ...source,
-            externalDeviceKey: id,
-            sessionEpoch: m.sessionEpoch,
-            online: m.type === 'points' ? m.online : m.type === 'connected',
-            seq: m.type === 'points' ? m.seq : (old?.seq ?? -1),
-            ts: m.type === 'points' ? m.ts : (old?.ts ?? 0),
-            points: { ...(same ? old.points : {}), ...(m.type === 'points' ? m.points : {}) },
-          },
-        }
-      })
+      if (source) set(prev => mergeRaw(prev, source, m))
     },
   })
   return { states: states as Record<string, RawState>, error }

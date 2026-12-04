@@ -172,17 +172,6 @@ export async function apply(ctx: Context, config: Config = {}) {
     })
     await syncDirectory(row.id)
   }
-  // Persisted physical definitions remain usable at the simulator console while the source service is absent.
-  for (const id of await defs.sourceIds()) {
-    sources.set(id, {
-      name: id,
-      revision: 0,
-      engine: new SimulatedDeviceAdapter(),
-      scenario: scenario({}),
-      directory: [],
-    })
-    await syncDirectory(id)
-  }
   const factory: DeviceDriverFactory = {
     capabilities: ['directory', 'sample', 'command', 'writePoint'],
     adapter: {
@@ -197,6 +186,8 @@ export async function apply(ctx: Context, config: Config = {}) {
         if (removed) {
           closeStreams(row.id)
           sources.delete(row.id)
+          for (let i = history.length - 1; i >= 0; i--) if (history[i].sourceId === row.id) history.splice(i, 1)
+          await defs.removeSource(row.id)
         } else await load({ ...row, scenario: scenario(row.driverConfig.scenario) })
         log('模拟源配置变更')
       },
@@ -322,25 +313,21 @@ export async function apply(ctx: Context, config: Config = {}) {
         ...row.driverConfig,
       })
       if (method === 'GET') return (await service.listSources('simulator')).map(legacy)
-      if (method === 'PUT' || method === 'DELETE')
-        return legacy(
-          await service.mutateSource('simulator', await readInput(req, 65536), method === 'DELETE'),
-        )
+      if (method === 'PUT' || method === 'DELETE') {
+        const input = await readInput(req, 65536)
+        if (method === 'DELETE' || Number(input.expectRevision) > 0) {
+          const id = identifier(input.sourceId ?? input.id)
+          if (!(await service.listSources('simulator')).some(row => row.sourceId === id))
+            throw new HttpDomainError(404, '模拟源不存在。')
+        }
+        return legacy(await service.mutateSource('simulator', input, method === 'DELETE'))
+      }
     }
     const input = method === 'GET' ? {} : await readInput(req, 65536)
     const id = identifier(
       input.sourceId ?? input.sourceInstanceId ?? params.get('sourceId') ?? params.get('sourceInstanceId'),
     )
     const service = ctx.get(dataSourcesService, false)
-    if (!sources.has(id) && !service && path === '/devices' && (method === 'PUT' || method === 'POST')) {
-      sources.set(id, {
-        name: id,
-        revision: 0,
-        engine: new SimulatedDeviceAdapter(),
-        scenario: scenario({}),
-        directory: [],
-      })
-    }
     const source = sources.get(id)
     if (!source) throw new HttpDomainError(404, '模拟源不存在。')
     const device = input.externalDeviceKey ?? input.deviceId ?? params.get('externalDeviceKey')

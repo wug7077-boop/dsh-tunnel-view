@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { expect, test, record, recordShot, pixelDiff } from '../harness/assertions.mjs'
+import { expect, test, record, recordShot, pixelDiffOnPage } from '../harness/assertions.mjs'
 import { call, must, segments } from '../harness/seed-minimal.mjs'
 import { placeDevice } from '../harness/device-workbench.mjs'
 import { openBoard, markCanvases } from '../harness/boards.mjs'
@@ -217,6 +217,41 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       expect((await applied).status()).toBe(200)
       await expect(page.getByLabel('回执策略')).toBeEnabled()
     }
+    const delayField = page.getByLabel('回执延迟（毫秒）')
+    const discard = page.getByRole('button', { name: '放弃草稿并重新加载最新策略' })
+    const updateRemote = async (delayMs) => {
+      const current = (await req('/twin/api/device-simulator/sources')).find(s => s.id === 'console')
+      const saved = await req('/twin/api/device-simulator/sources', 'PUT', {
+        id: current.id, name: current.name, enabled: current.enabled,
+        expectRevision: current.revision, scenario: { ...current.scenario, delayMs },
+      })
+      expect(saved.scenario.delayMs).toBe(delayMs)
+    }
+    // Hold the browser's next poll until its stale CAS has reached the real source store.
+    const polling = '**/twin/api/device-simulator/sources'
+    const resumeReads = Promise.withResolvers()
+    await page.route(polling, async route => {
+      if (route.request().method() === 'GET') await resumeReads.promise
+      await route.continue()
+    })
+    try {
+      await delayField.fill('333')
+      await updateRemote(47)
+      monitor.expectStatus('PUT', '/twin/api/device-simulator/sources', 409)
+      const conflicted = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/device-simulator/sources'))
+      await page.getByRole('button', { name: '保存延迟' }).click()
+      expect((await conflicted).status()).toBe(409)
+    } finally { resumeReads.resolve(); await page.unroute(polling) }
+    await expect(page.getByText('远端策略已更新，当前草稿已保留。')).toBeVisible()
+    await expect(delayField).toHaveValue('333')
+    await discard.click()
+    await expect(delayField).toHaveValue('47')
+    await delayField.fill('444')
+    await updateRemote(50)
+    await expect(page.getByText('远端策略已更新，当前草稿已保留。')).toBeVisible({ timeout: 12000 })
+    await expect(delayField).toHaveValue('444')
+    await discard.click()
+    await expect(delayField).toHaveValue('50')
     await page.getByLabel('温度输出').fill('24')
     await page.getByLabel('温度输出').press('Enter')
     await page.getByRole('button', { name: '应急排烟' }).click()
@@ -269,7 +304,15 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await expect(page.locator('.points tbody')).toContainText('48 °C')
     await expect(page.locator('.points tbody')).toContainText('150 ppm')
     const model = await req('/twin/api/device-runtime/module-snapshot?metaModelId=' + metaId)
-    const role = model.published.primitives[0].meshPath
+    const primitive = model.published.primitives[0]
+    const role = 'housing'
+    const [module] = await req('/twin/api/meta-models/' + metaId + '/modules', 'PUT', {
+      expectModules: [], modules: [{ moduleKey: 'body', name: '探头外壳', revision: 1, meshNodeIds: [primitive.assetMeshId] }],
+    })
+    await req('/twin/api/device-runtime/role-maps', 'PUT', {
+      id: 'probe-housing', expectRevision: 0, metaModelId: metaId, actionPreset: '', roleKey: role,
+      moduleKey: module.moduleKey, confirmedModelSha: model.published.sha256, confirmedModuleRevision: module.revision,
+    })
     // All three actions target the same published physical mesh. CO remains unbound.
     const editor = page.locator('.pairing-editor')
     if ((await editor.getAttribute('open')) === null) await editor.locator('summary').click()
@@ -320,8 +363,9 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     const before = await canvas.screenshot()
     await sim.getByLabel('灯面输出').click()
     await expect(sim.getByLabel('灯面输出')).not.toBeChecked()
+    await page.bringToFront()
     await expect
-      .poll(async () => (await pixelDiff(browser, before, await canvas.screenshot())).count, {
+      .poll(async () => (await pixelDiffOnPage(page, before, await canvas.screenshot())).count, {
         timeout: 15000,
       })
       .toBeGreaterThan(100)

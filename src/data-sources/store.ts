@@ -3,11 +3,10 @@ import { dirname, join } from 'node:path'
 import {
   connectPluginStorage,
   openPluginStorage,
-  initializePluginTables,
   type PluginStorage,
   type PluginStorageConfig,
 } from '../plugin-storage.js'
-import { identifier, enabled, invalid } from '../revision-table.js'
+import { identifier, enabled, invalid, ensureDeviceTables } from '../revision-table.js'
 import { HttpDomainError } from '../domain-error.js'
 import type { PhysicalDevice, SourceAdapter, SourceRecord } from '../data-sources-contract.js'
 
@@ -17,27 +16,8 @@ export async function sourceStore(config: PluginStorageConfig) {
   const sources = table('src_instances'),
     devices = table('src_devices'),
     points = table('src_points')
-  const address = 'driver_kind TEXT NOT NULL,source_id TEXT NOT NULL'
-  const columns = address + ',external_device_key TEXT NOT NULL'
-  const projection =
-    'definition TEXT NOT NULL,generation INTEGER NOT NULL,retired INTEGER NOT NULL,revision INTEGER NOT NULL'
-  const ddl = [
-    `CREATE TABLE IF NOT EXISTS ${sources} (${address},name TEXT NOT NULL,enabled INTEGER NOT NULL,driver_config TEXT NOT NULL,secret_ref TEXT NOT NULL,revision INTEGER NOT NULL,removed INTEGER NOT NULL,PRIMARY KEY(driver_kind,source_id))`,
-    `CREATE TABLE IF NOT EXISTS ${devices} (${columns},${projection},PRIMARY KEY(driver_kind,source_id,external_device_key))`,
-    `CREATE TABLE IF NOT EXISTS ${points} (${columns},point_key TEXT NOT NULL,${projection},PRIMARY KEY(driver_kind,source_id,external_device_key,point_key))`,
-  ]
   try {
-    const ready =
-      db.remote &&
-      (await db.transaction(async (q) => {
-        for (const name of [sources, devices, points])
-          if (!(await q('SELECT to_regclass(?) AS t', [name]))[0].t) return false
-        return true
-      }, true))
-    if (!ready)
-      await initializePluginTables(db, 'src_instances', async (q) => {
-        for (const sql of ddl) await q(sql)
-      })
+    await ensureDeviceTables(db, ['src_instances', 'src_devices', 'src_points'])
     async function readLegacy(legacy: PluginStorage, kind: 'simulator' | 'gateway') {
       const name = kind === 'simulator' ? 'ds_sources' : 'dg_sources'
       return legacy.transaction(async (q) => {
@@ -102,6 +82,12 @@ export async function sourceStore(config: PluginStorageConfig) {
   }
   return {
     close: db.close,
+    sourceIds: (kind: string) => db.transaction(async q =>
+      (await q(`SELECT source_id FROM ${sources} WHERE driver_kind=? ORDER BY source_id`, [kind])).map(row => String(row.source_id)), true),
+    get: (kind: string, id: string) => db.transaction(async q => {
+      const [row] = await q(`SELECT * FROM ${sources} WHERE ${where}`, [kind, id])
+      return row && { source: decode(row), removed: Boolean(row.removed) }
+    }, true),
     list: (kind?: string) =>
       db.transaction(
         async (q) =>
@@ -162,7 +148,8 @@ export async function sourceStore(config: PluginStorageConfig) {
     },
     project(kind: string, id: string, directory: PhysicalDevice[]) {
       return db.transaction(async (q) => {
-        if (db.remote) await q(`SELECT revision FROM ${sources} WHERE ${where} FOR UPDATE`, [kind, id])
+        const [source] = await q(`SELECT removed FROM ${sources} WHERE ${where}` + (db.remote ? ' FOR UPDATE' : ''), [kind, id])
+        if (!source || source.removed) directory = []
         const [watermark] = await q(
           `SELECT MAX(generation) AS current FROM (SELECT generation FROM ${devices} WHERE ${where} UNION ALL SELECT generation FROM ${points} WHERE ${where}) AS directory`,
           [kind, id, kind, id],

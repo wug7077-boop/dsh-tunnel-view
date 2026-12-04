@@ -154,6 +154,7 @@
   },
   "files": [
     "dist",
+    "scripts/tools/provision-device-tables.mjs",
     "!dist/web/seedthree-viewport.js",
     "!dist/web/config-panel.*",
     "!dist/web/viewport-extension.js",

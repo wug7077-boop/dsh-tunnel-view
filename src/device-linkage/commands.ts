@@ -34,7 +34,7 @@ export function commandBook(
   const requests = new Map<string, { payload: string; row: CommandReceipt }>()
   // Completion order lets expiry leave every live lock and request intact.
   const terminal = new Map<string, { key: string; expires: number }>()
-  const pending = new Map<string, { key: string; kind: DriverKind; sourceId: string }>()
+  const pending = new Map<string, { key: string; kind: DriverKind; sourceId: string; device: string; session?: DriverSession }>()
   function reserveCapacity() {
     if (records.size < capacity) return
     const oldest = terminal.entries().next().value
@@ -53,6 +53,7 @@ export function commandBook(
     clearTimeout(timers.get(row.commandId))
     timers.delete(row.commandId)
     const key = (pending.get(row.commandId) ?? terminal.get(row.commandId))!.key
+    pending.get(row.commandId)?.session?.releaseCommand?.(row.commandId)
     pending.delete(row.commandId)
     terminal.delete(row.commandId) // A late receipt starts a new retention window.
     terminal.set(row.commandId, { key, expires: now() + retentionMs })
@@ -70,8 +71,8 @@ export function commandBook(
   return {
     busy,
     disconnect,
-    sourceBusy(kind: DriverKind, sourceId: string) {
-      for (const command of pending.values()) if (command.kind === kind && command.sourceId === sourceId) return true
+    sourceBusy(kind: DriverKind, sourceId: string, device?: string) {
+      for (const command of pending.values()) if (command.kind === kind && command.sourceId === sourceId && (!device || device === command.device)) return true
       return false
     },
     submit(input: Record<string, unknown>, resolve: (bindingId: string) => CommandTarget) {
@@ -93,7 +94,7 @@ export function commandBook(
         target.diagnostic !== 'bound' ||
         !target.session ||
         target.fingerprint !== fingerprint ||
-        busy(target.deviceId)
+        target.session.busy?.() || busy(target.deviceId)
       )
         throw new HttpDomainError(409, '绑定、配置指纹、端点或设备忙状态不允许控制。')
       if (
@@ -115,7 +116,7 @@ export function commandBook(
         queryUrl: '/twin/api/device-runtime/commands/' + commandId,
       }
       records.set(commandId, row)
-      pending.set(commandId, { key, kind: target.sourceMode, sourceId: target.sourceInstanceId })
+      pending.set(commandId, { key, kind: target.sourceMode, sourceId: target.sourceInstanceId, device: target.externalDeviceKey, session: target.session })
       requests.set(key, { payload, row })
       locks.set(row.deviceId, commandId)
       timers.set(

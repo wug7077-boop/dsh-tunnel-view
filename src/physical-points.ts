@@ -6,6 +6,7 @@ export interface PointDefinition {
   unit: string
   access: 'ro' | 'rw'
   enumValues?: string[]
+  quality?: 'good' | 'bad' | 'stale'
   initialValue?: PointValue
   fluctuation?: { min: number; max: number; step: number; enabled?: boolean }
 }
@@ -48,6 +49,10 @@ export function pointDefinition(input: Record<string, unknown>): PointDefinition
     type: type as PointDefinition['type'],
     unit: unit as string,
     access: access as PointDefinition['access'],
+  }
+  if (input.quality !== undefined) {
+    if (input.quality !== 'good' && input.quality !== 'bad' && input.quality !== 'stale') invalid()
+    def.quality = input.quality as PointDefinition['quality']
   }
   if (type === 'enum') def.enumValues = enumValues as string[]
   if (initialValue !== undefined) {

@@ -1,6 +1,6 @@
 // Exercise the installed plugins and real board. The GLB deliberately has only one
 // mesh so pixel evidence exercises the lane indicator's material fallback.
-import { expect, test, recordShot, pixelDiff } from '../harness/assertions.mjs'
+import { expect, test, recordShot, pixelDiffOnPage } from '../harness/assertions.mjs'
 import {
   configureSources,
   placeDevice,
@@ -92,16 +92,17 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await expect(work.getByText('已保存动作配置。')).toBeVisible()
   await commandFrom(work, '反转', 36)
   const difference = async () => {
+    await page.bringToFront()
     const first = await canvas.screenshot()
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
-    return (await pixelDiff(browser, first, await canvas.screenshot())).count
+    return (await pixelDiffOnPage(page, first, await canvas.screenshot())).count
   }
   await expect.poll(difference, { timeout: 30000 }).toBeGreaterThan(500)
   await recordShot(info, 'running-reverse', await canvas.screenshot())
   await commandFrom(work, '停机')
-  await expect.poll(difference).toBe(0)
+  await expect.poll(difference, { timeout: 30000 }).toBe(0)
   await work.getByText('模拟调试', { exact: true }).click()
   await work.getByRole('button', { name: '注入故障' }).click()
   await expect(work.locator('.band .state')).toHaveText('故障告警')
