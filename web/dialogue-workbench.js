@@ -27,8 +27,10 @@ const failureLabel = reason => ({
 const state = {
   capabilities: [], cases: [], runs: [], targets: [], runner: null,
   selectedCapability: null, filterCapability: null, selectedRun: null, selectedRunCase: null,
-  editing: null, comparison: null, busy: false,
+  editing: null, comparison: null, compareBaseline: null, showArchived: false, busy: false,
 }
+const refPattern = /^(tunnel|line|segment|placement):[1-9]\d*$/
+const defaultAction = capability => capability?.id === 'select' ? 'select' : 'focus'
 let noticeTimer = null
 
 async function request(path, options = {}) {
@@ -58,6 +60,7 @@ function setBusy(busy, text) {
   if (busy) showNotice(text, '', true)
   renderCases()
   renderRuns()
+  renderVersionHistory()
   element('case-editor').querySelector('[type="submit"]').disabled = busy
   document.querySelector('[data-action="new-case"]').disabled = busy || !state.capabilities.some(row => row.available)
 }
@@ -127,18 +130,30 @@ function renderCatalog() {
 }
 
 function renderCases() {
-  const filtered = state.filterCapability
-    ? state.cases.filter(row => row.capability === state.filterCapability) : state.cases
-  const suite = state.cases.filter(row => row.suiteRevision !== null)
+  const filtered = (state.filterCapability
+    ? state.cases.filter(row => row.capability === state.filterCapability) : state.cases)
+    .filter(row => state.showArchived || !row.archived)
+  const active = state.cases.filter(row => !row.archived)
+  const suite = active.filter(row => row.suiteRevision !== null)
+  const suiteReady = suite.every(row => capabilityOf(row.capability)?.available)
   element('suite-summary').textContent = `${state.cases.length} 条用例 · 回归集 ${suite.length} 条` +
     (state.runner?.configured === false ? ' · 未配置隔离运行器' : '') +
+    (state.showArchived ? ' · 含已归档' : '') +
     (state.filterCapability ? ` · 已按「${capabilityTitle(state.filterCapability)}」筛选` : '')
   const filterButton = element('case-filter')
   filterButton.hidden = !state.filterCapability
+  const archivedToggle = element('case-archived')
+  archivedToggle.textContent = state.showArchived ? '隐藏已归档' : '显示已归档'
+  archivedToggle.setAttribute('aria-pressed', String(state.showArchived))
   element('case-list').hidden = Boolean(state.editing)
   const editor = element('case-editor')
   editor.hidden = !state.editing
-  document.querySelector('[data-action="run-suite"]').disabled = state.busy || !suite.length || !state.runner?.configured
+  const runSuite = document.querySelector('[data-action="run-suite"]')
+  runSuite.textContent = state.filterCapability ? `运行全部回归集（共 ${suite.length} 条）` : '运行回归集'
+  runSuite.disabled = state.busy || !suite.length || !state.runner?.configured || !suiteReady
+  runSuite.title = !suite.length ? '回归集为空'
+    : !suiteReady ? '回归集中有用例所需的能力当前不可用'
+      : state.filterCapability ? '按回归集全量运行，不受当前筛选影响' : ''
   if (state.editing) return
   if (!filtered.length) {
     element('case-rows').innerHTML = `<p class="db-empty">${state.cases.length
@@ -153,22 +168,32 @@ function renderCases() {
         : !row.canPublish
           ? `需先试跑 v${row.revision} 通过后方可加入回归集`
           : ''
-      return `<article class="db-case-row" data-case="${row.id}">
-        <div>
-          <h3>${escapeHtml(row.name)}</h3>
-          <p class="db-row-meta">${escapeHtml(capabilityTitle(row.capability))} · v${row.revision} ·
-            ${row.roundCount} 轮${enrolled ? ` · 已入组 v${row.suiteRevision}` : ' · 未入组'}${
-            last ? ` · 最近运行${last.version != null ? ` v${last.version}` : ''} ${badge(last.passed ? '通过' : '失败', tone(last.passed))}` : ''}</p>
-          <p class="db-row-meta">${last ? `RUN-${String(last.id).padStart(4, '0')} · ${formatTime(last.createdAt)}` : '还没有运行记录'}</p>
-        </div>
-        <div class="db-button-group">
-          <button type="button" class="btn" data-control-kind="button" data-action="edit-case"
+      const deletable = !enrolled && !row.archived && !last
+      const archiveReason = enrolled ? '请先移出回归集后再归档' : ''
+      const actions = row.archived
+        ? `<button type="button" class="btn" data-control-kind="button" data-action="unarchive-case"
+            data-id="${row.id}"${state.busy ? ' disabled' : ''}>取消归档</button>`
+        : `<button type="button" class="btn" data-control-kind="button" data-action="edit-case"
             data-id="${row.id}"${state.busy ? ' disabled' : ''}>编辑</button>
           <button type="button" class="btn" data-control-kind="button" data-action="try-case"
             data-id="${row.id}" data-revision="${row.revision}"${state.busy || !state.runner?.configured || !capabilityOf(row.capability)?.available ? ' disabled' : ''}>试跑 v${row.revision}</button>
           <button type="button" class="btn" data-control-kind="button" data-action="publish-case"
             data-id="${row.id}" data-revision="${row.revision}"${publishReason ? ` title="${escapeHtml(publishReason)}"` : ''}${publishDisabled ? ' disabled' : ''}>加入回归集</button>
+          ${enrolled ? `<button type="button" class="btn" data-control-kind="button" data-action="unpublish-case"
+            data-id="${row.id}"${state.busy ? ' disabled' : ''}>移出回归集</button>` : ''}
+          ${deletable ? `<button type="button" class="btn" data-control-kind="button" data-action="delete-case"
+            data-id="${row.id}"${state.busy ? ' disabled' : ''}>删除草稿</button>` : ''}
+          <button type="button" class="btn" data-control-kind="button" data-action="archive-case"
+            data-id="${row.id}"${archiveReason ? ` title="${escapeHtml(archiveReason)}"` : ''}${state.busy || enrolled ? ' disabled' : ''}>归档</button>`
+      return `<article class="db-case-row" data-case="${row.id}">
+        <div>
+          <h3>${escapeHtml(row.name)}${row.archived ? ' ' + badge('已归档', 'warning') : ''}</h3>
+          <p class="db-row-meta">${escapeHtml(capabilityTitle(row.capability))} · v${row.revision} ·
+            ${row.roundCount} 轮${enrolled ? ` · 已入组 v${row.suiteRevision}` : ' · 未入组'}${
+            last ? ` · 最近运行${last.version != null ? ` v${last.version}` : ''} ${badge(last.passed ? '通过' : '失败', tone(last.passed))}` : ''}</p>
+          <p class="db-row-meta">${last ? `RUN-${String(last.id).padStart(4, '0')} · ${formatTime(last.createdAt)}` : '还没有运行记录'}</p>
         </div>
+        <div class="db-button-group">${actions}</div>
       </article>`
     }).join('')
   }
@@ -220,7 +245,7 @@ function roundTemplate(round, index) {
             </select>
           </label>
           <label class="query-field" data-field-wrap="expected">预期工程对象
-            <input data-field="expected" data-control-kind="input" maxlength="256"
+            <input data-field="expected" data-control-kind="input" list="target-options" maxlength="256"
               value="${escapeHtml(round.expect?.target ?? '')}" placeholder="例如 segment:86102">
           </label>
           <label class="query-field" data-field-wrap="candidates">预期候选（顿号或逗号分隔）
@@ -229,6 +254,7 @@ function roundTemplate(round, index) {
               placeholder="例如 segment:86101、segment:86102">
           </label>
         </div>
+        <p class="db-target-hint muted" data-field-wrap="target-hint" hidden></p>
         <p class="muted db-continuation-hint" hidden>确认轮使用本次会话返回的续办标识，并沿用首次操作的视口。</p>
       </fieldset>
     </div>
@@ -236,7 +262,14 @@ function roundTemplate(round, index) {
 }
 
 function syncRound(section) {
-  const action = section.querySelector('[data-field="action"]').value
+  const index = Number(section.dataset.round)
+  const actionSelect = section.querySelector('[data-field="action"]')
+  const previousAction = section.previousElementSibling?.querySelector('[data-field="action"]')?.value
+  const confirmOption = actionSelect.querySelector('option[value="confirm"]')
+  const confirmAllowed = index > 0 && Boolean(previousAction) && previousAction !== 'confirm'
+  confirmOption.disabled = !confirmAllowed
+  if (!confirmAllowed && actionSelect.value === 'confirm') actionSelect.value = 'focus'
+  const action = actionSelect.value
   const page = section.querySelector('[data-field="page"]').value
   const confirm = action === 'confirm'
   if (confirm) section.querySelector('[data-field="outcome"]').value = 'applied'
@@ -247,6 +280,26 @@ function syncRound(section) {
   section.querySelector('[data-field-wrap="expected"]').hidden = !confirm && outcome === 'ambiguous'
   section.querySelector('[data-field-wrap="candidates"]').hidden = confirm || outcome !== 'ambiguous'
   section.querySelector('.db-continuation-hint').hidden = !confirm
+  updateCandidateHint(section)
+}
+
+function updateCandidateHint(section) {
+  const hint = section.querySelector('.db-target-hint')
+  if (!hint) return
+  const candidates = section.querySelector('[data-field="candidates"]')
+  const shown = section.querySelector('[data-field-wrap="candidates"]')
+  if (shown.hidden) {
+    hint.hidden = true
+    return
+  }
+  const token = candidates.value.split(/[,，、\s]+/).filter(Boolean).at(-1)?.toLowerCase() ?? ''
+  const rows = state.targets.filter(target => !token ||
+    `${target.ref} ${target.name} ${target.path}`.toLowerCase().includes(token)).slice(0, 6)
+  hint.hidden = !rows.length
+  hint.innerHTML = rows.length
+    ? '匹配对象：' + rows.map(target => `<button type="button" class="db-target-chip" data-action="add-candidate"
+        data-ref="${escapeHtml(target.ref)}">${escapeHtml(target.ref)} ${escapeHtml(target.name)}</button>`).join('')
+    : ''
 }
 
 function renderEditor() {
@@ -264,15 +317,82 @@ function renderEditor() {
     : '未配置隔离运行器'
   element('rounds').innerHTML = editing.rounds.map(roundTemplate).join('')
   for (const section of element('rounds').querySelectorAll('[data-round]')) syncRound(section)
+  renderVersionHistory()
   if (!state.capabilities.length) {
     showNotice('当前 profile 没有可用的会话能力，无法新建用例。', 'danger')
   }
 }
 
+function passedTrialFor(caseId, revision) {
+  return state.runs.some(run => run.kind === 'trial' &&
+    run.cases.some(item => item.caseId === caseId && item.version === revision && item.passed))
+}
+
+function renderVersionHistory() {
+  const panel = element('version-history')
+  const editing = state.editing
+  if (!editing?.id) {
+    panel.hidden = true
+    panel.innerHTML = ''
+    return
+  }
+  const row = state.cases.find(item => item.id === editing.id)
+  const versions = (editing.versions ?? []).slice().sort((a, b) => b.revision - a.revision)
+  // 重绘（如忙碌状态变化）时保留用户已展开的版本。
+  const opened = new Set([...panel.querySelectorAll('details[open][data-version]')].map(node => node.dataset.version))
+  panel.hidden = false
+  panel.innerHTML = `<header class="panel-head db-panel-head">
+      <div>
+        <h2 id="version-history-title">版本历史</h2>
+        <p class="muted">历史版本定义随保存固定；试跑通过后可把回归集切回该版本。</p>
+      </div>
+      ${badge(`当前 v${editing.revision}`)}
+    </header>
+    ${versions.map(version => {
+      const passed = passedTrialFor(editing.id, version.revision)
+      const enrolled = row?.suiteRevision === version.revision
+      const runnable = state.runner?.configured && capabilityOf(editing.capability)?.available
+      return `<details class="db-version" data-version="${version.revision}"${opened.has(String(version.revision)) ? ' open' : ''}>
+        <summary>
+          <strong>v${version.revision}</strong>
+          ${version.revision === editing.revision ? badge('当前版本') : ''}
+          ${enrolled ? badge('回归集', 'success') : ''}
+          ${passed ? badge('试跑通过', 'success') : ''}
+          <span class="muted">${version.rounds.length} 轮 · ${formatTime(version.createdAt)}</span>
+        </summary>
+        <ol class="db-version-rounds">${version.rounds.map(round => `<li>
+          ${escapeHtml(round.phrase)} · ${escapeHtml(actionLabel(round.action))} ${escapeHtml(round.target)}
+          · ${escapeHtml(pageLabel(round.page))}${round.slot ? '·' + escapeHtml(round.slot) : ''}</li>`).join('')}</ol>
+        <div class="db-button-group">
+          <button type="button" class="btn" data-control-kind="button" data-action="try-version"
+            data-id="${editing.id}" data-revision="${version.revision}"${state.busy || !runnable ? ' disabled' : ''}>试跑 v${version.revision}</button>
+          ${passed && !enrolled ? `<button type="button" class="btn" data-control-kind="button" data-action="publish-case"
+            data-id="${editing.id}" data-revision="${version.revision}"${state.busy ? ' disabled' : ''}>将回归集切回 v${version.revision}</button>` : ''}
+        </div>
+      </details>`
+    }).join('')}`
+}
+
+function editorSnapshot() {
+  if (!state.editing) return ''
+  return JSON.stringify({
+    name: element('case-name').value, capability: element('case-capability').value, rounds: readRounds(),
+  })
+}
+
+function isEditorDirty() {
+  return Boolean(state.editing) && state.editing.initial !== editorSnapshot()
+}
+
+function canLeaveEditor() {
+  if (!isEditorDirty()) return true
+  return window.confirm('当前用例有未保存的改动，确定离开编辑器吗？')
+}
+
 function defaultRound(capability) {
-  const action = capability.id === 'select' ? 'select' : 'focus'
   return {
-    phrase: '', action, target: '', page: 'work', slot: workSlots(capability)[0].id,
+    phrase: '', action: defaultAction(capability), target: '', page: 'work',
+    slot: workSlots(capability)[0].id,
     expect: { outcome: 'applied', target: '' },
   }
 }
@@ -291,16 +411,19 @@ async function openEditor(id) {
     editing = {
       id: data.case.id, name: data.case.name, capability: data.case.capability,
       revision: current.revision, rounds: structuredClone(current.rounds),
+      versions: structuredClone(data.case.versions), suiteRevision: data.case.suiteRevision,
+      archived: Boolean(data.case.archived),
     }
   } else {
     editing = { id: null, name: '', capability: capability.id, revision: 0,
-      rounds: [defaultRound(capability)] }
+      rounds: [defaultRound(capability)], versions: [] }
   }
   state.editing = editing
   state.comparison = null
   showPanel('cases')
   renderCases()
   renderEditor()
+  editing.initial = editorSnapshot()
   element('case-name').focus()
 }
 
@@ -331,6 +454,14 @@ async function saveEditor() {
   }
   if (rounds.some(round => round.expect.outcome === 'applied' && !round.expect.target)) {
     return showNotice('预期已执行时，请填写预期工程对象。', 'danger')
+  }
+  const invalidRef = rounds.flatMap((round, index) => {
+    const refs = round.expect.outcome === 'ambiguous' ? round.expect.candidates : [round.expect.target]
+    return refs.filter(ref => !refPattern.test(ref)).map(() => index + 1)
+  })
+  if (invalidRef.length) {
+    return showNotice(`第 ${[...new Set(invalidRef)].join('、')} 轮的对象身份须使用 <kind>:<id> 格式，` +
+      '例如 segment:86102（kind 可为 tunnel、line、segment、placement）。', 'danger')
   }
   const body = { name, capability, rounds }
   if (state.editing.id) body.expectRevision = state.editing.revision
@@ -377,9 +508,27 @@ function renderRuns() {
   }
   const selected = run.cases.find(item => item.caseId === state.selectedRunCase) ?? run.cases[0]
   state.selectedRunCase = selected?.caseId ?? null
+  if (!selected) {
+    detail.innerHTML = `<header class="panel-head db-panel-head">
+        <div class="db-page-title"><h2>RUN-${String(run.id).padStart(4, '0')} · ${escapeHtml(kindLabel(run.kind))}</h2></div>
+        ${badge(run.status === 'passed' ? '通过' : '失败', tone(run.status === 'passed'))}
+      </header>
+      <p class="db-empty">该批次没有用例记录。</p>`
+    return
+  }
   const failed = run.cases.filter(item => !item.passed)
+  const failedReady = failed.every(item => capabilityOf(item.capability)?.available)
   const comparison = state.comparison?.runId === run.id ? state.comparison : null
-  const hasEarlierRun = runs.some(row => row.id < run.id && row.cases.some(item => item.caseId === selected.caseId))
+  const earlier = runs.filter(row => row.id < run.id && row.cases.some(item => item.caseId === selected.caseId))
+  const baselineId = earlier.some(row => row.id === state.compareBaseline) ? state.compareBaseline : null
+  const hasEarlierRun = earlier.length > 0
+  const baselineSelect = hasEarlierRun ? `<select id="compare-baseline" class="select" data-control-kind="input"
+      aria-label="对比基线运行"${state.busy ? ' disabled' : ''}>
+      <option value="">上一次运行</option>
+      ${earlier.map(row => `<option value="${row.id}"${row.id === baselineId ? ' selected' : ''}>
+        RUN-${String(row.id).padStart(4, '0')} · v${row.cases.find(item => item.caseId === selected.caseId)?.version ?? '—'} · ${formatTime(row.createdAt)}
+      </option>`).join('')}
+    </select>` : ''
   detail.innerHTML = `<header class="panel-head db-panel-head">
       <div class="db-page-title"><h2>RUN-${String(run.id).padStart(4, '0')} · ${escapeHtml(kindLabel(run.kind))}</h2>
         <p class="muted">${escapeHtml(environmentText(run.environment))}</p>
@@ -409,9 +558,11 @@ function renderRuns() {
         data-id="${run.id}" data-case="${selected.caseId}" data-version="${selected.version}"
         ${state.busy || !state.runner?.configured || !capabilityOf(selected.capability)?.available ? 'disabled' : ''}>复跑当前版本</button>
       <button type="button" class="btn" data-control-kind="button" data-action="retry-failed"
-        data-id="${run.id}" title="按原失败批次记录的版本复跑"${state.busy || !state.runner?.configured || !failed.length ? ' disabled' : ''}>仅重跑失败项</button>
+        data-id="${run.id}" title="${failedReady ? '按原失败批次记录的版本复跑' : '失败项所需能力当前不可用'}"${state.busy || !state.runner?.configured || !failed.length || !failedReady ? ' disabled' : ''}>仅重跑失败项</button>
+      ${baselineSelect}
       <button type="button" class="btn" data-control-kind="button" data-action="compare"
-        data-id="${run.id}" data-case="${selected.caseId}"${state.busy || !hasEarlierRun ? ' disabled' : ''}>与上次比较</button>
+        data-id="${run.id}" data-case="${selected.caseId}" data-baseline="${baselineId ?? ''}"
+        ${state.busy || !hasEarlierRun ? 'disabled' : ''}>${baselineId ? '比较所选运行' : '与上次比较'}</button>
     </div>
     ${comparison ? comparisonBlock(comparison) : ''}
     <div aria-label="逐轮证据">${selected.rounds.map((round, index) => evidenceBlock(round, index, selected.passed)).join('')}</div>`
@@ -505,7 +656,7 @@ function showPanel(id, focusTab = false) {
 
 async function refresh() {
   const [catalog, caseList, runList, targets] = await Promise.all([
-    request('/catalog'), request('/cases'), request('/runs'), request('/targets'),
+    request('/catalog'), request('/cases' + (state.showArchived ? '?archived=1' : '')), request('/runs'), request('/targets'),
   ])
   state.capabilities = catalog.capabilities
   state.runner = catalog.runner
@@ -517,6 +668,12 @@ async function refresh() {
   renderCases()
   renderRuns()
   renderTargets()
+  renderVersionHistory()
+}
+
+async function refreshCases() {
+  state.cases = (await request('/cases' + (state.showArchived ? '?archived=1' : ''))).cases
+  renderCases()
 }
 
 async function readRun(id) {
@@ -528,6 +685,7 @@ function selectRun(run) {
   state.selectedRun = run
   state.selectedRunCase = run.cases[0]?.caseId ?? null
   state.comparison = null
+  state.compareBaseline = null
 }
 
 async function showRun(path) {
@@ -562,6 +720,7 @@ async function perform(text, task) {
 document.addEventListener('click', event => {
   const tab = event.target.closest('[data-tab]')
   if (tab) {
+    if (tab.dataset.tab !== 'cases' && !canLeaveEditor()) return
     showPanel(tab.dataset.tab)
     return
   }
@@ -574,6 +733,7 @@ document.addEventListener('click', event => {
       renderCatalog()
       break
     case 'related-cases':
+      if (!canLeaveEditor()) return
       state.filterCapability = id
       state.editing = null
       renderCases()
@@ -583,13 +743,23 @@ document.addEventListener('click', event => {
       state.filterCapability = null
       renderCases()
       break
+    case 'toggle-archived':
+      perform('正在切换归档显示…', async () => {
+        state.showArchived = !state.showArchived
+        await refreshCases()
+        showNotice(state.showArchived ? '已显示归档用例。' : '已隐藏归档用例。', 'success')
+      })
+      break
     case 'new-case':
+      if (!canLeaveEditor()) return
       perform('正在打开用例编辑器…', () => openEditor(null))
       break
     case 'edit-case':
+      if (!canLeaveEditor()) return
       perform('正在读取用例版本…', () => openEditor(Number(id)))
       break
     case 'back-cases':
+      if (!canLeaveEditor()) return
       state.editing = null
       renderCases()
       break
@@ -598,8 +768,11 @@ document.addEventListener('click', event => {
       const rounds = readRounds()
       if (rounds.length >= 12) return showNotice('用例最多包含 12 轮。', 'danger')
       const previous = rounds.at(-1)
-      rounds.push({ phrase: '', action: previous?.expect?.outcome === 'ambiguous' ? 'confirm' : 'focus',
-        target: '', page: previous?.page ?? 'work', slot: previous?.slot ?? workSlots(capabilityOf(state.editing.capability))[0].id,
+      const slots = workSlots(capabilityOf(state.editing.capability))
+      const wantConfirm = previous?.expect?.outcome === 'ambiguous' && previous.action !== 'confirm'
+      rounds.push({ phrase: '', action: wantConfirm ? 'confirm' : defaultAction(capabilityOf(state.editing.capability)),
+        target: '', page: previous?.page ?? 'work',
+        slot: slots.some(slot => slot.id === previous?.slot) ? previous.slot : slots[0].id,
         expect: { outcome: 'applied', target: '' } })
       state.editing.rounds = rounds
       renderEditor()
@@ -614,14 +787,62 @@ document.addEventListener('click', event => {
       renderEditor()
       break
     }
+    case 'add-candidate': {
+      const section = control.closest('[data-round]')
+      const input = section?.querySelector('[data-field="candidates"]')
+      if (!input) break
+      const parts = input.value.split(/[,，、\s]+/).filter(Boolean)
+      if (parts.length) parts[parts.length - 1] = control.dataset.ref
+      else parts.push(control.dataset.ref)
+      input.value = parts.join('、')
+      input.focus()
+      updateCandidateHint(section)
+      break
+    }
     case 'try-case':
       perform('正在执行单条试跑…', () => showRun(`/cases/${id}/versions/${control.dataset.revision}/run`))
+      break
+    case 'try-version':
+      perform(`正在试跑 v${control.dataset.revision}…`,
+        () => showRun(`/cases/${id}/versions/${control.dataset.revision}/run`))
       break
     case 'publish-case':
       perform('正在加入回归集…', async () => {
         await request(`/cases/${id}/versions/${control.dataset.revision}/publish`, { method: 'POST' })
         await refresh()
         showNotice(`已把 v${control.dataset.revision} 加入回归集`, 'success')
+      })
+      break
+    case 'unpublish-case':
+      if (!window.confirm('移出回归集不会删除历史版本与运行记录。确定移出吗？')) return
+      perform('正在移出回归集…', async () => {
+        await request(`/cases/${id}/unpublish`, { method: 'POST' })
+        await refresh()
+        showNotice('已移出回归集。', 'success')
+      })
+      break
+    case 'archive-case':
+      if (!window.confirm('归档后该用例默认隐藏，历史运行证据仍保留。确定归档吗？')) return
+      perform('正在归档用例…', async () => {
+        await request(`/cases/${id}/archive`, { method: 'POST' })
+        await refresh()
+        showNotice('已归档该用例。', 'success')
+      })
+      break
+    case 'unarchive-case':
+      if (!window.confirm('取消归档后该用例会重新出现在用例列表。确定恢复吗？')) return
+      perform('正在取消归档…', async () => {
+        await request(`/cases/${id}/unarchive`, { method: 'POST' })
+        await refresh()
+        showNotice('已取消归档。', 'success')
+      })
+      break
+    case 'delete-case':
+      if (!window.confirm('删除后无法恢复；仅未入组且从未运行过的草稿可以删除。确定删除吗？')) return
+      perform('正在删除草稿…', async () => {
+        await request(`/cases/${id}`, { method: 'DELETE' })
+        await refresh()
+        showNotice('已删除草稿用例。', 'success')
       })
       break
     case 'run-suite':
@@ -633,6 +854,7 @@ document.addEventListener('click', event => {
     case 'run-item':
       state.selectedRunCase = Number(id)
       state.comparison = null
+      state.compareBaseline = null
       renderRuns()
       break
     case 'rerun':
@@ -644,7 +866,9 @@ document.addEventListener('click', event => {
       break
     case 'compare':
       perform('正在读取同一用例的上一次运行…', async () => {
-        const data = await request(`/runs/${id}/compare?caseId=${control.dataset.case}`)
+        const baseline = control.dataset.baseline
+        const data = await request(`/runs/${id}/compare?caseId=${control.dataset.case}` +
+          (baseline ? `&baselineRunId=${baseline}` : ''))
         state.comparison = { runId: Number(id), ...data }
         renderRuns()
         showNotice('已显示同一用例的两次运行。', 'success')
@@ -653,10 +877,40 @@ document.addEventListener('click', event => {
   }
 })
 
+function applyCapabilityChange() {
+  if (!state.editing || state.editing.id) return
+  readEditorFields()
+  const capability = capabilityOf(state.editing.capability)
+  const slots = workSlots(capability)
+  const action = defaultAction(capability)
+  state.editing.rounds = readRounds().map(round => round.action === 'confirm' ? round : {
+    ...round, action, slot: slots.some(slot => slot.id === round.slot) ? round.slot : slots[0].id,
+  })
+  renderEditor()
+}
+
 element('case-editor').addEventListener('change', event => {
-  const section = event.target.closest('[data-round]')
-  if (!section) return
-  syncRound(section)
+  if (event.target.id === 'case-capability') {
+    applyCapabilityChange()
+    return
+  }
+  if (!event.target.closest('[data-round]')) return
+  // 候选输入的补全提示只随 input 事件更新；失焦时的 change 若重绘提示，会吞掉对补全按钮的同一次点击。
+  if (event.target.matches('[data-field="candidates"]')) return
+  for (const section of element('rounds').querySelectorAll('[data-round]')) syncRound(section)
+})
+element('case-editor').addEventListener('input', event => {
+  if (event.target.matches('[data-field="candidates"]')) updateCandidateHint(event.target.closest('[data-round]'))
+})
+document.addEventListener('change', event => {
+  if (event.target.id !== 'compare-baseline') return
+  state.compareBaseline = event.target.value ? Number(event.target.value) : null
+  renderRuns()
+})
+window.addEventListener('beforeunload', event => {
+  if (!isEditorDirty()) return
+  event.preventDefault()
+  event.returnValue = ''
 })
 element('case-editor').addEventListener('submit', event => {
   event.preventDefault()
@@ -671,6 +925,7 @@ tabList.addEventListener('keydown', event => {
     Home: 0, End: tabs.length - 1 }[event.key]
   if (next === undefined) return
   event.preventDefault()
+  if (tabs[next].dataset.tab !== 'cases' && !canLeaveEditor()) return
   showPanel(tabs[next].dataset.tab, true)
 })
 

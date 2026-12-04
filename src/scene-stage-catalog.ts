@@ -46,6 +46,25 @@ export function stageSelection(catalog: StageCatalog, layoutId: unknown, slotId:
   return { slot: { id: slot.id, containerId: container.id }, container }
 }
 
+/** 布局槽位只能引用启用的容器；保存布局前调用，避免验证目标在运行时才发现已停用。 */
+export function assertLayoutSlotsEnabled(catalog: StageCatalog) {
+  const containers = new Map(catalog.containers.map(row => [row.id, row]))
+  for (const layout of catalog.layouts) {
+    const disabled = layout.slots
+      .map(slot => containers.get(slot.containerId))
+      .filter(container => container?.enabled === false)
+    if (disabled.length) {
+      throw new VerificationError(400,
+        `验证布局不能引用已停用的容器：${disabled.map(container => container!.name).join('、')}。`)
+    }
+  }
+}
+
+/** 停用容器前核对的引用布局；返回空数组表示可以停用。 */
+export function layoutsReferencing(catalog: StageCatalog, containerId: string) {
+  return catalog.layouts.filter(layout => layout.slots.some(slot => slot.containerId === containerId))
+}
+
 export function checkedCatalog(value: unknown): StageCatalog {
   const { revision, containers, layouts } = record(value)
   const invalid = () => new VerificationError(400, '场景目录中的容器、镜头或布局无效。')
