@@ -7,7 +7,7 @@ export interface PointDefinition {
   access: 'ro' | 'rw'
   enumValues?: string[]
   initialValue?: PointValue
-  fluctuation?: { min: number; max: number; step: number }
+  fluctuation?: { min: number; max: number; step: number; enabled?: boolean }
 }
 
 export class PointConfigurationError extends Error {
@@ -56,8 +56,20 @@ export function pointDefinition(input: Record<string, unknown>): PointDefinition
   }
   if (fluctuation !== undefined && fluctuation !== null) {
     const f = fluctuation as NonNullable<PointDefinition['fluctuation']>
-    if (type !== 'number' || ![f.min, f.max, f.step].every(Number.isFinite) || f.min >= f.max || f.step <= 0) invalid()
-    def.fluctuation = { min: f.min, max: f.max, step: f.step }
+    if (
+      type !== 'number' ||
+      ![f.min, f.max, f.step].every(Number.isFinite) ||
+      f.min >= f.max ||
+      f.step <= 0 ||
+      (f.enabled !== undefined && typeof f.enabled !== 'boolean')
+    )
+      invalid()
+    def.fluctuation = {
+      min: f.min,
+      max: f.max,
+      step: f.step,
+      ...(f.enabled === undefined ? {} : { enabled: f.enabled }),
+    }
   }
   return def
 }

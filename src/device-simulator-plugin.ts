@@ -1,4 +1,5 @@
 import { registerAdminPages } from './admin-pages.js'
+import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -49,11 +50,14 @@ function scenario(v: unknown) {
     Number(delayMs) > 300000
   )
     invalid('回执策略无效。')
-  if (input.gatewayAcceptance !== undefined && typeof input.gatewayAcceptance !== 'boolean') invalid('受理策略无效。')
+  if (input.gatewayAcceptance !== undefined && typeof input.gatewayAcceptance !== 'boolean')
+    invalid('受理策略无效。')
   const devices = engine.list().map((s) => ({
     id: s.deviceId,
     profileKey: s.profileKey,
-    points: Object.fromEntries(Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }])),
+    points: Object.fromEntries(
+      Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }]),
+    ),
   }))
   return {
     devices,
@@ -71,16 +75,19 @@ interface SimulatorSource extends RevisionRow {
 export async function apply(ctx: Context, config: Config = {}) {
   const tickMs = config.tickMs ?? 1000
   if (!Number.isSafeInteger(tickMs) || tickMs < 0) invalid('采样周期无效。')
-  const db = await openRevisionTables<{ sources: SimulatorSource }>(storageFor('device-simulator', config, ctx.root), {
-    sources: {
-      table: 'ds_sources',
-      fields: {
-        name: field('name'),
-        enabled: flag,
-        scenario: json('scenario_json', scenario),
+  const db = await openRevisionTables<{ sources: SimulatorSource }>(
+    storageFor('device-simulator', config, ctx.root),
+    {
+      sources: {
+        table: 'ds_sources',
+        fields: {
+          name: field('name'),
+          enabled: flag,
+          scenario: json('scenario_json', scenario),
+        },
       },
     },
-  })
+  )
   ctx.effect(() => () => db.close())
   const defs = await simulatorDefinitions(storageFor('device-simulator', config, ctx.root))
   ctx.effect(() => () => defs.close())
@@ -88,6 +95,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     string,
     {
       revision: number
+      name: string
       engine: SimulatedDeviceAdapter
       scenario: ReturnType<typeof scenario>
       directory: Awaited<ReturnType<typeof defs.directory>>
@@ -99,6 +107,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     commandId: string
     sessionEpoch: string
     phase: string
+    request?: string
     ts: number
   }[] = []
   const active = new Map<string, { sourceId: string; deviceId: string }>()
@@ -108,8 +117,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     tag: { externalDeviceKey: string; sessionEpoch: string },
     commandId: string,
     phase: string,
+    request?: string,
   ) {
-    const entry = { sourceId, ...tag, commandId, phase, ts: Date.now() }
+    const entry = { sourceId, ...tag, commandId, phase, request, ts: Date.now() }
     history.push(entry)
     for (const client of streams.values()) if (client.id === sourceId) client.send('command', entry)
     if (history.length > 200) history.shift()
@@ -138,20 +148,24 @@ export async function apply(ctx: Context, config: Config = {}) {
     for (const d of source.engine.list()) if (!keys.has(d.deviceId)) source.engine.remove(d.deviceId)
     for (const d of source.directory) source.engine.configure(d, d.enabled)
   }
-  const streams = new Map<import('node:http').ServerResponse, { id: string; send: ReturnType<typeof rawStream> }>()
+  const streams = new Map<
+    import('node:http').ServerResponse,
+    { id: string; send: ReturnType<typeof rawStream> }
+  >()
   const closeStreams = (id?: string) => {
     for (const [res, sourceId] of streams) if (!id || id === sourceId.id) res.end()
   }
   ctx.effect(() => () => closeStreams())
   async function load(row: SimulatorSource) {
-    closeStreams(row.id)
     await defs.seed(row.id, row.scenario.devices)
     if (!row.enabled) {
+      closeStreams(row.id)
       sources.delete(row.id)
       return
     }
     sources.set(row.id, {
       revision: row.revision,
+      name: row.name,
       engine: sources.get(row.id)?.engine ?? new SimulatedDeviceAdapter(),
       scenario: row.scenario,
       directory: [],
@@ -160,7 +174,13 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   // Persisted physical definitions remain usable at the simulator console while the source service is absent.
   for (const id of await defs.sourceIds()) {
-    sources.set(id, { revision: 0, engine: new SimulatedDeviceAdapter(), scenario: scenario({}), directory: [] })
+    sources.set(id, {
+      name: id,
+      revision: 0,
+      engine: new SimulatedDeviceAdapter(),
+      scenario: scenario({}),
+      directory: [],
+    })
     await syncDirectory(id)
   }
   const factory: DeviceDriverFactory = {
@@ -168,7 +188,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     adapter: {
       redact: (row) => row.driverConfig,
       normalize(input) {
-        return { driverConfig: { scenario: scenario(record(input.driverConfig ?? input).scenario) }, secretRef: '' }
+        return {
+          driverConfig: { scenario: scenario(record(input.driverConfig ?? input).scenario) },
+          secretRef: '',
+        }
       },
       async configure(row, removed) {
         if (removed) {
@@ -201,15 +224,22 @@ export async function apply(ctx: Context, config: Config = {}) {
         emit({ ...tag, type: 'points', points, online: row.online, ts: row.ts, seq: row.seq })
       }
       active.set(sessionEpoch, { sourceId: address.sourceInstanceId, deviceId: id })
-      receiptHooks.set(sessionEpoch, (commandId, success) => emit({ ...tag, type: 'receipt', commandId, success }))
+      receiptHooks.set(sessionEpoch, (commandId, success) =>
+        emit({ ...tag, type: 'receipt', commandId, success }),
+      )
       const off = source.engine.subscribe(sample)
       for (const row of source.engine.list()) sample(row, true)
       return {
         async writePoint(key, value) {
-          const def = source.directory.find((d) => d.externalDeviceKey === id)?.points.find((p) => p.pointKey === key)
+          const def = source.directory
+            .find((d) => d.externalDeviceKey === id)
+            ?.points.find((p) => p.pointKey === key)
           if (def?.access !== 'rw') throw new HttpDomainError(403, '该点位只读。')
+          const writeId = randomUUID()
+          const request = key + ' ← ' + JSON.stringify(value)
+          observe(address.sourceInstanceId, tag, writeId, 'received', request)
           source.engine.update(id, { [key]: value })
-          observe(address.sourceInstanceId, tag, key, 'writePoint')
+          observe(address.sourceInstanceId, tag, writeId, 'writePoint', request)
         },
         close() {
           active.delete(sessionEpoch)
@@ -219,11 +249,14 @@ export async function apply(ctx: Context, config: Config = {}) {
           for (const timer of timers) clearTimeout(timer)
         },
         async send(command) {
-          observe(address.sourceInstanceId, tag, command.commandId, 'received')
+          observe(address.sourceInstanceId, tag, command.commandId, 'received', command.action)
           if (source.scenario.acceptanceDelayMs)
             await wait(source.scenario.acceptanceDelayMs, undefined, { signal: session.signal })
-          if (!source.scenario.gatewayAcceptance) return { accepted: false }
-          observe(address.sourceInstanceId, tag, command.commandId, 'accepted')
+          if (!source.scenario.gatewayAcceptance) {
+            observe(address.sourceInstanceId, tag, command.commandId, 'rejected', command.action)
+            return { accepted: false }
+          }
+          observe(address.sourceInstanceId, tag, command.commandId, 'accepted', command.action)
           const timer = setTimeout(
             async () => {
               timers.delete(timer)
@@ -240,6 +273,7 @@ export async function apply(ctx: Context, config: Config = {}) {
                 tag,
                 command.commandId,
                 source.scenario.receipt === 'drop' ? 'drop' : success ? 'success' : 'failure',
+                command.action,
               )
               if (source.scenario.receipt !== 'drop')
                 emit({ ...tag, type: 'receipt', commandId: command.commandId, success })
@@ -273,11 +307,25 @@ export async function apply(ctx: Context, config: Config = {}) {
   deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req, res) => {
     if (path === '/sources') {
       const service = ctx.get(dataSourcesService, false)
+      if (!service && method === 'GET')
+        return [...sources].map(([id, local]) => ({
+          id,
+          name: local.name,
+          enabled: true,
+          revision: local.revision,
+          scenario: local.scenario,
+          managed: false,
+        }))
       if (!service) throw new HttpDomainError(503, '数据源管理不可用。')
-      const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({ ...row, ...row.driverConfig })
+      const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({
+        ...row,
+        ...row.driverConfig,
+      })
       if (method === 'GET') return (await service.listSources('simulator')).map(legacy)
       if (method === 'PUT' || method === 'DELETE')
-        return legacy(await service.mutateSource('simulator', await readInput(req, 65536), method === 'DELETE'))
+        return legacy(
+          await service.mutateSource('simulator', await readInput(req, 65536), method === 'DELETE'),
+        )
     }
     const input = method === 'GET' ? {} : await readInput(req, 65536)
     const id = identifier(
@@ -285,7 +333,13 @@ export async function apply(ctx: Context, config: Config = {}) {
     )
     const service = ctx.get(dataSourcesService, false)
     if (!sources.has(id) && !service && path === '/devices' && (method === 'PUT' || method === 'POST')) {
-      sources.set(id, { revision: 0, engine: new SimulatedDeviceAdapter(), scenario: scenario({}), directory: [] })
+      sources.set(id, {
+        name: id,
+        revision: 0,
+        engine: new SimulatedDeviceAdapter(),
+        scenario: scenario({}),
+        directory: [],
+      })
     }
     const source = sources.get(id)
     if (!source) throw new HttpDomainError(404, '模拟源不存在。')
@@ -307,7 +361,8 @@ export async function apply(ctx: Context, config: Config = {}) {
         const row = history.find(
           (r) => r.sourceId === id && r.commandId === input.commandId && r.externalDeviceKey === device,
         )
-        if (!row || !receiptHooks.has(row.sessionEpoch)) throw new HttpDomainError(409, '执行回执会话不匹配。')
+        if (!row || !receiptHooks.has(row.sessionEpoch))
+          throw new HttpDomainError(409, '执行回执会话不匹配。')
         if (typeof input.success !== 'boolean') invalid('回执状态无效。')
         receiptHooks.get(row.sessionEpoch)!(row.commandId, input.success)
         return row
@@ -325,7 +380,9 @@ export async function apply(ctx: Context, config: Config = {}) {
             changes[p.pointKey] = 150
           if (mode === 'batch_fault')
             changes[p.pointKey] =
-              p.pointKey === 'fault' && p.type === 'boolean' ? true : { value: p.initialValue, quality: 'bad' }
+              p.pointKey === 'fault' && p.type === 'boolean'
+                ? true
+                : { value: p.initialValue, quality: 'bad' }
         }
         source.engine.update(d.externalDeviceKey, changes, mode !== 'batch_offline')
       }
@@ -337,7 +394,9 @@ export async function apply(ctx: Context, config: Config = {}) {
         return devices
           ? source.directory.map((d) => ({
               ...d,
-              subscriptions: [...active.values()].filter(a => a.sourceId === id && a.deviceId === d.externalDeviceKey).length,
+              subscriptions: [...active.values()].filter(
+                (a) => a.sourceId === id && a.deviceId === d.externalDeviceKey,
+              ).length,
               ...source.engine.list().find((s) => s.deviceId === d.externalDeviceKey),
             }))
           : (source.directory.find((d) => d.externalDeviceKey === device)?.points ?? [])

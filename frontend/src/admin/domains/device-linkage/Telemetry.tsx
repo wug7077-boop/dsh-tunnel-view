@@ -68,8 +68,7 @@ function Controls({ live, entry, connected }: { live: Live; entry: Entry; connec
   const outcomeLocked =
     !!receipt && receipt.status === 'outcome-unknown' && unlockedCommandId !== receipt.commandId
   const parsedRpm = Number(rpm)
-  const rpmInvalid =
-    !rpm.trim() || !Number.isFinite(parsedRpm) || parsedRpm < 0 || parsedRpm > MAX_FAN_RPM
+  const rpmInvalid = !rpm.trim() || !Number.isFinite(parsedRpm) || parsedRpm < 0 || parsedRpm > MAX_FAN_RPM
   async function send(action: string, actionLabel: string) {
     if (inFlight.current) return
     const reverseInterlock =
@@ -168,9 +167,7 @@ function Controls({ live, entry, connected }: { live: Live; entry: Entry; connec
           </button>
         ))}
       </div>
-      {fan && rpmInvalid && (
-        <p role="alert">目标转速须在 0 至 {MAX_FAN_RPM} RPM 之间。</p>
-      )}
+      {fan && rpmInvalid && <p role="alert">目标转速须在 0 至 {MAX_FAN_RPM} RPM 之间。</p>}
       <div className="receipt" role="status">
         {receipt ? (
           <>
@@ -311,12 +308,13 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               : (live?.externalDeviceKey ?? '—')}
           </span>
         </div>
-        {live && ['jet_fan','lane_indicator'].includes(live.profileKey) && <Instrument live={live} />}
+        {live && ['jet_fan', 'lane_indicator'].includes(live.profileKey) && <Instrument live={live} />}
       </div>
       {error && <p className="notice">{error}</p>}
       {live && live.diagnostic !== 'bound' && (
         <p className="notice" role="alert">
-          绑定诊断异常（{live.diagnostic}）：{diagnosticReasons[live.diagnostic] ?? '请核对装配与设备绑定配置。'}
+          绑定诊断异常（{live.diagnostic}）：
+          {diagnosticReasons[live.diagnostic] ?? '请核对装配与设备绑定配置。'}
         </p>
       )}
       {live && (
@@ -350,9 +348,13 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               <tbody>
                 {Object.entries(live.logicalPoints ?? {}).map(([k, p]) => (
                   <tr key={k}>
-                    <td>{live.fields?.find(f=>f.key===k)?.label ?? k} <small>{k}</small></td>
-                    <td>{live.fields?.find(f=>f.key===k)?.physicalKey ?? live.pointMap?.[k] ?? k}</td>
-                    <td>{String(p?.value ?? '—')} {live.fields?.find(f=>f.key===k)?.unit}</td>
+                    <td>
+                      {live.fields?.find((f) => f.key === k)?.label ?? k} <small>{k}</small>
+                    </td>
+                    <td>{live.fields?.find((f) => f.key === k)?.physicalKey ?? live.pointMap?.[k] ?? k}</td>
+                    <td>
+                      {String(p?.value ?? '—')} {live.fields?.find((f) => f.key === k)?.unit}
+                    </td>
                     <td>
                       <span className={'tag ' + (p?.quality === 'stale' ? 'warn' : (p?.quality ?? 'dim'))}>
                         {p?.quality ?? '—'}
@@ -363,10 +365,17 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               </tbody>
             </table>
           </div>
-          {['jet_fan','lane_indicator'].includes(live.profileKey) && <Controls key={live.id + '-' + live.activeEndpointId} live={live} entry={entry} connected={!error} />}
-          {['jet_fan','lane_indicator'].includes(live.profileKey) && live.sourceMode === 'simulator' && live.diagnostic === 'bound' && (
-            <Simulator key={live.activeEndpointId} live={live} />
+          {['jet_fan', 'lane_indicator'].includes(live.profileKey) && (
+            <Controls
+              key={live.id + '-' + live.activeEndpointId}
+              live={live}
+              entry={entry}
+              connected={!error}
+            />
           )}
+          {['jet_fan', 'lane_indicator'].includes(live.profileKey) &&
+            live.sourceMode === 'simulator' &&
+            live.diagnostic === 'bound' && <Simulator key={live.activeEndpointId} live={live} />}
         </>
       )}
     </article>

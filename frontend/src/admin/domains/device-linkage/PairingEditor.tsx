@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { CatalogPoint, DeviceEndpoint } from '../../../../../src/device-runtime-contract'
 import {
   legacyPairing,
+  matchesPhysicalPoint,
   type ActionBinding,
   type BusinessPoint,
   type Pairing,
@@ -100,6 +101,12 @@ export default function PairingEditor({
             return (
               <fieldset key={i}>
                 <legend>{p.label || p.key || '新业务点位'}</legend>
+                {defs.isSuccess && !matchesPhysicalPoint(p, def) && (
+                  <p className="notice">物理点位缺失或转换与目录不匹配</p>
+                )}
+                {(!p.key || points.some((other, j) => j !== i && p.key === other.key)) && (
+                  <p className="notice">请填写绑定内唯一的业务键</p>
+                )}
                 <div className="fields">
                   <label>
                     业务键

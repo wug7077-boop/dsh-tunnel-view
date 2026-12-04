@@ -108,6 +108,9 @@ function Editor({
   saved: (key: string) => Promise<void>
 }) {
   const [kind, setKind] = useState(source?.driverKind ?? drivers[0] ?? '')
+  const [baseline, setBaseline] = useState(source)
+  const [checked, compare] = useState<Source | null>()
+  const review = useRows<Source>(base + 'sources?driverKind=' + encodeURIComponent(kind), false)
   return (
     <Modal
       title={source ? '编辑连接配置' : '新增数据源'}
@@ -121,9 +124,9 @@ function Editor({
           driverKind: kind,
           name: f.get('name'),
           enabled: f.has('enabled'),
-          expectRevision: source?.revision ?? 0,
+          expectRevision: baseline?.revision ?? 0,
           secretRef,
-          driverConfig: { ...source?.driverConfig, ...(kind === 'gateway' ? { baseUrl } : {}) },
+          driverConfig: { ...baseline?.driverConfig, ...(kind === 'gateway' ? { baseUrl } : {}) },
         })
         await saved(JSON.stringify([kind, id]))
       }}
@@ -162,7 +165,40 @@ function Editor({
       <label>
         <input type="checkbox" name="enabled" defaultChecked={source?.enabled ?? true} /> 启用数据源
       </label>
-      {source && <small>当前草稿基于 r{source.revision}。遇到 409 时请取消并重读核对。</small>}
+      {source && (
+        <div>
+          <small>草稿修订 r{baseline?.revision}</small>{' '}
+          <button
+            type="button"
+            onClick={async () => {
+              const result = await review.refetch()
+              if (result.isSuccess) compare(result.data.find((s) => s.id === source.id) ?? null)
+            }}
+          >
+            重读核对
+          </button>
+          {review.error && <p role="alert">{message(review.error)}</p>}
+          {checked === null && <p>源实例已删除。</p>}
+          {checked && (
+            <div className="entry">
+              <strong>服务器修订 r{checked.revision}</strong>
+              <p>
+                {checked.name} · {checked.enabled ? '已启用' : '已停用'}{' '}
+                {String(checked.driverConfig.baseUrl ?? '')}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setBaseline(checked)
+                  compare(undefined)
+                }}
+              >
+                以此修订继续编辑
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   )
 }

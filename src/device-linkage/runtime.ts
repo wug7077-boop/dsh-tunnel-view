@@ -16,7 +16,7 @@ import {
   type ProfileKey,
 } from '../device-runtime-contract.js'
 import { resolvePlan, type Plan } from './scene/plan.js'
-import { legacyPairing, pairing, reducePairing, type Pairing } from '../device-binding-rules.js'
+import { legacyPairing, matchesPhysicalPoint, pairing, reducePairing, type Pairing } from '../device-binding-rules.js'
 import { commandBook } from './commands.js'
 
 interface Binding {
@@ -364,16 +364,8 @@ export function createRuntime(
       externalDeviceKey: endpoint.externalDeviceKey,
     })
     for (const p of config.pointBindings) {
-      const def = defs.find((d) => d.pointKey === p.physicalKey && !d.retired),
-        map = p.map
-      if (
-        !def ||
-        (map?.kind === 'scale'
-          ? def.type !== 'number'
-          : map?.kind === 'enum'
-            ? def.type !== 'enum' || def.enumValues?.some((v) => !Object.hasOwn(map.values, v))
-            : def.type !== p.type)
-      )
+      const def = defs.find((d) => d.pointKey === p.physicalKey && !d.retired)
+      if (!matchesPhysicalPoint(p, def))
         throw new HttpDomainError(400, '物理点位缺失或类型与映射不匹配。')
     }
   }

@@ -4,12 +4,16 @@ import { expect, recordShot, record } from './assertions.mjs'
 
 import { call, minimalGlb, must, readBindings, segments } from './seed-minimal.mjs'
 export async function placeDevice(base, tagName) {
-  const request = async (path, method = 'GET', body) => must(await call(base,path,{method,body}),200,path).body
+  const request = async (path, method = 'GET', body) =>
+    must(await call(base, path, { method, body }), 200, path).body
   const meta = (await request('/twin/api/meta-models', 'POST', { name: tagName })).data
   const path = '/twin/api/meta-models/' + meta.id
   const bytes = minimalGlb()
   const version = (
-    await request(path + '/versions/presign-upload', 'POST', { fileName: 'device.glb', fileSize: bytes.length })
+    await request(path + '/versions/presign-upload', 'POST', {
+      fileName: 'device.glb',
+      fileSize: bytes.length,
+    })
   ).data
   must(
     await call(base, version.uploadUrl, { method: 'PUT', type: 'model/gltf-binary', body: bytes }),
@@ -33,7 +37,7 @@ export async function placeDevice(base, tagName) {
     spaceIds: [spaceId],
     expectRevision: selection.revision,
   })
-  return {instanceId,metaId:meta.id}
+  return { instanceId, metaId: meta.id }
 }
 export async function configureSources(page, base) {
   for (const [kind, id] of [
@@ -155,12 +159,16 @@ export async function compareScreens(browser, name, page, info) {
           target === ref ? target.locator('.phys') : target.getByRole('region', { name: '物理实时状态' })
         if (name === 'assembly-status-card') {
           await card.scrollIntoViewIfNeeded()
-          const manual = target === ref ? target.locator('.manual') : target.getByRole('region', { name: '业务状态', exact: true })
+          const manual =
+            target === ref
+              ? target.locator('.manual')
+              : target.getByRole('region', { name: '业务状态', exact: true })
           const above = await manual.boundingBox()
           const below = await card.boundingBox()
           expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
-          expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
-            .toBe('rgb(242, 247, 252)')
+          expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+            'rgb(242, 247, 252)',
+          )
         }
         if (name === 'device-linkage') {
           // Earlier controls can leave the real page scrolled far below its prototype.

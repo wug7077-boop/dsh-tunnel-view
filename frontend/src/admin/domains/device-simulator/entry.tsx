@@ -25,7 +25,7 @@ const scenarios = {
   batch_offline: '批量离线',
 }
 type Scenario = { receipt: string; acceptanceDelayMs: number; delayMs: number }
-type SimSource = Source & { scenario: Scenario }
+type SimSource = Source & { scenario: Scenario; managed?: boolean }
 type Device = DeviceSample & {
   name: string
   externalDeviceKey: string
@@ -33,7 +33,14 @@ type Device = DeviceSample & {
   subscriptions: number
 }
 type Def = PointDefinition & { revision: number }
-type Log = { sourceId: string; externalDeviceKey: string; commandId: string; phase: string; ts: number }
+type Log = {
+  sourceId: string
+  externalDeviceKey: string
+  commandId: string
+  phase: string
+  request?: string
+  ts: number
+}
 function PointForm({ close, save }: { close: () => void; save: (data: object) => Promise<void> }) {
   const [type, setType] = useState<Def['type']>('number'),
     [wave, setWave] = useState(false)
@@ -225,7 +232,7 @@ function PointRow({
             <input
               aria-label={def.name + '自动波动'}
               type="checkbox"
-              checked={!!def.fluctuation}
+              checked={!!def.fluctuation && def.fluctuation.enabled !== false}
               onChange={fluctuate}
             />{' '}
             波动
@@ -327,6 +334,16 @@ function Console({
     externalDeviceKey = dev?.externalDeviceKey ?? ''
   const defs = useRows<Def>(base + 'point-definitions' + queryString({ sourceId, externalDeviceKey }), !!dev)
   const sample = samples[externalDeviceKey] ?? dev
+  const history = (logs.data ?? []).filter((e) => e.externalDeviceKey === externalDeviceKey)
+  const phases = {
+    received: '收到请求',
+    accepted: '已受理',
+    success: '执行成功',
+    failure: '执行失败',
+    drop: '丢回执',
+    rejected: '拒绝受理',
+    writePoint: '写点完成',
+  }
   const stream = useEvents(base + 'stream' + q, {
     snapshot: (rows: DeviceSample[]) => {
       setSamples(Object.fromEntries(rows.map((s) => [s.deviceId, s])))
@@ -367,7 +384,11 @@ function Console({
       <div className="panel pad stack toolbar">
         <div className="source-policy">
           {selector}
-          <Policy key={source.revision} source={source} refresh={reload} report={report} />
+          {source.managed === false ? (
+            <small>数据源管理离线，可继续现场仿真。</small>
+          ) : (
+            <Policy key={source.revision} source={source} refresh={reload} report={report} />
+          )}
         </div>
         <div className="row">
           <strong>一键演练</strong>
@@ -459,7 +480,7 @@ function Console({
                             act('point-definitions', 'put', {
                               ...d,
                               fluctuation: d.fluctuation
-                                ? null
+                                ? { ...d.fluctuation, enabled: d.fluctuation.enabled === false }
                                 : {
                                     min: Math.min(0, Number(d.initialValue)),
                                     max: Math.max(100, Number(d.initialValue) + 1),
@@ -479,13 +500,14 @@ function Console({
           )}
           <Section title="下行输入 / 执行回执">
             <div className="pad">
-              {logs.data?.length ? (
-                logs.data
+              {history.length ? (
+                history
                   .slice()
                   .reverse()
                   .map((e, i) => (
                     <div className="entry" key={i}>
-                      <time>{new Date(e.ts).toLocaleTimeString()}</time> · {e.externalDeviceKey} · {e.phase}
+                      <time>{new Date(e.ts).toLocaleTimeString()}</time> · {e.externalDeviceKey} ·{' '}
+                      {phases[e.phase] ?? e.phase} {e.request}
                       <p>
                         <code>{e.commandId}</code>
                       </p>
@@ -538,7 +560,7 @@ function Console({
   )
 }
 function Page() {
-  const sources = useRows<SimSource>(base + 'sources'),
+  const sources = useRows<SimSource>(base + 'sources', true, 5000),
     [id, setId] = useState(new URLSearchParams(location.search).get('sourceId') ?? ''),
     [status, report] = useState('')
   const source = sources.data?.find((s) => s.id === id) ?? sources.data?.[0]

@@ -19,7 +19,8 @@ export interface BusinessPoint {
   physicalKey: string
   requiredForState: boolean
   needsReview?: boolean
-  map?: { kind: 'scale'; factor: number; offset: number } | { kind: 'enum'; values: Record<string, PointValue> }
+  map?:
+    { kind: 'scale'; factor: number; offset: number } | { kind: 'enum'; values: Record<string, PointValue> }
 }
 export interface ActionBinding {
   action: 'rotate' | 'visibility' | 'fault_highlight'
@@ -42,7 +43,9 @@ const bad = (s: string): never => {
   throw new PointConfigurationError(s)
 }
 const obj = (v: unknown): Record<string, unknown> =>
-  v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : bad('配对配置必须为对象。')
+  v && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : bad('配对配置必须为对象。')
 const key = (v: unknown) =>
   typeof v === 'string' && v.trim() === v && v.length && v.length <= 256 ? v : bad('配对键无效。')
 const valid = (type: FieldType, v: unknown) =>
@@ -55,7 +58,8 @@ export function pairing(points: unknown, actions: unknown): Pairing {
     const p = obj(raw),
       k = key(p.key),
       type = p.type as FieldType
-    if (seen.has(k) || !['number', 'boolean', 'string', 'enum'].includes(type)) bad('业务点位重复或类型无效。')
+    if (seen.has(k) || !['number', 'boolean', 'string', 'enum'].includes(type))
+      bad('业务点位重复或类型无效。')
     seen.set(k, type)
     if (
       (p.requiredForState !== undefined && typeof p.requiredForState !== 'boolean') ||
@@ -103,7 +107,10 @@ export function pairing(points: unknown, actions: unknown): Pairing {
           seen.get(bound) === 'number' &&
           seen.get('running') === 'boolean' &&
           seen.get('direction') === 'enum') ||
-        (template === 'lane_indicator' && action === 'visibility' && bound === 'mode' && seen.get(bound) === 'enum')
+        (template === 'lane_indicator' &&
+          action === 'visibility' &&
+          bound === 'mode' &&
+          seen.get(bound) === 'enum')
       if (!templateInput || Object.keys(inputs).length !== 1) bad('模板动作输入不匹配。')
       return {
         action,
@@ -116,6 +123,15 @@ export function pairing(points: unknown, actions: unknown): Pairing {
     return { action, role: key(a.role), inputs: { [slot]: bound } }
   })
   return { version: 1, pointBindings, actionBindings }
+}
+export function matchesPhysicalPoint(p: BusinessPoint, def?: PointDefinition) {
+  if (!def) return false
+  if (p.map?.kind === 'scale') return def.type === 'number'
+  if (p.map?.kind === 'enum') {
+    const values = p.map.values
+    return def.type === 'enum' && Boolean(def.enumValues?.every((v) => Object.hasOwn(values, v)))
+  }
+  return def.type === p.type
 }
 export function legacyPairing(
   profile: string,
@@ -170,10 +186,13 @@ export function reducePairing(
   const fields = config.pointBindings.map((p) => {
     const raw = sample?.points[p.physicalKey]
     let value = raw?.value
-    if (p.map?.kind === 'scale') value = typeof value === 'number' ? value * p.map.factor + p.map.offset : undefined
+    if (p.map?.kind === 'scale')
+      value = typeof value === 'number' ? value * p.map.factor + p.map.offset : undefined
     if (p.map?.kind === 'enum')
       value =
-        value !== undefined && Object.hasOwn(p.map.values, String(value)) ? p.map.values[String(value)] : undefined
+        value !== undefined && Object.hasOwn(p.map.values, String(value))
+          ? p.map.values[String(value)]
+          : undefined
     const quality: Point['quality'] = !sample?.online
       ? 'stale'
       : !raw || !valid(p.type, value) || raw.quality === 'bad'
@@ -187,7 +206,9 @@ export function reducePairing(
     good = fields.some((p) => p.quality === 'good')
   const mapped = Object.fromEntries(config.pointBindings.map((p) => [p.key, p.physicalKey]))
   const reduced =
-    legacy && Object.hasOwn(deviceProfiles, profile) ? reduceDevice(profile, sample, now, mapped, ttl) : undefined
+    legacy && Object.hasOwn(deviceProfiles, profile)
+      ? reduceDevice(profile, sample, now, mapped, ttl)
+      : undefined
   const state =
     reduced?.state ??
     (!sample?.online
@@ -224,7 +245,8 @@ export function reducePairing(
     }
     return { action: a.action, role: a.role, slot, value, frozen: value === null }
   })
-  const quality = reduced?.quality ?? (state === 'online' ? 'good' : state === 'invalid-input' ? 'bad' : 'stale')
+  const quality =
+    reduced?.quality ?? (state === 'online' ? 'good' : state === 'invalid-input' ? 'bad' : 'stale')
   const visual = reduced?.visual ?? {
     color: null,
     blink: actions.some((a) => a.action === 'fault_highlight' && a.value === true),
@@ -232,7 +254,9 @@ export function reducePairing(
   }
   return {
     state:
-      state === 'online' && actions.some((a) => a.action === 'fault_highlight' && a.value === true) ? 'fault' : state,
+      state === 'online' && actions.some((a) => a.action === 'fault_highlight' && a.value === true)
+        ? 'fault'
+        : state,
     quality,
     visual,
     fields,

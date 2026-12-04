@@ -22,9 +22,9 @@ const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)
 const leaf = path => path.split('/').pop()
 
-// 线路域页面把选中的线路透传进每个菜单链接，其它页面不带线路参数。
+// 线路页只在四个线路工程目的地之间保留当前线路。
 const expectedHref = (base, path, href) => {
-  if (path !== '/twin/line-query') return href
+  if (path !== '/twin/line-query' || !menu[0][1].some(([, linePage]) => href === linePage)) return href
   const url = new URL(href, base)
   url.searchParams.set('lineTagId', String(line.tagId))
   return url.pathname + url.search + url.hash
@@ -68,7 +68,7 @@ for (const path of [...adminPages, ...boards]) {
         .toEqual([expectedHref(base, path, path)])
       const params = await nav.locator('a.admin-menu-link').evaluateAll(links =>
         links.map(link => new URL(link.href).searchParams.get('lineTagId')))
-      expect([...new Set(params)]).toEqual([path === '/twin/line-query' ? String(line.tagId) : null])
+      expect(params).toEqual(items().map(([,href]) => new URL(expectedHref(base,path,href),base).searchParams.get('lineTagId')))
     })
 }
 
@@ -142,7 +142,12 @@ test('插件管理与 Open Design 同尺寸对照，桌面三列、窄屏单列�
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await Promise.all([page.setViewportSize(viewport), draft.setViewportSize(viewport)])
     await Promise.all([page.goto('/twin/plugins'), draft.goto(draftPath + 'plugin-manager.html')])
-    await expect(page.locator('.plugin-card')).toHaveCount(17)
+    const response = await page.request.get('/twin/api/plugins')
+    const {data} = await response.json()
+    const catalog = data.plugins.map(p => p.id).sort()
+    expect(catalog).toEqual(expect.arrayContaining(['data-sources','device-simulator','device-gateway','device-linkage']))
+    await expect(page.locator('.plugin-card')).toHaveCount(catalog.length)
+    expect(await page.locator('.plugin-card').evaluateAll(cards => cards.map(c => c.dataset.plugin).sort())).toEqual(catalog)
     await expect(draft.locator('.card').first()).toBeVisible()
     await Promise.all([settle(page), settle(draft)])
     const [actual, prototype] = await Promise.all([measure(page, '.plugin-grid'), measure(draft, '.cards')])

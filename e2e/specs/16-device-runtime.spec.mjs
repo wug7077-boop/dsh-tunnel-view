@@ -26,7 +26,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     must(await call(base, path, { method, body }), path === api + '/commands' ? 202 : 200, path).body
   for (const plugin of ['data-sources', 'device-linkage', 'device-gateway', 'device-simulator'])
     await request('/twin/api/plugins/' + plugin + '/enable', 'POST')
-  const {instanceId} = await placeDevice(base,'E2E Lane')
+  const { instanceId } = await placeDevice(base, 'E2E Lane')
   const work = await context.newPage()
   await configureSources(work, base)
   await work.goto(base + '/twin/device-linkage?businessId=' + instanceId)
@@ -71,6 +71,17 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
       .toBeGreaterThan(500)
     await recordShot(info, action, await canvas.screenshot())
   }
+  const consolePage = await context.newPage()
+  await consolePage.goto(base + '/twin/device-simulator?sourceId=sim')
+  await consolePage.getByRole('button', { name: /lane.*个活跃订阅/ }).click()
+  const log = consolePage.locator('.entry').filter({ hasText: 'red_cross' })
+  await expect(log.filter({ hasText: '收到请求' })).toHaveCount(1)
+  await expect(log.filter({ hasText: '已受理' })).toHaveCount(1)
+  await expect(log.filter({ hasText: '执行成功' })).toHaveCount(1)
+  const commandIds = await log.locator('code').allTextContents()
+  expect(new Set(commandIds).size).toBe(1)
+  await recordShot(info, 'simulator-execution-log', await consolePage.screenshot())
+  await consolePage.close()
   await makeEndpoint(work, 'fan', 'jet_fan')
   await work.getByText('查看继承与配置单台覆写').click()
   await work

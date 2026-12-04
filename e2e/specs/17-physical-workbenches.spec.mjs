@@ -49,6 +49,16 @@ async function compare(browser, page, slug, info) {
         metrics.push(data)
         await recordShot(info, slug + '-' + name + '-' + width, await p.screenshot())
       }
+      if (width < 760) {
+        const toggle = page.getByRole('button', { name: '页面导航' })
+        await toggle.click()
+        await expect(page.locator('#admin-menu > section')).toHaveCount(5)
+        await expect(page.locator('#admin-menu a[aria-current="page"]')).toHaveAttribute(
+          'href',
+          '/twin/' + slug,
+        )
+        await toggle.click()
+      }
       const [a, b] = metrics
       for (const k of ['split', 'heading', 'card', 'ink']) expect(a[k], k).toEqual(b[k])
       if (width === 1440) expect(b.gap).toBe(a.gap)
@@ -77,12 +87,15 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
   browser,
   context,
   baseURL,
+  monitor,
 }, info) => {
   test.setTimeout(240000)
   const req = async (path, method = 'GET', body) =>
     must(await call(baseURL, path, { method, body }), 200, path).body.data
+  const installed = (await req('/twin/api/plugins')).plugins
   for (const plugin of ['data-sources', 'device-gateway', 'device-simulator', 'device-linkage'])
-    await req('/twin/api/plugins/' + plugin + '/enable', 'POST')
+    if (installed.find((p) => p.id === plugin)?.status !== 'running')
+      await req('/twin/api/plugins/' + plugin + '/enable', 'POST')
   const { instanceId, metaId } = await placeDevice(baseURL, 'E2E 自定义监测')
   const gateway = createServer((request, res) => {
     const url = new URL(request.url, 'http://localhost')
@@ -137,6 +150,25 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await d.getByLabel('源 ID').fill('console')
     await d.getByLabel('源名称').fill('模拟 I/O 验收')
     await d.getByRole('button', { name: '保存' }).click()
+    await page.getByRole('button', { name: '编辑连接配置' }).click()
+    await d.getByLabel('源名称').fill('模拟 I/O 验收 · 草稿')
+    await req('/twin/api/data-sources/sources', 'PUT', {
+      id: 'console',
+      driverKind: 'simulator',
+      name: '后台更新',
+      enabled: true,
+      expectRevision: 1,
+      driverConfig: {},
+    })
+    monitor.expectStatus('PUT', '/twin/api/data-sources/sources', 409)
+    await d.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(d.getByRole('alert')).toContainText('409')
+    await d.getByRole('button', { name: '重读核对' }).click()
+    await expect(d.getByText('服务器修订 r2')).toBeVisible()
+    await expect(d.getByLabel('源名称')).toHaveValue('模拟 I/O 验收 · 草稿')
+    await d.getByRole('button', { name: '以此修订继续编辑' }).click()
+    await d.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(d).toHaveCount(0)
     await page.getByRole('link', { name: '前往设备模拟台 ↗' }).click()
     await page.getByRole('button', { name: '＋ 新建虚拟设备' }).click()
     await d.getByLabel('设备键').fill('probe')

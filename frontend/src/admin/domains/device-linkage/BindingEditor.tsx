@@ -39,7 +39,7 @@ export function BindingEditor({
   const [server, setServer] = useState<DeviceBinding | null | undefined>()
   const devices = config.devices,
     endpoints = config.endpoints.filter((e) => e.deviceId === device)
-  const [draft, setDraft] = useState<{endpoint:string; pairs:Pairing}>()
+  const [draft, setDraft] = useState<{ endpoint: string; pairs: Pairing }>()
   const selected = endpoints.find((e) => e.id === endpoint)
   async function save(remove = false) {
     if (pending) return
@@ -69,7 +69,9 @@ export function BindingEditor({
             activeEndpointId: endpoint,
             enabled: true,
             roleOverrides: initial?.roleOverrides ?? {},
-            ...(draft?.endpoint===endpoint ? {pointBindings:draft.pairs.pointBindings,actionBindings:draft.pairs.actionBindings}:{}),
+            ...(draft?.endpoint === endpoint
+              ? { pointBindings: draft.pairs.pointBindings, actionBindings: draft.pairs.actionBindings }
+              : {}),
           },
           initial?.revision ?? 0,
         )
@@ -143,9 +145,21 @@ export function BindingEditor({
           </select>
         </label>
       </div>
-      {selected && <PairingEditor key={endpoint} endpoint={selected} profile={devices.find(d=>d.id===device)?.profileKey??''}
-        config={draft?.endpoint===endpoint?draft.pairs:initial?.activeEndpointId===endpoint?initial.pairing??undefined:undefined}
-        change={pairs=>setDraft({endpoint,pairs})}/>}
+      {selected && (
+        <PairingEditor
+          key={endpoint}
+          endpoint={selected}
+          profile={devices.find((d) => d.id === device)?.profileKey ?? ''}
+          config={
+            draft?.endpoint === endpoint
+              ? draft.pairs
+              : initial?.activeEndpointId === endpoint
+                ? (initial.pairing ?? undefined)
+                : undefined
+          }
+          change={(pairs) => setDraft({ endpoint, pairs })}
+        />
+      )}
       {initial && endpoint !== initial.activeEndpointId && (
         <p className="notice">切源有在途指令保护。保存后清空旧热态。</p>
       )}
@@ -254,9 +268,15 @@ function ResourceForm({
     enabled: !isDevice,
     retry: false,
     queryFn: ({ signal }) =>
-      get<{ id: string; name: string; enabled: boolean }[]>('/data-sources/sources?driverKind=' + encodeURIComponent(kind), signal),
+      get<{ id: string; name: string; enabled: boolean }[]>(
+        '/data-sources/sources?driverKind=' + encodeURIComponent(kind),
+        signal,
+      ),
   })
-  const catalog=useRows<CatalogDevice>('/data-sources/devices'+queryString({driverKind:kind,sourceId:source}),!isDevice&&!!source)
+  const catalog = useRows<CatalogDevice>(
+    '/data-sources/devices' + queryString({ driverKind: kind, sourceId: source }),
+    !isDevice && !!source,
+  )
   const table = isDevice ? 'devices' : 'endpoints'
   return (
     <form
@@ -351,17 +371,33 @@ function ResourceForm({
             {sources.isError && <p role="alert">{errorText(sources.error)}</p>}
             <label>
               物理设备 ID
-              <input list="physical-device-keys" required value={key} onChange={(ev) => setKey(ev.target.value)} />
+              <input
+                list="physical-device-keys"
+                required
+                value={key}
+                onChange={(ev) => setKey(ev.target.value)}
+              />
             </label>
-            <label>
-              <datalist id="physical-device-keys">{catalog.data?.filter(d=>!d.retired).map(d=><option key={d.externalDeviceKey} value={d.externalDeviceKey}>{d.name}</option>)}</datalist>
-              点位映射 JSON
-              <textarea value={points} onChange={(ev) => setPoints(ev.target.value)} />
-            </label>
-            <label>
-              动作映射 JSON
-              <textarea value={actions} onChange={(ev) => setActions(ev.target.value)} />
-            </label>
+            <datalist id="physical-device-keys">
+              {catalog.data
+                ?.filter((d) => !d.retired)
+                .map((d) => (
+                  <option key={d.externalDeviceKey} value={d.externalDeviceKey}>
+                    {d.name}
+                  </option>
+                ))}
+            </datalist>
+            <details>
+              <summary>兼容端点别名</summary>
+              <label>
+                点位映射 JSON
+                <textarea value={points} onChange={(ev) => setPoints(ev.target.value)} />
+              </label>
+              <label>
+                动作映射 JSON
+                <textarea value={actions} onChange={(ev) => setActions(ev.target.value)} />
+              </label>
+            </details>
           </>
         )}
       </div>

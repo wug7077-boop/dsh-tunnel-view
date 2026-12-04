@@ -148,7 +148,7 @@ export class SimulatedDeviceAdapter {
       for (const [key, point] of Object.entries(points)) {
         point.ts = ts
         const f = this.definitions.get(sample.deviceId)?.get(key)?.fluctuation
-        if (f && typeof point.value === 'number')
+        if (f && f.enabled !== false && typeof point.value === 'number')
           point.value = point.value + f.step > f.max ? f.min : Math.max(f.min, point.value + f.step)
       }
       const target = this.targets.get(sample.deviceId)
