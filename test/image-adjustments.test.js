@@ -53,6 +53,11 @@ test('图像调整在正式容器间隔离，原子校验修订，重新装配�
   assert.deepEqual(snapshot.containers.map(c => [c.smaa, c.bloom]), [[true, false], [true, false], [false, true]])
   const rows = await request('/instances')
   assert.equal(rows.length, 3)
+  // 每个实例附带引用它的正式容器清单，默认实例没有容器引用。
+  assert.deepEqual(rows.find(row => row.id === 'default').containerIds, [])
+  assert.deepEqual(rows.find(row => row.id === 'legacy-10').containerIds, ['a', 'b'])
+  assert.deepEqual(rows.find(row => row.id === 'legacy-01').containerIds, ['c'])
+  await request('/instances/default', 'DELETE', { expectRevision: rows.find(row => row.id === 'default').revision }, 409)
   const first = await request('/bindings/a')
   assert.equal(first.binding.instanceId, (await request('/bindings/b')).binding.instanceId)
   const path = '/instances/' + first.binding.instanceId
@@ -66,6 +71,7 @@ test('图像调整在正式容器间隔离，原子校验修订，重新装配�
   await request(target, 'PUT', draft, 409)
   await request('/bindings/missing', 'PUT', {}, 404)
   await request('/bindings/a', 'PUT', { instanceId: copy.id, enabled: true, expectRevision: first.binding.revision })
+  assert.deepEqual((await request('/instances')).find(row => row.id === copy.id).containerIds, ['a'])
   const saved = await request()
   assert.deepEqual(saved.containers[0], { id: 'a', name: 'a', smaa: true, bloom: true })
   await fiber.dispose()
@@ -131,7 +137,7 @@ test('旧画质表缺列或含非法行时回滚，修复后可完整重试迁�
   const { bindings, instances, revision } = await store.snapshot()
   assert.equal(revision, 7)
   assert.deepEqual(bindings, [{ containerId: 'a', instanceId: 'legacy-01', enabled: true, revision: 7 }])
-  assert.deepEqual(instances.find(row => row.id === 'legacy-01'), { id: 'legacy-01', name: '迁移画质 01', smaa: false, bloom: true, revision: 1 })
+  assert.deepEqual(instances.find(row => row.id === 'legacy-01'), { id: 'legacy-01', name: '迁移画质 01', smaa: false, bloom: true, revision: 1, containerIds: ['a'] })
 })
 
 const postgresTest = { skip: !process.env.TUNNEL_TEST_POSTGRES_URL }

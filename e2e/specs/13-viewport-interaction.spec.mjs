@@ -486,6 +486,8 @@ test('AC-B2.5 插件管理热停用，画布保持原位并恢复基础单击 @p
   try {
     await card.getByRole('button', { name: '停用 视口交互', exact: true }).click({ timeout: 8000 })
     await expect(card.locator('.plugin-badge')).toHaveText('已停用')
+    // 运行态停用偏离启动装配态，卡片标出临时生效。
+    await expect(card.locator('.plugin-ephemeral')).toBeVisible()
     await page.bringToFront()
     await expect(board).not.toHaveAttribute('data-interaction-revision', /.+/, { timeout: 18_000 })
   } finally { releaseLayout.resolve() }
@@ -567,10 +569,16 @@ test('AC-B3.1 停用卡片一键启用，专属双图可检查节点和打开大
   const detail = await enterViewportDetail(page)
   const config = await openDetailTab(detail, '插件配置项')
   await expect(detail.locator('#plugin-detail-state')).toHaveText('已停用')
+  await expect(detail.locator('#plugin-detail-toggle')).toHaveText('启用 视口交互')
+  await expect(detail.locator('#plugin-detail-ephemeral')).toBeVisible()
   await expect(config.locator('#plugin-config-note')).toContainText('已停用')
   await expect(configForm(page)).toBeHidden()
   await expect(config.getByRole('button', { name: '一键启用', exact: true })).toBeEnabled()
   await enableViewportConfig(page, detail)
+  // 恢复启动时的装配态后，卡片与详情不再标临时生效，详情按钮翻转为停用。
+  await expect(viewportCard(page).locator('.plugin-ephemeral')).toBeHidden()
+  await expect(detail.locator('#plugin-detail-ephemeral')).toBeHidden()
+  await expect(detail.locator('#plugin-detail-toggle')).toHaveText('停用 视口交互')
   const { revision } = await data(defaultInstance)
   await expect(configRevision(page)).toContainText(`修订 ${revision}`)
   await expect(page).toHaveURL(detailUrl('config'))
@@ -874,7 +882,7 @@ test('AC-B3.3 配置表单与 Open Design 同尺寸对照 @packed @smoke', async
   await record(info, 'Open Design 与实包配置表单度量', measurements)
 })
 
-test('AC-B3.4 资产候选、离线编辑和恢复默认配置 @packed', async ({ page }, info) => {
+test('AC-B3.4 资产候选、离线编辑和恢复默认配置 @packed', async ({ page, monitor }, info) => {
   const detail = await openViewportConfig(page)
   const { rear, decoration } = seed
   if (await frontRule(page).count() === 0) await addFrontRule(page)
@@ -890,6 +898,8 @@ test('AC-B3.4 资产候选、离线编辑和恢复默认配置 @packed', async (
   await assets.getByRole('button', { name: '停用 资产与空间管理', exact: true }).click()
   await expect(assets.locator('.plugin-badge')).toHaveText('已停用')
 
+  // 资产插件停用后正式容器目录离线，实例壳加载孤儿摘要会得到 503 并静默降级。
+  monitor.expectStatus('GET', api + '/orphans', 503)
   await enterViewportDetail(page)
   await openDetailTab(detail, '插件配置项')
   await expect(detail.locator('#plugin-detail-state')).toHaveText('运行中')

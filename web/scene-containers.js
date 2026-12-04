@@ -18,7 +18,10 @@ const rules = {
 }
 const sources = { space: '空间命中', included: '追加', mixed: '空间命中与追加' }
 const formalRoute = 'formal-scene/containers'
-let selectedId = new URL(location.href).searchParams.get('container')
+const initialParams = new URL(location.href).searchParams
+let selectedId = initialParams.get('container')
+// 从插件插槽回跳时恢复对应 Tab；等目录或插槽列表就绪后再应用。
+let requestedTab = initialParams.get('tab')
 let formal
 // 版本跟随编辑器的基线。刷新目录时，仍在编辑的值可能来自较早的服务器状态。
 let headerBase
@@ -82,6 +85,50 @@ function draft() {
     ...Object.fromEntries(Object.entries(rules).map(([key, node]) => [key, chosen(node)])) }
 }
 
+// 未保存修改的判定：各表单在渲染时记录自己的快照，之后与当前控件对比。
+const sortedIds = ids => [...ids].map(Number).sort((a, b) => a - b)
+let spaceSnapshot = ''
+let cameraSnapshot = ''
+let layoutSnapshot = ''
+
+function spaceDraftState() {
+  return JSON.stringify({
+    usesOriginal: originalChoice.checked,
+    spaceIds: originalChoice.checked ? [] : sortedIds(chosen(spaceChoice)),
+    rules: Object.fromEntries(Object.entries(rules).map(([key, node]) => [key, sortedIds(chosen(node))])),
+  })
+}
+
+function cameraDraftState() {
+  try {
+    return JSON.stringify([...get('cameras').children].map(row => row.readCamera()))
+  } catch {
+    // 坐标尚不完整也算有未保存输入。
+    return 'invalid'
+  }
+}
+
+function layoutDraftState() {
+  return JSON.stringify({
+    name: get('layout-name').value.trim(),
+    gridTemplate: get('grid').value,
+    slots: [...get('layout-slots').querySelectorAll('select')].map(select => select.value),
+  })
+}
+
+function slotDirty() {
+  try { return Boolean(mounted?.isDirty?.()) } catch { return false }
+}
+
+function hasUnsavedChanges() {
+  return spaceDraftState() !== spaceSnapshot || cameraDraftState() !== cameraSnapshot ||
+    layoutDraftState() !== layoutSnapshot || slotDirty()
+}
+
+function confirmDiscard(what) {
+  return !hasUnsavedChanges() || confirm(`当前有未保存的修改，${what}将放弃这些修改。确认继续吗？`)
+}
+
 // 没有任何摆放的模型只能经原场景的历史资产进入场景，所以只在已被规则引用或出现在命中清单里时列出。
 function fillModels(row) {
   const placed = new Set(formal.placements.map(item => item.modelId))
@@ -94,6 +141,9 @@ function fillModels(row) {
 function formalFields(row) {
   spaceBase = { revision: formal.revision, selection: row.assetSelection }
   const spaces = formal.spaces.map(space => ({ id: space.id, name: spacePath(space.id) }))
+  // 新建且无原场景范围的容器不再提供「沿用原场景范围」，直接开放空间多选。
+  const standalone = (row.sourceSpaceIds?.length ?? 0) === 0 && !row.assetSelection?.usesOriginal
+  originalChoice.closest('label').hidden = standalone
   originalChoice.checked = row.usesOriginal
   fillMulti(spaceChoice, spaces, row.usesOriginal ? [] : row.spaceIds)
   fillMulti(rules.excludeSpaceIds, spaces, row.excludeSpaceIds)
@@ -110,6 +160,7 @@ function formalFields(row) {
   fillMulti(rules.includePlacementIds, placements, row.includePlacementIds)
   for (const input of formalForm.querySelectorAll('input, select, button')) input.disabled = !formal.editable
   syncSpaceField()
+  spaceSnapshot = spaceDraftState()
 }
 
 function syncSpaceField() {
@@ -160,6 +211,7 @@ async function refreshPreview() {
   hitList.replaceChildren()
   hitIssues.replaceChildren()
   hitIssues.hidden = true
+  get('container-hit-retry').hidden = true
   if (!formal?.containers.some(item => item.id === selectedId)) return
   const selection = draft()
   if (selection.spaceIds?.length === 0) {
@@ -169,6 +221,7 @@ async function refreshPreview() {
     return
   }
   hitSummary.textContent = '正在解析命中的模型…'
+  get('container-hit-retry').hidden = true
   preview = new AbortController()
   const { signal } = preview
   try {
@@ -184,6 +237,7 @@ async function refreshPreview() {
     if (signal.aborted) return
     draftValid = false
     hitSummary.textContent = error.message
+    get('container-hit-retry').hidden = false
   }
   updateSpaceSave()
 }
@@ -222,6 +276,8 @@ function updateLocation() {
 }
 
 function selectContainer(id) {
+  if (id === selectedId) return
+  if (!confirmDiscard('切换容器')) return
   selectedId = id
   tab = 'spaces'
   updateLocation()
@@ -287,6 +343,7 @@ async function mountSlot(slot, row) {
       },
     })
     panel.dispose = typeof cleanup === 'function' ? cleanup : cleanup?.dispose?.bind(cleanup)
+    panel.isDirty = typeof cleanup === 'function' ? cleanup.isDirty?.bind(cleanup) : cleanup?.isDirty?.bind(cleanup)
     if (controller.signal.aborted) dispose(panel)
   } catch (error) {
     if (!controller.signal.aborted) host.textContent = '无法打开配置面板：' + error.message
@@ -296,10 +353,32 @@ async function mountSlot(slot, row) {
 function renderTabs() {
   const items = [['spaces', '空间与模型'], ['base', '基础与镜头'], ...slots.map(slot => ['plugin/' + slot.id, slot.title])]
   get('tabs').replaceChildren(...items.map(([key, title]) => {
-    const node = button(title, () => { if (tab !== key) { tab = key; showTab() } })
+    const node = button(title, () => {
+      if (tab === key) return
+      if (!confirmDiscard('切换配置页')) return
+      tab = key
+      showTab()
+    })
     node.setAttribute('aria-pressed', String(tab === key))
     return node
   }))
+}
+
+// 目录与插槽列表就绪后，按 URL 的 ?tab= 恢复 Tab（插槽回跳闭环）。
+function applyRequestedTab() {
+  if (!requestedTab) return
+  const known = requestedTab === 'spaces' || requestedTab === 'base' ||
+    (requestedTab.startsWith('plugin/') && slots.some(slot => 'plugin/' + slot.id === requestedTab))
+  if (!known) {
+    if (slots.length) requestedTab = undefined
+    return
+  }
+  const next = requestedTab
+  requestedTab = undefined
+  if (tab !== next) {
+    tab = next
+    showTab()
+  }
 }
 
 function showTab() {
@@ -323,6 +402,7 @@ async function refreshSlots() {
     slots = result.slots
     if (prior && !slots.some(item => item.id === prior.id && item.panelModuleUrl === prior.panelModuleUrl)) showTab()
     else renderTabs()
+    applyRequestedTab()
   } catch (error) { if (read === slotRead) feedback(error.message, 'danger') }
 }
 
@@ -358,7 +438,9 @@ function cameraRow(camera = { name: '', position: [0, 0, 1], target: [0, 0, 0] }
 
 function layoutSlots() {
   const prior = layoutBase
-  const count = grids.find(([key]) => key === get('grid').value)?.[2] ?? 0
+  const current = [...get('layout-slots').querySelectorAll('select')].map(select => select.value)
+  const custom = get('grid').value === 'custom'
+  const count = custom ? (prior?.slots.length ?? 0) : grids.find(([key]) => key === get('grid').value)?.[2] ?? 0
   const choices = formal.containers.filter(row => row.enabled)
   get('layout-slots').replaceChildren(...Array.from({ length: count }, (_, index) => {
     const label = document.createElement('label')
@@ -368,22 +450,34 @@ function layoutSlots() {
     select.className = 'select'
     select.dataset.controlKind = 'input'
     select.required = true
-    fillOptions(select, choices, prior?.slots[index]?.containerId)
+    // 切换栅格时尽量保留表单里已选的容器，没有时回落到已保存布局的槽位。
+    const wanted = current[index] ?? prior?.slots[index]?.containerId
+    fillOptions(select, choices, choices.some(item => item.id === wanted) ? wanted : undefined)
     label.append(select)
     return label
   }))
+}
+
+function gridChoices(layout) {
+  const items = grids.map(([id, name]) => ({ id, name }))
+  // 保存过的自定义栅格不能被下拉框回落成单格。
+  if (layout?.gridTemplate === 'custom' && !grids.some(([id]) => id === 'custom')) {
+    items.push({ id: 'custom', name: '自定义栅格（custom）' })
+  }
+  return items
 }
 
 function renderLayout() {
   const layout = currentLayout()
   layoutBase = layout
   get('layout-name').value = layout?.name ?? ''
-  fillOptions(get('grid'), grids.map(([id, name]) => ({ id, name })), layout?.gridTemplate)
+  fillOptions(get('grid'), gridChoices(layout), layout?.gridTemplate)
   get('grid').disabled = Boolean(layout?.builtin && layout.gridTemplate !== 'custom')
   get('open-layout').hidden = !layout
   if (layout) get('open-layout').href = '/twin/scene?layout=' + encodeURIComponent(layout.id)
   get('remove-layout').hidden = !layout || layout.builtin
   layoutSlots()
+  layoutSnapshot = layoutDraftState()
 }
 
 function previewAddress() {
@@ -420,12 +514,28 @@ function renderHeader(row) {
   get('template-kind').textContent = row.templateKind
   get('base-status').textContent = row.enabled ? '启用' : '停用'
   get('toggle').textContent = row.enabled ? '停用' : '启用'
+  const holders = layouts.filter(layout => layout.slots.some(slot => slot.containerId === row.id))
+  const layoutList = get('formal-container-layouts')
+  layoutList.replaceChildren()
+  if (holders.length) {
+    layoutList.append('引用此容器的布局：')
+    holders.forEach((layout, index) => {
+      if (index) layoutList.append('、')
+      const link = button(layout.name, () => {
+        layoutChoice.value = layout.id
+        renderLayout()
+      })
+      link.dataset.layoutId = layout.id
+      layoutList.append(link)
+    })
+  } else layoutList.textContent = '暂无布局引用此容器。'
 }
 
 function renderCameras(row) {
   cameraBase = row
   get('cameras').replaceChildren()
   row.cameras.forEach(cameraRow)
+  cameraSnapshot = cameraDraftState()
 }
 
 function render() {
@@ -438,6 +548,7 @@ function render() {
     renderCameras(row)
   }
   showTab()
+  applyRequestedTab()
   void refreshPreview()
 }
 
@@ -491,10 +602,20 @@ async function save(action, message, section = 'container') {
   workspace.inert = busy = true
   try {
     const savedId = await action()
+    // false 表示用户在二次确认里取消，静默返回。
+    if (savedId === false) return
     await loadCatalog(section, savedId)
     feedback(message)
   } catch (error) { feedback(error.message, 'danger') }
   finally { workspace.inert = busy = false }
+}
+
+// 场景容器与会话大屏共用同一条广播频道；字符串载荷保持旧格式，对象载荷标明变更对象。
+function broadcast(payload) {
+  if (typeof BroadcastChannel !== 'function') return
+  const channel = new BroadcastChannel(formalSpaceChannel)
+  channel.postMessage(payload)
+  channel.close()
 }
 
 function submit(id, action, message, section) {
@@ -529,9 +650,26 @@ submit('create-container', async () => {
 get('rename').onclick = async () => {
   const base = headerBase
   const name = await promptUser('容器改名', '', base.name)
-  if (name) void save(async () => { await updateContainer(base, { name }) }, '已更新容器名称。')
+  if (name) void save(async () => {
+    await updateContainer(base, { name })
+    broadcast({ type: 'container', containerId: base.id })
+  }, '已更新容器名称。')
 }
-get('toggle').onclick = () => save(async () => { await updateContainer(headerBase, { enabled: !headerBase.enabled }) }, '已更新容器状态。')
+get('toggle').onclick = () => {
+  const row = headerBase
+  if (!row) return
+  if (row.enabled) {
+    const holders = layouts.filter(layout => layout.slots.some(slot => slot.containerId === row.id)).map(layout => layout.name)
+    const message = holders.length
+      ? `停用容器「${row.name}」？布局「${holders.join('、')}」正在引用它，停用后这些槽位将不可用。`
+      : `停用容器「${row.name}」？停用后其页面与大屏能力立即下线。`
+    if (!confirm(message)) return
+  }
+  void save(async () => {
+    await updateContainer(row, { enabled: !row.enabled })
+    broadcast({ type: 'container', containerId: row.id })
+  }, '已更新容器状态。')
+}
 get('remove').onclick = async () => {
   const row = headerBase
   if (await promptUser('删除容器', '确认删除「' + row.name + '」？') === null) return
@@ -540,7 +678,7 @@ get('remove').onclick = async () => {
     const result = await remove(false)
     if (result.requiresConfirmation) {
       const summary = result.bindings.map(binding => binding.title + ' · ' + binding.summary).join('\n')
-      if (await promptUser('解除绑定并删除', summary) === null) throw Error('已取消删除。')
+      if (await promptUser('解除绑定并删除', summary) === null) return false
       await remove(true)
     }
   }, '已删除容器。')
@@ -548,23 +686,29 @@ get('remove').onclick = async () => {
 get('container-filter').oninput = renderList
 layoutChoice.onchange = renderLayout
 get('grid').onchange = layoutSlots
+get('container-hit-retry').onclick = () => { void refreshPreview() }
 submit('layout-editor', async () => {
   const prior = layoutBase
   const slots = [...get('layout-slots').querySelectorAll('select')].map(select => ({ containerId: select.value }))
   const result = await write(prior ? byId(layoutRoute, prior.id) : layoutRoute, prior ? 'PUT' : 'POST', {
     name: get('layout-name').value.trim(), gridTemplate: get('grid').value, slots, expectRevision: prior?.revision,
   })
+  broadcast({ type: 'layout', layoutId: result.id })
   return result.id
 }, '已保存布局。', 'layout')
 get('remove-layout').onclick = async () => {
   const prior = layoutBase
   if (await promptUser('删除布局', '确认删除「' + prior.name + '」？') !== null) {
-    void save(async () => { await write(byId(layoutRoute, prior.id), 'DELETE', { expectRevision: prior.revision }) }, '已删除布局。', 'layout')
+    void save(async () => {
+      await write(byId(layoutRoute, prior.id), 'DELETE', { expectRevision: prior.revision })
+      broadcast({ type: 'layout', layoutId: prior.id })
+    }, '已删除布局。', 'layout')
   }
 }
 get('add-camera').onclick = () => cameraRow()
 submit('camera-form', async () => {
   await updateContainer(cameraBase, { cameras: [...get('cameras').children].map(row => row.readCamera()) })
+  broadcast({ type: 'container', containerId: cameraBase.id })
 }, '已保存镜头预设。', 'camera')
 formalForm.addEventListener('change', event => {
   clearTimeout(previewTimer)
@@ -579,11 +723,7 @@ formalForm.addEventListener('change', event => {
 submit('formal-container-form', async () => {
   const selection = draft()
   await write(formalRoute, 'POST', { ...selection, expectRevision: spaceBase.revision })
-  if (typeof BroadcastChannel === 'function') {
-    const channel = new BroadcastChannel(formalSpaceChannel)
-    channel.postMessage(selection.id)
-    channel.close()
-  }
+  broadcast(selection.id)
 }, '已保存空间绑定。可打开对应正式场景查看。', 'spaces')
 
 try {

@@ -1,8 +1,9 @@
 import { notifyEnvironment } from './notify.js'
 
-export async function mountContainerConfigPanel(host, { containerId, editable, signal, notifyChanged }) {
+export async function mountContainerConfigPanel(host, { containerId, containerEnabled, editable, signal, notifyChanged }) {
   const api = '/twin/api/environment-presets'
-  host.innerHTML = `<label><input type="checkbox"> 启用环境</label>
+  host.innerHTML = `<p data-container-disabled hidden>当前容器已停用，保存的绑定将在重新启用容器后生效</p>
+    <label><input type="checkbox"> 启用环境</label>
     <label>环境实例 <select class="select"></select></label>
     <button type="button" class="btn" data-save>保存绑定</button>
     <button type="button" class="btn" data-reload hidden>重新加载绑定</button>
@@ -11,8 +12,9 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
   const select = host.querySelector('select')
   const save = host.querySelector('[data-save]')
   const reload = host.querySelector('[data-reload]')
-  const [status, detail] = host.querySelectorAll('p')
+  const [status, detail] = host.querySelectorAll('p:not([data-container-disabled])')
   const link = host.querySelector('a')
+  host.querySelector('[data-container-disabled]').hidden = containerEnabled !== false
   async function request(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', ...options })
     const data = await response.json()
@@ -31,7 +33,8 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
     link.hidden = !id
     detail.textContent = ''
     if (!id) return
-    link.href = '/twin/plugins?' + new URLSearchParams({ plugin: 'environment', tab: 'config', id })
+    const params = new URLSearchParams({ plugin: 'environment', tab: 'config', id, fromContainer: containerId, fromTab: 'plugin/environment' })
+    link.href = '/twin/plugins?' + params
     pending = new AbortController()
     const selection = AbortSignal.any([signal, pending.signal])
     try {
@@ -88,5 +91,9 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
         if (error.status === 409) reload.hidden = false
       }
     }
+  }
+  return {
+    // 草稿与服务器绑定不一致即视为未保存。
+    isDirty: () => select.value !== (row?.presetId ?? '') || toggle.checked !== Boolean(row?.enabled && row?.presetId),
   }
 }

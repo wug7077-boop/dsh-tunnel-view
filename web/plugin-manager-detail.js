@@ -87,6 +87,8 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   const heading = byId('plugin-detail-heading')
   const back = byId('plugin-detail-back')
   const badge = byId('plugin-detail-state')
+  const ephemeral = byId('plugin-detail-ephemeral')
+  const toggle = byId('plugin-detail-toggle')
   const entry = byId('plugin-detail-entry')
   const summary = byId('plugin-detail-summary')
   const tabList = byId('plugin-detail-tabs')
@@ -135,6 +137,7 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     const plugin = session?.detail
     if (!plugin) return
     enable.disabled = busy() || plugin.action !== 'enable' || Boolean(plugin.blockedBy)
+    toggle.disabled = busy() || Boolean(plugin.blockedBy)
     clear.disabled = session.clearing || !plugin.diagnostics.canClear
     reload.disabled = session.clearing || Boolean(session.read)
   }
@@ -327,6 +330,16 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     document.title = `${plugin.name} · 插件管理 · DSH 隧道孪生`
     badge.hidden = false
     setBadge(badge, plugin.status, labels)
+    ephemeral.hidden = !plugin.ephemeralChange
+    const running = plugin.status === 'running'
+    const canDisable = running && !plugin.blockedBy
+    const canEnable = !running && plugin.action === 'enable' && !plugin.blockedBy
+    toggle.hidden = !canDisable && !canEnable
+    if (!toggle.hidden) {
+      toggle.textContent = canDisable ? `停用 ${plugin.name}` : `启用 ${plugin.name}`
+      toggle.setAttribute('aria-label', toggle.textContent)
+      toggle.dataset.variant = canDisable ? 'secondary' : 'primary'
+    }
     entry.textContent = plugin.entry
     summary.textContent = plugin.summary
     tabList.hidden = route.large
@@ -410,6 +423,8 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
       heading.textContent = '插件详情'
       if (next) document.title = '插件详情 · DSH 隧道孪生'
       badge.hidden = true
+      ephemeral.hidden = true
+      toggle.hidden = true
       entry.textContent = ''
       summary.textContent = ''
       feedback.textContent = ''
@@ -459,6 +474,7 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     }
   })
   enable.addEventListener('click', () => { if (session?.detail) void change(session.detail, enable) })
+  toggle.addEventListener('click', () => { if (session?.detail) void change(session.detail, toggle) })
   retry.addEventListener('click', () => void refresh({ supersede: true }))
   reload.addEventListener('click', () => void refresh({ supersede: true, manual: true }))
   clear.addEventListener('click', () => void clearEvents())

@@ -631,12 +631,17 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await dialog.getByText('确认', { exact: true }).click()
   await expect(page.locator('#formal-container-name')).toHaveText('试装工区 A')
   const originalScope = page.locator('#container-space-original')
-  await expect(originalScope).toBeChecked()
+  // 新建的无原场景容器不再显示「沿用原场景范围」，空间多选直接可用。
+  await expect(originalScope).toBeHidden()
   const spaces = page.locator('#container-space')
   const draftSpace = await spaces.locator('option').first().getAttribute('value')
-  await originalScope.uncheck()
   await spaces.selectOption(draftSpace)
+  const spaceTabMessage = new Promise(resolve => page.once('dialog', dialog => {
+    resolve(dialog.message())
+    void dialog.accept()
+  }))
   await page.getByRole('button', { name: '基础与镜头' }).click()
+  expect(await spaceTabMessage).toContain('未保存')
   await page.locator('#add-camera').click()
   await page.getByLabel('镜头名称').fill('工区入口')
   await page.locator('#formal-layout').selectOption('')
@@ -646,7 +651,7 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await page.locator('#save-layout').click()
   await expect(status).toHaveText('已保存布局。')
   await expect(page.locator('#open-layout')).toHaveAttribute('href', /\/twin\/scene\?layout=.+/)
-  await expect(originalScope).not.toBeChecked()
+  await expect(originalScope).toBeHidden()
   await expect(spaces).toHaveValues([draftSpace])
   await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
   await page.locator('#layout-name').fill('未保存的布局名称')
@@ -659,7 +664,13 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await expect(page.locator('#layout-slots select').last().locator('option:checked')).toHaveText('试装工区 A')
   const id = new URL(page.url()).searchParams.get('container')
   monitor.expectStatus('PATCH', bindingPath + '?id=' + id, 409)
+  // 停用前有二次确认，被布局引用时提示引用它的布局名。
+  const toggleMessage = new Promise(resolve => page.once('dialog', dialog => {
+    resolve(dialog.message())
+    void dialog.accept()
+  }))
   await page.locator('#toggle').click()
+  expect(await toggleMessage).toContain('临时双屏')
   await expect(status).toHaveText('请先更换布局中引用此容器的槽位。')
   await page.locator('#remove-layout').click()
   await dialog.getByText('确认', { exact: true }).click()
@@ -792,7 +803,13 @@ test('两个会话交错保存布局、镜头和空间时保留原表单修订 @
     await open()
     await page.locator('#layout-name').fill('A 的布局草稿')
     const rebound = await json(peer.put(layoutPath, { data: { slots: [{ containerId: 'scene-s1' }], expectRevision: layout.revision } }))
+    // 布局名称尚未保存，切 Tab 前先确认放弃提示；确认后草稿仍保留在表单里。
+    const tabMessage = new Promise(resolve => page.once('dialog', dialog => {
+      resolve(dialog.message())
+      void dialog.accept()
+    }))
     await page.getByRole('button', { name: '基础与镜头' }).click()
+    expect(await tabMessage).toContain('未保存')
     await page.locator('#save-cameras').click()
     await expect(status).toHaveText('已保存镜头预设。')
     await submitExpectConflict('#save-layout', 'PUT', layoutPath, layout.revision)
@@ -828,7 +845,7 @@ test('两个会话交错保存布局、镜头和空间时保留原表单修订 @
     await open()
     const directory = await json(peer.get(bindingPath))
     const [first, second] = directory.spaces
-    await page.locator('#container-space-original').uncheck()
+    // 新建容器默认不沿用原场景范围，直接选择空间节点。
     await page.locator('#container-space').selectOption(String(first.id))
     const bound = await json(peer.post(bindingPath, { data: { id: container.id, spaceIds: [second.id], expectRevision: directory.revision } }))
     await page.locator('#save-layout').click()

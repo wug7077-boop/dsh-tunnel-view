@@ -43,6 +43,14 @@ test('布局预置计算互不重叠的槽位，校验启用状态、修订和�
   const store = await openFormalSceneStore({ stateFile: ':memory:' }, () => undefined)
   t.after(store.close)
   const { id, revision } = await store.saveContainer(null, { name: '新容器' })
+  // 新建自定义容器默认不再沿用原场景范围，显式传入 selection 时以传入值为准。
+  const { assetSelection } = await store.getContainer(id)
+  assert.deepEqual(assetSelection, { usesOriginal: false, spaceIds: [], excludeSpaceIds: [], excludeModelIds: [],
+    excludePlacementIds: [], includeModelIds: [], includePlacementIds: [] })
+  const explicit = await store.saveContainer(null, { name: '显式范围' }, { usesOriginal: true, spaceIds: [1],
+    excludeSpaceIds: [], excludeModelIds: [], excludePlacementIds: [], includeModelIds: [], includePlacementIds: [] })
+  assert.deepEqual(explicit.assetSelection, { usesOriginal: true, spaceIds: [1], excludeSpaceIds: [], excludeModelIds: [],
+    excludePlacementIds: [], includeModelIds: [], includePlacementIds: [] })
   for (const [gridTemplate, count] of Object.entries({ single: 1, 'dual-h': 2, 'dual-v': 2, 'triple-work': 3, quad: 4 })) {
     const l = await store.saveLayout(null, { name: gridTemplate, gridTemplate, slots: Array.from({ length: count }, () => ({ containerId: id })) })
     assert.equal(l.builtin, false)

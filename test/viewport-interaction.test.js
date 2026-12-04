@@ -160,7 +160,12 @@ test('全局策略和覆盖迁移为独立实例，保存并发冲突与绑定�
   assert.equal((await service.read('a')).config.selectionGranularity,'segment')
   assert.equal((await service.read('a')).config.focus.enabled,false)
   assert.equal((await service.read('b')).config.focus.maxDistance,250)
-  const row = (await request('/instances')).find(row => row.config.selectionGranularity === 'segment')
+  const instances = await request('/instances')
+  const row = instances.find(row => row.config.selectionGranularity === 'segment')
+  // 实例附带引用容器清单；默认实例受保护，不可删除。
+  assert.deepEqual(instances.find(item => item.id === 'default').containerIds, [])
+  assert.deepEqual(row.containerIds, ['a'])
+  await request('/instances/default', 'DELETE', { expectRevision: instances.find(item => item.id === 'default').revision }, 409)
   const path = '/instances/' + row.id
   const draft = { expectRevision: row.revision,config: { ...row.config,rules: [{ kind: 'model',id: 42 }] } }
   const responses = await Promise.all([exchange(path,'PUT',draft),exchange(path,'PUT',draft)])

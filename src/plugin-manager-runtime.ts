@@ -275,6 +275,8 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
     }
   }))
   const suspended = new Map<string, Resume>()
+  // 运行时启用、启动时未装配的插件；停用它们即回到进程启动时的装配态。
+  const enabledAtRuntime = new Set<string>()
   let operation: { id: string; action: Action } | null = null
 
   function inspect(plugin: PluginDefinition, snapshot: RegistrySnapshot) {
@@ -314,6 +316,8 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
     const renderer = id === 'seedthree-renderer' && status === 'running' && fiber ? vegetationRenderer(fiber.ctx) : null
     return {
       id, entry, ...metadata, required, package: entry.split('/')[0], status, missing, action, blockedBy,
+      // 当前运行态偏离进程启动时的 Profile 初始装配态：热停用或热启用后只在本次实例内有效。
+      ephemeralChange: suspended.has(id) || enabledAtRuntime.has(id),
       pages: metadata.pages.map(page => ({ ...page, online: status === 'running' && shell.hasPage(page.path) })),
       api: renderer ? [renderer.moduleUrl, renderer.textureRoot] : metadata.api,
       impacts: fiber && !blockedBy ? downstream(fiber, snapshot) : [],
@@ -491,7 +495,8 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
         } catch {
           throw new HttpDomainError(500, '插件启动失败，请查看 DSH 日志并核对 Profile 配置。')
         }
-        suspended.delete(id)
+        if (resume) suspended.delete(id)
+        else enabledAtRuntime.add(id)
         // A restored provider can cause Cordis to reload a pending consumer.
         // Settle that consumer so its routes and menu agree with the response.
         const consumers = registrySnapshot(ctx).fibers.filter(fiber => fiber !== next.ctx.fiber &&

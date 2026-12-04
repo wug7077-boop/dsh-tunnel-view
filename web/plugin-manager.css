@@ -30,6 +30,25 @@
 .plugin-stats dd { margin: 0; font-size: clamp(22px, 2.25vw, 29px); font-weight: 650; line-height: 1.22; font-variant-numeric: tabular-nums; }
 .plugin-stats dd[data-stat="running"] { color: var(--color-success); }
 .plugin-stats dd[data-stat="disabled"] { color: var(--color-warning); }
+/* 存在启动失败或等待依赖的插件时才补第 5 格；正常态仍是原型里的 4 格。 */
+.plugin-stats:has(.plugin-stat-abnormal) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.plugin-stat-abnormal { cursor: pointer; border-color: var(--color-warning-border) !important; }
+.plugin-stat-abnormal[aria-pressed="true"] { border-color: var(--color-primary) !important; background: var(--color-primary-soft); }
+.plugin-stat-abnormal:focus-visible { outline: 2px solid var(--color-ring); outline-offset: 2px; }
+.plugin-stat-abnormal dd[data-stat="abnormal"] { color: var(--color-warning); }
+.plugin-ephemeral {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.plugin-detail-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .plugin-catalog-bar, .plugin-filters { display: flex; align-items: center; gap: var(--space-3); }
 .plugin-catalog-bar { justify-content: space-between; margin-bottom: var(--space-3); }
 .dsh .plugin-catalog-bar h2 { margin: 0; font-size: 18px; white-space: nowrap; }
@@ -251,6 +270,7 @@
 }
 @media (max-width: 767px) {
   .plugin-stats { gap: var(--space-2); margin-bottom: var(--space-4); }
+  .plugin-stats:has(.plugin-stat-abnormal) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plugin-stats > div { padding: 8px; }
   .plugin-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(100px, auto) auto; gap: var(--space-2); }
   .dsh .plugin-filters [data-control-kind="input"] { width: 100%; }
