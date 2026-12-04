@@ -79,9 +79,8 @@ export function createRuntime(
     for (const fn of listeners) fn(event)
   }
   function controlFingerprint(binding: Binding) {
-    const revision = sessions.get(binding.id)?.sessionEpoch
     return createHash('sha256')
-      .update(JSON.stringify([binding.fingerprint, revision, sessions.get(binding.id)?.sessionEpoch]))
+      .update(JSON.stringify([binding.fingerprint, sessions.get(binding.id)?.sessionEpoch]))
       .digest('hex')
   }
   function derive(binding: Binding, broadcast: boolean, force = false) {
@@ -353,6 +352,30 @@ export function createRuntime(
     )
     return run
   }
+  async function validateEndpoint(
+    config: Pairing,
+    endpoint?: { driverKind: string; sourceInstanceId: string; externalDeviceKey: string },
+  ) {
+    if (!sources || !endpoint) throw new HttpDomainError(409, '物理目录不可用。')
+    const defs = await sources.listPoints({
+      driverKind: endpoint.driverKind,
+      sourceId: endpoint.sourceInstanceId,
+      externalDeviceKey: endpoint.externalDeviceKey,
+    })
+    for (const p of config.pointBindings) {
+      const def = defs.find((d) => d.pointKey === p.physicalKey && !d.retired),
+        map = p.map
+      if (
+        !def ||
+        (map?.kind === 'scale'
+          ? def.type !== 'number'
+          : map?.kind === 'enum'
+            ? def.type !== 'enum' || def.enumValues?.some((v) => !Object.hasOwn(map.values, v))
+            : def.type !== p.type)
+      )
+        throw new HttpDomainError(400, '物理点位缺失或类型与映射不匹配。')
+    }
+  }
   function mutate(key: keyof LinkageRows, body: Record<string, unknown>, remove: boolean) {
     writing++
     return serial(async () => {
@@ -368,6 +391,12 @@ export function createRuntime(
         )
           throw new HttpDomainError(409, '存在在途指令。')
         const save = async () => {
+          if (key === 'endpoints' && !remove) {
+            const bound = (await db.list('bindings')).filter(
+              (b) => b.activeEndpointId === body.id && b.pairing && !b.pairing.legacyEndpoint,
+            )
+            for (const b of bound) await validateEndpoint(b.pairing!, target)
+          }
           if (key !== 'bindings' || remove) return db.mutate(key, body, remove)
           const old = (await db.list('bindings')).find((b) => b.id === body.id)
           if ((old?.revision ?? 0) !== body.expectRevision) throw new HttpDomainError(409, '绑定修订已变更。')
@@ -378,35 +407,18 @@ export function createRuntime(
                   body.actionBindings ?? old?.pairing?.actionBindings ?? [],
                 )
               : old?.pairing
-          if (config && !config.legacyEndpoint) {
-            const endpoint = (await db.list('endpoints')).find((e) => e.id === body.activeEndpointId)
-            if (!sources || !endpoint) throw new HttpDomainError(409, '物理目录不可用。')
-            const defs = await sources.listPoints({
-              driverKind: endpoint.driverKind,
-              sourceId: endpoint.sourceInstanceId,
-              externalDeviceKey: endpoint.externalDeviceKey,
-            })
-            for (const p of config.pointBindings) {
-              const def = defs.find((d) => d.pointKey === p.physicalKey && !d.retired),
-                map = p.map
-              if (
-                !def ||
-                (map?.kind === 'scale'
-                  ? def.type !== 'number'
-                  : map?.kind === 'enum'
-                    ? def.type !== 'enum' || def.enumValues?.some((v) => !Object.hasOwn(map.values, v))
-                    : def.type !== p.type)
-              )
-                throw new HttpDomainError(400, '物理点位缺失或类型与映射不匹配。')
-            }
-          }
+          if (config && !config.legacyEndpoint) await validateEndpoint(config, target)
           return db.mutate(key, { ...body, pairing: config ?? null })
         }
         const target =
           key === 'bindings' && !remove
             ? (await db.list('endpoints')).find((e) => e.id === body.activeEndpointId)
             : key === 'endpoints' && !remove
-              ? { driverKind: String(body.driverKind), sourceInstanceId: String(body.sourceInstanceId) }
+              ? {
+                  driverKind: String(body.driverKind),
+                  sourceInstanceId: String(body.sourceInstanceId),
+                  externalDeviceKey: String(body.externalDeviceKey),
+                }
               : undefined
         const row =
           target && sources

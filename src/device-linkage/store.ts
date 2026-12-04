@@ -1,5 +1,4 @@
 import type { LogicalDevice, DeviceEndpoint, DeviceBinding, DeviceRoleMap } from '../device-runtime-contract.js'
-import { deviceProfiles } from '../device-state-rules.js'
 import {
   field,
   positive,
@@ -12,9 +11,6 @@ import {
   strings,
   type TableSpec,
 } from '../revision-table.js'
-function choice(options: readonly string[]) {
-  return (v: unknown) => (typeof v === 'string' && options.includes(v) ? v : invalid('枚举值无效。'))
-}
 function overrides(v: unknown) {
   const rows = Object.entries(record(v ?? {}))
   if (rows.length > 16) invalid('角色过多。')
@@ -101,7 +97,7 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
     table: 'dl_role_maps',
     fields: {
       metaModelId: integer('meta_model_id'),
-      actionPreset: field('action_preset', choice(Object.keys(deviceProfiles))),
+      actionPreset: field('action_preset', (v) => (v == null || v === '' ? '' : identifier(v))),
       roleKey: field('role_key'),
       moduleKey: field('module_key'),
       confirmedModelSha: field('confirmed_model_sha'),

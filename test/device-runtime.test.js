@@ -916,6 +916,8 @@ test('统一源目录、四类现场 I/O、绑定引用与用户自定义监测�
   assert.equal(state.state, 'online')
   assert.deepEqual(state.actions, [])
   assert.equal(state.fields[0].value, 43)
+  await f.api(base+'/endpoints','PUT',{...endpoint,expectRevision:1,externalDeviceKey:'unknown'},400)
+  assert.equal((await f.api(base+'/endpoints'))[0].revision,1)
   const card = (await f.api('/twin/api/business-detail-contributions?businessId=I'))[0]
   assert.equal(card.fields.find((p) => p.label === '浓度').value, '43 ppm')
   assert.equal((await catalog()).find((p) => p.pointKey === 'co').references[0].businessId, 'I')
