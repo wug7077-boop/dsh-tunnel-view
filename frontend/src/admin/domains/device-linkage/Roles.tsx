@@ -302,14 +302,16 @@ function RoleMapForm({
     [moduleKey, setModuleKey] = useState(initial?.moduleKey ?? ''),
     [msg, setMsg] = useState(''),
     [busy, setBusy] = useState(false)
-  const module = modules.find((m) => m.moduleKey === moduleKey)
+  const publishedModules = modules.filter((m) => m.resourceVersionId === published.versionId)
+  const module = publishedModules.find((m) => m.moduleKey === moduleKey)
+  const staleInitial = !!initial && !publishedModules.some((m) => m.moduleKey === initial.moduleKey)
   return (
     <form
       className="subsection"
       aria-label={initial ? '编辑角色映射' : '新建角色映射'}
       onSubmit={async (ev) => {
         ev.preventDefault()
-        if (busy || !module) return
+        if (busy || !role || !module) return
         setBusy(true)
         try {
           await apiClient.put(base + 'role-maps', {
@@ -347,7 +349,12 @@ function RoleMapForm({
           模块
           <select required value={moduleKey} onChange={(ev) => setModuleKey(ev.target.value)}>
             <option value="">选择模块</option>
-            {modules.map((m) => (
+            {staleInitial && (
+              <option value={initial.moduleKey} disabled>
+                {initial.moduleKey}（不属于当前发布版本）
+              </option>
+            )}
+            {publishedModules.map((m) => (
               <option key={m.moduleKey} value={m.moduleKey}>
                 {m.moduleKey} · {m.meshPaths.join('、') || '无网格'}
               </option>
@@ -355,11 +362,17 @@ function RoleMapForm({
           </select>
         </label>
       </div>
+      {!publishedModules.length && (
+        <p className="formnote">当前发布版本 v{published.versionId} 暂无可选模块，暂不能保存角色映射。</p>
+      )}
+      {staleInitial && moduleKey === initial.moduleKey && (
+        <p className="formnote">当前映射模块不属于已发布版本 v{published.versionId}，请选择当前发布版本下的模块后再保存。</p>
+      )}
       <p className="formnote">
         保存即确认当前发布 v{published.versionId} 的模型摘要与所选模块修订；模型或模块更新后需重新确认。
       </p>
       <div className="actions">
-        <button className="primary" disabled={busy || !module}>
+        <button className="primary" disabled={busy || !role || !module}>
           保存角色映射
         </button>
         <button type="button" onClick={close}>

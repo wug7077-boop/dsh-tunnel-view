@@ -182,11 +182,11 @@ async function showLayout() {
       conflicts.hidden = false
       return
     }
-    renderRows(result.data)
     if (result.data.order.length > 0) {
       exportLayout = result.data
       exportLineName = `${(select.selectedOptions[0]?.dataset.name ?? `line-${lineTagId}`).replace(/[\\/:*?"<>|\s]+/g, '-')}-${lineTagId}`
     }
+    renderRows(result.data)
   } catch (error) {
     if (!signal.aborted) feedback(error.message || '线路布局读取失败。', 'danger')
   }
