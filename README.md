@@ -15,6 +15,8 @@ npm test
 
 当前插件、主插件内部模块和跨插件规则见 [DSH 插件结构与开发约定](docs/reference/plugins.md)。文档落点、读取顺序、更新与结档规则见 [文档治理](docs/document-governance.md)，当前延期项见 [技术债](docs/other/TECH_DEBT.md)。
 
+面向 `main` 的 PR 会由 `.github/workflows/xieshu-delivery.yml` 运行 `candidate-test`。该检查使用 Node.js 24，按锁文件安装依赖后运行 `npm test`。
+
 ## 文件布局
 
 | 路径 | 用途 |
