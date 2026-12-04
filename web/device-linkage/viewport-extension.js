@@ -14,17 +14,30 @@ const visibleParts = {
 
 function bind(root, binding) {
   if (binding.actionRoles) {
-    const parts = binding.actionRoles.filter(role => binding.roles[role]?.length).map(role => bind(root, {
-      ...binding, actionRoles: undefined, explicitRole: role, profileKey: '',
-      frozen: Boolean(binding.diagnostics?.model || binding.diagnostics?.[role] || binding.assetMismatch),
-      rule: { ...binding.rule, meshPaths: binding.roles[role] },
-    }))
+    const parts = new Map()
+    const roleFrozen = (role, diagnostics) => Boolean(binding.assetMismatch || diagnostics?.model || diagnostics?.[role])
+    for (const role of binding.actionRoles) {
+      if (!binding.roles[role]?.length) continue
+      parts.set(role, bind(root, {
+        ...binding,
+        actionRoles: undefined,
+        explicitRole: role,
+        profileKey: '',
+        frozen: roleFrozen(role, binding.diagnostics),
+        rule: { ...binding.rule, meshPaths: binding.roles[role] },
+      }))
+    }
     return {
-      get active() { return parts.some(p => p.active) },
-      apply(state) { for (const p of parts) p.apply(state) },
-      step(phase) { for (const p of parts) p.step(phase) },
-      freeze() { for (const p of parts) p.freeze() },
-      dispose() { for (const p of parts) p.dispose() },
+      get active() {
+        for (const part of parts.values()) if (part.active) return true
+        return false
+      },
+      apply(state) { for (const part of parts.values()) part.apply(state) },
+      step(phase) { for (const part of parts.values()) part.step(phase) },
+      updateDiagnostics(diagnostics) {
+        for (const [role, part] of parts) part.setFrozen(roleFrozen(role, diagnostics))
+      },
+      dispose() { for (const part of parts.values()) part.dispose() },
     }
   }
   const { meshPaths, axis = [0, 0, 1], pivot } = binding.rule
@@ -105,8 +118,9 @@ function bind(root, binding) {
         Boolean(state?.visual.radPerSec || state?.visual.blink)
       )
     },
-    freeze() {
-      binding = { ...binding, frozen: true }
+    setFrozen(frozen) {
+      if (Boolean(binding.frozen) === frozen) return
+      binding = { ...binding, frozen }
       this.apply(state)
     },
     apply(next) {
@@ -241,8 +255,22 @@ export function createModelExtension(config, refreshLayout) {
       for (const [id, target] of targets) {
         const old = config.bindings.find((b) => b.placementId === id),
           replacement = next.bindings.find((b) => b.placementId === id)
-        if (replacement?.frozen && old?.profileKey === 'jet_fan' && nextRoots.get(id) === roots.get(id)) {
-          target.freeze()
+        if (old?.actionRoles && replacement?.actionRoles && nextRoots.get(id) === roots.get(id)) {
+          const { diagnostics, frozen, ...geometry } = replacement
+          const { diagnostics: oldDiagnostics, frozen: oldFrozen, ...oldGeometry } = old
+          if (JSON.stringify(oldGeometry) === JSON.stringify(geometry)) {
+            target.updateDiagnostics(diagnostics)
+            continue
+          }
+        }
+        if (
+          replacement?.frozen &&
+          old?.profileKey === 'jet_fan' &&
+          !old.actionRoles &&
+          !replacement.actionRoles &&
+          nextRoots.get(id) === roots.get(id)
+        ) {
+          target.setFrozen(true)
           continue
         }
         if (nextRoots.get(id) !== roots.get(id) || JSON.stringify(old) !== JSON.stringify(replacement)) {
