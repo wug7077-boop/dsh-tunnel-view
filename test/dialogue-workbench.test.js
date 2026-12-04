@@ -167,3 +167,91 @@ test('公开工作台契约固定运行版本，拒绝缺失或不匹配的页�
   dispose()
   assert.deepEqual((await request('/catalog')).capabilities, [])
 })
+
+test('用例移出回归集、分级删除、归档排除与指定基线对比', async t => {
+  const runnerUrl = await startServer(t, async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const job = JSON.parse(Buffer.concat(chunks))
+    res.end(JSON.stringify(observation(job, undefined)))
+  })
+  const dir = await mkdtemp(join(tmpdir(), 'dialogue-workbench-lifecycle-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) {
+    assert.equal(route.auth, 'required')
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } })
+  await ctx.plugin(plugin, { stateFile: join(dir, 'state.json'), runnerUrl }).await()
+  const origin = await startServer(t, (req, res) => {
+    const handler = routes.get(dialogueWorkbenchPath)?.handler
+    if (handler) return handler(req, res)
+    res.writeHead(404).end()
+  })
+  const request = async (path, method = 'GET', data = {}, expected = 200) => {
+    const response = await fetch(origin + dialogueWorkbenchPath + path, method === 'GET' ? undefined : {
+      method, body: JSON.stringify(data), headers: { 'content-type': 'application/json' },
+    })
+    const body = await response.json()
+    assert.equal(response.status, expected, JSON.stringify(body))
+    return body.data
+  }
+  ctx.get(dialogueCapabilitiesService).register({
+    scope: 'test',
+    capabilities: [{ id: 'focus', title: '聚焦', tool: 'tw_assembly_view', summary: '', examples: ['请聚焦'],
+      viewports: [{ page: 'work', title: '作业三屏' }], dependencies: ['tools'] }],
+    status: () => ({ available: true, missing: [] }),
+  })
+
+  const { case: draft } = await request('/cases', 'POST', { ...form, name: '未运行的草稿' })
+  assert.deepEqual(await request('/cases/' + draft.id, 'DELETE'), { id: draft.id })
+  assert.deepEqual((await request('/cases')).cases, [])
+
+  const { case: row } = await request('/cases', 'POST', { ...form, name: '生命周期用例' })
+  const version = `/cases/${row.id}/versions/1`
+  await request(version + '/run', 'POST')
+  await request(version + '/publish', 'POST')
+  const blocked = await fetch(origin + dialogueWorkbenchPath + '/cases/' + row.id, {
+    method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}',
+  })
+  assert.equal(blocked.status, 409)
+  assert.equal((await blocked.json()).message, '该用例已存在运行记录，请先移出回归集后执行归档以保留审计证据')
+  await request(`/cases/${row.id}/archive`, 'POST', {}, 409)
+
+  const unpublished = await request(`/cases/${row.id}/unpublish`, 'POST')
+  assert.equal(unpublished.case.suiteRevision, null)
+  assert.equal(unpublished.case.archived, false)
+  assert.equal((await request(`/cases/${row.id}/unpublish`, 'POST')).case.suiteRevision, null)
+  assert.deepEqual((await request('/suite')).cases, [])
+  await request('/suite/run', 'POST', {}, 400)
+
+  const archived = await request(`/cases/${row.id}/archive`, 'POST')
+  assert.equal(archived.case.archived, true)
+  assert.deepEqual((await request('/cases')).cases, [])
+  const listed = (await request('/cases?archived=1')).cases
+  assert.deepEqual(listed.map(item => [item.id, item.archived, item.canPublish]), [[row.id, true, false]])
+  await request(version + '/publish', 'POST', {}, 409)
+  const restored = await request(`/cases/${row.id}/unarchive`, 'POST')
+  assert.equal(restored.case.archived, false)
+  assert.deepEqual((await request('/cases')).cases.map(item => item.id), [row.id])
+  assert.equal((await fetch(origin + dialogueWorkbenchPath + '/cases/' + row.id, {
+    method: 'DELETE', headers: { 'content-type': 'application/json' }, body: '{}',
+  })).status, 409)
+
+  const edited = structuredClone(form)
+  edited.name = '生命周期用例 v2'
+  await request('/cases/' + row.id, 'PUT', { ...edited, expectRevision: 1 })
+  const { run: first } = await request(`/cases/${row.id}/versions/1/run`, 'POST')
+  const { case: other } = await request('/cases', 'POST', { ...form, name: '对照用例' })
+  const { run: unrelated } = await request(`/cases/${other.id}/versions/1/run`, 'POST')
+  const { run: second } = await request(`/cases/${row.id}/versions/2/run`, 'POST')
+  const automatic = await request(`/runs/${second.id}/compare?caseId=${row.id}`)
+  assert.equal(automatic.previous.runId, first.id)
+  const explicit = await request(`/runs/${second.id}/compare?caseId=${row.id}&baselineRunId=${first.id}`)
+  assert.deepEqual(explicit, automatic)
+  await request(`/runs/${second.id}/compare?caseId=${row.id}&baselineRunId=${second.id}`, 'GET', {}, 400)
+  await request(`/runs/${second.id}/compare?caseId=${row.id}&baselineRunId=${unrelated.id}`, 'GET', {}, 404)
+})

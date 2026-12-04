@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as environmentPlugin from 'dsh-tunnel-view/environment'
+import { registerSceneStage } from '../dist/scene-stage.js'
 import { registerSceneVerification } from '../dist/scene-verification.js'
 
 async function openServer(t, config, getEnvironment = () => undefined) {
@@ -76,7 +77,11 @@ test('未配置场景验证时保留入口并说明如何配置', async t => {
 
 test('独立运行钉住基线，读取模型核对校验值，重载后两次记录都在', async t => {
   const { request, baseline, bytes, asset, config } = await setup(t)
-  assert.deepEqual(await (await request('source')).json(), { kind: 'dedicated', container: baseline.container, slot: baseline.slot })
+  assert.deepEqual(await (await request('source')).json(), {
+    kind: 'dedicated', container: baseline.container, slot: baseline.slot,
+    environmentView: { zone: 'overview', theme: 'light' },
+    environmentOverrideSummary: { enabled: false, fields: [] },
+  })
   assert.deepEqual(await (await request('runs')).json(), [])
   const first = await start(request, 'normal')
   assert.equal(first.status, 'running')
@@ -263,3 +268,119 @@ test('拒绝跨站写、非法运行编号和越过基线目录的模型', async
   const run = await start(request, 'normal')
   assert.equal((await request('model?runId=' + run.id)).status, 409)
 })
+
+
+test('中止验证记为已取消，通过后拒绝继续写环境回执', async t => {
+  const { request } = await setup(t)
+  const { id } = await start(request, 'normal')
+  for (const step of ['layout-ready', 'model-mounted']) {
+    assert.equal((await request('events', { runId: id, step })).status, 200)
+  }
+  const cancelled = await request('events', { runId: id, step: 'cancelled', detail: '用户手动结束本次验证。' })
+  assert.equal(cancelled.status, 200)
+  const cancelledRun = await cancelled.json()
+  assert.equal(cancelledRun.status, 'cancelled')
+  assert.deepEqual(cancelledRun.events.map(event => event.step), ['layout-ready', 'model-mounted', 'cancelled'])
+  assert.equal((await request('events', { runId: id, step: 'focus-requested', requestId: 'camera-a' })).status, 409)
+  assert.equal((await request('environment', { runId: id, receiptId: randomUUID(), presetId: null })).status, 409)
+
+  const passed = await start(request, 'normal')
+  for (const step of ['layout-ready', 'model-mounted']) {
+    assert.equal((await request('events', { runId: passed.id, step })).status, 200)
+  }
+  assert.equal((await request('events', { runId: passed.id, step: 'focus-requested', requestId: 'camera-a' })).status, 200)
+  assert.equal((await request('events', { runId: passed.id, step: 'focus-landed', requestId: 'camera-a' })).status, 200)
+  const rejected = await request('environment', { runId: passed.id, receiptId: randomUUID(), presetId: null })
+  assert.equal(rejected.status, 409)
+  assert.equal((await rejected.json()).error, '本次验证已通过并定格，请开始新验证后再切换环境。')
+})
+
+test('验证来源与运行透出生效环境视图和覆盖摘要', async t => {
+  const { config } = await setup(t)
+  const ctx = new Context()
+  const catalogFile = new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url).pathname
+  const fiber = ctx.plugin(environmentPlugin, { catalogFile })
+  await fiber.await()
+  t.after(() => fiber.dispose())
+  config.environmentOverride = {
+    appearance: { mode: 'follow-ui', dark: { background: { color: '#554433' } } },
+    background: { mode: 'color', color: '#332211' },
+    lighting: { zones: { detail: { directional: { intensity: 0 }, ambient: { enabled: false } } } },
+  }
+  const request = await openServer(t, config, () => ctx.get(environmentPlugin.environmentService))
+  const source = await (await request('source?zone=detail&theme=dark')).json()
+  assert.deepEqual(source.environmentView, { zone: 'detail', theme: 'dark' })
+  assert.deepEqual(source.environmentOverrideSummary, { enabled: true, fields: ['appearance', 'background', 'lighting'] })
+  const run = await (await request('runs', { mode: 'normal', zone: 'detail', theme: 'dark' })).json()
+  assert.deepEqual(run.environmentView, { zone: 'detail', theme: 'dark' })
+  assert.deepEqual(run.environmentOverrideSummary, { enabled: true, fields: ['appearance', 'background', 'lighting'] })
+})
+
+test('验证布局保存拒绝停用容器，停用被引用容器返回布局提示', async t => {
+  const catalog = {
+    revision: 1,
+    containers: [
+      { id: 'alpha', name: '甲容器', enabled: true, zone: 'overview', presetId: null, camera: { position: [1, 1, 1], target: [0, 0, 0] } },
+      { id: 'beta', name: '乙容器', enabled: false, zone: 'detail', presetId: null, camera: { position: [2, 2, 2], target: [0, 0, 0] } },
+      { id: 'gamma', name: '丙容器', enabled: true, zone: 'detail', presetId: null, camera: { position: [3, 3, 3], target: [0, 0, 0] } },
+    ],
+    layouts: [{ id: 'main', name: '主布局', slots: [{ id: 'screen-a', containerId: 'alpha' }] }],
+  }
+  const request = await openStage(t, catalog)
+  const read = await request('')
+  assert.equal(read.status, 200)
+  assert.equal((await read.json()).revision, 1)
+  const layout = catalog.layouts[0]
+  const invalid = await request('/save', {
+    kind: 'layout', value: { ...layout, slots: [{ id: 'screen-a', containerId: 'beta' }] }, expectRevision: 1,
+  })
+  assert.equal(invalid.status, 400)
+  assert.match((await invalid.json()).error, /验证布局不能引用已停用的容器：乙容器/)
+  const blocked = await request('/save', {
+    kind: 'container', value: { ...catalog.containers[0], enabled: false }, expectRevision: 1,
+  })
+  assert.equal(blocked.status, 409)
+  assert.match((await blocked.json()).error, /容器仍被验证布局引用：主布局/)
+  const allowed = await request('/save', {
+    kind: 'container', value: { ...catalog.containers[2], enabled: false }, expectRevision: 1,
+  })
+  assert.equal(allowed.status, 200)
+  const saved = await allowed.json()
+  assert.equal(saved.revision, 2)
+  assert.equal(saved.containers.find(row => row.id === 'gamma').enabled, false)
+})
+
+async function openStage(t, catalog) {
+  const root = await mkdtemp(join(tmpdir(), 'scene-stage-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const catalogFile = join(root, 'catalog.json')
+  const editableCatalogFile = join(root, 'editable.json')
+  await writeFile(catalogFile, JSON.stringify(catalog))
+  const routes = new Map()
+  const webServer = { register(route) {
+    assert.equal(route.auth, 'required')
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } }
+  registerSceneStage({
+    get: key => key === 'webServer' ? webServer : undefined,
+    provide() {},
+    effect(start) { t.after(start()) },
+    inject: () => ({ await: async () => undefined }),
+  }, { catalogFile, editableCatalogFile, baselineFile: join(root, 'scene.json') })
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost')
+    const route = routes.get(url.pathname)
+    if (!route) { res.writeHead(404).end(); return }
+    if (route.handler) return route.handler(req, res)
+    const response = await route.resource(new Request(url))
+    res.writeHead(response.status, Object.fromEntries(response.headers))
+    res.end(Buffer.from(await response.arrayBuffer()))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const origin = 'http://127.0.0.1:' + server.address().port
+  return (path, body) => fetch(origin + '/twin/api/scene-stage' + path, body === undefined ? {} : {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+}

@@ -18,6 +18,10 @@
       <p>启动容器实例后，可检查模型、环境和镜头的执行轨迹。</p>
     </header>
     <section class="panel base-card" data-surface="card" aria-labelledby="scene-baseline-heading">
+      <div class="scene-review-banner" data-review-banner hidden>
+        <span>正在回看历史记录（下方 3D 视口仍为当前活动运行）</span>
+        <button type="button" class="btn" data-control-kind="button" data-action="back-to-active">回到当前运行</button>
+      </div>
       <h2 id="scene-baseline-heading">场景基线</h2>
       <p id="scene-baseline-empty" class="muted">启动验证或选择历史记录后查看基线。</p>
       <dl id="scene-identities" class="kv" hidden></dl>
@@ -28,9 +32,15 @@
         <a href="/twin/scene-verification" id="scene-use-dedicated" class="btn" data-control-kind="button" data-variant="secondary" hidden>使用专用验证容器</a>
       </div>
       <div class="scene-controls">
-        <label class="query-field" for="scene-preset" id="scene-preset-field" hidden>环境预设
-          <select id="scene-preset" class="select" data-control-kind="input" disabled></select>
+        <label class="query-field" for="scene-target">验证目标
+          <select id="scene-target" class="select" data-control-kind="input"></select>
         </label>
+        <div class="scene-preset-row" id="scene-preset-field" hidden>
+          <label class="query-field" for="scene-preset">环境预设
+            <select id="scene-preset" class="select" data-control-kind="input" disabled></select>
+          </label>
+          <button id="scene-refresh-presets" class="btn" data-control-kind="button" data-variant="secondary" type="button">刷新预设</button>
+        </div>
         <div class="scene-controls" id="scene-environment-controls" hidden>
           <button id="scene-apply-environment" class="btn" data-control-kind="button" data-variant="secondary" type="button" disabled>应用预设</button>
           <button id="scene-detach-environment" class="btn" data-control-kind="button" data-variant="secondary" type="button" disabled>解绑环境</button>
@@ -43,16 +53,38 @@
         </label>
         <button id="scene-run" type="button" class="btn" data-control-kind="button" data-variant="primary" disabled>开始验证</button>
         <button id="scene-focus" type="button" class="btn" data-control-kind="button" data-variant="secondary" disabled>聚焦模型</button>
+        <button id="scene-end" type="button" class="btn" data-control-kind="button" data-variant="secondary" disabled>结束验证</button>
       </div>
+      <p id="scene-source-environment" class="muted" hidden></p>
       <p id="scene-status" class="notice" role="status" aria-live="polite">正在读取验证环境…</p>
       <p id="scene-view-owner" class="muted" hidden></p>
       <div id="scene-viewport" aria-label="隧道模型视口"><p id="scene-placeholder">开始验证后显示模型</p></div>
     </section>
     <section class="panel base-card scene-trace" data-surface="card" aria-labelledby="trace-heading">
+      <div class="scene-review-banner" data-review-banner hidden>
+        <span>正在回看历史记录（下方 3D 视口仍为当前活动运行）</span>
+        <button type="button" class="btn" data-control-kind="button" data-action="back-to-active">回到当前运行</button>
+      </div>
       <h2 id="trace-heading">执行轨迹</h2>
-      <label class="query-field" for="scene-history">验证记录
-        <select id="scene-history" class="select" data-control-kind="input" disabled></select>
-      </label>
+      <div class="scene-history-filters">
+        <label class="query-field" for="scene-history-status">运行状态
+          <select id="scene-history-status" class="select" data-control-kind="input">
+            <option value="">全部状态</option>
+            <option value="passed">通过</option>
+            <option value="failed">失败</option>
+            <option value="cancelled">已取消</option>
+            <option value="running">未完成</option>
+          </select>
+        </label>
+        <label class="query-field" for="scene-history-target">目标容器
+          <select id="scene-history-target" class="select" data-control-kind="input">
+            <option value="">全部目标</option>
+          </select>
+        </label>
+        <label class="query-field" for="scene-history">验证记录
+          <select id="scene-history" class="select" data-control-kind="input" disabled></select>
+        </label>
+      </div>
       <p id="scene-summary" class="muted">暂无验证记录。</p>
       <ol id="scene-events" aria-label="执行步骤"></ol>
     </section>
@@ -74,6 +106,7 @@
               <option value="overview">总览</option><option value="detail">详情</option>
             </select>
           </label>
+          <p id="container-environment-summary" class="muted"></p>
           <label class="query-field" for="container-position">镜头位置 X, Y, Z
             <input id="container-position" class="input" data-control-kind="input" required>
           </label>

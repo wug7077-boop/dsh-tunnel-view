@@ -57,6 +57,7 @@
           </div>
           <div class="db-button-group">
             <button type="button" class="btn" data-control-kind="button" data-action="clear-filter" id="case-filter" hidden>查看全部用例</button>
+            <button type="button" class="btn" data-control-kind="button" data-action="toggle-archived" id="case-archived" aria-pressed="false">显示已归档</button>
             <button type="button" class="btn" data-control-kind="button" data-action="run-suite">运行回归集</button>
           </div>
         </header>
@@ -85,6 +86,7 @@
             </div>
           </div>
         </section>
+        <section id="version-history" class="panel db-panel db-version-history" hidden aria-labelledby="version-history-title"></section>
         <div id="rounds" aria-label="对话轮次"></div>
         <div class="db-editor-actions">
           <button class="btn" type="button" data-control-kind="button" data-action="add-round">＋ 添加一轮</button>

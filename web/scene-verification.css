@@ -56,3 +56,29 @@
 .stage-editor #container-form > :is(p, button) { grid-column: 1 / -1; }
 .stage-editor label:has(#container-enabled) { display: flex; align-items: center; gap: var(--s2); min-height: 40px; }
 .stage-editor #container-enabled { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+
+/* 验证目标切换、历史回看提示与时间线筛选 */
+#scene-target { min-width: 18rem; max-width: 26rem; }
+.scene-preset-row { display: flex; flex-wrap: wrap; align-items: end; gap: var(--s2); }
+.scene-preset-row[hidden] { display: none; }
+.scene-preset-row #scene-preset-field { max-width: 19rem; }
+#scene-source-environment { overflow-wrap: anywhere; }
+.scene-review-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-md);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-weight: 650;
+}
+.scene-review-banner[hidden] { display: none; }
+.scene-history-filters { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: end; }
+.scene-history-filters .query-field { min-width: 10rem; }
+#scene-history { max-width: 34rem; }
+#scene-history-status, #scene-history-target { max-width: 14rem; }
+#container-environment-summary { grid-column: 1 / -1; margin: 0; }

@@ -87,11 +87,11 @@ function caseSummary(state: WorkbenchState, row: DialogueCase) {
   const runs = state.runs.filter(run => run.cases.some(item => item.caseId === row.id))
   const latest = runs.at(-1)
   const lastCase = latest?.cases.find(item => item.caseId === row.id)
-  const canPublish = passedTrial(runs, row.id, version.revision)
+  const canPublish = !row.archived && passedTrial(runs, row.id, version.revision)
   return {
     id: row.id, name: row.name, capability: row.capability, createdAt: row.createdAt, updatedAt: row.updatedAt,
     revision: version.revision, roundCount: version.rounds.length, versions: row.versions.map(item => item.revision),
-    suiteRevision: row.suiteRevision, canPublish,
+    suiteRevision: row.suiteRevision, canPublish, archived: Boolean(row.archived),
     ...(latest && lastCase ? { lastRun: { id: latest.id, passed: lastCase.passed, version: lastCase.version,
       createdAt: latest.createdAt } } : {}),
   }
@@ -281,7 +281,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     return {
       capabilities: registry.list().map(capability => ({
         ...capability,
-        cases: state.cases.filter(row => row.capability === capability.id).length,
+        cases: state.cases.filter(row => row.capability === capability.id && !row.archived).length,
       })),
       runner: { configured: Boolean(config.runnerUrl), profile: config.profile ?? null, seed: config.seed ?? null },
     }
@@ -303,13 +303,22 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     }
   }
 
-  async function compare(runId: number, caseId: number) {
+  async function compare(runId: number, caseId: number, baselineRunId?: number) {
     const state = await store.read()
     const current = runOf(state, runId)
     const currentCase = current.cases.find(row => row.caseId === caseId)
     if (!currentCase) throw new HttpDomainError(404, '本次运行不含该用例。')
-    const previous = state.runs.filter(row => row.id < current.id && row.cases.some(item => item.caseId === caseId)).at(-1)
-    if (!previous) throw new HttpDomainError(404, '同一用例还没有更早的运行可供比较。')
+    let previous: DialogueRun | undefined
+    if (baselineRunId !== undefined) {
+      previous = runOf(state, baselineRunId)
+      if (previous.id >= current.id) throw new HttpDomainError(400, '基线运行须早于本次运行。')
+      if (!previous.cases.some(item => item.caseId === caseId)) {
+        throw new HttpDomainError(404, '基线运行不含该用例。')
+      }
+    } else {
+      previous = state.runs.filter(row => row.id < current.id && row.cases.some(item => item.caseId === caseId)).at(-1)
+      if (!previous) throw new HttpDomainError(404, '同一用例还没有更早的运行可供比较。')
+    }
     const previousCase = previous.cases.find(row => row.caseId === caseId)!
     const rounds = Array.from({ length: Math.max(currentCase.rounds.length, previousCase.rounds.length) }, (_, index) => {
       const row = currentCase.rounds[index]
@@ -342,7 +351,9 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
       if (path === '/cases' && method === 'GET') {
         const state = await store.read()
         const filter = url.searchParams.get('capability')
-        return reply(200, 'ok', { cases: state.cases.filter(row => !filter || row.capability === filter)
+        const includeArchived = url.searchParams.get('archived') === '1'
+        return reply(200, 'ok', { cases: state.cases.filter(row =>
+          (!filter || row.capability === filter) && (includeArchived || !row.archived))
           .map(row => caseSummary(state, row)) })
       }
       if (path === '/cases' && method === 'POST') {
@@ -386,6 +397,51 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
         })
         return reply(200, 'ok', { case: row })
       }
+      if (caseMatch && method === 'DELETE') {
+        const id = idOf(caseMatch[1])
+        await store.write(state => {
+          const current = caseOf(state, id)
+          const hasRuns = state.runs.some(run => run.cases.some(item => item.caseId === id))
+          if (current.suiteRevision !== null || hasRuns) {
+            throw new HttpDomainError(409,
+              '该用例已存在运行记录，请先移出回归集后执行归档以保留审计证据')
+          }
+          state.cases = state.cases.filter(row => row.id !== id)
+        })
+        return reply(200, 'ok', { id })
+      }
+      const lifecycleMatch = /^\/cases\/(\d+)\/(unpublish|archive|unarchive)$/.exec(path)
+      if (lifecycleMatch && method === 'POST') {
+        const id = idOf(lifecycleMatch[1])
+        const action = lifecycleMatch[2]
+        await store.write(state => {
+          const current = caseOf(state, id)
+          if (action === 'unpublish') {
+            if (current.suiteRevision !== null) {
+              current.suiteRevision = null
+              current.updatedAt = now()
+            }
+            return current
+          }
+          if (action === 'archive') {
+            if (current.suiteRevision !== null) {
+              throw new HttpDomainError(409, '该用例仍在回归集中，请先移出回归集后执行归档。')
+            }
+            if (!current.archived) {
+              current.archived = true
+              current.updatedAt = now()
+            }
+            return current
+          }
+          if (current.archived) {
+            current.archived = false
+            current.updatedAt = now()
+          }
+          return current
+        })
+        const state = await store.read()
+        return reply(200, 'ok', { case: caseSummary(state, caseOf(state, id)) })
+      }
       const versionMatch = /^\/cases\/(\d+)\/versions\/(\d+)\/(run|publish)$/.exec(path)
       if (versionMatch && method === 'POST') {
         const caseId = idOf(versionMatch[1]), revision = idOf(versionMatch[2])
@@ -393,6 +449,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
           const row = await store.write(state => {
             const current = caseOf(state, caseId)
             versionOf(current, revision)
+            if (current.archived) throw new HttpDomainError(409, '已归档的用例不能加入回归集，请先取消归档。')
             if (!passedTrial(state.runs, caseId, revision)) {
               throw new HttpDomainError(409, `版本 v${revision} 还没有通过的试跑，不能加入回归集。`)
             }
@@ -410,7 +467,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
       }
       if (path === '/suite' && method === 'GET') {
         const state = await store.read()
-        const enrolled = state.cases.filter(row => row.suiteRevision !== null).map(row => ({
+        const enrolled = state.cases.filter(row => row.suiteRevision !== null && !row.archived).map(row => ({
           caseId: row.id, name: versionOf(row, row.suiteRevision!).name ?? row.name,
           capability: row.capability, version: row.suiteRevision,
         }))
@@ -418,8 +475,10 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
       }
       if (path === '/suite/run' && method === 'POST') {
         const state = await store.read()
-        const enrolled = state.cases.flatMap(row => row.suiteRevision === null ? [] : [executionOf(row, row.suiteRevision)])
+        const enrolled = state.cases.flatMap(row => row.suiteRevision === null || row.archived
+          ? [] : [executionOf(row, row.suiteRevision)])
         if (!enrolled.length) throw new HttpDomainError(400, '回归集为空，请先把试跑通过的版本加入回归集。')
+        for (const item of enrolled) capabilityOf(item.capability)
         return reply(200, 'ok', { run: await saveRun(await runCases('suite', enrolled)) })
       }
       if (path === '/runs' && method === 'GET') {
@@ -439,6 +498,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
         const source = runOf(state, idOf(retryMatch[1]))
         const failed = source.cases.filter(row => !row.passed)
         if (!failed.length) throw new HttpDomainError(400, '该批次没有失败项可复跑。')
+        for (const row of failed) capabilityOf(row.capability)
         const retry = await runCases('failures', failed.map(row => ({
           caseId: row.caseId, caseName: row.caseName, capability: row.capability,
           version: { revision: row.version, rounds: row.rounds.map(roundOf), createdAt: source.createdAt },
@@ -448,7 +508,9 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
       const compareMatch = /^\/runs\/(\d+)\/compare$/.exec(path)
       if (compareMatch && method === 'GET') {
         const caseId = idOf(url.searchParams.get('caseId') ?? undefined)
-        return reply(200, 'ok', await compare(idOf(compareMatch[1]), caseId))
+        const baseline = url.searchParams.get('baselineRunId')
+        return reply(200, 'ok', await compare(idOf(compareMatch[1]), caseId,
+          baseline === null ? undefined : idOf(baseline)))
       }
       throw new HttpDomainError(404, '没有这个会话工作台接口。')
     } catch (error) {

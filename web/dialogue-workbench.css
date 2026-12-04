@@ -580,3 +580,57 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* 版本历史、对象身份提示与任意基线对比 */
+.db-version-history {
+  margin-bottom: var(--space-3);
+}
+.db-version-history[hidden] {
+  display: none;
+}
+.db-version-history > .panel-head {
+  padding: 0 0 6px;
+}
+.db-version {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.db-version summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.db-version-rounds {
+  margin: 6px 0 8px;
+  padding-inline-start: var(--space-5);
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.db-target-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+.db-target-hint[hidden] {
+  display: none;
+}
+.db-target-chip {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--accent);
+  padding: 2px 9px;
+  font-size: 12px;
+}
+.db-target-chip:hover {
+  background: var(--bluewash);
+}
+#compare-baseline {
+  max-width: 15rem;
+}

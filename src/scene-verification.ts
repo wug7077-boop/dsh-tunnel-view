@@ -16,7 +16,7 @@ export interface SceneVerificationConfig {
 }
 
 const steps = ['layout-ready', 'model-mounted', 'focus-requested', 'focus-landed'] as const
-type Step = typeof steps[number] | 'failed'
+type Step = typeof steps[number] | 'failed' | 'cancelled'
 type Mode = 'normal' | 'missing-model'
 interface SceneEvent {
   step: Step
@@ -30,6 +30,7 @@ interface SavedRun {
   mode: Mode
   baseline: SceneBaseline
   assetRoot: string
+  environmentView?: SceneBaseline['environmentView']
   environmentOverride?: Record<string, unknown>
 }
 interface EnvironmentReceipt {
@@ -47,6 +48,10 @@ interface EnvironmentReceipt {
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const viewOf = (zone: unknown, theme: unknown) => ({
+  zone: zone === 'detail' ? 'detail' : 'overview',
+  theme: theme === 'dark' ? 'dark' : 'light',
+}) as const
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'cache-control': 'no-store' } })
 const fileError = (error: unknown, code: string) => (error as NodeJS.ErrnoException).code === code
 
@@ -57,7 +62,9 @@ function runId(value: unknown): string {
 
 function parseEvent(input: Record<string, unknown>): Omit<SceneEvent, 'at'> {
   const step = input.step as Step
-  if (step !== 'failed' && !steps.includes(step)) throw new VerificationError(400, '未知的场景验证步骤。')
+  if (step !== 'failed' && step !== 'cancelled' && !steps.includes(step)) {
+    throw new VerificationError(400, '未知的场景验证步骤。')
+  }
   const requestId = input.requestId
   if (requestId !== undefined && (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128)) {
     throw new VerificationError(400, '聚焦请求编号无效。')
@@ -86,6 +93,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
   if (mode !== 'normal' && mode !== 'missing-model') throw new VerificationError(400, '请选择正常验证或模型缺失验证。')
   const { baselineFile, selection } = await verificationSource(config, { layoutId, slotId, containerId }, stage)
   const baseline = await readBaseline(baselineFile)
+  let environmentView = baseline.environmentView
   let environmentOverride: Record<string, unknown> | undefined
   if (selection) {
     const { container, slot } = selection
@@ -111,6 +119,7 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
     baseline.vignette = chosen.vignette
     baseline.ambience = chosen.ambience
     baseline.cloud = chosen.cloud
+    environmentView = chosen.view
     if (chosen.view.zone !== 'overview' || chosen.view.theme !== 'light') baseline.environmentView = chosen.view
   } else if (presetId !== null) {
     const { defaultId, presets } = await readScenePresets(config.presetCatalogFile)
@@ -126,9 +135,14 @@ async function createRun(config: SceneVerificationConfig, { mode, presetId, pres
       baseline.background = chosen.background
     }
   }
+  environmentView ??= {
+    zone: zone === 'detail' ? 'detail' : 'overview',
+    theme: theme === 'dark' ? 'dark' : 'light',
+  }
   const id = randomUUID()
   const run: SavedRun = {
     id, mode, createdAt: new Date().toISOString(), baseline, assetRoot: dirname(resolve(baselineFile)),
+    environmentView,
     environmentOverride,
   }
   await mkdir(config.runsDir, { recursive: true, mode: 0o700 })
@@ -161,13 +175,20 @@ async function readSequence<T>(dir: string, prefix = '', max: number = steps.len
   return events
 }
 
+function environmentOverrideSummary(override?: Record<string, unknown>) {
+  return { enabled: Boolean(override), fields: Object.keys(override ?? {}) }
+}
+
 function publicRun(run: SavedRun, events: SceneEvent[], environmentReceipts: EnvironmentReceipt[] = []) {
   const { file, ...model } = run.baseline.model
   const last = events.at(-1)?.step
-  const status = last === 'failed' ? 'failed' : last === 'focus-landed' ? 'passed' : 'running'
+  const status = last === 'failed' ? 'failed' : last === 'cancelled' ? 'cancelled'
+    : last === 'focus-landed' ? 'passed' : 'running'
+  const environmentView = run.environmentView ?? run.baseline.environmentView ?? { zone: 'overview', theme: 'light' }
   return {
     id: run.id, mode: run.mode, createdAt: run.createdAt, status,
     baseline: { ...run.baseline, model }, events, environmentReceipts,
+    environmentView, environmentOverrideSummary: environmentOverrideSummary(run.environmentOverride),
   }
 }
 
@@ -211,7 +232,11 @@ async function appendEnvironmentReceipt(root: string, input: Record<string, unkn
   const dir = join(root, id)
   const run = await readRun(root, id)
   const events = await readSequence<SceneEvent>(dir)
-  if (!events.some(event => event.step === 'model-mounted') || events.at(-1)?.step === 'failed') {
+  if (events.at(-1)?.step === 'focus-landed') {
+    throw new VerificationError(409, '本次验证已通过并定格，请开始新验证后再切换环境。')
+  }
+  if (!events.some(event => event.step === 'model-mounted') ||
+      events.at(-1)?.step === 'failed' || events.at(-1)?.step === 'cancelled') {
     throw new VerificationError(409, '请在模型成功挂载后验证环境。')
   }
   const intent = input.presetId
@@ -257,10 +282,10 @@ async function appendEvent(root: string, input: Record<string, unknown>) {
     if (duplicate?.step === event.step && duplicate.requestId === event.requestId && duplicate.detail === event.detail) {
       return publicRun(run, events, await readEnvironmentReceipts(dir))
     }
-    if (events.some(e => e.step === 'failed' || e.step === 'focus-landed')) {
+    if (events.some(e => e.step === 'failed' || e.step === 'focus-landed' || e.step === 'cancelled')) {
       throw new VerificationError(409, '本轮验证已结束，请开始新的验证。')
     }
-    if (event.step !== 'failed' && steps[events.length] !== event.step) {
+    if (event.step !== 'failed' && event.step !== 'cancelled' && steps[events.length] !== event.step) {
       throw new VerificationError(409, '回执顺序不符，请检查本次运行已完成的步骤。')
     }
     if (run.mode === 'missing-model' && event.step === 'model-mounted') {
@@ -303,11 +328,19 @@ export function registerSceneVerification(ctx: Context, config?: SceneVerificati
         containerId: params.get('containerId') ?? undefined,
       }, stage())
       if (selection) {
-        const { id, name } = selection.container
-        return json({ kind: 'stage', container: { id, name }, slot: selection.slot })
+        const { id, name, zone, environmentOverride } = selection.container
+        return json({
+          kind: 'stage', container: { id, name }, slot: selection.slot,
+          environmentView: viewOf(params.get('zone') ?? zone, params.get('theme')),
+          environmentOverrideSummary: environmentOverrideSummary(environmentOverride),
+        })
       }
-      const { container, slot } = await readBaseline(baselineFile)
-      return json({ kind: 'dedicated', container, slot })
+      const baseline = await readBaseline(baselineFile)
+      return json({
+        kind: 'dedicated', container: baseline.container, slot: baseline.slot,
+        environmentView: baseline.environmentView ?? viewOf(params.get('zone'), params.get('theme')),
+        environmentOverrideSummary: environmentOverrideSummary(snapshotEnvironmentOverride(config?.environmentOverride)),
+      })
     } catch (error) {
       return errorResponse(error)
     }

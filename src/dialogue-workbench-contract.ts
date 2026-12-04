@@ -92,6 +92,8 @@ export interface DialogueCase {
   versions: DialogueCaseVersion[]
   /** 已加入回归集的版本号；null 表示未入组。编辑生成新版本后仍指向原版本。 */
   suiteRevision: number | null
+  /** 归档用例不参与回归集运行，列表默认隐藏，历史运行证据保留。 */
+  archived?: boolean
 }
 
 /** 工作台交给隔离运行器的固定调用参数；确认轮的 continuationId 由运行器按本次会话回填。 */
