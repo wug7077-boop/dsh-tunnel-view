@@ -23,7 +23,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     api = '/twin/api/device-runtime'
   const request = async (path, method = 'GET', body) =>
     must(await call(base, path, { method, body }), path === api + '/commands' ? 202 : 200, path).body
-  for (const plugin of ['device-linkage', 'device-gateway', 'device-simulator'])
+  for (const plugin of ['data-sources', 'device-linkage', 'device-gateway', 'device-simulator'])
     await request('/twin/api/plugins/' + plugin + '/enable', 'POST')
   const meta = (await request('/twin/api/meta-models', 'POST', { name: 'E2E 实时车道指示器' })).data
   const path = '/twin/api/meta-models/' + meta.id

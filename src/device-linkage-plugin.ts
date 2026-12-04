@@ -1,7 +1,7 @@
 import { registerAdminPages } from './admin-pages.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { stateLabels } from './device-state-rules.js'
-import { deviceProfiles, deviceDriverService } from './device-runtime-contract.js'
+import { deviceProfiles, dataSourcesService } from './device-runtime-contract.js'
 import { deviceRoutes, diagnostics, storageFor, streaming } from './device-plugin-support.js'
 import { identifier, openRevisionTables } from './revision-table.js'
 import { isResource, linkageTables, type LinkageRows } from './device-linkage/store.js'
@@ -14,7 +14,7 @@ import { ensureBusinessDetails } from './business-detail-registry.js'
 import { HttpDomainError } from './domain-error.js'
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.js'
-import { readInput } from './web-resource.js'
+import { registerProtectedHandler, readInput } from './web-resource.js'
 
 export const name = 'dsh-tunnel-device-linkage'
 export const inject = ['webServer']
@@ -31,7 +31,6 @@ export async function apply(ctx: Context, config: Config = {}) {
     timeout = config.commandTimeoutMs ?? 10000,
     pulse = config.heartbeatMs ?? 15000
   if (![ttl, timeout, pulse].every((v) => Number.isSafeInteger(v) && v >= 1)) throw new Error('计时参数无效。')
-  if (ctx.get(deviceDriverService, false)) throw new Error('设备联动已装配。')
   const db = await openRevisionTables<LinkageRows>(storageFor('device-linkage', config, ctx.root), linkageTables)
   ctx.effect(() => () => db.close())
   const log = diagnostics(ctx, 'device-linkage', () => ({
@@ -43,7 +42,11 @@ export async function apply(ctx: Context, config: Config = {}) {
   ctx.effect(() => () => runtime.dispose())
   const streams = createStreams(ctx, runtime)
   ctx.effect(() => () => streams.close())
-  ctx.provide(deviceDriverService, runtime.drivers)
+  await ctx
+    .inject([dataSourcesService], (scope) => {
+      scope.effect(() => runtime.attach(scope.get(dataSourcesService)!))
+    })
+    .await()
   const refresh = () => runtime.refresh().catch(() => log('设备配置暂不可验证'))
   for (const service of [
     engineeringBusinessService,
@@ -103,6 +106,7 @@ export async function apply(ctx: Context, config: Config = {}) {
             { label: '来源', value: row.sourceMode === 'simulator' ? '模拟端点' : '平台网关端点' },
             { label: '采样时间', value: row.sampleAt ? new Date(row.sampleAt).toISOString() : '尚无采样' },
             { label: '质量', value: row.quality },
+            ...row.fields.map((p) => ({ label: p.label, value: [p.value ?? '—', p.unit].filter(Boolean).join(' ') })),
           ],
           href: '/twin/device-linkage?businessId=' + encodeURIComponent(id),
         }
@@ -124,7 +128,7 @@ export async function apply(ctx: Context, config: Config = {}) {
               : new Set((await directory?.readMembers?.({ containerId }))?.members.map((m) => m.placementId) ?? [])
             const bindings = runtime
               .snapshot()
-              .filter((row) => row.placementId !== null && members.has(row.placementId))
+              .filter((row) => row.actions.length > 0 && row.placementId !== null && members.has(row.placementId))
               .map((row) => ({
                 businessInstanceId: row.businessInstanceId,
                 placementId: row.placementId,
@@ -152,6 +156,17 @@ export async function apply(ctx: Context, config: Config = {}) {
         )
         return { byContainer: Object.fromEntries(parts) }
       },
+    }),
+  )
+  ctx.effect(() =>
+    registerProtectedHandler(ctx, '/twin/device-runtime', async (req, res) => {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { allow: 'GET' }).end()
+        return
+      }
+      res
+        .writeHead(302, { location: '/twin/device-linkage' + new URL(req.url ?? '/', 'http://localhost').search })
+        .end()
     }),
   )
   await registerAdminPages(ctx, 'deviceLinkage')
@@ -200,11 +215,13 @@ export async function apply(ctx: Context, config: Config = {}) {
     }
     if (isResource(key)) {
       if (method === 'GET' && key === 'bindings')
-        return (await db.list('bindings')).filter(
-          (row) =>
-            (!params.has('businessId') || row.businessId === params.get('businessId')) &&
-            (!params.has('placementId') || row.expectedPlacementId === Number(params.get('placementId'))),
-        )
+        return (await db.list('bindings'))
+          .filter(
+            (row) =>
+              (!params.has('businessId') || row.businessId === params.get('businessId')) &&
+              (!params.has('placementId') || row.expectedPlacementId === Number(params.get('placementId'))),
+          )
+          .map((b) => ({ ...b, ...(b.pairing ?? runtime.snapshot().find((s) => s.id === b.id)?.pairing) }))
       if (method === 'GET') return db.list(key)
       if (method === 'PUT' || method === 'DELETE') return runtime.mutate(key, await readInput(req), method === 'DELETE')
     }

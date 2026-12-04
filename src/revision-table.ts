@@ -1,4 +1,11 @@
-import { connectPluginStorage, initializePluginTables, type PluginStorageConfig, type Query } from './plugin-storage.js'
+import {
+  connectPluginStorage,
+  joinPluginTransaction,
+  sharePluginTransaction,
+  initializePluginTables,
+  type PluginStorageConfig,
+  type Query,
+} from './plugin-storage.js'
 import { HttpDomainError } from './domain-error.js'
 
 export function invalid(message: string): never {
@@ -36,6 +43,7 @@ export interface TableSpec {
   fields: Fields
   constraints?: string[]
   indexes?: string[]
+  additions?: Record<string, string>
 }
 export interface RevisionRow {
   id: string
@@ -76,6 +84,20 @@ export async function openRevisionTables<T extends RowMap<T>>(
           for (const index of indexes) await q(qualify(index))
         }
       })
+    for (const { table, additions } of tables) {
+      if (!additions) continue
+      await db.transaction(async (q) => {
+        const columns = db.remote
+          ? await q(
+              "SELECT column_name AS name FROM information_schema.columns WHERE table_schema='tunnel_view' AND table_name=?",
+              [table],
+            )
+          : await q('PRAGMA table_info(' + table + ')')
+        for (const [column, definition] of Object.entries(additions))
+          if (!columns.some((c) => c.name === column))
+            await q('ALTER TABLE ' + qualify('@' + table) + ' ADD COLUMN ' + column + ' ' + definition)
+      })
+    }
   } catch (error) {
     await db.close()
     throw error
@@ -98,13 +120,15 @@ export async function openRevisionTables<T extends RowMap<T>>(
     const { fields, sql } = table(key)
     const select = async (q: Query) =>
       (await q('SELECT * FROM ' + sql + ' ORDER BY id')).map((row) => decode<K>(row, fields))
-    return query ? select(query) : db.transaction(select, true)
+    return query ? select(query) : joinPluginTransaction(db, select, true)
   }
   function revision(v: unknown) {
     return Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : invalid('缺少有效 expectRevision。')
   }
   async function mutate<K extends keyof T>(
-    key: K, body: Record<string, unknown>, remove = false,
+    key: K,
+    body: Record<string, unknown>,
+    remove = false,
     prepare?: (current: T[K] | undefined) => Record<string, unknown>,
   ) {
     const id = identifier(body.id),
@@ -112,7 +136,7 @@ export async function openRevisionTables<T extends RowMap<T>>(
       { fields, sql } = table(key)
     const cols = Object.values(fields).map((f) => f.column)
     try {
-      return await db.transaction(async (q) => {
+      return await joinPluginTransaction(db, async (q) => {
         let input = body
         if (prepare) {
           const [row] = await q('SELECT * FROM ' + sql + ' WHERE id=?' + (db.remote ? ' FOR UPDATE' : ''), [id])
@@ -156,7 +180,36 @@ export async function openRevisionTables<T extends RowMap<T>>(
   return {
     list,
     mutate,
+    async migrateField<K extends keyof T>(
+      key: K,
+      id: string,
+      rev: number,
+      field: keyof T[K] & string,
+      old: unknown,
+      value: unknown,
+    ) {
+      const { fields, sql } = table(key),
+        f = fields[field]
+      return joinPluginTransaction(
+        db,
+        async (q) =>
+          (
+            await q(
+              'UPDATE ' +
+                sql +
+                ' SET ' +
+                f.column +
+                '=? WHERE id=? AND revision=? AND ' +
+                f.column +
+                '=? RETURNING revision',
+              [f.parse(value), id, rev, f.parse(old)],
+            )
+          ).length > 0,
+      )
+    },
     close: db.close,
+    atomic: <R>(operation: () => Promise<R>) =>
+      joinPluginTransaction(db, (q) => sharePluginTransaction(db, q, operation)),
     snapshot: () =>
       db.transaction(async (q) => {
         const rows = {} as { [K in keyof T]: T[K][] }

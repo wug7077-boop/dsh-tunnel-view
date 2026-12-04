@@ -14,7 +14,7 @@
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
-| 设备联动与来源 | `dsh-tunnel-view/device-linkage`、`device-gateway`、`device-simulator` | 三者仅需 webServer。核心发布 tunnelDeviceDrivers，来源按会话登记。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
+| 设备联动与来源 | `dsh-tunnel-view/data-sources`、`device-linkage`、`device-gateway`、`device-simulator` | 四者仅需 webServer。`data-sources` 发布 tunnelDataSources 并托管采集会话。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，按需接入地形、环境和 DSH 工具服务。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
@@ -389,10 +389,14 @@ RETURNING revision, body
 7. **通过双包公开入口运行实包 E2E。** 在隔离 DSH 实例中安装主包 `dsh-tunnel-view` 和渲染包 `dsh-seedthree-renderer` 的 tarball，使用各自的公开插件入口装配，再经公开 HTTP 接口和浏览器页面验证行为。用例及测试辅助代码禁止导入任一包的私有源码。运行方法见 [实包 E2E 运行指南](../../e2e/README.md)。
 8. **插件目录与入口同源。** [`src/plugin-manager-catalog.ts`](../../src/plugin-manager-catalog.ts) 的 `pluginDirectory` 是插件管理页的单一事实源，由 `check:architecture` 联动校验。目录与主包、渲染包 `exports` 中的插件入口一一对应，契约和静态文件导出不算入口。条目的 `runtimeName`、`required` 与入口源码导出的 `name`、`inject` 逐项同序一致；入口不声明 `inject` 即无必需依赖，`inject` 引用的服务名须是字符串常量。主包入口须登记五层架构表、`publicExports` 与 `moduleId`，渲染包入口须进 `rendererEntries`。`id`、`entry`、`runtimeName` 唯一，`exclusiveWith` 指向目录中的另一个插件且双向对称。校验只读取字面量，不执行源码，遇到其它表达式按违规报告。[联动测试](../../test/architecture.test.js)
 
+### 设备数据源与模拟定义
+
+`dsh-tunnel-view/data-sources` 提供 `tunnelDataSources`，持有两个驱动共用的源台账、物理目录、内存遥测与采集会话。网关与模拟器通过可选注入登记工厂。兼容的来源配置路由委托台账执行行级 CAS，旧表只供升级读取。联动贡献业务引用，缺少贡献时拒绝删除。模拟器的设备与点位定义独立持久化，现场拨动可更新只读输出，平台写点校验访问属性。
+
 ### 设备联动工作台与来源配置
 
 核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
-模拟源和平台网关分别在自己的插件配置项管理来源与修订。网关仅接受凭据引用，读取时遮罩。模拟种子随源持久化，手动注册的调试设备存在于当前模拟会话。
+模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
 
 ## 数据源管理与双向同步插件

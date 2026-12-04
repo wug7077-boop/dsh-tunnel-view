@@ -1,6 +1,17 @@
 import type { LogicalDevice, DeviceEndpoint, DeviceBinding, DeviceRoleMap } from '../device-runtime-contract.js'
 import { deviceProfiles } from '../device-state-rules.js'
-import { field, positive, integer, flag, json, identifier, invalid, record, strings, type TableSpec } from '../revision-table.js'
+import {
+  field,
+  positive,
+  integer,
+  flag,
+  json,
+  identifier,
+  invalid,
+  record,
+  strings,
+  type TableSpec,
+} from '../revision-table.js'
 function choice(options: readonly string[]) {
   return (v: unknown) => (typeof v === 'string' && options.includes(v) ? v : invalid('枚举值无效。'))
 }
@@ -22,7 +33,8 @@ function overrides(v: unknown) {
         {
           moduleKey: o.moduleKey === undefined ? undefined : identifier(o.moduleKey),
           confirmation: confirmation && {
-            moduleKey: identifier(confirmation.moduleKey), sha256: identifier(confirmation.sha256),
+            moduleKey: identifier(confirmation.moduleKey),
+            sha256: identifier(confirmation.sha256),
             moduleRevision: positive(confirmation.moduleRevision),
           },
           pivot: vector(o.pivot, false),
@@ -46,7 +58,7 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
     table: 'dl_devices',
     fields: {
       name: field('name'),
-      profileKey: field('profile_key', choice(Object.keys(deviceProfiles))),
+      profileKey: field('profile_key', (v) => (v == null || v === '' ? '' : identifier(v))),
       enabled: flag,
     },
   },
@@ -54,7 +66,7 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
     table: 'dl_endpoints',
     fields: {
       deviceId: field('device_id'),
-      driverKind: field('driver_kind', choice(['simulator', 'gateway'])),
+      driverKind: field('driver_kind'),
       sourceInstanceId: field('source_instance_id'),
       externalDeviceKey: field('external_device_key'),
       pointMap: json('point_map_json', strings),
@@ -74,10 +86,12 @@ export const linkageTables: Record<keyof LinkageRows, TableSpec> = {
       expectedTypeKey: field('expected_type_key'),
       deviceId: field('device_id'),
       activeEndpointId: field('active_endpoint_id'),
+      pairing: json('pairing_json', (v) => v ?? null),
       roleOverrides: json('role_overrides_json', overrides),
       enabled: flag,
     },
     constraints: ['FOREIGN KEY(active_endpoint_id,device_id) REFERENCES @dl_endpoints(id,device_id)'],
+    additions: { pairing_json: "TEXT NOT NULL DEFAULT 'null'" },
     indexes: [
       'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_business ON @dl_bindings(business_id) WHERE enabled=1',
       'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_device ON @dl_bindings(device_id) WHERE enabled=1',

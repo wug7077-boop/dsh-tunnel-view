@@ -17,6 +17,7 @@ import { EventEmitter } from 'node:events'
 import { SimulatedDeviceAdapter } from '../dist/device-simulator-engine.js'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view/device-linkage'
+import * as dataSources from 'dsh-tunnel-view/data-sources'
 import * as simulator from 'dsh-tunnel-view/device-simulator'
 import * as gateway from 'dsh-tunnel-view/device-gateway'
 import { reduceDevice } from 'dsh-tunnel-view/device-runtime-contract'
@@ -192,6 +193,7 @@ async function fixture(t, options = {}) {
     resolveSecret: (ref) => (ref === 'secret-id' ? 'test-token' : undefined),
     baseDelayMs: 20,
   })
+  const sourceCore = await install(dataSources)
   const core = await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
   async function api(path, method = 'GET', body, status = 200, headers = {}) {
     const response = await fetch(origin + path, {
@@ -235,6 +237,7 @@ async function fixture(t, options = {}) {
     detail,
     ctx,
     core,
+    sourceCore,
     bridge,
     sources,
     routes,
@@ -529,11 +532,11 @@ for (const backend of ['SQLite', 'PostgreSQL'])
       await other.api(sourcePath, 'PUT', { ...masked, expectRevision: 2, secretRef: 'rotated' })
       assert.equal((await f.api(sourcePath, 'PUT', { ...masked, expectRevision: 3 })).revision, 4)
       if (pg) {
-        const { rows } = await pg.database.query('SELECT secret_ref FROM tunnel_view.dg_sources WHERE id=$1', [maskedId])
+        const { rows } = await pg.database.query('SELECT secret_ref FROM tunnel_view.src_instances WHERE source_id=$1', [maskedId])
         assert.equal(rows[0].secret_ref, 'rotated')
       } else {
         const db = new DatabaseSync(config.stateFile, { readOnly: true })
-        try { assert.equal(db.prepare('SELECT secret_ref FROM dg_sources WHERE id=?').get(maskedId).secret_ref, 'rotated') }
+        try { assert.equal(db.prepare('SELECT secret_ref FROM src_instances WHERE source_id=?').get(maskedId).secret_ref, 'rotated') }
         finally { db.close() }
       }
       await f.api(sourcePath, 'DELETE', { id: maskedId, expectRevision: 4 })
@@ -541,7 +544,7 @@ for (const backend of ['SQLite', 'PostgreSQL'])
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate', deviceId: 'D2' }, 409)
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate' }, 409)
       await f.api(base + '/devices', 'DELETE', { id: 'D', expectRevision: 2 }, 409)
-      const names = ['dg_sources', 'dl_bindings', 'dl_devices', 'dl_endpoints', 'dl_role_maps', 'ds_sources']
+      const names = ['dg_sources', 'dl_bindings', 'dl_devices', 'dl_endpoints', 'dl_role_maps', 'ds_sources','sim_devices','sim_points','sim_seed_imports','src_devices','src_instances','src_points']
       if (pg)
         assert.deepEqual(
           (
@@ -870,3 +873,216 @@ test('异常装配保留台账行，重复刷新只查询仍绑定的摆放', as
   }
   assert.deepEqual(reads, [1, 1])
 })
+
+test('统一源目录、四类现场 I/O、绑定引用与用户自定义监测动作', async (t) => {
+  const f = await fixture(t)
+  const sourceApi = '/twin/api/data-sources'
+  const source = { driverKind: 'simulator', sourceId: 'S', name: '物理模拟', enabled: true, expectRevision: 0 }
+  await f.api(sourceApi + '/sources', 'PUT', source)
+  await f.api(sim + '/devices', 'PUT', { sourceId: 'S', deviceId: 'F', name: '空白 PLC', expectRevision: 0 })
+  const address = { driverKind: 'simulator', sourceId: 'S', externalDeviceKey: 'F' }
+  const defs = [
+    { pointKey: 'co', type: 'number', initialValue: 10, unit: 'ppm', fluctuation: { min: 0, max: 20, step: 1 } },
+    { pointKey: 'alarm', type: 'boolean', initialValue: false },
+    { pointKey: 'mode', type: 'enum', enumValues: ['on', 'off'], initialValue: 'off' },
+    { pointKey: 'note', type: 'string', initialValue: '检修', access: 'rw' },
+  ]
+  for (const p of defs) await f.api(sim + '/point-definitions', 'PUT', { ...address, ...p, expectRevision: 0 })
+  const service = f.ctx.get('tunnelDataSources')
+  const catalog = () => f.api(sourceApi + '/points?' + new URLSearchParams(address))
+  assert.equal((await catalog()).length, 4)
+  assert.equal(service.snapshot().length, 1)
+  await assert.rejects(service.writePoint({ ...address, pointKey: 'co' }, 11), { status: 403 })
+  await service.writePoint({ ...address, pointKey: 'note' }, '巡检')
+  await f.api(sim + '/points', 'POST', { ...address, pointKey: 'co', value: 21 })
+  const pointBindings = [
+    {
+      key: 'coPpm',
+      label: '浓度',
+      unit: 'ppm',
+      type: 'number',
+      physicalKey: 'co',
+      map: { kind: 'scale', factor: 2, offset: 1 },
+    },
+    { key: 'alarm', type: 'boolean', physicalKey: 'alarm' },
+  ]
+  for (const [route, row] of [
+    ['devices', { ...device, profileKey: '' }],
+    ['endpoints', endpoint],
+    ['bindings', { ...binding, pointBindings, actionBindings: [] }],
+  ])
+    await f.api(base + '/' + route, 'PUT', row)
+  const state = await f.detail()
+  assert.equal(state.state, 'online')
+  assert.deepEqual(state.actions, [])
+  assert.equal(state.fields[0].value, 43)
+  const card = (await f.api('/twin/api/business-detail-contributions?businessId=I'))[0]
+  assert.equal(card.fields.find((p) => p.label === '浓度').value, '43 ppm')
+  assert.equal((await catalog()).find((p) => p.pointKey === 'co').references[0].businessId, 'I')
+  const stream = await events(f.origin + base + '/stream?view=detail&bindingId=B')
+  t.after(stream.close)
+  await stream.next('snapshot')
+  await f.api(sim + '/points', 'POST', { ...address, points: { co: 31, alarm: true } })
+  assert.equal((await stream.next('patch')).states[0].fields[0].value, 63)
+  stream.close()
+  await f.api(sim + '/point-definitions', 'DELETE', { ...address, pointKey: 'co', expectRevision: 1 }, 409)
+  await f.api(sourceApi + '/sources', 'DELETE', { ...source, expectRevision: 1 }, 409)
+  for (const mode of ['emergency_smoke', 'batch_fault', 'batch_offline', 'normal']) {
+    const [sample] = await f.api(sim + '/scenarios', 'POST', { sourceId: 'S', mode })
+    if (mode === 'batch_fault') assert.equal(sample.points.co.quality, 'bad')
+    if (mode === 'batch_offline') assert.equal(sample.online, false)
+    if (mode === 'emergency_smoke') assert.equal(sample.points.co.value, 150)
+    if (mode === 'normal') assert.equal(sample.points.co.value, 10)
+  }
+  await f.core.dispose()
+  assert.equal((await catalog())[0].referencesAvailable, false)
+  assert.equal(service.snapshot().length, 1)
+  await f.api(sim + '/devices', 'DELETE', { ...address, expectRevision: 1 }, 409)
+  await f.sources.dispose()
+  assert.deepEqual(
+    service.listDrivers().map((d) => d.kind),
+    ['gateway'],
+  )
+  assert.equal((await catalog()).length, 4)
+  await f.api(sourceApi + '/sources', 'PUT', { ...source, expectRevision: 1 }, 503)
+})
+
+test('生产网关配置及原始采集独立于模拟器与联动生命周期', async (t) => {
+  const f = await fixture(t, { bare: true })
+  await f.sources.dispose()
+  await f.core.dispose()
+  const core = f.ctx.get('tunnelDataSources')
+  assert.deepEqual(
+    core.listDrivers().map((d) => d.kind),
+    ['gateway'],
+  )
+  const g = await f.api('/twin/api/data-sources/sources', 'PUT', {
+    driverKind: 'gateway',
+    sourceId: 'physical',
+    name: '现场',
+    enabled: true,
+    expectRevision: 0,
+    driverConfig: {
+      baseUrl: 'https://test.invalid',
+      devices: [
+        {
+          externalDeviceKey: 'PLC',
+          name: '现场设备',
+          points: [{ pointKey: 'V', type: 'number', access: 'ro', unit: 'V' }],
+        },
+      ],
+    },
+    secretRef: 'unused',
+  })
+  assert.equal(g.secretRef, '••••')
+  assert.equal(core.snapshot().length, 1)
+  assert.equal((await core.listDevices('gateway', 'physical'))[0].referencesAvailable, false)
+  assert.equal(
+    (await core.listPoints({ driverKind: 'gateway', sourceId: 'physical', externalDeviceKey: 'PLC' }))[0].unit,
+    'V',
+  )
+  assert.throws(() => core.register('gateway', { open: () => assert.fail('重复采集') }))
+  assert.equal(core.snapshot().length, 1)
+  await f.bridge.dispose()
+  assert.equal(core.snapshot().length, 0)
+  assert.equal((await core.listDevices('gateway', 'physical'))[0].driverAvailable, false)
+})
+
+test('现场数值波动、读写类型约束与延迟回执日志', async (t) => {
+  let clock = 0
+  const engine = new SimulatedDeviceAdapter(() => clock)
+  engine.configure(
+    {
+      externalDeviceKey: 'PLC',
+      name: 'PLC',
+      points: [
+        {
+          pointKey: 'co',
+          type: 'number',
+          initialValue: 0,
+          access: 'ro',
+          unit: 'ppm',
+          fluctuation: { min: 0, max: 2, step: 1 },
+        },
+      ],
+    },
+    true,
+  )
+  for (const value of [1, 2, 0]) {
+    clock++
+    engine.tick()
+    assert.equal(engine.list()[0].points.co.value, value)
+  }
+  const f = await fixture(t)
+  await f.seed()
+  await f.api(sim + '/sources', 'PUT', {
+    ...f.source,
+    expectRevision: 1,
+    scenario: { ...f.source.scenario, receipt: 'delayed', delayMs: 100 },
+  })
+  const sent = await f.api(
+    base + '/commands',
+    'POST',
+    { bindingId: 'B', clientRequestId: 'delayed', fingerprint: (await f.detail()).fingerprint, action: 'stop' },
+    202,
+  )
+  await until(
+    () => f.api(sent.queryUrl),
+    (row) => row.status === 'executed',
+  )
+  const logs = await f.api(sim + '/command-log?sourceId=S')
+  assert.deepEqual(
+    logs.filter((r) => r.commandId === sent.commandId).map((r) => r.phase),
+    ['received', 'accepted', 'success'],
+  )
+  const redirect = await fetch(f.origin + '/twin/device-runtime?businessId=I', { redirect: 'manual' })
+  assert.equal(redirect.status, 302)
+  assert.equal(redirect.headers.get('location'), '/twin/device-linkage?businessId=I')
+  await f.sourceCore.dispose()
+  assert.equal((await f.detail()).state, 'offline')
+  await f.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', points: { rpm: 90 } })
+  await f.api(
+    base + '/commands',
+    'POST',
+    { bindingId: 'B', clientRequestId: 'offline', fingerprint: (await f.detail()).fingerprint, action: 'stop' },
+    409,
+  )
+})
+
+for (const remote of [false, true])
+  test(
+    (remote ? 'PG' : 'SQLite') + ' 旧绑定原位转换一次并保留端点、角色和行修订',
+    { skip: remote && !databaseUrl },
+    async (t) => {
+      const pg = remote ? await postgresFixture(t) : null
+      const dir = await mkdtemp(join(tmpdir(), 'binding-upgrade-'))
+      t.after(() => rm(dir, { recursive: true, force: true }))
+      const storage = pg?.config ?? { stateFile: join(dir, 'domains.db') }
+      const original = await fixture(t, { storage })
+      await original.seed()
+      await original.ctx.fiber.dispose()
+      const sql = 'ALTER TABLE ' + (pg ? 'tunnel_view.' : '') + 'dl_bindings DROP COLUMN pairing_json'
+      if (pg) await pg.database.query(sql)
+      else {
+        const db = new DatabaseSync(storage.stateFile)
+        try {
+          db.exec(sql)
+        } finally {
+          db.close()
+        }
+      }
+      let first
+      for (let pass = 0; pass < 2; pass++) {
+        const next = await fixture(t, { storage: pg && pass ? await pg.runtimeConfig() : storage })
+        const [row] = await next.api(base + '/bindings')
+        assert.equal(row.revision, 1)
+        assert.equal(row.activeEndpointId, 'E')
+        assert.ok(row.pointBindings.some((p) => p.key === 'rpm' && p.requiredForState))
+        assert.ok(row.actionBindings.some((a) => a.action === 'rotate'))
+        assert.equal((await next.api(base + '/role-maps'))[0].revision, 1)
+        if (pass) assert.deepEqual(row, first)
+        first = row
+        await next.ctx.fiber.dispose()
+      }
+    },
+  )

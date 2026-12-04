@@ -7,17 +7,15 @@ import { HttpDomainError } from '../domain-error.js'
 import type { LinkageRows } from './store.js'
 import type { RevisionTables } from '../revision-table.js'
 import {
-  reduceDevice,
-  deviceProfiles,
-  type DeviceDriverFactory,
+  type DataSources,
   type DeviceSample,
-  type DeviceDrivers,
   type DriverKind,
   type DriverMessage,
   type DriverSession,
   type ProfileKey,
 } from '../device-runtime-contract.js'
 import { resolvePlan, type Plan } from './scene/plan.js'
+import { legacyPairing, pairing, reducePairing, type Pairing } from '../device-binding-rules.js'
 import { commandBook } from './commands.js'
 
 interface Binding {
@@ -31,6 +29,8 @@ interface Binding {
   activeEndpointId: string
   externalDeviceKey: string
   sourceInstanceId: string
+  pairing: Pairing
+  legacy: boolean
   pointMap: Record<string, string>
   commandMap: Record<string, string>
   fingerprint: string
@@ -46,7 +46,7 @@ interface Active {
   seq: number
 }
 export type LiveState = Binding &
-  ReturnType<typeof reduceDevice> & { points: DeviceSample['points']; sampleAt: number | null; asOf: number }
+  ReturnType<typeof reducePairing> & { points: DeviceSample['points']; sampleAt: number | null; asOf: number }
 export interface RuntimeEvent {
   type: 'patch' | 'reset' | 'removed'
   states: LiveState[]
@@ -62,8 +62,8 @@ export function createRuntime(
   timeout: number,
   log: (message: string) => void,
 ) {
-  const bootId = randomUUID(),
-    factories = new Map<DriverKind, DeviceDriverFactory>()
+  const bootId = randomUUID()
+  let sources: DataSources | undefined
   const bindings = new Map<string, Binding>(),
     sessions = new Map<string, Active>(),
     states = new Map<string, LiveState>()
@@ -79,14 +79,14 @@ export function createRuntime(
     for (const fn of listeners) fn(event)
   }
   function controlFingerprint(binding: Binding) {
-    const revision = factories.get(binding.sourceMode)?.sourceRevision?.(binding.sourceInstanceId)
-    return createHash('sha256').update(JSON.stringify([
-      binding.fingerprint, revision, sessions.get(binding.id)?.sessionEpoch,
-    ])).digest('hex')
+    const revision = sessions.get(binding.id)?.sessionEpoch
+    return createHash('sha256')
+      .update(JSON.stringify([binding.fingerprint, revision, sessions.get(binding.id)?.sessionEpoch]))
+      .digest('hex')
   }
   function derive(binding: Binding, broadcast: boolean, force = false) {
     const sample = sessions.get(binding.id)?.sample
-    const reduced = reduceDevice(binding.profileKey, sample, performance.now(), binding.pointMap, ttl)
+    const reduced = reducePairing(binding.pairing, sample, performance.now(), ttl, binding.profileKey, binding.legacy)
     const next = {
       ...binding,
       ...reduced,
@@ -100,6 +100,7 @@ export function createRuntime(
       !force &&
       old &&
       old.state === next.state &&
+      JSON.stringify(old.fields) === JSON.stringify(next.fields) &&
       old.fingerprint === next.fingerprint &&
       old.diagnostic === next.diagnostic &&
       old.placementId === next.placementId &&
@@ -119,11 +120,10 @@ export function createRuntime(
   }
   function open(binding: Binding) {
     if (binding.diagnostic !== 'bound' || sessions.has(binding.id)) return
-    const factory = factories.get(binding.sourceMode)
-    if (!factory) return
+    if (!sources) return
     const active: Active = { sessionEpoch: bootId + ':' + ++generation, seq: -1 }
     sessions.set(binding.id, active)
-    const knownPoints = new Set([...Object.keys(deviceProfiles[binding.profileKey].points), ...Object.values(binding.pointMap)])
+    const knownPoints = new Set(binding.pairing.pointBindings.map((p) => p.physicalKey))
     function receive(event: DriverMessage) {
       if (
         sessions.get(binding.id) !== active ||
@@ -152,7 +152,9 @@ export function createRuntime(
         active.seq = event.seq
         const now = performance.now()
         const patch = Object.fromEntries(
-          Object.entries(event.points).filter(([key]) => knownPoints.has(key)).map(([key, point]) => [key, { ...point, receivedAt: now }]),
+          Object.entries(event.points)
+            .filter(([key]) => knownPoints.has(key))
+            .map(([key, point]) => [key, { ...point, receivedAt: point.receivedAt ?? now }]),
         )
         active.sample = {
           profileKey: binding.profileKey,
@@ -166,7 +168,7 @@ export function createRuntime(
       derive(current, true, true)
     }
     try {
-      active.session = factory.open({ ...binding, sessionEpoch: active.sessionEpoch }, receive)
+      active.session = sources.watch(binding.sourceMode, { ...binding, sessionEpoch: active.sessionEpoch }, receive)
     } catch {
       revoke(binding.id)
       log('活动端点不可用 ' + binding.id)
@@ -181,29 +183,48 @@ export function createRuntime(
         derive(binding, true, true)
       }
   }
-  const drivers: DeviceDrivers = {
-    register(kind, factory) {
-      if (factories.has(kind)) throw new Error('重复驱动')
-      factories.set(kind, factory)
-      reconnect(kind)
-      return () => {
-        factories.delete(kind)
-        if (!stopped) reconnect(kind)
+  function attach(service: DataSources) {
+    sources = service
+    const off = service.subscribe((e) => {
+      if (e.type === 'reset') reconnect(e.kind, e.sourceId)
+    })
+    const unref = service.registerReferenceContributor({
+      busy: commands.sourceBusy,
+      async list() {
+        const all = await db.snapshot()
+        return all.bindings.flatMap((b) => {
+          const e = all.endpoints.find((e) => e.id === b.activeEndpointId)
+          return e
+            ? [
+                {
+                  driverKind: e.driverKind,
+                  sourceId: e.sourceInstanceId,
+                  externalDeviceKey: e.externalDeviceKey,
+                  pointKeys: (
+                    b.pairing ??
+                    legacyPairing(all.devices.find((d) => d.id === b.deviceId)?.profileKey ?? '', e.pointMap)
+                  ).pointBindings.map((p) => p.physicalKey),
+                  businessId: b.businessId,
+                  bindingId: b.id,
+                },
+              ]
+            : []
+        })
+      },
+    })
+    for (const b of bindings.values()) {
+      open(b)
+      derive(b, true, true)
+    }
+    return () => {
+      off()
+      unref()
+      sources = undefined
+      for (const b of bindings.values()) {
+        revoke(b.id)
+        derive(b, true, true)
       }
-    },
-    changeSource(kind, id, change) {
-      writing++
-      return serial(async () => {
-        try {
-          if (commands.sourceBusy(kind, id)) throw new HttpDomainError(409, '存在在途指令。')
-          const result = await change()
-          reconnect(kind, id)
-          return result
-        } finally {
-          writing--
-        }
-      })
-    },
+    }
   }
   async function reload() {
     const all = await db.snapshot(),
@@ -248,13 +269,36 @@ export function createRuntime(
         placement?.metaModelId ??
         (instance?.businessType.kind === 'meta-model' ? instance.businessType.metaModelId : undefined)
       const maps = all['role-maps'].filter((m) => m.metaModelId === metaId && m.actionPreset === device.profileKey)
+      const endpointStamp = JSON.stringify([device.profileKey, endpoint.id, endpoint.revision])
+      let pairs = row.pairing
+      if (
+        !pairs ||
+        (pairs.legacyEndpoint &&
+          (pairs.legacyEndpoint !== endpointStamp || pairs.pointBindings.some((p) => p.needsReview)))
+      ) {
+        const directory = await sources?.listPoints({
+          driverKind: endpoint.driverKind,
+          sourceId: endpoint.sourceInstanceId,
+          externalDeviceKey: endpoint.externalDeviceKey,
+        })
+        pairs = { ...legacyPairing(device.profileKey, endpoint.pointMap, directory), legacyEndpoint: endpointStamp }
+        if (JSON.stringify(pairs) !== JSON.stringify(row.pairing))
+          await db.migrateField('bindings', row.id, row.revision, 'pairing', row.pairing, pairs)
+      }
       const plan = resolvePlan(
         device.profileKey,
         modules?.find((m) => m.metaModelId === metaId),
         maps,
         row.roleOverrides,
+        !pairs.legacyEndpoint ? pairs.actionBindings.map((a) => a.role) : undefined,
       )
-      const sessionKey = JSON.stringify([device.id, device.profileKey, endpoint.id, endpoint.revision])
+      const sessionKey = JSON.stringify([
+        device.id,
+        device.profileKey,
+        endpoint.id,
+        endpoint.revision,
+        pairs.pointBindings,
+      ])
       const fingerprint = createHash('sha256')
         .update(JSON.stringify([row.revision, device.revision, sessionKey, maps.map((m) => [m.id, m.revision]), plan]))
         .digest('hex')
@@ -271,6 +315,8 @@ export function createRuntime(
         activeEndpointId: endpoint.id,
         sourceInstanceId: endpoint.sourceInstanceId,
         externalDeviceKey: endpoint.externalDeviceKey,
+        pairing: pairs,
+        legacy: Boolean(pairs.legacyEndpoint),
         pointMap: endpoint.pointMap,
         commandMap: endpoint.commandMap,
         sessionKey,
@@ -321,10 +367,56 @@ export function createRuntime(
           )
         )
           throw new HttpDomainError(409, '存在在途指令。')
-        const row = await db.mutate(key, body, remove)
+        const save = async () => {
+          if (key !== 'bindings' || remove) return db.mutate(key, body, remove)
+          const old = (await db.list('bindings')).find((b) => b.id === body.id)
+          if ((old?.revision ?? 0) !== body.expectRevision) throw new HttpDomainError(409, '绑定修订已变更。')
+          const config =
+            body.pointBindings !== undefined || body.actionBindings !== undefined
+              ? pairing(
+                  body.pointBindings ?? old?.pairing?.pointBindings ?? [],
+                  body.actionBindings ?? old?.pairing?.actionBindings ?? [],
+                )
+              : old?.pairing
+          if (config && !config.legacyEndpoint) {
+            const endpoint = (await db.list('endpoints')).find((e) => e.id === body.activeEndpointId)
+            if (!sources || !endpoint) throw new HttpDomainError(409, '物理目录不可用。')
+            const defs = await sources.listPoints({
+              driverKind: endpoint.driverKind,
+              sourceId: endpoint.sourceInstanceId,
+              externalDeviceKey: endpoint.externalDeviceKey,
+            })
+            for (const p of config.pointBindings) {
+              const def = defs.find((d) => d.pointKey === p.physicalKey && !d.retired),
+                map = p.map
+              if (
+                !def ||
+                (map?.kind === 'scale'
+                  ? def.type !== 'number'
+                  : map?.kind === 'enum'
+                    ? def.type !== 'enum' || def.enumValues?.some((v) => !Object.hasOwn(map.values, v))
+                    : def.type !== p.type)
+              )
+                throw new HttpDomainError(400, '物理点位缺失或类型与映射不匹配。')
+            }
+          }
+          return db.mutate(key, { ...body, pairing: config ?? null })
+        }
+        const target =
+          key === 'bindings' && !remove
+            ? (await db.list('endpoints')).find((e) => e.id === body.activeEndpointId)
+            : key === 'endpoints' && !remove
+              ? { driverKind: String(body.driverKind), sourceInstanceId: String(body.sourceInstanceId) }
+              : undefined
+        const row =
+          target && sources
+            ? await sources.guardReferences(target.driverKind, target.sourceInstanceId, save)
+            : await save()
         log((remove ? '移除' : '保存') + ' ' + key + ' ' + row.id + ' r' + row.revision)
         await reload()
-        return row
+        return key === 'bindings'
+          ? { ...row, ...(row as import('../device-runtime-contract.js').DeviceBinding).pairing }
+          : row
       } finally {
         writing--
       }
@@ -332,7 +424,7 @@ export function createRuntime(
   }
   return {
     bootId,
-    drivers,
+    attach,
     refresh: () => serial(reload),
     mutate,
     snapshot: () => [...states.values()],
@@ -345,7 +437,15 @@ export function createRuntime(
         const binding = bindings.get(id),
           active = sessions.get(id)
         if (!binding) throw new HttpDomainError(404, '绑定不存在。')
-        return { ...binding, fingerprint: controlFingerprint(binding), bindingId: id, sessionEpoch: active?.sessionEpoch ?? '', session: active?.session }
+        if (sources?.changing(binding.sourceMode, binding.sourceInstanceId))
+          throw new HttpDomainError(409, '配置正在更新。')
+        return {
+          ...binding,
+          fingerprint: controlFingerprint(binding),
+          bindingId: id,
+          sessionEpoch: active?.sessionEpoch ?? '',
+          session: active?.session,
+        }
       })
     },
     getCommand: commands.get,

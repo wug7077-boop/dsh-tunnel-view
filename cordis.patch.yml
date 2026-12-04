@@ -11,6 +11,8 @@
       name: dsh-tunnel-view/storage-profiles
     - id: tunnel-dictionaries
       name: dsh-tunnel-view/dictionaries
+    - id: tunnel-data-sources
+      name: dsh-tunnel-view/data-sources
     - id: tunnel-device-linkage
       name: dsh-tunnel-view/device-linkage
     - id: tunnel-device-gateway

@@ -1,3 +1,4 @@
+import { deviceTemplate } from '../device-state-rules.js'
 import { randomUUID } from 'node:crypto'
 import { HttpDomainError } from '../domain-error.js'
 import { identifier } from '../revision-table.js'
@@ -37,8 +38,7 @@ export function commandBook(
   function reserveCapacity() {
     if (records.size < capacity) return
     const oldest = terminal.entries().next().value
-    if (!oldest || oldest[1].expires > now())
-      throw new HttpDomainError(503, '命令幂等表繁忙，请稍后重试。')
+    if (!oldest || oldest[1].expires > now()) throw new HttpDomainError(503, '命令幂等表繁忙，请稍后重试。')
     const [id, { key }] = oldest
     terminal.delete(id)
     records.delete(id)
@@ -71,8 +71,7 @@ export function commandBook(
     busy,
     disconnect,
     sourceBusy(kind: DriverKind, sourceId: string) {
-      for (const command of pending.values())
-        if (command.kind === kind && command.sourceId === sourceId) return true
+      for (const command of pending.values()) if (command.kind === kind && command.sourceId === sourceId) return true
       return false
     },
     submit(input: Record<string, unknown>, resolve: (bindingId: string) => CommandTarget) {
@@ -98,7 +97,8 @@ export function commandBook(
       )
         throw new HttpDomainError(409, '绑定、配置指纹、端点或设备忙状态不允许控制。')
       if (
-        !(deviceProfiles[target.profileKey].actions as readonly string[]).includes(action) ||
+        !Object.hasOwn(deviceProfiles, target.profileKey) ||
+        !(deviceTemplate(target.profileKey)!.actions as readonly string[]).includes(action) ||
         (target.profileKey !== 'jet_fan' && rpm !== undefined)
       )
         throw new HttpDomainError(400, '该设备不支持此指令。')
