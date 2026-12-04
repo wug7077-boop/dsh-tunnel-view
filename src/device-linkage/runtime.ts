@@ -190,6 +190,9 @@ export function createRuntime(
     })
     const unref = service.registerReferenceContributor({
       busy: commands.sourceBusy,
+      async referencingEndpoints(kind, id) {
+        return (await db.list('endpoints')).filter(e => e.driverKind === kind && e.sourceInstanceId === id)
+      },
       async list() {
         const all = await db.snapshot()
         return all.bindings.flatMap((b) => {

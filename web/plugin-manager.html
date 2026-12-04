@@ -52,9 +52,13 @@
         <div class="plugin-detail-title">
           <h1 id="plugin-detail-heading" tabindex="-1">插件详情</h1>
           <span id="plugin-detail-state" class="plugin-badge" hidden></span>
+          <span id="plugin-detail-ephemeral" class="plugin-ephemeral" hidden>临时生效 · 重启按 Profile 还原</span>
         </div>
         <code id="plugin-detail-entry" class="plugin-entry"></code>
         <p id="plugin-detail-summary" class="plugin-summary"></p>
+        <div class="plugin-detail-actions">
+          <button id="plugin-detail-toggle" class="btn" type="button" data-control-kind="button" hidden></button>
+        </div>
       </header>
       <div id="plugin-detail-tabs" class="plugin-detail-tabs" role="tablist" aria-label="插件详情" hidden>
         <button class="btn" type="button" role="tab" id="plugin-tab-topology" aria-controls="plugin-panel-topology" data-tab="topology" aria-selected="true">架构拓扑</button>
@@ -106,7 +110,7 @@
             <div class="plugin-diagnostic-tools">
               <label for="plugin-event-level">级别</label>
               <select id="plugin-event-level" data-control-kind="input">
-                <option value="">全部</option><option value="debug">调试</option><option value="warn">告警</option><option value="error">故障</option>
+                <option value="">全部</option><option value="debug">调试</option><option value="info">信息</option><option value="warn">告警</option><option value="error">故障</option>
               </select>
               <button id="plugin-diagnostic-refresh" class="btn" type="button">手动刷新</button>
               <button id="plugin-diagnostic-clear" class="btn" type="button" aria-describedby="plugin-events-note">清空</button>
@@ -122,7 +126,8 @@
   <template id="plugin-card">
     <article class="panel plugin-card">
       <header class="plugin-card-head">
-        <div><h3><a class="plugin-card-link" data-plugin-location></a></h3><code class="plugin-entry"></code></div>
+        <div><h3><a class="plugin-card-link" data-plugin-location></a></h3><code class="plugin-entry"></code>
+          <span class="plugin-ephemeral" hidden>临时生效 · 重启按 Profile 还原</span></div>
         <span class="plugin-badge"></span>
       </header>
       <p class="plugin-meta"><span class="plugin-layer"></span><span class="plugin-package"></span></p>

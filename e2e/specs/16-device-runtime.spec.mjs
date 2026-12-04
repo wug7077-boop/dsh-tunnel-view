@@ -26,7 +26,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     must(await call(base, path, { method, body }), path === api + '/commands' ? 202 : 200, path).body
   for (const plugin of ['data-sources', 'device-linkage', 'device-gateway', 'device-simulator'])
     await request('/twin/api/plugins/' + plugin + '/enable', 'POST')
-  const { instanceId } = await placeDevice(base, 'E2E Lane')
+  const { instanceId, metaId } = await placeDevice(base, 'E2E Lane')
   const work = await context.newPage()
   await configureSources(work, base)
   await work.goto(base + '/twin/device-linkage?businessId=' + instanceId)
@@ -37,6 +37,15 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await markCanvases(page)
   await makeEndpoint(work, 'lane', 'lane_indicator')
   let lastCommandId
+  await expect(work.getByRole('link', { name: '在大屏中聚焦查看 ↗' })).toHaveAttribute(
+    'href',
+    '/twin/scene-overview?focusPlacement=' + instanceId,
+  )
+  // 仍被引用的设备与端点在界面上说明原因并禁用删除。
+  await expect(work.getByRole('button', { name: '删除设备', exact: true })).toBeDisabled()
+  await expect(work.getByRole('button', { name: '删除端点', exact: true })).toBeDisabled()
+  await expect(work.getByText('设备仍有 1 个端点，删除前需先删除这些端点。')).toBeVisible()
+  await expect(work.getByText('端点仍被 1 个绑定引用，删除前需先解绑。')).toBeVisible()
   for (const [action, channel] of [
     ['green_arrow', 1],
     ['red_cross', 0],
@@ -84,6 +93,25 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await recordShot(info, 'simulator-execution-log', await consolePage.screenshot())
   await consolePage.close()
   await makeEndpoint(work, 'fan', 'jet_fan')
+  // 端点表单按设备档案列出映射行并与高级 JSON 同步；保存后回读，再还原为空映射。
+  const fanPointMap = async () =>
+    (await request(api + '/endpoints')).data.find((row) => row.id === 'fan').pointMap
+  for (const [typed, loaded, saved] of [
+    ['fan_rpm', '', { rpm: 'fan_rpm' }],
+    ['', 'fan_rpm', {}],
+  ]) {
+    await work.getByRole('button', { name: '编辑端点', exact: true }).click()
+    const form = work.getByRole('form', { name: '编辑端点' })
+    await expect(form.getByRole('group', { name: '逻辑点位映射' }).locator('input')).toHaveCount(4)
+    await expect(form.getByRole('group', { name: '动作映射' }).locator('input')).toHaveCount(3)
+    const rpm = form.getByLabel('rpm → 物理点位', { exact: true })
+    await expect(rpm).toHaveValue(loaded)
+    await rpm.fill(typed)
+    await expect(form.getByLabel('点位映射 JSON')).toHaveValue(typed ? /"rpm": "fan_rpm"/ : '{}')
+    await form.getByRole('button', { name: '保存端点' }).click()
+    await expect(form).toHaveCount(0)
+    expect(await fanPointMap()).toEqual(saved)
+  }
   await work.getByText('查看继承与配置单台覆写').click()
   await work
     .getByLabel('单台角色覆写 JSON')
@@ -136,6 +164,15 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   const manager = await context.newPage()
   await manager.goto(base + '/twin/plugins')
   manager.on('dialog', (dialog) => dialog.accept())
+  // 单独留一页持续订阅，用于核对插件停用再启用后无需刷新即可自动恢复。
+  const watch = await context.newPage()
+  await watch.goto(base + '/twin/device-linkage?businessId=' + instanceId)
+  await expect(watch.locator('.band .state')).toHaveText('已停机')
+  // 该页的聚焦发现已读完后才停用插件，停用期间本页不再发出已移除接口的请求。
+  await expect(watch.getByRole('link', { name: '在大屏中聚焦查看 ↗' })).toHaveAttribute(
+    'href',
+    '/twin/scene-overview?focusPlacement=' + instanceId,
+  )
   const layout = page.waitForResponse((res) => res.url().includes('/twin/api/formal-scene?layout='))
   await manager.getByRole('button', { name: '停用 设备联动', exact: true }).click()
   const fresh = await (await layout).json()
@@ -146,7 +183,48 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await assembly.getByRole('button', { name: '保存状态' }).click()
   await expect(assembly.getByText('例行检修中', { exact: true })).toBeVisible()
   await expect(assembly.locator('#admin-menu a[href="/twin/device-linkage"]')).toHaveCount(0)
+  // 停用期间持续打开的联动页提示连接中断，并说明停用原因。
+  const notice = watch.locator('article.hero p.notice')
+  await expect(notice).toHaveText('设备联动已停用')
+  await expect(watch.locator('.band .state')).toHaveText('连接中断')
   await manager.getByRole('button', { name: '启用 设备联动', exact: true }).click()
   await expect(card).toContainText('已停机', { timeout: 15000 })
   await expect(assembly.locator('#admin-menu a[href="/twin/device-linkage"]')).toHaveCount(1)
+  // 插件恢复后该页无需刷新，按 5s→15s 低频探测自动重新订阅。
+  await expect(notice).toHaveCount(0, { timeout: 25000 })
+  await expect(watch.locator('.band .state')).toHaveText('已停机')
+  // 关闭恢复观察页，释放其占用的 2 条 SSE，避免双联动页加大屏占满 HTTP/1.1 同源 6 连接上限。
+  await watch.close()
+  must(await call(base, '/twin/api/formal-scene/layouts', {
+    method: 'POST',
+    body: { id: 'e2e-focus', name: 'E2E 聚焦布局', gridTemplate: 'single', slots: [{ containerId: 'scene-s0' }] },
+  }), 200, '新建正式布局')
+  await request('/twin/api/meta-models/' + metaId + '/modules', 'PUT', {
+    expectModules: [],
+    modules: [{ moduleKey: 'blade', name: '叶轮网格', revision: 1, meshNodeIds: [] }],
+  })
+  await work.goto(base + '/twin/device-linkage?businessId=' + instanceId)
+  await expect(work.getByRole('link', { name: '在大屏中聚焦查看 ↗' })).toHaveAttribute(
+    'href',
+    '/twin/scene?layout=e2e-focus&focusPlacement=' + instanceId,
+  )
+  // 3D 口径只统计已绑定设备；未绑定实例的「未验证」芯片为 0。
+  await expect(work.locator('#overview').getByRole('button', { name: /^未验证\s/ })).toHaveText('未验证 0')
+  // 元模型角色映射在本页新建：角色取档案的自由角色，模块取当前发布的模块。
+  await work.getByText('查看继承与配置单台覆写').click()
+  await work.getByRole('button', { name: '新建角色映射', exact: true }).click()
+  const roleForm = work.getByRole('form', { name: '新建角色映射' })
+  await roleForm.getByLabel('模块').selectOption('blade')
+  await roleForm.getByRole('button', { name: '保存角色映射' }).click()
+  await expect(work.getByText('已保存角色映射。')).toBeVisible()
+  await expect(work.getByRole('button', { name: '编辑 rotor 映射' })).toBeVisible()
+  expect((await request(api + '/role-maps')).data).toHaveLength(1)
+  // 界面禁用之外由后端引用保护兜底：删除仍被绑定引用的端点返回 409，端点保留。
+  const fan = (await request(api + '/endpoints')).data.find((row) => row.id === 'fan')
+  must(
+    await call(base, api + '/endpoints', { method: 'DELETE', body: { id: 'fan', expectRevision: fan.revision } }),
+    409,
+    '删除被绑定引用的端点',
+  )
+  expect((await request(api + '/endpoints')).data.some((row) => row.id === 'fan')).toBe(true)
 })

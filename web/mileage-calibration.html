@@ -12,9 +12,10 @@
   {{admin-menu}}
   <main class="line-workspace calibration-workspace" data-surface="layout">
     <header class="page-head calibration-head">
-      <div><div class="crumb">{{admin-route}}</div><h1>里程标定查看</h1>
-        <p>调整坐标与工程桩号的对应关系，试算对段布局和诊断的影响。</p></div>
+      <div><div class="crumb">{{admin-route}}</div><h1>里程标定管理</h1>
+        <p>维护坐标与工程桩号的标定，试算对段布局和诊断的影响。</p></div>
       <div class="line-context"><span id="config-source" class="source-label">正在加载…</span>
+        <span id="config-meta" class="config-meta" hidden></span>
         <nav aria-label="线路联查" class="related-lines" hidden>
           <a href="/twin/segment-layout">段布局查看</a><a href="/twin/line-diagnostics">线路诊断</a><a href="/twin/line-query">桩号查询</a>
         </nav>
@@ -30,7 +31,7 @@
           <fieldset id="calibration-fields" class="calibration-fields">
             <legend class="visually-hidden">坐标与桩号</legend>
             <label>标定轴<select name="axis" data-control-kind="input"><option value="x">X 轴</option><option value="y">Y 轴</option><option value="z" selected>Z 轴</option></select></label>
-            <label>递增方向<select name="increasesToward" data-control-kind="input"><option value="positive">正方向</option><option value="negative" selected>负方向</option></select></label>
+            <label>递增方向<select name="increasesToward" data-control-kind="input"><option value="positive" selected>正方向</option><option value="negative">负方向</option></select></label>
             <label>原点坐标（m）<input name="originAxisValue" data-control-kind="input" type="number" step="any" required></label>
             <label>起算桩号（m）<input name="originChainage" data-control-kind="input" type="number" step="any" required><output id="station-label"></output></label>
             <label>标定来源<select name="source" data-control-kind="input"><option value="design">设计</option><option value="as-built">竣工</option><option value="surveyed">实测</option><option value="derived-arc">推导弧长</option></select></label>
@@ -41,10 +42,25 @@
             <button class="btn" type="button" id="preview-calibration">试算预览</button>
             <button class="btn" type="submit" id="save-calibration" data-variant="primary">保存标定</button>
             <button class="btn" type="button" id="restore-calibration" disabled>恢复快照默认</button>
+            <button class="btn" type="button" id="reset-draft" disabled>还原草稿</button>
           </div>
         </form>
         <p id="calibration-status" class="notice" role="status" aria-live="polite"></p>
         <button class="btn" type="button" id="reload-calibration" hidden>重新加载最新配置</button>
+        <div id="conflict-compare" class="compare-block" hidden>
+          <h3>服务端最新配置与本机草稿</h3>
+          <table class="comparison" aria-label="服务端最新配置与本机草稿对照">
+            <thead><tr><th scope="col">参数</th><th scope="col">服务端最新</th><th scope="col">本机草稿</th></tr></thead>
+            <tbody id="conflict-rows"></tbody>
+          </table>
+        </div>
+        <details id="baseline-compare" class="compare-block" hidden>
+          <summary>快照基线参数对照（snapshotBaseline）</summary>
+          <table class="comparison" aria-label="当前生效与快照基线对照">
+            <thead><tr><th scope="col">参数</th><th scope="col">当前生效</th><th scope="col">快照基线</th></tr></thead>
+            <tbody id="baseline-rows"></tbody>
+          </table>
+        </details>
       </section>
       <section class="panel impact-panel" data-surface="card" aria-labelledby="impact-heading">
         <div class="impact-heading"><h2 id="impact-heading">试算与影响预览</h2><span>当前生效 → 草稿</span></div>

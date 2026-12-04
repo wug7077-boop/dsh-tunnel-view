@@ -348,7 +348,6 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       if (!factory || !adapter) throw unavailable()
       const id = identifier(input.sourceId ?? input.id)
       const result = await service.changeSource(kind, id, async () => {
-        if (remove) await service.assertUnreferenced({ driverKind: kind, sourceId: id })
         const row = (await store.save(kind, input, adapter, remove))!
         try {
           await configure(factory, row, remove)
@@ -359,7 +358,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
         }
         log('源配置变更 ' + kind + ' ' + id)
         return mask(row)
-      })
+      }, remove)
       await service.refreshDirectory(kind, id)
       return result
     },
@@ -383,8 +382,16 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
         }
       }
     },
+    async referencingEndpoints(kind, id) {
+      return (await Promise.all([...contributors].map(c => c.referencingEndpoints?.(kind, id) ?? []))).flat()
+    },
     async assertUnreferenced(address) {
       if (!contributors.size) throw new HttpDomainError(409, '引用信息不可用。')
+      if (address.driverKind && address.sourceId && !address.externalDeviceKey) {
+        const endpoints = await service.referencingEndpoints(address.driverKind, address.sourceId)
+        if (endpoints.length) throw new HttpDomainError(409,
+          '该数据源仍被端点引用：' + endpoints.map(e => e.id).join('、') + '，请先解绑或更换端点数据源。')
+      }
       if (
         (await references()).some(
           (r) =>
@@ -404,12 +411,13 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       }
     },
     changing: (kind, id) => locks.has(JSON.stringify([kind, id])),
-    async changeSource(kind, id, change) {
+    async changeSource(kind, id, change, remove = false) {
       return guardSource(kind, id, async () => {
         if (
           [...sessions.values()].some(s => (s.pending || s.writing) && s.raw.driverKind === kind && s.raw.sourceId === id) ||
           [...contributors].some(c => c.busy(kind, id))
         ) throw new HttpDomainError(409, '配置更新或指令执行中。')
+        if (remove) await service.assertUnreferenced({ driverKind: kind, sourceId: id })
         const result = await change()
         reset(kind, id)
         return result

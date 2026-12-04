@@ -18,6 +18,11 @@ const firstPhrase = '帮我看看左线 ZK8+009 附近'
 const secondPhrase = '用编号 86102 那段'
 const overlapName = '重叠桩号聚焦'
 const controlName = '选中右线第一段'
+/** 工作台宿主的对象目录替身：两条工程段，用于验证候选输入的搜索补全。 */
+const targetObjects = [
+  { name: 'ZK8_000-010', ref: 'segment:86101', kind: 'segment', path: '右线 / ZK8' },
+  { name: 'ZK8_008-022', ref: 'segment:86102', kind: 'segment', path: '右线 / ZK8' },
+]
 const tab = (page, name) => page.getByRole('tab', { name, exact: true })
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const caseRow = (page, name) => page.locator('#case-rows article').filter({ has: page.getByRole('heading', { name, exact: true }) })
@@ -108,6 +113,9 @@ test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版�
   const homes = [state.hosts.a, workbench, runner, empty].map(host => resolve(host.profileDir, '../..'))
   expect(new Set(homes).size).toBe(homes.length)
   await record(info, '会话宿主隔离目录', homes)
+  // 实包宿主未装配工程对象服务，/targets 恒为空；用路由替身提供对象目录，以验证候选输入的搜索补全。
+  await page.route('**' + api + '/targets', route => route.fulfill({
+    json: { code: 0, message: 'ok', data: { objects: targetObjects } } }))
   await page.setViewportSize(narrow)
   await page.goto(path)
   const catalog = await get(workbench.origin, '/catalog')
@@ -132,27 +140,52 @@ test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版�
   await menu.click()
   await newCase(page)
   await page.getByLabel('用例名称').fill(overlapName)
+  // 切换能力联动默认动作；第 1 轮不能选确认候选。
+  await page.locator('#case-capability').selectOption('select')
+  await expect(field(page, 1, 'action')).toHaveValue('select')
   await page.locator('#case-capability').selectOption('focus')
+  await expect(field(page, 1, 'action')).toHaveValue('focus')
+  // 选项被 label 包裹时 toBeDisabled 会重定向到整个下拉框，这里直接断言选项自身的 disabled 属性。
+  await expect(field(page, 1, 'action').locator('option[value="confirm"]')).toHaveJSProperty('disabled', true)
   await field(page, 1, 'phrase').fill(firstPhrase)
   await field(page, 1, 'action').selectOption('focus')
   await field(page, 1, 'target').fill('ZK8+009')
   await field(page, 1, 'page').selectOption('work')
   await field(page, 1, 'slot').selectOption('screen-a')
   await field(page, 1, 'outcome').selectOption('ambiguous')
+  // 候选补全：输入片段后只列出匹配对象，点选后写入标准对象身份。
+  await field(page, 1, 'candidates').fill('86102')
+  const chip = page.locator('[data-round="0"] .db-target-chip')
+  await expect(chip).toHaveCount(1)
+  await expect(chip).toHaveAttribute('data-ref', 'segment:86102')
+  await chip.click()
+  await expect(field(page, 1, 'candidates')).toHaveValue('segment:86102')
   await field(page, 1, 'candidates').fill('segment:86101、segment:86102')
   await page.locator('[data-action="add-round"]').click()
   await expect(page.getByLabel('用例名称')).toHaveValue(overlapName)
+  // 上一轮列出候选时，新一轮默认承接确认；确认轮的下一轮不能再确认。
+  await expect(field(page, 2, 'action')).toHaveValue('confirm')
   await field(page, 2, 'phrase').fill(secondPhrase)
   await field(page, 2, 'action').selectOption('confirm')
   await field(page, 2, 'target').fill('segment:86102')
   await field(page, 2, 'expected').fill('segment:86102')
   await expect(field(page, 2, 'slot')).toBeHidden()
+  await page.locator('[data-action="add-round"]').click()
+  await expect(field(page, 3, 'action').locator('option[value="confirm"]')).toHaveJSProperty('disabled', true)
+  await expect(field(page, 3, 'action')).toHaveValue('focus')
+  await page.locator('[data-action="remove-round"][data-index="2"]').click()
+  await expect(page.locator('[data-round]')).toHaveCount(2)
   await tab(prototype, '测试用例').click()
   await prototype.locator('[data-action="edit-case"][data-id="overlap"]').click()
   await captureDesign(info, '逐轮录入', page, prototype, {
     packed: ['[data-round="0"] [data-field="action"]', '[data-round="0"] [data-field="target"]'],
     'open-design': ['#rounds select[data-field="action"]', '#rounds select[data-field="target"]'],
   }, { stackOnNarrow: false })
+  // 对象身份不是 <kind>:<id> 时拦截保存并给出格式提示。
+  await field(page, 2, 'expected').fill('86102')
+  await button(page, '保存草稿').click()
+  await expect(page.locator('#notice')).toContainText('第 2 轮的对象身份须使用 <kind>:<id> 格式')
+  await field(page, 2, 'expected').fill('segment:86102')
   await button(page, '保存草稿').click()
   const row = caseRow(page, overlapName)
   await expect(row).toContainText('未入组')
@@ -171,9 +204,19 @@ test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版�
   await expect(row).toBeVisible()
   await button(row, '加入回归集').click()
   await expect(row).toContainText('已入组 v1')
+  // 筛选态下回归集按钮仍可运行，并标明不受筛选影响的全量条数。
+  await expect(button(page, '运行全部回归集（共 1 条）')).toBeEnabled()
 
   await button(row, '编辑').click()
   await field(page, 2, 'expected').fill('segment:86101')
+  // 脏保护：有未保存改动时切 Tab 或点返回都要确认，取消后留在编辑器。
+  page.once('dialog', dialog => dialog.dismiss())
+  await tab(page, '能力目录').click()
+  await expect(page.locator('#case-editor')).toBeVisible()
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.getByRole('button', { name: '返回用例列表', exact: true }).click()
+  await expect(page.locator('#case-editor')).toBeVisible()
+  await expect(field(page, 2, 'expected')).toHaveValue('segment:86101')
   await button(page, '保存草稿').click()
   await expect(row).toContainText('v2')
   await expect(row).toContainText('已入组 v1')
@@ -257,12 +300,87 @@ test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版�
   await record(info, '批次与失败项复跑', { suite, retry, comparison: await get(workbench.origin, `/runs/${retry.id}/compare?caseId=${caseId}`) })
   await recordShot(info, '390x844-失败项复跑比较', await page.screenshot({ fullPage: true }))
 
+  // 基线下拉可指定任意更早的同用例运行。
+  const baseline = page.getByLabel('对比基线运行')
+  await expect(baseline).toHaveValue('')
+  await baseline.selectOption(String(second.id))
+  await expect(button(page, '比较所选运行')).toBeEnabled()
+  await button(page, '比较所选运行').click()
+  await expect(comparison).toContainText(runTitle(second) + ' · v1')
+  await expect(comparison).not.toContainText(runTitle(suite) + ' · v1')
+  await expect(button(page, '比较所选运行')).toBeEnabled()
+  const picked = await get(workbench.origin, `/runs/${retry.id}/compare?caseId=${caseId}&baselineRunId=${second.id}`)
+  expect([picked.previous.runId, picked.current.runId]).toEqual([second.id, retry.id])
+  await record(info, '指定基线对比', picked)
+
   // 从历史重新载入，核对结果独立于当前草稿和当前选择。
   await page.reload()
   await tab(page, '运行记录').click()
   await page.locator(`[data-action="choose-run"][data-id="${first.id}"]`).click()
   await expect(report).toContainText(overlapName + ' · v1')
   expect(await get(workbench.origin, '/runs/' + first.id)).toEqual({ run: first })
+
+  // 版本回滚：v3 试跑通过并入组后，把回归集切回 v1。
+  await tab(page, '测试用例').click()
+  await button(row, '编辑').click()
+  await field(page, 2, 'expected').fill('segment:86102')
+  await button(page, '保存草稿').click()
+  await expect(row).toContainText('v3')
+  const third = await clickRun(page, button(row, '试跑 v3'), `/cases/${caseId}/versions/3/run`)
+  assertOverlap(third, 3)
+  await tab(page, '测试用例').click()
+  await button(row, '加入回归集').click()
+  await expect(row).toContainText('已入组 v3')
+  await button(row, '编辑').click()
+  const history = page.locator('#version-history details[data-version="1"]')
+  await expect(history.locator('summary')).toContainText('试跑通过')
+  await history.locator('summary').click()
+  await button(history, '将回归集切回 v1').click()
+  await expect(history.locator('summary')).toContainText('回归集')
+  await page.getByRole('button', { name: '返回用例列表', exact: true }).click()
+  await expect(row).toContainText('已入组 v1')
+  const rolledBack = (await get(workbench.origin, '/cases')).cases.find(item => item.id === caseId)
+  expect(rolledBack).toMatchObject({ revision: 3, suiteRevision: 1, archived: false })
+
+  // 生命周期：有运行记录的用例不能物理删除，入组时不能归档；归档后默认隐藏、不能入组，可恢复。
+  const rowById = page.locator(`#case-rows article[data-case="${caseId}"]`)
+  await expect(button(row, '删除草稿')).toHaveCount(0)
+  await expect(button(row, '归档')).toBeDisabled()
+  page.once('dialog', dialog => dialog.accept())
+  await button(row, '移出回归集').click()
+  await expect(row).toContainText('未入组')
+  await expect(button(row, '删除草稿')).toHaveCount(0)
+  page.once('dialog', dialog => dialog.accept())
+  await button(row, '归档').click()
+  await expect(rowById).toHaveCount(0)
+  await expect(page.locator('#suite-summary')).toHaveText('1 条用例 · 回归集 1 条')
+  const caseIds = suffix => get(workbench.origin, '/cases' + suffix).then(data => data.cases.map(item => item.id).sort((a, b) => a - b))
+  expect(await caseIds('')).toEqual([controlId])
+  expect(await caseIds('?archived=1')).toEqual([caseId, controlId].sort((a, b) => a - b))
+  await button(page, '显示已归档').click()
+  await expect(rowById).toContainText('已归档')
+  await expect(button(rowById, '加入回归集')).toHaveCount(0)
+  page.once('dialog', dialog => dialog.accept())
+  await button(rowById, '取消归档').click()
+  await expect(rowById).not.toContainText('已归档')
+  await expect(button(rowById, '试跑 v3')).toBeEnabled()
+
+  // 从未运行且未入组的草稿可以物理删除。
+  const draftName = '从未运行的草稿'
+  await newCase(page)
+  await page.getByLabel('用例名称').fill(draftName)
+  await field(page, 1, 'phrase').fill('看看这一段')
+  await field(page, 1, 'target').fill('segment:86102')
+  await field(page, 1, 'expected').fill('segment:86102')
+  await button(page, '保存草稿').click()
+  const draft = caseRow(page, draftName)
+  await expect(draft).toContainText('还没有运行记录')
+  page.once('dialog', dialog => dialog.accept())
+  await button(draft, '删除草稿').click()
+  await expect(draft).toHaveCount(0)
+  const remaining = await caseIds('?archived=1')
+  expect(remaining).toEqual([caseId, controlId].sort((a, b) => a - b))
+  await record(info, '版本回滚与生命周期', { third, rolledBack, remaining })
 })
 
 test.describe('仅工作台 profile', () => {

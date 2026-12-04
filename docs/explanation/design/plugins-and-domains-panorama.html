@@ -369,7 +369,7 @@
       <span class="badge">dsh-tunnel-view · 架构全景（插件、服务与业务域依赖）</span>
       <h1>插件、服务与业务域依赖全景图</h1>
       <p class="subtitle">
-        与 <code>non-plugin-modules-panorama.html</code>（服务端 L0～L2 + 前端/视口底座）和 <code>scripts-and-testing-panorama.html</code>（脚本与测试体系）配套，补齐整个仓库 2 个 npm 包、19 个 DSH 插件、17+4 份公共契约、25 个 Cordis 服务、15 个 L3 业务域 + 2 个 L4 组合入口、33 张 PostgreSQL 独立表与 10 条 BroadcastChannel / 3 条 SSE 的依赖全景。点击拓扑节点或依赖矩阵单元格可查看精确契约、服务名与离线降级语义。
+        与 <code>non-plugin-modules-panorama.html</code>（服务端 L0～L2 + 前端/视口底座）和 <code>scripts-and-testing-panorama.html</code>（脚本与测试体系）配套，补齐整个仓库 2 个 npm 包、19 个 DSH 插件、公开与内部契约、Cordis 服务、L3 业务域与 L4 组合入口、PostgreSQL 独立表、BroadcastChannel 和 SSE 的依赖全景。点击拓扑节点或依赖矩阵单元格可查看精确契约、服务名与离线降级语义。
       </p>
       <div class="kpis" id="kpi-strip"></div>
     </header>
@@ -378,7 +378,7 @@
     <section class="card">
       <div class="card-head">
         <h2>一、全仓插件与业务域协作拓扑</h2>
-        <span class="hint">点击左侧任意插件或渲染包节点查看详情；L3 同层 15 个业务域严禁横向导入，跨插件仅经 L1 契约与 Cordis 服务协作</span>
+        <span class="hint">点击左侧任意插件或渲染包节点查看详情；L3 同层业务域严禁横向导入，跨插件仅经 L1 契约与 Cordis 服务协作</span>
       </div>
       <div class="split-grid">
         <div class="svg-wrap">
@@ -514,7 +514,7 @@
 
             <!-- L2 根作用域六张登记表 + L1/L0 底座 -->
             <rect x="14" y="510" width="732" height="90" rx="8" fill="#f0f9ff" stroke="#7dd3fc" />
-            <text x="26" y="528" font-size="11" font-weight="700" fill="#0369a1">L2 根作用域六张跨插件登记表 + L1 公开契约（18+4）+ L0 纯领域（8）（详见 non-plugin-modules-panorama.html）</text>
+            <text x="26" y="528" font-size="11" font-weight="700" fill="#0369a1">L2 根作用域六张跨插件登记表 + L1 公开及内部契约+ L0 纯领域（8）（详见 non-plugin-modules-panorama.html）</text>
             <rect x="26" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
             <text x="34" y="552" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelWorkspaceShell（5 菜单组）</text>
             <rect x="264" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
@@ -594,8 +594,8 @@
       <div class="toolbar" id="inventory-tabs">
         <button class="tab-btn active" data-tab="all">全部</button>
         <button class="tab-btn" data-tab="plugins">19 个 DSH 插件</button>
-        <button class="tab-btn" data-tab="contracts">17+4 公共契约</button>
-        <button class="tab-btn" data-tab="services">25 个 Cordis 服务</button>
+        <button class="tab-btn" data-tab="contracts">公开及内部契约</button>
+        <button class="tab-btn" data-tab="services">Cordis 服务</button>
         <button class="tab-btn" data-tab="layers">L3 15 域 + L4 模块</button>
         <button class="tab-btn" data-tab="storage">存储库表（33 PG 表）</button>
         <button class="tab-btn" data-tab="comms">通信总线（10 BC · 3 SSE · 工具）</button>
@@ -682,7 +682,7 @@
         "registries": ["tunnelWorkspaceShell", "tunnelBusinessDetailContributions (托管业务详情卡片路由)"], "guards": ["dictionaries.subscribe (字典变更触发业务事件流)"],
         "pages": ["/twin/meta-models", "/twin/models", "/twin/tags", "/twin/assembly-management", "/twin/models#/mesh-manager"],
         "api": ["/twin/api/meta-models", "/twin/api/models", "/twin/api/model-versions", "/twin/api/tags", "/twin/api/spaces", "/twin/api/engineering-objects", "/twin/api/business-objects", "/twin/api/assembly-groupings"],
-        "storage": "PG tunnel_view.catalog (单行JSONB+咨询锁) / business_instances / business_types / business_placement_types / assembly_groupings + MinIO",
+        "storage": "PG tunnel_view.catalog (单行JSONB+咨询锁) / business_instances / business_types / business_placement_types / business_retired_instances / assembly_groupings + MinIO",
         "channels": ["SSE /twin/api/business-objects/events"],
         "l3Domains": ["L3:assets"],
         "summary": "管理元模型、模型版本、Mesh、空间树、摆放、工程对象、装配分组与业务实例，并托管业务详情扩展卡片聚合。"
@@ -778,7 +778,7 @@
         "layer": "可选", "multiInstance": false,
         "required": ["webServer"], "optional": ["tunnelDataSources"],
         "services": [],
-        "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 simulator 驱动工厂"],
+        "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDataSources 注册 simulator 驱动工厂"],
         "pages": ["/twin/device-simulator"], "api": ["/twin/api/device-simulator"],
         "storage": "SQLite / PG tunnel_view.ds_sources (经 L2 revision-table)",
         "channels": [],
@@ -790,7 +790,7 @@
         "layer": "可选", "multiInstance": false,
         "required": ["webServer"], "optional": ["tunnelDataSources"],
         "services": [],
-        "registries": ["tunnelPluginDetails (脱敏凭据配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 gateway 驱动工厂"],
+        "registries": ["tunnelPluginDetails (脱敏凭据配置面板)"], "guards": ["向 tunnelDataSources 注册 gateway 驱动工厂"],
         "pages": [], "api": ["/twin/api/device-gateway"],
         "storage": "SQLite / PG tunnel_view.dg_sources (经 L2 revision-table)",
         "channels": [],
@@ -1093,7 +1093,7 @@
       { "name": "tunnelTerrain", "kind": "业务服务", "provider": "terrain", "note": "地形容器解析、发布清单与删除守卫" },
       { "name": "tunnelImageAdjustments", "kind": "业务服务", "provider": "image-adjustments", "note": "画质 SMAA/Bloom 只读快照" },
       { "name":"tunnelDataSources", "kind":"业务服务", "provider":"data-sources", "note":"物理目录、原始样本、指令与绑定引用" },
-      { "name": "tunnelDeviceDrivers", "kind": "业务服务", "provider": "data-sources", "note": "兼容设备驱动工厂注册与源配置串行切换服务" },
+      { "name": "tunnelDeviceDrivers", "kind": "业务服务", "provider": "data-sources", "note": "统一源服务的兼容入口，支持驱动注册、源配置串行切换和端点引用查询" },
       { "name": "tunnelViewportInteraction", "kind": "业务服务", "provider": "viewport-interaction", "note": "拾取/聚焦策略只读快照" },
       { "name": "tunnelSceneVegetation", "kind": "业务服务", "provider": "vegetation", "note": "按模型版本或容器代次解析植被绑定" },
       { "name": "tunnelDialogueWorkbench", "kind": "业务服务", "provider": "dialogue-workbench", "note": "会话用例、回归集与运行证据" },
@@ -1141,7 +1141,7 @@
     "storageTables": [
       { "domain": "core (里程标定)", "driver": "SQLite / PostgreSQL", "tables": ["mileage_calibrations"], "note": "按线路 ID 覆写快照标定，带修订乐观锁" },
       { "domain": "assets (资产目录)", "driver": "JSON / PostgreSQL + MinIO", "tables": ["catalog"], "note": "id=1 单行 JSONB + 咨询锁 (20261123, 4178)，顶级字段冻结" },
-      { "domain": "assets (业务与装配分组)", "driver": "JSON / PostgreSQL", "tables": ["business_instances", "business_types", "business_placement_types", "assembly_groupings"], "note": "独立行级修订乐观锁，与 catalog 写锁解耦" },
+      { "domain": "assets (业务与装配分组)", "driver": "JSON / PostgreSQL", "tables": ["business_instances", "business_types", "business_placement_types", "business_retired_instances", "assembly_groupings"], "note": "独立行级修订乐观锁，与 catalog 写锁解耦；retired 记显式删除的业务实例墓碑" },
       { "domain": "formal-scene", "driver": "SQLite / PostgreSQL", "tables": ["scene_containers", "scene_layouts", "scene_directory_state"], "note": "容器代次与墓碑清理状态" },
       { "domain": "environment", "driver": "SQLite / PostgreSQL", "tables": ["environment_instances", "environment_container_bindings", "environment_binding_versions", "environment_binding_directory", "environment_migrations", "environment_stage_sources", "environment_pending_formal"], "note": "PG 咨询锁 (20261202, 88) + 离线舞台来源登记" },
       { "domain": "terrain", "driver": "SQLite+本地 / PG+MinIO", "tables": ["terrain_models", "terrain_versions", "terrain_instances", "terrain_container_bindings"], "note": "对象键 terrain/<uuid>.glb" },

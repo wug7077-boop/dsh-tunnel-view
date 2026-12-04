@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path'
 import { readBaseline, readSceneModel, record, VerificationError, type SceneBaseline } from './scene-baseline.js'
 import { openPluginStorage } from './plugin-storage.js'
 import { environmentService } from './scene-environment-contract.js'
-import { checkedCatalog, loadStageCatalog, stageCatalogService, stageSelection, type SceneStageCatalogReader, type SceneStageConfig, type StageCatalog } from './scene-stage-catalog.js'
+import { assertLayoutSlotsEnabled, checkedCatalog, layoutsReferencing, loadStageCatalog, stageCatalogService, stageSelection, type SceneStageCatalogReader, type SceneStageConfig, type StageCatalog } from './scene-stage-catalog.js'
 import { readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
 import { replaceSceneJson, serializeSceneWrite } from './scene-config-write.js'
 
@@ -112,8 +112,18 @@ export function registerSceneStage(ctx: Context, config?: SceneStageConfig, veri
         if (!container && input.kind !== 'layout') throw new VerificationError(400, '场景配置类型无效。')
         const key = container ? 'containers' : 'layouts'
         if (!current[key].some(item => item.id === next.id)) throw new VerificationError(404, '找不到待保存的场景配置。')
+        if (container && next.enabled === false) {
+          const layouts = layoutsReferencing(current, String(next.id))
+          if (layouts.length) {
+            throw new VerificationError(409,
+              `容器仍被验证布局引用：${layouts.map(row => row.name).join('、')}；请先更换这些布局中引用它的槽位。`)
+          }
+        }
         const value = checkedCatalog({ ...current, revision: current.revision + 1,
           [key]: current[key].map(item => item.id === next.id ? next : item) })
+        if (!container) {
+          assertLayoutSlotsEnabled({ ...value, layouts: value.layouts.filter(item => item.id === next.id) })
+        }
         await replaceSceneJson(file, value)
         return { ...value, editable: true }
       }))

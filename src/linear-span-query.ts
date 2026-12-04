@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { registerProtectedResource } from './web-resource.js'
 import { lookupChainage, parseChainageExpression } from './chainage.js'
 import { normalizeCalibration } from './mileage.js'
-import { projectLinearSpans } from './linear-span.js'
+import { projectLinearSpans, type ProjectLinearSpanInput } from './linear-span.js'
 export type { LineDirectoryEntry, TunnelLineSnapshots } from './line-snapshots-contract.js'
 
 const queryPaths = {
@@ -20,6 +20,12 @@ function reply(status: number, message: string, data: unknown = null): Response 
     { code: status === 200 ? 0 : status, data, message },
     { status, headers: { 'cache-control': 'no-store' } },
   )
+}
+
+/** 工程段名优先取布局域段名，其次取里程标定段名，缺省回退内部段编号。 */
+function segmentName(snapshot: ProjectLinearSpanInput, tagId: number): string {
+  const name = snapshot.segmentNames?.get(tagId) ?? snapshot.mileage?.names.get(tagId)
+  return name?.trim() || `段 #${tagId}`
 }
 
 function integerParam(params: URLSearchParams, key: string): number | null {
@@ -92,21 +98,23 @@ export function registerLinearSpanQuery(ctx: Context, kind: keyof typeof queryPa
     if (tagId !== null) {
       const span = line.spans.find(entry => entry.tagId === tagId)
       if (!span) return reply(404, `线路 #${lineTagId} 未找到段 #${tagId}`)
-      const name = snapshot.segmentNames?.get(tagId) ?? snapshot.mileage?.names.get(tagId)
       return reply(200, 'ok', {
         lineTagId,
-        name: name?.trim() || `段 #${tagId}`,
+        name: segmentName(snapshot, tagId),
         ...span,
         length: line.lengths[tagId] ?? null,
         revision: line.revision,
       })
     }
-    if (chainage === null) return reply(200, 'ok', line)
+    if (chainage === null) {
+      return reply(200, 'ok', { ...line, spans: line.spans.map(span => ({ ...span, name: segmentName(snapshot, span.tagId) })) })
+    }
 
     const { ready, data } = lookupChainage(line, chainage)
+    const hits = data.hits.map(hit => ({ ...hit, name: segmentName(snapshot, hit.tagId) }))
     if (!ready) return reply(422, '线路没有可用的段里程')
-    if (data.hits.length === 0) return reply(404, '桩号未命中任何段', data)
-    if (data.hits.length > 1) return reply(409, '桩号命中多个段', data)
-    return reply(200, 'ok', data)
+    if (hits.length === 0) return reply(404, '桩号未命中任何段', { ...data, hits })
+    if (hits.length > 1) return reply(409, '桩号命中多个段', { ...data, hits })
+    return reply(200, 'ok', { ...data, hits })
   })
 }

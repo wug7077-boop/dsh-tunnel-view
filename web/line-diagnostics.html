@@ -14,24 +14,35 @@
     <header class="page-head page-heading">
       <div class="crumb">{{admin-route}}</div>
       <h1>线路诊断</h1>
-      <p>查看布局冲突和里程告警。</p>
+      <p>查看全线健康状况、布局冲突和里程告警，并下钻到具体段。</p>
     </header>
     <section class="panel base-card" data-surface="card" aria-labelledby="diagnostic-heading">
       <h2 id="diagnostic-heading">线路检查</h2>
-      <div class="query-field layout-line">
-        <label for="diagnostic-line">线路</label>
-        <select id="diagnostic-line" class="select" data-control-kind="input" disabled></select>
+      <div id="line-overview" class="line-overview" hidden>
+        <span id="line-overview-text" class="line-overview-text"></span>
+        <div id="line-buttons" class="line-buttons" role="group" aria-label="切换线路"></div>
+      </div>
+      <div class="diagnostic-controls">
+        <div class="query-field layout-line">
+          <label for="diagnostic-line">线路</label>
+          <select id="diagnostic-line" class="select" data-control-kind="input" disabled></select>
+        </div>
+        <button id="recheck" class="btn" type="button" data-variant="secondary" data-control-kind="button">重新检查</button>
       </div>
       <p id="diagnostic-status" class="notice" role="status" aria-live="polite">正在加载线路…</p>
     </section>
     <div class="result-grid">
       <section id="conflict-panel" class="panel base-card" data-surface="card" data-tone="danger" aria-labelledby="conflict-heading" hidden>
         <h2 id="conflict-heading">布局冲突</h2>
-        <ul id="diagnostic-conflicts" class="diagnostic-list"></ul>
+        <div id="diagnostic-conflicts" class="diagnostic-groups"></div>
       </section>
       <section id="warning-panel" class="panel base-card" data-surface="card" data-tone="warning" aria-labelledby="warning-heading" hidden>
         <h2 id="warning-heading">线路告警</h2>
-        <ul id="diagnostic-warnings" class="diagnostic-list"></ul>
+        <div id="bend-config" class="bend-config" hidden>
+          <h3>弯曲配置（只读排查）</h3>
+          <p id="bend-config-text"></p>
+        </div>
+        <div id="diagnostic-warnings" class="diagnostic-groups"></div>
       </section>
     </div>
   </main>

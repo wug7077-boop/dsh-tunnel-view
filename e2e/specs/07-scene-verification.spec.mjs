@@ -15,8 +15,14 @@ const focusSteps = ['layout-ready', 'model-mounted', 'focus-requested', 'focus-l
 const viewport = page => page.locator('#scene-viewport')
 const runCanvas = page => viewport(page).locator('canvas')
 const traceStep = (page, step) => page.locator(`#scene-events [data-step="${step}"]`)
+const timelineSteps = page => page.locator('#scene-events li').evaluateAll(nodes => nodes.map(node => node.dataset.step))
 const responseFor = (page, path, method) => page.waitForResponse(response =>
   new URL(response.url()).pathname === path && response.request().method() === method)
+/** 顶部验证目标的选项：专用验证基线，加上各布局槽位引用的启用容器。 */
+const targetLabels = catalog => ['专用验证基线', ...catalog.layouts.flatMap(layout => layout.slots.flatMap(slot => {
+  const container = catalog.containers.find(row => row.id === slot.containerId)
+  return container?.enabled ? [`${container.name}（${layout.name} · ${slot.id}）`] : []
+}))]
 
 async function startRun(page) {
   const pending = responseFor(page, runsPath, 'POST')
@@ -73,6 +79,11 @@ test('专用验证呈现合成 GLB，聚焦后保存完整轨迹 @packed @smoke 
   await expect(viewport(page)).toHaveAttribute('data-instance-id', run.id)
   const firstFrame = await modelFrame(runCanvas(page))
 
+  // 通过后环境定格；先在运行中解绑，再验证聚焦与终态锁定。
+  await page.getByRole('button', { name: '解绑环境' }).click()
+  await expect(traceStep(page, 'environment')).toContainText('环境已解绑')
+  const unbound = await modelFrame(runCanvas(page))
+  expect(unbound).toMatchObject({ shadow: { receiverDrawn: false }, sky: false, cloud: { count: 0 } })
   await page.getByRole('button', { name: '聚焦模型' }).click()
   await expect(traceStep(page, 'focus-landed')).toContainText('完整入镜')
   const history = await savedRun(page, run.id)
@@ -80,23 +91,33 @@ test('专用验证呈现合成 GLB，聚焦后保存完整轨迹 @packed @smoke 
   expect(history.events.map(row => row.step)).toEqual(focusSteps)
   expect(history.events[2].requestId).toEqual(expect.any(String))
   expect(history.events[3].requestId).toBe(history.events[2].requestId)
-
-  // 解绑后画布只绘制模型，隐藏画布的对照图用于确认模型实际可见。
-  await page.getByRole('button', { name: '解绑环境' }).click()
-  await expect(traceStep(page, 'environment')).toContainText('环境已解绑')
+  await expect(page.getByRole('button', { name: '解绑环境' })).toBeDisabled()
+  await expect(page.locator('#scene-identities')).toContainText('生效环境')
+  await expect(page.locator('#scene-identities')).toContainText('环境覆盖')
+  await expect(page.getByLabel('运行状态')).toBeVisible()
+  await expect(page.getByLabel('目标容器')).toBeVisible()
+  // 轨迹按时间戳合并事件与环境回执；顶部验证目标列出专用基线与各布局槽位引用的启用容器。
+  expect(await timelineSteps(page)).toEqual(['layout-ready', 'model-mounted', 'environment', 'focus-requested', 'focus-landed'])
+  const stage = await (await page.request.get(stageApi)).json()
+  await expect(page.locator('#scene-target')).toHaveValue('dedicated')
+  expect(await page.locator('#scene-target option').allInnerTexts()).toEqual(targetLabels(stage))
   const focused = await modelFrame(runCanvas(page))
   expect(focused).toMatchObject({ shadow: { receiverDrawn: false }, sky: false, cloud: { count: 0 } })
   const rendered = await viewport(page).screenshot()
   const backdrop = await viewport(page).screenshot({ style: '#scene-viewport canvas { visibility: hidden }' })
   const visiblePixels = await pixelDiff(browser, rendered, backdrop)
   await recordShot(testInfo, '聚焦后的模型', rendered)
-  await record(testInfo, '首帧和聚焦回执', { firstFrame, focused, visiblePixels, history })
+  await record(testInfo, '首帧和聚焦回执', { firstFrame, unbound, focused, visiblePixels, history })
   expect(visiblePixels.count).toBeGreaterThan(100)
 })
 
 test('验证视口在原画布应用阴影、雾、体积云和太阳染色并保存回执 @packed @webgl', async ({ page, browser }, testInfo) => {
   await page.goto(verificationPage)
   const run = await startRun(page)
+  // 预设下拉旁可就地刷新，不必整页重载。
+  const refreshed = responseFor(page, `${verificationApi}/presets`, 'GET')
+  await page.getByRole('button', { name: '刷新预设' }).click()
+  expect((await refreshed).status()).toBe(200)
   const canvas = runCanvas(page)
   const initial = await modelFrame(canvas)
   expect(initial.shadow).toMatchObject({ enabled: true, receiverDrawn: true })
@@ -148,6 +169,31 @@ test('验证视口在原画布应用阴影、雾、体积云和太阳染色并�
   } finally {
     await original.dispose()
   }
+  await page.getByRole('button', { name: '结束验证' }).click()
+  await expect(traceStep(page, 'cancelled')).toContainText('用户手动结束本次验证。')
+  await expect(page.getByRole('button', { name: '解绑环境' })).toBeDisabled()
+  expect(await timelineSteps(page)).toEqual(['layout-ready', 'model-mounted', ...Array(applied).fill('environment'), 'cancelled'])
+  expect((await savedRun(page, run.id)).status).toBe('cancelled')
+
+  // 历史记录可按状态筛选；回看旧记录时提示视口仍为当前运行，回到当前运行后清除筛选。
+  const history = page.locator('#scene-history')
+  const status = page.locator('#scene-history-status')
+  await expect(history.locator('option')).toHaveCount(2)
+  await status.selectOption('failed')
+  await expect(history).toBeDisabled()
+  await expect(page.locator('#scene-summary')).toHaveText('没有符合筛选条件的验证记录。')
+  await status.selectOption('passed')
+  await expect(history.locator('option')).toHaveCount(1)
+  const banners = page.locator('[data-review-banner]')
+  await expect(banners.first()).toBeVisible()
+  await expect(banners.last()).toBeVisible()
+  await expect(page.locator('#scene-summary')).toContainText('历史记录 · 正常模型 · 通过')
+  await banners.first().getByRole('button', { name: '回到当前运行' }).click()
+  await expect(banners.first()).toBeHidden()
+  await expect(banners.last()).toBeHidden()
+  await expect(status).toHaveValue('')
+  await expect(history).toHaveValue(run.id)
+  await expect(page.locator('#scene-summary')).toHaveText(`本页运行 · 正常模型 · 已取消 · ${run.baseline.container.name}`)
 })
 
 const slot = (page, id) => page.locator(`[data-stage-slot="${id}"]`)
@@ -229,21 +275,48 @@ test('多格大屏保留右格最新选择，并可从第三格发起验证 @pac
   await expect(page.locator('.stage-viewport canvas')).toHaveCount(3)
   await recordShot(testInfo, '三格场景大屏', await page.screenshot())
   await third.getByRole('link', { name: '验证', exact: true }).click()
-  await expect(page.getByRole('heading', { name: /^大屏容器/ })).toContainText('隧道断面')
+  await expect(page.getByRole('heading', { name: /^验证大屏容器/ })).toContainText('隧道断面')
   const run = await startRun(page)
   expect(run.baseline.slot).toEqual({ id: 'screen-c', containerId: sectionId })
   expect(run.baseline.container.id).toBe(sectionId)
   await expect(viewport(page)).toHaveAttribute('data-instance-id', run.id)
   await modelFrame(runCanvas(page))
+
+  // 顶部切换验证目标后，新运行沿用所选槽位；上一条未结束的运行记为已取消，而不是失败。
+  const stage = await (await page.request.get(stageApi)).json()
+  const overview = stage.containers.find(row => row.id === 'tunnel-overview')
+  await expect(page.locator('#scene-target')).toHaveValue(`stage:${sectionId}:triple:screen-c`)
+  await page.locator('#scene-target').selectOption(`stage:${overview.id}:dual:screen-a`)
+  await expect(page.getByRole('heading', { name: /^验证大屏容器/ })).toContainText(overview.name)
+  const switched = await startRun(page)
+  expect(switched.baseline).toMatchObject({ container: { id: overview.id }, slot: { id: 'screen-a', containerId: overview.id } })
+  await expect(viewport(page)).toHaveAttribute('data-instance-id', switched.id)
+  const restarted = await savedRun(page, run.id)
+  expect(restarted.status).toBe('cancelled')
+  expect(restarted.events.at(-1)).toMatchObject({ step: 'cancelled', detail: '用户重新开始验证，本次运行已结束。' })
+  await modelFrame(runCanvas(page))
   await page.getByRole('button', { name: '聚焦模型' }).click()
   await expect(traceStep(page, 'focus-landed')).toContainText('完整入镜')
-  await record(testInfo, '右格切换和三格验证', { leftBefore, leftAfter, rightBefore, rightAfter, cancelled, triple, run: await savedRun(page, run.id) })
+  await record(testInfo, '右格切换和三格验证', {
+    leftBefore, leftAfter, rightBefore, rightAfter, cancelled, triple, restarted, switched: await savedRun(page, switched.id),
+  })
 })
 
 test('已停用的验证容器仍保护所引用的预设，解除引用后可删除 @packed', async ({ page, baseURL }, testInfo) => {
   const readStage = async () => must(await call(baseURL, stageApi), 200, '读取场景目录').body
-  const original = (await readStage()).containers.find(row => row.id === sectionId)
+  const initial = await readStage()
+  const original = initial.containers.find(row => row.id === sectionId)
   expect(original).toBeDefined()
+  const layout = initial.layouts.find(row => row.slots.some(slot => slot.containerId === sectionId))
+  expect(layout, '引用验证容器的布局').toBeDefined()
+  const spare = initial.containers.find(row => row.enabled && row.id !== sectionId)
+  expect(spare).toBeDefined()
+  // 布局槽位不能引用停用容器，先把断面容器从布局里换出，再验证停用后的预设引用保护。
+  const unlinked = { ...layout, slots: layout.slots.map(slot =>
+    slot.containerId === sectionId ? { ...slot, containerId: spare.id } : slot) }
+  must(await call(baseURL, `${stageApi}/save`, { method: 'POST', body: {
+    kind: 'layout', value: unlinked, expectRevision: initial.revision,
+  } }), 200, '先解除验证布局引用')
   const catalog = must(await call(baseURL, presetsApi), 200, '读取预设目录').body
   const source = catalog.presets.find(row => row.id === catalog.defaultId)
   expect(source).toBeDefined()
@@ -255,11 +328,20 @@ test('已停用的验证容器仍保护所引用的预设，解除引用后可�
   const query = new URLSearchParams({ id: preset.id })
   const presetPage = `/twin/environment-presets?${query}`
   const restore = async () => {
-    const { containers, revision } = await readStage()
-    if (containers.find(row => row.id === sectionId)?.presetId !== preset.id) return
-    must(await call(baseURL, `${stageApi}/save`, { method: 'POST', body: {
-      kind: 'container', value: original, expectRevision: revision,
-    } }), 200, '恢复验证容器')
+    const current = await readStage()
+    const container = current.containers.find(row => row.id === sectionId)
+    if (container && !container.enabled) {
+      must(await call(baseURL, `${stageApi}/save`, { method: 'POST', body: {
+        kind: 'container', value: { ...container, enabled: true, presetId: original.presetId }, expectRevision: current.revision,
+      } }), 200, '恢复验证容器')
+    }
+    const after = await readStage()
+    const saved = after.layouts.find(row => row.id === layout.id)
+    if (saved && !saved.slots.some(slot => slot.containerId === sectionId)) {
+      must(await call(baseURL, `${stageApi}/save`, { method: 'POST', body: {
+        kind: 'layout', value: layout, expectRevision: after.revision,
+      } }), 200, '恢复验证布局')
+    }
   }
 
   let deleted = false
@@ -323,7 +405,10 @@ test('在验证页换绑双格布局，重新读取后可打开对应大屏 @pac
     await page.locator('#container-name').fill('未保存的验证容器名')
     const saving = responseFor(page, stageApi + '/save', 'POST')
     await page.locator('#container-layout-save').click()
-    expect((await saving).status()).toBe(200)
+    const saved = await saving
+    expect(saved.status()).toBe(200)
+    // 底部保存验证布局后，顶部验证目标列表随之刷新。
+    await expect.poll(() => page.locator('#scene-target option').allInnerTexts()).toEqual(targetLabels(await saved.json()))
     await expect(page.locator('#container-name')).toHaveValue('未保存的验证容器名')
     await page.reload()
     await choice.selectOption(original.id)

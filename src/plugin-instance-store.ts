@@ -102,11 +102,22 @@ export async function openPluginInstanceStore<T extends Input>(db: PluginStorage
       const [row] = await q(`SELECT i.name,b.enabled FROM ${bindings} b JOIN ${instances} i ON i.id=b.instance_id WHERE b.container_id=?`, [id])
       return row ? String(row.name) + (row.enabled ? '' : '（已停用）') : null
     }, true),
-    snapshot: () => db.transaction(async q => ({
-      revision: Number((await q(`SELECT revision FROM ${clock} WHERE id=1`))[0].revision),
-      instances: (await q(`SELECT * FROM ${instances} ORDER BY name,id`)).map(decode),
-      bindings: (await q(`SELECT * FROM ${bindings} ORDER BY container_id`)).map(binding),
-    }), true),
+    snapshot: () => db.transaction(async q => {
+      const rows = (await q(`SELECT * FROM ${instances} ORDER BY name,id`)).map(decode)
+      const links = (await q(`SELECT * FROM ${bindings} ORDER BY container_id`)).map(binding)
+      const referenced = new Map<string, string[]>()
+      for (const link of links) {
+        const ids = referenced.get(link.instanceId) ?? []
+        ids.push(link.containerId)
+        referenced.set(link.instanceId, ids)
+      }
+      return {
+        revision: Number((await q(`SELECT revision FROM ${clock} WHERE id=1`))[0].revision),
+        // containerIds 标出引用各逻辑实例的正式容器；仅供展示，保持既有字段不变。
+        instances: rows.map(row => ({ ...row, containerIds: referenced.get(row.id) ?? [] })),
+        bindings: links,
+      }
+    }, true),
     saveInstance: (id: string | undefined, input: Input, copy = false) => change(async (q, revision) => {
       const current = id ? decode(await get(q, id)) : undefined
       if (current) expect(current.revision, input.expectRevision)
@@ -121,6 +132,7 @@ export async function openPluginInstanceStore<T extends Input>(db: PluginStorage
       return decode(rows[0])
     }),
     removeInstance: (id: string, expected: unknown) => change(async q => {
+      if (id === 'default') fail(409, '默认实例受保护，不可删除。')
       expect(Number((await get(q, id)).revision), expected)
       const refs = await q(`SELECT container_id FROM ${bindings} WHERE instance_id=? ORDER BY container_id`, [id])
       if (refs.length) fail(409, '实例仍被容器引用：' + refs.map(row => row.container_id).join('、'))

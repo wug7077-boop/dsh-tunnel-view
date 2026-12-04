@@ -103,7 +103,7 @@
 
 工程对象由资产目录的空间和摆放派生，成员查询与归属写入使用同一段校验。资产插件经可选的 `tunnelLineSnapshots` 服务取得生效段序，通过 `tunnelEngineeringObjects` 和受保护的 HTTP 路由发布读取结果。服务的 `listObjects()` 从一次目录读取中取得生效工程层级和全部摆放，供 DSH 按名称查找。受保护的装配管理页 `/twin/assembly-management` 和菜单随资产插件装卸。页面读取工程对象接口，归属与定位写入复用空间摆放入口。 [查询和写入接口](../../README.md#工程对象与-assembly-成员) · [装配管理](../../README.md#装配管理)
 
-业务实例、类型目录和定型记录保存在 `management.dataDir` 下的 `business-objects.json`。本地定型和绑定在同一目录串行完成校验和原子替换。使用 `storageConfigFile` 时，业务仓储连接配置数据库的 `tunnel_view.business_instances`、`tunnel_view.business_types` 和 `tunnel_view.business_placement_types`。定型记录使用独立修订，定型和绑定事务锁定对应类型行并校验当前空间目录快照。业务实例按实例修订和目标唯一约束写入。数据库目录为空时可读取本地种子。启用 PostgreSQL 业务仓储需要创建业务表的权限，或由部署先建表。
+业务实例、类型目录和定型记录保存在 `management.dataDir` 下的 `business-objects.json`。本地定型和绑定在同一目录串行完成校验和原子替换。使用 `storageConfigFile` 时，业务仓储连接配置数据库的 `tunnel_view.business_instances`、`tunnel_view.business_types`、`tunnel_view.business_placement_types` 和 `tunnel_view.business_retired_instances`（显式删除的业务实例墓碑，防止元模型实例随自动登记复活）。定型记录使用独立修订，定型和绑定事务锁定对应类型行并校验当前空间目录快照。业务实例按实例修订和目标唯一约束写入。数据库目录为空时可读取本地种子。启用 PostgreSQL 业务仓储需要创建上述四张业务表的权限，或由部署先建表。
 
 业务查询在有效元模型源记录尚无业务实例时，按原摆放实例号登记业务实例和绑定。后续读取已保存的业务记录，保留其状态、资料和显式解绑结果。空间或业务提交后，`tunnelEngineeringBusiness` 和受保护事件流通知本宿主的订阅者刷新读取。 [业务实例接口](../../README.md#空间节点与业务实例)
 
@@ -343,8 +343,8 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 | 方法与路径 | 输入与结果 |
 | --- | --- |
 | `GET /` | 返回 `{ revision, config, containerConfigs, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。`containerConfigs` 提供完整的容器策略；旧版大屏通过 `config.containerOverrides` 读取选择粒度、聚焦开关和最大聚焦距离，拾取模式从全局 `config.mode` 读取。 |
-| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
-| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用。 |
+| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。每个实例附带 `containerIds`，列出引用它的正式容器代号。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
+| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用；默认实例受保护，删除返回 409。 |
 | `POST /instances/:id/copy` | 提交源实例修订和新名称，产生独立实例。 |
 | `GET /bindings/:id`、`PUT /bindings/:id`、`DELETE /bindings/:id` | 读取、保存或解除容器绑定。保存提交 instanceId、enabled 和 expectRevision，首次绑定的修订为 0。 |
 | `GET /orphans`、`POST /orphans/cleanup` | 目录在线时列出或清理已失去容器的绑定。 |
@@ -405,14 +405,14 @@ RETURNING revision, body
 联动编辑器从活动端点的物理目录选择业务点位。每一行可设单位、状态必需项、数值缩放或枚举转换；动作槽支持旋转、可见性和故障高亮。纯监测点进入热态与装配卡。
 
 核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
-模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。
+模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。删除仍被端点引用的源会返回 409，并列出需解绑或改指的端点。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
 
 ## 数据源管理与双向同步插件
 
 `dsh-tunnel-view/storage-profiles` 依赖 `webServer`，主包 `cordis.patch.yml` 默认装配（条目 ID `tunnel-storage-profiles`），也可在自定义 Profile 独立装配或在插件管理页启停。管理界面位于「插件管理 → 数据源管理 → 配置」（`/twin/plugins?plugin=storage-profiles&tab=config`），不新增侧栏菜单。
 
-每个命名数据源仅保存角色（`local` / `remote`）、模式（`postgres-minio` / `local-fallback`）与仓库外 `storage-config.*.json` 的绝对路径，数据库密码与对象库密钥不经由前端或接口传输，接口仅返回脱敏后的主机、库名和桶摘要。清单持久化在 `stateFile`（默认 `${DSH_HOME}/storage-profiles.json`），激活指针写入 `pointerFile`（默认 `${DSH_HOME}/active-storage-profile.json`）。所有依赖存储的有状态插件（线路里程、资产与空间、正式场景、环境、地形、画质、视口交互、植被、数据字典与设备联动三插件）均通过 L2 [storage-settings.ts](../../src/storage-settings.ts) 统一识别当前激活数据源。双端 Docker Compose 编排、ECS 部署脚本与 SSH 加密隧道归档见 [双端存储部署说明](../../deploy/storage/README.md)。
+每个命名数据源仅保存角色（`local` / `remote`）、模式（`postgres-minio` / `local-fallback`）与仓库外 `storage-config.*.json` 的绝对路径，数据库密码与对象库密钥不经由前端或接口传输，接口仅返回脱敏后的主机、库名和桶摘要。清单持久化在 `stateFile`（默认 `${DSH_HOME}/storage-profiles.json`），激活指针写入 `pointerFile`（默认 `${DSH_HOME}/active-storage-profile.json`）。所有依赖存储的有状态插件（线路里程、资产与空间、正式场景、环境、地形、画质、视口交互、植被、数据字典、统一数据源、设备模拟器、网关与联动插件）均通过 L2 [storage-settings.ts](../../src/storage-settings.ts) 统一识别当前激活数据源。双端 Docker Compose 编排、ECS 部署脚本与 SSH 加密隧道归档见 [双端存储部署说明](../../deploy/storage/README.md)。
 
 | 受保护接口（相对 `/twin/api/storage-profiles`） | 用途 |
 | --- | --- |

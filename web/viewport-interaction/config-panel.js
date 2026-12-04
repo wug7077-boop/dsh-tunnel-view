@@ -93,6 +93,13 @@ function element(tag, props = {}, ...children) {
   return node
 }
 
+// 比较草稿与已保存配置时忽略对象键的插入顺序。
+function signature(value) {
+  const stable = item => Array.isArray(item) ? item.map(stable)
+    : item && typeof item === 'object' ? Object.fromEntries(Object.keys(item).sort().map(key => [key, stable(item[key])])) : item
+  return JSON.stringify(stable(value))
+}
+
 function numberField(name, unit, { min, step, required }) {
   const input = element('input', { type: 'number', name, min, step, required })
   const suffix = element('span', { className: 'unit' }, unit)
@@ -165,6 +172,7 @@ function mountEditor(container, instance, active, updated) {
     return input
   })
   let revision
+  let savedSignature = ''
   let rules = []
   let candidates
   let readingCandidates = false
@@ -247,6 +255,7 @@ function mountEditor(container, instance, active, updated) {
   function showSnapshot(snapshot) {
     const { config } = snapshot
     setRevision(snapshot.revision)
+    savedSignature = signature(snapshot.config)
     control('mode').value = config.mode
     control('selectionGranularity').value = config.selectionGranularity
     control('focusEnabled').checked = config.focus.enabled
@@ -277,6 +286,7 @@ function mountEditor(container, instance, active, updated) {
       if (active.aborted) return
       if (keepDraft) {
         setRevision(snapshot.revision)
+        savedSignature = signature(snapshot.config)
         updated({ ...instance, revision: snapshot.revision })
         show('已读取最新修订，草稿仍保留。请核对后保存，当前表单将覆盖服务器配置。')
       } else {
@@ -351,5 +361,13 @@ function mountEditor(container, instance, active, updated) {
   updateActions()
   show('')
   void loadCandidates()
-  return setRevision
+  return {
+    setRevision,
+    // 表单草稿与最近一次载入/保存的配置不一致即视为未保存；保存请求在途时不算草稿。
+    isDirty: () => {
+      if (busy || revision === undefined) return false
+      try { return signature(readDraft()) !== savedSignature }
+      catch { return true }
+    },
+  }
 }

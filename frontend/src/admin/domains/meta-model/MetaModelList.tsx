@@ -5,6 +5,7 @@ import {
   Button,
   Modal,
   Input,
+  Select,
   message,
   Space,
   Popconfirm,
@@ -33,6 +34,16 @@ export default function MetaModelList() {
     queryFn: () => metaModelsApi.list(),
   })
   const list: MetaModelItem[] = listRes?.data ?? []
+  const [keyword, setKeyword] = useState('')
+  const [kind, setKind] = useState('')
+  const [release, setRelease] = useState('')
+  const needle = keyword.trim().toLowerCase()
+  // 元模型多时才按条件筛选；少量时整表直接列出，不出检索工具。
+  const dense = list.length > 12
+  const shown = !dense || (!needle && !kind && !release) ? list : list.filter(record =>
+    (!needle || (record.name + ' ' + (record.codePrefix ?? '')).toLowerCase().includes(needle))
+    && (!kind || String(record.isDecorative) === kind)
+    && (!release || Boolean(record.currentVersion) === (release === 'published')))
 
   const createMutation = useMutation({
     mutationFn: async (name: string) => {
@@ -183,11 +194,21 @@ export default function MetaModelList() {
       </div>
 
       <Table
-        dataSource={list}
+        dataSource={shown}
         columns={columns}
         rowKey="id"
         loading={isLoading}
         scroll={{ x: 720 }}
+        title={dense ? () => (
+          <Space wrap>
+            <Input.Search allowClear aria-label="搜索元模型" placeholder="按名称或代号前缀搜索" style={{ width: 240 }}
+              onChange={event => setKeyword(event.target.value)} />
+            <Select aria-label="构件类型" value={kind} style={{ width: 128 }} onChange={setKind} options={[
+              { value: '', label: '全部构件' }, { value: 'true', label: '装饰构件' }, { value: 'false', label: '普通构件' }]} />
+            <Select aria-label="版本状态" value={release} style={{ width: 128 }} onChange={setRelease} options={[
+              { value: '', label: '全部版本' }, { value: 'published', label: '已发布版本' }, { value: 'draft', label: '未发布版本' }]} />
+          </Space>
+        ) : undefined}
         pagination={{
           defaultPageSize: 20,
           pageSizeOptions: [10, 20, 50, 100],

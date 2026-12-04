@@ -10,7 +10,7 @@ import { objectKey, type BusinessRecord, type openBusinessStore } from './busine
 import { engineeringSpaces } from './engineering-spaces.js'
 import { failure, label, now, positiveId, requireRevision, type Catalog, type State } from './store.js'
 
-const spaceNames = { tunnel: '工程单体', line: '工程线路', segment: '工程段' }
+const spaceNames = { tunnel: '隧道单体', line: '线路', segment: '工程段' }
 const isSpaceKind = (kind: unknown): kind is EngineeringSpaceKind => typeof kind === 'string' && Object.hasOwn(spaceNames, kind)
 
 function objectRef(kind: unknown, id: unknown): EngineeringObjectRef {
@@ -77,7 +77,11 @@ function assemblyView(state: State) {
   }
   function summary(row: BusinessRecord): BusinessInstanceSummary {
     const { id, name, businessType, revision } = row
-    return { id, name, businessType, revision, binding: binding(row) }
+    // 空间类型名按现名现算：早期实例落库的是改名前的「工程单体 / 工程线路」。
+    const type = businessType.kind === 'space'
+      ? { ...businessType, name: spaceNames[businessType.spaceKind] ?? businessType.name }
+      : businessType
+    return { id, name, businessType: type, revision, binding: binding(row) }
   }
   return { object, bindingTarget, binding, summary }
 }
@@ -174,6 +178,25 @@ export function engineeringBusiness(
 
   function requireInstance(row: BusinessRecord | undefined) {
     return row ?? failure(404, '找不到业务实例。')
+  }
+
+  /**
+   * 删除业务实例：只允许未绑定或引用失效的记录；有效绑定必须先解除。
+   * store.delete 在同一事务内复核修订，显式删除的元模型实例身份不会在重启后自动重建。
+   */
+  async function remove(id: string, input: Record<string, unknown>) {
+    const key = instanceId(id)
+    const { expectRevision } = input
+    if (typeof expectRevision !== 'number' || !Number.isSafeInteger(expectRevision) || expectRevision < 0) {
+      return failure(400, '业务实例修订无效。')
+    }
+    const view = await readView()
+    const row = requireInstance(await store.get(key))
+    requireRevision(expectRevision, row.revision)
+    if (view.binding(row)?.status === 'bound') return failure(409, '请先解除有效绑定后再删除业务实例。')
+    await store.delete(key, row.revision)
+    onBusinessChange()
+    return { id: key }
   }
 
   function create(input: Record<string, unknown>) {
@@ -281,6 +304,7 @@ export function engineeringBusiness(
     const id = instanceId(key)
     if (action === 'binding' && method === 'PUT') return bind(id, input)
     if (!action && method === 'PATCH') return update(id, input)
+    if (!action && method === 'DELETE') return remove(id, input)
     if (!action && method === 'GET') return service.getInstance(id)
     return failure(405, '业务实例不支持该操作。')
   }

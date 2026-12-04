@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { modelApi } from '@shared/api/models'
 import type { Placement } from '@shared/api/spaceApi'
-import { spaceManagementHref } from '@shared/navigation/engineeringObjects'
+import { currentTwinPath, spaceManagementHref } from '@shared/navigation/engineeringObjects'
 import type {
   EngineeringPlacementObject, EngineeringSpaceObject, PlacementAnchor,
 } from '../../../../../src/engineering-objects-contract'
@@ -27,12 +28,30 @@ export default function PlacementDetails({ row, ancestors }: {
   ancestors: EngineeringSpaceObject[]
 }) {
   const location = useQuery(assemblyQueries.positioning(row))
+  const model = useQuery({
+    queryKey: ['assembly-model', row.modelId],
+    queryFn: async () => (await modelApi.get(row.modelId)).data,
+  })
   const pending = row.ownership.status === 'pending'
+  const current = model.data?.currentVersion ?? model.data?.versions?.find(version => version.isCurrent)
+  const metaModel = row.businessType.kind === 'meta-model' ? row.businessType : null
 
   return <section aria-label="摆放详情">
     <dl className="assembly-facts">
       <dt>摆放类型</dt><dd>{placementType(row)}</dd>
-      <dt>模型 ID</dt><dd>#{row.modelId}</dd>
+      <dt>模型</dt><dd>
+        {model.data ? <>
+          <a className="assembly-link" href={'/twin/models#/models/' + row.modelId}>{model.data.name}</a>
+          {' · 版本 ' + (current?.version ?? '未发布') + ' · '}<code>#{row.modelId}</code>
+        </> : model.isError ? <>{'#' + row.modelId + ' · '}<span role="alert">
+          {requestMessage(model.error)} <button className="assembly-link" type="button"
+            onClick={() => void model.refetch()}>重试读取模型</button></span></>
+          : '#' + row.modelId + ' · 正在读取模型…'}
+      </dd>
+      {metaModel && <><dt>元模型</dt><dd>
+        <a className="assembly-link" href={'/twin/meta-models#/meta-models/' + metaModel.metaModelId}>
+          {metaModel.name ?? '元模型 #' + metaModel.metaModelId}</a> · <code>#{metaModel.metaModelId}</code>
+      </dd></>}
       <dt>修订</dt><dd>{row.revision}</dd>
       <dt>归属</dt><dd>{pending ? '待归属 · ' + ownershipProblem(row.ownership) : ancestors.at(-1)?.name}</dd>
       <dt>定位锚点</dt><dd>{anchorText(row.anchor)}</dd>
@@ -43,6 +62,10 @@ export default function PlacementDetails({ row, ancestors }: {
           : location.data ? positioningText(location.data) : '正在读取定位诊断…'}
       </dd>
     </dl>
-    <a className="btn" data-variant="primary" href={spaceManagementHref(row.ref)}>调整归属与定位</a>
+    <div className="assembly-form-actions">
+      <a className="btn" data-variant="primary" href={spaceManagementHref(row.ref, currentTwinPath())}>调整归属与定位</a>
+      {current && <a className="assembly-link"
+        href={'/twin/models#/mesh-manager?modelId=' + row.modelId + '&placementId=' + row.ref.id + '&versionId=' + current.id}>查看网格目录</a>}
+    </div>
   </section>
 }

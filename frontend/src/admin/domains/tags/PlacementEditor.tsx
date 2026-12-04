@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Alert, Form, Input, InputNumber, Modal, Select } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Modal, Select } from 'antd'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { modelApi } from '@shared/api/models'
@@ -15,6 +15,9 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
 }) {
   // Keep the persisted fields captured when the editor opens.
   const [{ row, target }] = useState(() => ({ row: placement, target: initialTarget }))
+  /** 提交用的修订基线；遇 409 在弹窗内载入最新修订后更新，已填内容不动。 */
+  const [revision, setRevision] = useState(placement?.revision)
+  const [reloadNote, setReloadNote] = useState<string>()
   const [form] = Form.useForm<FormValues>()
   const anchorKind = Form.useWatch('anchorKind', form)
   const watchedSpaceId = Form.useWatch('spaceId', form)
@@ -70,7 +73,7 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
       name: isMetaModelPlacement ? row?.name : (values.name?.trim() || undefined),
       modelId: values.modelId,
       spaceId: resolvedSpaceId,
-      expectRevision: row?.revision,
+      expectRevision: revision,
       assetVersionId: values.versionId ?? null,
       anchor,
     }, row?.id)).data
@@ -78,12 +81,26 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
   const failure = saved.isError && (isAxiosError(saved.error)
     ? saved.error.response?.data?.message ?? '无法保存摆放，请检查连接后重试。'
     : saved.error.message)
+  const reloading = useMutation({ mutationFn: () => spaceApi.placement(row!.id!), onSuccess: response => {
+    const remote = response.data
+    setRevision(remote.revision)
+    saved.reset()
+    setReloadNote('已载入最新修订 #' + remote.revision + '；远端归属：'
+      + (remote.ownership.status === 'assigned' ? remote.path.map(item => item.name).join(' / ') : '待归属')
+      + '。已填内容已保留，保存会覆盖远端修改，请核对后重新保存。')
+  } })
+  const reload = isAxiosError(saved.error) && saved.error.response?.status === 409
+    ? { action: <Button size="small" loading={reloading.isPending} onClick={() => reloading.mutate()}>载入最新修订</Button> }
+    : undefined
   const anchor = row?.anchor
   return (
     <Modal title={row ? '调整归属与定位' : '添加模型摆放'} open onCancel={close} onOk={() => form.submit()}
       okText={row ? '保存归属' : '添加摆放'} cancelButtonProps={{ 'aria-label': '取消' }} confirmLoading={saved.isPending}>
       {row && <p><code>placement:{row.id}</code></p>}
-      {failure && <Alert type="error" message={failure} />}
+      {failure && <Alert type="error" message={failure} {...reload} />}
+      {reloading.isError && <Alert type="error" message={isAxiosError(reloading.error)
+        ? reloading.error.response?.data?.message ?? '无法读取最新修订，请检查连接后重试。' : reloading.error.message} />}
+      {reloadNote && <p role="status">{reloadNote}</p>}
       <Form form={form} layout="vertical" initialValues={{
         name: row?.name, spaceId: target, versionId: row?.assetVersionId,
         anchorKind: anchor?.kind ?? 'none',
@@ -107,7 +124,7 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
         if (frameId !== undefined && !framesFor(changed.spaceId).some(item => item.id === frameId)) {
           form.setFieldValue('frameId', undefined)
         }
-      }} onFinish={values => saved.mutate(values)}>
+      }} onFinish={values => { setReloadNote(undefined); reloading.reset(); saved.mutate(values) }}>
         <Form.Item
           name="name"
           label="摆放实例名称"

@@ -807,6 +807,48 @@ test('模拟源修改与命令提交互斥，旧快照不能向新源发送', as
   assert.equal((await f.detail()).fingerprint, cmd.fingerprint)
 })
 
+test('删除仍被端点引用的数据源返回 409，更换数据源或删除端点后放行', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const drivers = f.ctx.get('tunnelDeviceDrivers')
+  const remove = (path, id, revision = 1) =>
+    fetch(f.origin + path, {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id, expectRevision: revision }),
+    })
+  const guard = '请先解绑或更换端点数据源。'
+  assert.deepEqual((await drivers.referencingEndpoints('simulator', 'S')).map((row) => row.id), ['E'])
+  assert.deepEqual(await drivers.referencingEndpoints('gateway', 'S'), [])
+
+  await f.api(base + '/endpoints', 'PUT', { ...endpoint, id: 'E2', externalDeviceKey: 'F2' })
+  const refused = await remove(sim + '/sources', 'S')
+  assert.equal(refused.status, 409)
+  assert.equal((await refused.json()).message, '该数据源仍被端点引用：E、E2，' + guard)
+
+  const g = { id: 'G', name: '平台', enabled: true, baseUrl: 'https://gateway.invalid', secretRef: 'secret-id', expectRevision: 0 }
+  await f.api(gw + '/sources', 'PUT', g)
+  await f.api(sim + '/sources', 'PUT', { ...f.source, id: 'S2' })
+  await f.api(base + '/endpoints', 'PUT', {
+    ...endpoint, id: 'E3', driverKind: 'gateway', sourceInstanceId: 'G', externalDeviceKey: 'F3',
+  })
+  assert.equal((await remove(gw + '/sources', 'G')).status, 409)
+  // 端点改指其他数据源后，原数据源不再计入引用。
+  await f.api(base + '/endpoints', 'PUT', { ...endpoint, id: 'E2', sourceInstanceId: 'S2', expectRevision: 1 })
+  const rest = await remove(sim + '/sources', 'S')
+  assert.equal(rest.status, 409)
+  assert.equal((await rest.json()).message, '该数据源仍被端点引用：E，' + guard)
+  assert.deepEqual((await f.api(sim + '/sources')).map((row) => row.id), ['S', 'S2'])
+
+  // 解绑并删除仍在引用的端点后，两个数据源均可删除。
+  await f.api(base + '/bindings', 'DELETE', { id: 'B', expectRevision: 1 })
+  for (const id of ['E', 'E3']) await f.api(base + '/endpoints', 'DELETE', { id, expectRevision: 1 })
+  await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 })
+  await f.api(gw + '/sources', 'DELETE', { id: 'G', expectRevision: 1 })
+  assert.deepEqual((await f.api(sim + '/sources')).map((row) => row.id), ['S2'])
+  assert.deepEqual((await f.api(gw + '/sources')).map((row) => row.id), [])
+})
+
 test('跨设备流量达硬上限时保留幂等窗口，过期后释放容量并保留在途锁', async t => {
   let clock = 0
   const sends = new Map()

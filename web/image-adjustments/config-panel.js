@@ -4,6 +4,7 @@ const id = 'image-adjustments'
 export function mountPluginConfigPanel(host, options) {
   return mountInstances(host, options, id, (editor, row, signal, updated) => {
     editor.innerHTML = `<fieldset><legend>画质设置</legend>
+      <p>当前大屏抗锯齿由本页 SMAA 控制。</p>
       <label><input type="checkbox" name="smaa"> SMAA 抗锯齿</label>
       <label><input type="checkbox" name="bloom"> Bloom 辉光</label>
       <button type="button" data-save>保存配置</button>
@@ -54,5 +55,10 @@ export function mountPluginConfigPanel(host, options) {
         saveButton.disabled = false
       }
     }, { signal })
+    return {
+      // 编辑器没有单独的 setRevision；修订由 mountInstances 的 updated 回调同步。
+      setRevision() {},
+      isDirty: () => !saving && (smaa.checked !== Boolean(row.smaa) || bloom.checked !== Boolean(row.bloom)),
+    }
   })
 }

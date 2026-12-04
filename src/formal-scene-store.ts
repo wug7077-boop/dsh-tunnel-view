@@ -14,6 +14,8 @@ import { noRules, sceneSpaceBindings } from './scene-space-bindings.js'
 
 type Input = Record<string, unknown>
 const original: ContainerAssetSelection = { usesOriginal: true, spaceIds: [], ...noRules }
+// 新建自定义容器不再默认沿用原场景范围，须由用户在场景容器页显式选择空间节点。
+const created: ContainerAssetSelection = { usesOriginal: false, spaceIds: [], ...noRules }
 const definition: Container['definition'] = { templateKind: 'custom', assetRefs: { tagRefs: [] }, features: { environment: { presetId: null } } }
 const parse = <T>(value: unknown): T => typeof value === 'string' ? JSON.parse(value) : value as T
 const fail = (status: number, message: string): never => { throw new HttpDomainError(status, message) }
@@ -399,7 +401,7 @@ export async function openFormalSceneStore(config: {
         const kind = label(input.templateKind ?? 'custom')
         await q(`INSERT INTO ${containersTable} (id,name,template_kind,enabled,cameras,asset_selection,definition,revision,sort_order,cleanup_generation)
           SELECT ?,?,?,?,?,?,?,1,COALESCE(MAX(sort_order),-1)+1,? FROM ${containersTable}`, [key, label(input.name), kind, input.enabled !== false,
-          JSON.stringify(cameras(input.cameras ?? [])), JSON.stringify(selection ?? original), JSON.stringify({ ...definition, templateKind: kind }), randomUUID()])
+          JSON.stringify(cameras(input.cameras ?? [])), JSON.stringify(selection ?? created), JSON.stringify({ ...definition, templateKind: kind }), randomUUID()])
       } else {
         const row = await requireContainer(q, key)
         revision(row, input.expectRevision)

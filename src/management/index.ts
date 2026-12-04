@@ -114,7 +114,7 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
             allowOrigin(req)
             return changes.listen(res)
           }
-          const input = method === 'POST' || method === 'PUT' || method === 'PATCH' ? await readInput(req, 512 * 1024) : {}
+          const input = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? await readInput(req, 512 * 1024) : {}
           return json(200, 'ok', await business.request(path, method, url.searchParams, input))
         }
         const file = /^\/assets\/(\d+)$/.exec(path)

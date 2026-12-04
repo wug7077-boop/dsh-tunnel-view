@@ -51,7 +51,18 @@ export interface Reference extends PhysicalAddress {
   businessId: string
   bindingId: string
 }
+export interface DeviceEndpoint {
+  id: string
+  revision: number
+  deviceId: string
+  driverKind: DriverKind
+  sourceInstanceId: string
+  externalDeviceKey: string
+  pointMap: Record<string, string>
+  commandMap: Record<string, string>
+}
 export interface ReferenceContributor {
+  referencingEndpoints?(kind: DriverKind, sourceId: string): Promise<DeviceEndpoint[]>
   list(): Promise<Reference[]>
   busy(kind: string, sourceId: string, externalDeviceKey?: string): boolean
 }
@@ -99,7 +110,8 @@ export const dataSourcesService = 'tunnelDataSources'
 export const deviceDriverService = 'tunnelDeviceDrivers'
 export interface DeviceDrivers {
   register(kind: DriverKind, factory: DeviceDriverFactory): () => void
-  changeSource<T>(kind: DriverKind, sourceId: string, change: () => Promise<T>): Promise<T>
+  changeSource<T>(kind: DriverKind, sourceId: string, change: () => Promise<T>, remove?: boolean): Promise<T>
+  referencingEndpoints(kind: DriverKind, sourceId: string): Promise<DeviceEndpoint[]>
 }
 export interface RawState extends PhysicalAddress {
   online: boolean

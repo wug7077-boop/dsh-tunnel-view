@@ -6,7 +6,13 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
 import { businessTypeKey } from '../../../../../src/engineering-objects-contract'
-import type { DeviceBinding, DeviceEndpoint, LogicalDevice } from '../../../../../src/device-runtime-contract'
+import type {
+  DeviceBinding,
+  DeviceEndpoint,
+  LogicalDevice,
+  ProfileKey,
+  deviceProfiles,
+} from '../../../../../src/device-runtime-contract'
 import { base, errorText, get, profileNames, sourceNames, type Config, type Entry } from './data'
 
 const json = (value: unknown) => JSON.stringify(value, null, 2)
@@ -16,6 +22,15 @@ const object = (value: string) => {
   return result
 }
 export { json, object }
+type Profiles = typeof deviceProfiles
+/** JSON 视图暂不可解析时返回 undefined，映射表单行随之停用。 */
+const mappings = (value: string): Record<string, string> | undefined => {
+  try {
+    return object(value)
+  } catch {
+    return undefined
+  }
+}
 function write(table: string, row: object, revision: number) {
   return apiClient.put(base + table, { ...row, expectRevision: revision })
 }
@@ -23,11 +38,14 @@ export function BindingEditor({
   entry,
   config,
   binding,
+  names,
   refresh,
 }: {
   entry: Entry
   config: Config
   binding?: DeviceBinding
+  /** 业务实例 ID 到名称的对照，用于标注逻辑设备被哪台实例占用。 */
+  names: Map<string, string>
   refresh: () => Promise<unknown>
 }) {
   const [initial, setInitial] = useState(binding)
@@ -41,6 +59,35 @@ export function BindingEditor({
     endpoints = config.endpoints.filter((e) => e.deviceId === device)
   const [draft, setDraft] = useState<{ endpoint: string; pairs: Pairing }>()
   const selected = endpoints.find((e) => e.id === endpoint)
+  const boundTo = config.bindings.filter((b) => b.activeEndpointId === endpoint)
+  const profiles = useQuery({
+    queryKey: ['linkage', 'profiles'],
+    queryFn: ({ signal }) => get<Profiles>(base + 'profiles', signal),
+    staleTime: Infinity,
+  })
+  // 其它业务实例的有效绑定占用了该逻辑设备（同一设备只允许一个有效绑定）。
+  const takenBy = (deviceId: string) =>
+    config.bindings.find((b) => b.enabled && b.deviceId === deviceId && b.businessId !== entry.instance.id)
+      ?.businessId
+  async function drop(table: 'devices' | 'endpoints') {
+    const row = table === 'devices' ? devices.find((d) => d.id === device) : selected
+    if (!row) return
+    const label = table === 'devices' ? '设备' : '端点'
+    if (!window.confirm(`确认删除${label}「${row.id}」吗？删除后不可恢复。`)) return
+    setPending(true)
+    try {
+      await apiClient.delete(base + table, { data: { id: row.id, expectRevision: row.revision } })
+      if (table === 'devices') setDevice('')
+      setEndpoint('')
+      setEdit('')
+      setMessage(`已删除${label}。`)
+      await refresh()
+    } catch (e) {
+      setMessage(errorText(e))
+    } finally {
+      setPending(false)
+    }
+  }
   async function save(remove = false) {
     if (pending) return
     if (remove) {
@@ -120,11 +167,16 @@ export function BindingEditor({
             }}
           >
             <option value="">选择设备</option>
-            {devices.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} · {d.id}
-              </option>
-            ))}
+            {devices.map((d) => {
+              const owner = takenBy(d.id)
+              return (
+                <option key={d.id} value={d.id}>
+                  {d.name} · {d.id}
+                  {!d.enabled && '（已停用）'}
+                  {owner && `（已被 ${names.get(owner) ?? owner} 绑定）`}
+                </option>
+              )
+            })}
           </select>
         </label>
         <label>
@@ -206,12 +258,25 @@ export function BindingEditor({
             {mode}
           </button>
         ))}
+        {/* 仍被引用的设备与端点由后端外键保护，这里先按当前配置说明原因。 */}
+        <button disabled={pending || !device || endpoints.length > 0} onClick={() => drop('devices')}>
+          删除设备
+        </button>
+        <button disabled={pending || !selected || boundTo.length > 0} onClick={() => drop('endpoints')}>
+          删除端点
+        </button>
+        {device && endpoints.length > 0 && (
+          <small>设备仍有 {endpoints.length} 个端点，删除前需先删除这些端点。</small>
+        )}
+        {selected && boundTo.length > 0 && <small>端点仍被 {boundTo.length} 个绑定引用，删除前需先解绑。</small>}
       </div>
       {edit && (
         <ResourceForm
           key={edit + '-' + device + '-' + endpoint}
           mode={edit}
           deviceId={device}
+          deviceProfile={devices.find((d) => d.id === device)?.profileKey}
+          profiles={profiles.data}
           existing={
             edit === '编辑设备'
               ? devices.find((d) => d.id === device)
@@ -238,12 +303,17 @@ function ResourceForm({
   mode,
   existing,
   deviceId,
+  deviceProfile,
+  profiles,
   done,
   close,
 }: {
   mode: string
   existing?: LogicalDevice | DeviceEndpoint
   deviceId: string
+  /** 端点所属逻辑设备的档案，决定映射表单行列出哪些逻辑点与动作。 */
+  deviceProfile?: ProfileKey
+  profiles?: Profiles
   done: (id: string, isDevice: boolean) => Promise<void>
   close: () => void
 }) {
@@ -260,6 +330,16 @@ function ResourceForm({
     [key, setKey] = useState(e?.externalDeviceKey ?? '')
   const [points, setPoints] = useState(json(e?.pointMap ?? {})),
     [actions, setActions] = useState(json(e?.commandMap ?? {}))
+  const template = deviceProfile === 'jet_fan' || deviceProfile === 'lane_indicator' ? deviceProfile : undefined
+  const pointRows = mappings(points),
+    actionRows = mappings(actions)
+  // 表单行与 JSON 视图共用同一份映射：清空输入即删除该键，留空的逻辑点沿用同名点位。
+  function setMapping(text: string, set: (value: string) => void, key: string, target: string) {
+    const next = object(text)
+    if (target === '') delete next[key]
+    else next[key] = target
+    set(json(next))
+  }
   const [msg, setMsg] = useState(''),
     [busy, setBusy] = useState(false),
     [comparison, compare] = useState<LogicalDevice | DeviceEndpoint | null>()
@@ -387,6 +467,40 @@ function ResourceForm({
                   </option>
                 ))}
             </datalist>
+            {template && profiles?.[template] && (
+              <>
+                <div className="fields maprows" role="group" aria-label="逻辑点位映射">
+                  <b>逻辑点位映射</b>
+                  <small>留空时沿用「{profileNames[template]}」档案的同名点位。</small>
+                  {Object.keys(profiles[template].points).map((key) => (
+                    <label key={key}>
+                      {key} → 物理点位
+                      <input
+                        value={pointRows?.[key] ?? ''}
+                        placeholder={key}
+                        disabled={!pointRows}
+                        onChange={(ev) => setMapping(points, setPoints, key, ev.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <div className="fields maprows" role="group" aria-label="动作映射">
+                  <b>动作映射</b>
+                  <small>留空时沿用同名动作。</small>
+                  {profiles[template].actions.map((key) => (
+                    <label key={key}>
+                      {key} → 物理动作
+                      <input
+                        value={actionRows?.[key] ?? ''}
+                        placeholder={key}
+                        disabled={!actionRows}
+                        onChange={(ev) => setMapping(actions, setActions, key, ev.target.value)}
+                      />
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
             <details>
               <summary>兼容端点别名</summary>
               <label>
@@ -398,6 +512,11 @@ function ResourceForm({
                 <textarea value={actions} onChange={(ev) => setActions(ev.target.value)} />
               </label>
             </details>
+            {(!pointRows || !actionRows) && (
+              <p className="span" role="alert">
+                映射 JSON 暂不可解析，修正后可继续使用映射表单行。
+              </p>
+            )}
           </>
         )}
       </div>

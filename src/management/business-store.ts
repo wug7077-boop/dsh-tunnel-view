@@ -35,6 +35,8 @@ interface BusinessStore {
   setPlacementType(id: number, input: PlacementBusinessTypeInput): Promise<{ id: number; revision: number }>
   registerMetaInstances(snapshot: State): Promise<boolean>
   write(id: string, target: EngineeringObjectRef | null, plan: PlanWrite): Promise<BusinessRecord>
+  /** 删除未绑定或引用失效的业务实例；显式删除过的元模型实例身份会被记住，避免自动登记复活。 */
+  delete(id: string, expectRevision: number): Promise<boolean>
 }
 
 function occupied(target: EngineeringObjectRef, row: BusinessRecord | undefined): never {
@@ -82,14 +84,14 @@ function metaRegistration() {
   }
 }
 
-function mergeRegistrations(rows: BusinessRecord[], records: BusinessRecord[]) {
+function mergeRegistrations(rows: BusinessRecord[], records: BusinessRecord[], retired?: ReadonlySet<string>) {
   if (!records.length) return false
   const ids = new Set(rows.map(row => row.id))
   const targets = new Set(rows.flatMap(row => row.target ? [objectKey(row.target.ref)] : []))
   const count = rows.length
   for (const row of records) {
-    // An explicitly detached instance still owns its original identity.
-    if (ids.has(row.id)) continue
+    // An explicitly detached or deleted instance still owns its original identity.
+    if (ids.has(row.id) || retired?.has(row.id)) continue
     const key = objectKey(row.target!.ref)
     rows.push(targets.has(key) ? { ...row, target: null } : row)
     ids.add(row.id)
@@ -106,16 +108,22 @@ function localStore(catalog: Catalog, directory: string | undefined): BusinessSt
     instances: BusinessRecord[]
     types: BusinessCatalogType[]
     placementTypes: PlacementTypeSelection[]
+    /** 显式删除过的元模型实例身份，重启后仍阻止自动登记复活。 */
+    retired: string[]
   }
   async function read(): Promise<BusinessState> {
     try {
       const saved = JSON.parse(await readFile(file(), 'utf8'))
       if (saved?.schemaVersion !== 1 || !Array.isArray(saved.instances)) return failure(503, '业务实例目录格式无法识别。')
-      const { types = [], placementTypes = [] } = saved
-      if (!Array.isArray(types) || !Array.isArray(placementTypes)) return failure(503, '业务类型目录格式无法识别。')
-      return { ...saved, types, placementTypes }
+      const { types = [], placementTypes = [], retired = [] } = saved
+      if (!Array.isArray(types) || !Array.isArray(placementTypes) || !Array.isArray(retired)) {
+        return failure(503, '业务类型目录格式无法识别。')
+      }
+      return { ...saved, types, placementTypes, retired }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { schemaVersion: 1, instances: [], types: [], placementTypes: [] }
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { schemaVersion: 1, instances: [], types: [], placementTypes: [], retired: [] }
+      }
       throw error
     }
   }
@@ -189,7 +197,7 @@ function localStore(catalog: Catalog, directory: string | undefined): BusinessSt
       return catalog.withLocalSnapshot(async state => {
         const records = legacy.records(state)
         const data = await read()
-        const changed = mergeRegistrations(data.instances, records)
+        const changed = mergeRegistrations(data.instances, records, new Set(data.retired))
         if (changed) await save(data)
         legacy.remember(records)
         return changed
@@ -200,7 +208,7 @@ function localStore(catalog: Catalog, directory: string | undefined): BusinessSt
         const data = await read()
         const rows = data.instances
         const records = legacy.records(state)
-        mergeRegistrations(rows, records)
+        mergeRegistrations(rows, records, new Set(data.retired))
         const index = rows.findIndex(row => row.id === id)
         const selection = target?.kind === 'placement' ? data.placementTypes.find(row => row.placementId === target.id) : undefined
         const type = selection && data.types.find(type => type.id === selection.typeId)
@@ -215,6 +223,18 @@ function localStore(catalog: Catalog, directory: string | undefined): BusinessSt
         await save(data)
         legacy.remember(records)
         return next
+      })
+    },
+    delete(id, expectRevision) {
+      return catalog.withLocalSnapshot(async () => {
+        const data = await read()
+        const row = data.instances.find(item => item.id === id)
+        if (!row) return failure(404, '找不到业务实例。')
+        requireRevision(expectRevision, row.revision)
+        data.instances = data.instances.filter(item => item.id !== id)
+        if (/^\d+$/.test(id) && !data.retired.includes(id)) data.retired.push(id)
+        await save(data)
+        return true
       })
     },
   }
@@ -239,7 +259,9 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
     }
   }
   async function register(transaction: PoolClient, state: State) {
-    const records = legacy.records(state)
+    const { rows: retiredRows } = await transaction.query('SELECT id FROM tunnel_view.business_retired_instances')
+    const retired = new Set(retiredRows.map(row => row.id as string))
+    const records = legacy.records(state).filter(row => !retired.has(row.id))
     if (!records.length) return { records, changed: false }
     const inserted = await transaction.query(`INSERT INTO tunnel_view.business_instances (id, revision, target_kind, target_id, body)
       SELECT source.body->>'id', 1, 'placement', (source.body->>'id')::bigint, source.body
@@ -273,7 +295,8 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
       const { rows } = await pool.query(`SELECT
         to_regclass('tunnel_view.business_instances') IS NOT NULL
         AND to_regclass('tunnel_view.business_types') IS NOT NULL
-        AND to_regclass('tunnel_view.business_placement_types') IS NOT NULL AS ready`)
+        AND to_regclass('tunnel_view.business_placement_types') IS NOT NULL
+        AND to_regclass('tunnel_view.business_retired_instances') IS NOT NULL AS ready`)
       if (rows[0]?.ready) return
       await pool.query(`CREATE TABLE IF NOT EXISTS tunnel_view.business_instances (
         id text PRIMARY KEY,
@@ -293,6 +316,10 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
         placement_id bigint PRIMARY KEY,
         type_id bigint NOT NULL REFERENCES tunnel_view.business_types(id),
         revision bigint NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS tunnel_view.business_retired_instances (
+        id text PRIMARY KEY,
+        deleted_at timestamptz NOT NULL DEFAULT now()
       )`)
     },
     close: () => pool.end(),
@@ -394,6 +421,20 @@ function postgresStore(catalog: Catalog, connectionString: string): BusinessStor
         }
         throw error
       }
+    },
+    delete(id, expectRevision) {
+      return inTransaction(async transaction => {
+        const { rows } = await transaction.query(
+          'SELECT revision FROM tunnel_view.business_instances WHERE id = $1 FOR UPDATE', [id])
+        if (!rows.length) return failure(404, '找不到业务实例。')
+        requireRevision(expectRevision, Number(rows[0].revision))
+        await transaction.query('DELETE FROM tunnel_view.business_instances WHERE id = $1', [id])
+        if (/^\d+$/.test(id)) {
+          await transaction.query(`INSERT INTO tunnel_view.business_retired_instances (id) VALUES ($1)
+            ON CONFLICT (id) DO NOTHING`, [id])
+        }
+        return true
+      })
     },
   }
 }

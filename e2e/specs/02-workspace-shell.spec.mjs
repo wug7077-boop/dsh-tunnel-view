@@ -22,10 +22,12 @@ const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)
 const leaf = path => path.split('/').pop()
 
-// 线路页只在四个线路工程目的地之间保留当前线路。
+// 线路域页面把选中的线路透传进线路域菜单链接，其它菜单保持无参数。
+const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
 const expectedHref = (base, path, href) => {
-  if (path !== '/twin/line-query' || !menu[0][1].some(([, linePage]) => href === linePage)) return href
+  if (!linePages.has(path)) return href
   const url = new URL(href, base)
+  if (!linePages.has(url.pathname)) return href
   url.searchParams.set('lineTagId', String(line.tagId))
   return url.pathname + url.search + url.hash
 }
@@ -493,7 +495,7 @@ test('插件详情通过具名导出挂载配置，过滤、刷新及清空诊�
   const level = detail.getByRole('combobox', { name: '级别' })
   const messages = detail.locator('#plugin-events li p')
   await expect(messages).toHaveText(['调试样本', '信息样本', '告警样本', '故障样本'])
-  for (const [name, message] of [['调试', '调试样本'], ['告警', '告警样本'], ['故障', '故障样本']]) {
+  for (const [name, message] of [['调试', '调试样本'], ['信息', '信息样本'], ['告警', '告警样本'], ['故障', '故障样本']]) {
     await level.selectOption({ label: name })
     await expect(messages).toHaveText([message])
   }
@@ -509,6 +511,21 @@ test('插件详情通过具名导出挂载配置，过滤、刷新及清空诊�
   failed = true
   await detail.getByRole('link', { name: '返回插件列表' }).click()
   const card = page.locator('.plugin-card[data-plugin="dictionaries"]')
+  await expect(card.locator('.plugin-badge')).toHaveText('启动失败')
+  // 启动失败时补第 5 格异常 KPI；点击在失败与等待依赖两个筛选间切换。
+  const abnormal = page.locator('.plugin-stat-abnormal')
+  const statusFilter = page.getByLabel('筛选插件状态')
+  await expect(abnormal).toBeVisible()
+  await expect(abnormal.locator('[data-stat="abnormal"]')).toHaveText('1')
+  await abnormal.click()
+  await expect(statusFilter).toHaveValue('failed')
+  await expect(page.locator('.plugin-card')).toHaveCount(1)
+  await expect(card).toBeVisible()
+  await abnormal.click()
+  await expect(statusFilter).toHaveValue('pending')
+  await expect(page.locator('.plugin-card')).toHaveCount(0)
+  await expect(page.locator('#plugin-empty')).toBeVisible()
+  await statusFilter.selectOption('')
   await expect(card.locator('.plugin-badge')).toHaveText('启动失败')
   await card.getByRole('link', { name: '数据字典', exact: true }).click()
   await expect(detail.locator('#plugin-detail-state')).toHaveText('启动失败')

@@ -25,14 +25,6 @@ export interface LogicalDevice extends DeviceIdentity {
   profileKey: ProfileKey
   enabled: boolean
 }
-export interface DeviceEndpoint extends DeviceIdentity {
-  deviceId: string
-  driverKind: DriverKind
-  sourceInstanceId: string
-  externalDeviceKey: string
-  pointMap: Record<string, string>
-  commandMap: Record<string, string>
-}
 export interface DeviceBinding extends DeviceIdentity {
   pairing?: import('./device-binding-rules.js').Pairing | null
   pointBindings?: import('./device-binding-rules.js').BusinessPoint[]
