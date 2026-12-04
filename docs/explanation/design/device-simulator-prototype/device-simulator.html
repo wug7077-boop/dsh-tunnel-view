@@ -1,0 +1,1176 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>设备模拟台 · 隧道数字孪生工作台</title>
+    <style>
+      :root {
+        --ink: #182c40;
+        --muted: #4d6175;
+        --accent: #1759a7;
+        --line: #d6e0eb;
+        --wash: #e4effc;
+        --ice: #edf2f7;
+        --good: #14674a;
+        --bad: #a4412d;
+        --radius: 12px;
+        color: var(--ink);
+        background: var(--ice);
+        font:
+          14px/1.5 system-ui,
+          "Microsoft YaHei",
+          sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      .button,
+      select,
+      input:not([type="checkbox"]):not([type="range"]) {
+        border: 1px solid #beccda;
+        border-radius: 7px;
+        padding: 6px 10px;
+        background: white;
+        max-width: 100%;
+        min-width: 0;
+      }
+      button,
+      .button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button:hover,
+      .button:hover {
+        background: #f1f6fc;
+        border-color: #89a8ca;
+      }
+      button:focus-visible,
+      a:focus-visible,
+      summary:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid #6aacf4;
+        outline-offset: 2px;
+      }
+      button.primary,
+      .chip.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: white;
+      }
+      button.danger {
+        color: var(--bad);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      a {
+        color: var(--accent);
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(24px, 3vw, 34px);
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        font-size: 17px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      small,
+      .muted,
+      dt {
+        color: var(--muted);
+      }
+      code,
+      .num,
+      time {
+        font:
+          0.93em ui-monospace,
+          monospace;
+        font-variant-numeric: tabular-nums;
+      }
+      code {
+        overflow-wrap: anywhere;
+      }
+      header {
+        height: 60px;
+        background: #fff;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 0 22px;
+      }
+      header strong {
+        font-size: 17px;
+      }
+      header small {
+        margin-left: auto;
+      }
+      .mark {
+        background: #1759a7;
+        color: white;
+        border-radius: 8px;
+        padding: 6px 9px;
+        font: bold 15px monospace;
+      }
+      #layout {
+        display: grid;
+        grid-template-columns: 214px minmax(0, 1fr);
+        min-height: calc(100vh - 60px);
+      }
+      aside {
+        background: #f7f9fc;
+        border-right: 1px solid var(--line);
+        padding: 24px 14px;
+      }
+      nav section {
+        margin-bottom: 18px;
+      }
+      nav h3 {
+        font-size: 12px;
+        color: #667c91;
+        margin: 0 10px 6px;
+      }
+      nav a,
+      nav span {
+        display: block;
+        padding: 7px 12px;
+        text-decoration: none;
+        color: var(--ink);
+        border-radius: 7px;
+      }
+      nav .current {
+        background: var(--wash);
+        color: var(--accent);
+        font-weight: 700;
+        border-left: 3px solid var(--accent);
+      }
+      #menu,
+      #closeMenu,
+      #shade {
+        display: none;
+      }
+      main {
+        padding: 24px clamp(14px, 2vw, 32px);
+        min-width: 0;
+        max-width: 1700px;
+        width: 100%;
+        margin: auto auto 0;
+        align-self: start;
+        margin-top: 0;
+      }
+      main > small {
+        display: block;
+        margin-bottom: 5px;
+      }
+      .heading,
+      .section,
+      .row,
+      .line,
+      .chips {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .heading,
+      .section,
+      .line {
+        justify-content: space-between;
+      }
+      .heading {
+        margin-bottom: 18px;
+      }
+      .panel {
+        border: 1px solid var(--line);
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: 0 2px 6px #20374d0a;
+        min-width: 0;
+      }
+      .pad,
+      .section {
+        padding: 16px;
+      }
+      .section {
+        border-bottom: 1px solid var(--line);
+        min-height: 54px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: minmax(200px, 0.8fr) minmax(0, 2fr);
+        gap: 14px;
+        align-items: start;
+      }
+      .stack {
+        display: grid;
+        gap: 14px;
+        min-width: 0;
+      }
+      .list {
+        padding: 7px;
+      }
+      .item {
+        width: 100%;
+        text-align: left;
+        margin: 3px 0;
+        padding: 12px;
+        border: 1px solid transparent;
+        background: #fff;
+      }
+      .item.selected {
+        background: #eef5fd;
+        border-color: #a5c3e4;
+      }
+      .item strong,
+      .item code,
+      .item small {
+        display: block;
+      }
+      .item code {
+        margin: 2px 0 5px;
+        color: var(--muted);
+      }
+      .badge,
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 20px;
+        padding: 2px 8px;
+        font-size: 12px;
+        background: #eef2f6;
+        color: var(--muted);
+      }
+      .online {
+        background: #e2f2ea;
+        color: var(--good);
+      }
+      .offline {
+        background: #f7e9e5;
+        color: var(--bad);
+      }
+      .toolbar {
+        margin-bottom: 14px;
+      }
+      .chip {
+        border-radius: 20px;
+        font-size: 13px;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+        gap: 12px;
+      }
+      .field {
+        display: grid;
+        gap: 4px;
+        align-content: start;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .field input,
+      .field select {
+        width: 100%;
+        color: var(--ink);
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        margin-bottom: 12px;
+      }
+      .stat {
+        padding: 12px 16px;
+      }
+      .stat + .stat {
+        border-left: 1px solid var(--line);
+      }
+      .stat strong {
+        display: block;
+        font-size: 24px;
+        letter-spacing: -1px;
+      }
+      .table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .table td,
+      .table th {
+        text-align: left;
+        padding: 9px 6px;
+        border-bottom: 1px solid #e6edf4;
+        overflow-wrap: anywhere;
+      }
+      .table th {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .table td strong,
+      .table td code {
+        display: block;
+      }
+      .table td small {
+        display: block;
+      }
+      .table td button {
+        padding: 3px 7px;
+      }
+      .table input[type="number"],
+      .table input[type="text"],
+      .table input[type="range"] {
+        max-width: 115px;
+        width: 100%;
+      }
+      .switch {
+        accent-color: var(--accent);
+      }
+      .empty {
+        padding: 14px;
+        color: var(--muted);
+      }
+      .feedback {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .feedback:not(:empty) {
+        padding: 7px 0;
+      }
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 20px;
+        width: min(420px, 92vw);
+        color: var(--ink);
+        max-height: 90dvh;
+      }
+      dialog::backdrop {
+        background: #1a354a66;
+      }
+      dialog .fields {
+        grid-template-columns: 1fr;
+      }
+      dialog h2 {
+        margin-bottom: 12px;
+      }
+      dialog .row {
+        margin-top: 15px;
+        justify-content: flex-end;
+      }
+      .link {
+        text-decoration: none;
+      }
+      details {
+        margin-bottom: 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 9px;
+      }
+      summary {
+        font-weight: 600;
+      }
+      summary small {
+        font-weight: normal;
+      }
+      .entry {
+        border-left: 3px solid #9ebfe2;
+        background: #f4f8fc;
+        padding: 8px 10px;
+        margin-top: 7px;
+      }
+      .entry p {
+        margin: 4px 0;
+      }
+      .segment {
+        display: flex;
+        gap: 3px;
+        flex-wrap: wrap;
+      }
+      .segment [aria-pressed="true"] {
+        color: var(--accent);
+        background: var(--wash);
+      }
+      .controls {
+        display: grid;
+        gap: 4px;
+      }
+      .controls label {
+        font-size: 12px;
+      }
+      input[type="range"] {
+        accent-color: var(--accent);
+      }
+      @media (max-width: 1000px) {
+        .cols {
+          grid-template-columns: minmax(170px, 0.7fr) minmax(0, 2fr);
+        }
+        #layout {
+          grid-template-columns: 168px minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 760px) {
+        #layout {
+          display: block;
+        }
+        header {
+          padding: 0 12px;
+          height: 54px;
+        }
+        header strong {
+          font-size: 14px;
+        }
+        header small {
+          display: none;
+        }
+        #menu {
+          margin-left: auto;
+        }
+        #menu,
+        #closeMenu {
+          display: block;
+        }
+        aside {
+          display: none;
+        }
+        body.menu aside {
+          display: block;
+          position: fixed;
+          inset: 0 auto 0 0;
+          width: min(270px, 85vw);
+          z-index: 3;
+          overflow: auto;
+        }
+        body.menu #shade {
+          display: block;
+          position: fixed;
+          inset: 0;
+          background: #172d4666;
+          z-index: 2;
+          border: 0;
+          border-radius: 0;
+          width: 100%;
+          height: 100%;
+        }
+        #closeMenu {
+          margin: 0 0 12px auto;
+        }
+        main {
+          padding: 16px 12px;
+        }
+        .cols {
+          grid-template-columns: 1fr;
+        }
+        .list {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px;
+        }
+        .item {
+          padding: 8px;
+          margin: 0;
+        }
+        .section,
+        .pad {
+          padding: 12px;
+        }
+        .section {
+          min-height: 44px;
+        }
+        .stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .stat {
+          padding: 8px 12px;
+        }
+        .stat:nth-child(3) {
+          border-left: 0;
+        }
+        .table,
+        .table tbody,
+        .table tr {
+          display: block;
+        }
+        .table thead {
+          display: none;
+        }
+        .table tr {
+          margin: 9px 0;
+          border: 1px solid var(--line);
+          padding: 6px;
+          border-radius: 7px;
+        }
+        .table td {
+          display: grid;
+          grid-template-columns: 64px minmax(0, 1fr);
+          align-items: center;
+          gap: 5px;
+          border: 0;
+          padding: 4px;
+        }
+        .table td:before {
+          content: attr(data-label);
+          font-size: 12px;
+          color: var(--muted);
+        }
+        .heading {
+          margin-bottom: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="mark">DSH</span><strong>隧道数字孪生工作台</strong
+      ><small>田东隧道 · 合成数据</small
+      ><button id="menu" aria-expanded="false" aria-controls="side">
+        页面导航
+      </button>
+    </header>
+    <div id="layout">
+      <button id="shade" aria-label="关闭导航"></button>
+      <aside id="side">
+        <button id="closeMenu">关闭导航</button>
+        <nav aria-label="工作台导航">
+          <section>
+            <h3>线路工程</h3>
+            <span>线路管理</span>
+          </section>
+          <section>
+            <h3>场景运维</h3>
+            <span>场景容器</span><span>设备联动</span
+            ><a
+              class="current"
+              aria-current="page"
+              data-route="/twin/device-simulator"
+              href="../device-simulator-prototype/device-simulator.html"
+              >设备模拟台</a
+            >
+          </section>
+          <section>
+            <h3>资源管理</h3>
+            <span>装配管理</span
+            ><a
+              data-route="/twin/data-sources"
+              href="../data-sources-prototype/data-sources.html"
+              >数据源管理</a
+            >
+          </section>
+          <section>
+            <h3>系统管理</h3>
+            <span>插件管理</span>
+          </section>
+          <section>
+            <h3>可视化大屏</h3>
+            <span>全线大屏</span>
+          </section>
+        </nav>
+      </aside>
+      <main>
+        <small>管理工作台　/　场景运维</small>
+        <div class="heading"><h1>设备模拟台</h1></div>
+        <div id="app"></div>
+        <p role="status" class="feedback" id="status"></p>
+      </main>
+    </div>
+    <dialog id="dialog">
+      <form id="form">
+        <h2 id="dialogTitle"></h2>
+        <div class="fields" id="formFields"></div>
+        <p class="feedback" id="formError" role="alert"></p>
+        <div class="row">
+          <button type="button" id="cancel">取消</button
+          ><button class="primary">确认</button>
+        </div>
+      </form>
+    </dialog>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const esc = (value) =>
+        String(value ?? "").replace(
+          /[&<>"']/g,
+          (c) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[c],
+        );
+      const field = (label, html) =>
+        '<label class="field">' + label + html + "</label>";
+      const opts = (values, selected) =>
+        values
+          .map(
+            (v) =>
+              "<option " +
+              (v === selected ? "selected" : "") +
+              ">" +
+              esc(v) +
+              "</option>",
+          )
+          .join("");
+      const badge = (on) =>
+        '<span class="badge ' +
+        (on ? "online" : "offline") +
+        '">' +
+        (on ? "在线" : "离线") +
+        "</span>";
+      function menu(open) {
+        document.body.classList.toggle("menu", open);
+        document.querySelector("main").inert = open;
+        document.querySelector("header").inert = open;
+        $("menu").setAttribute("aria-expanded", String(open));
+        $(open ? "closeMenu" : "menu").focus();
+      }
+      matchMedia("(max-width:760px)").addEventListener("change", (e) => {
+        if (!e.matches && document.body.classList.contains("menu")) menu(false);
+      });
+      $("menu").onclick = () => menu(true);
+      $("shade").onclick = $("closeMenu").onclick = () => menu(false);
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && document.body.classList.contains("menu"))
+          menu(false);
+      });
+      function modal(title, fields, save) {
+        $("dialogTitle").textContent = title;
+        $("formFields").innerHTML = fields;
+        $("formError").textContent = "";
+        $("dialog").showModal();
+        $("form").onsubmit = (e) => {
+          e.preventDefault();
+          const error = save(Object.fromEntries(new FormData($("form"))));
+          if (error) {
+            $("formError").textContent = error;
+            return;
+          }
+          $("dialog").close();
+          render();
+        };
+      }
+      $("cancel").onclick = () => $("dialog").close();
+      function say(message) {
+        $("status").textContent = message;
+      }
+      function point(
+        key,
+        name,
+        type,
+        value,
+        unit = "",
+        access = "RW",
+        values = [],
+      ) {
+        return {
+          key,
+          name,
+          type,
+          value,
+          unit,
+          access,
+          values,
+          quality: "good",
+          wave: false,
+        };
+      }
+      function seed() {
+        return [
+          {
+            id: "FAN-01",
+            name: "射流风机",
+            on: true,
+            subs: 2,
+            points: [
+              point("rpm", "电机转速", "number", 960, "rpm"),
+              point("running", "运行反馈", "boolean", true),
+              point("direction", "旋转方向", "enum", "正转", "", "RW", [
+                "正转",
+                "反转",
+              ]),
+              point("temperature", "轴承温度", "number", 38, "℃", "RO"),
+              point("fault", "故障信号", "boolean", false),
+            ],
+          },
+          {
+            id: "LANE-01",
+            name: "车道指示器",
+            on: true,
+            subs: 1,
+            points: [
+              point("mode", "通行指示", "enum", "通行", "", "RW", [
+                "通行",
+                "禁行",
+                "关闭",
+              ]),
+              point("fault", "故障信号", "boolean", false),
+            ],
+          },
+          {
+            id: "CO-01",
+            name: "CO 传感器",
+            on: true,
+            subs: 1,
+            points: [
+              point("co", "一氧化碳", "number", 12, "ppm", "RO"),
+              point("serial", "设备序列号", "string", "CO-TD-003", "", "RO"),
+            ],
+          },
+          { id: "PLC-04", name: "自定义设备", on: true, subs: 0, points: [] },
+        ];
+      }
+      const sources = Object.assign(Object.create(null), {
+        "tiandong-sim": seed(),
+        "lab-sim": [],
+      });
+      const requestedSource = new URLSearchParams(location.search).get(
+        "source",
+      );
+      let source = requestedSource?.trim().slice(0, 64) || "tiandong-sim",
+        selected = 0,
+        sequence = 0;
+      sources[source] ??= [];
+      const settings = Object.create(null);
+      function config() {
+        return (settings[source] ??= { policy: "成功", delay: 800 });
+      }
+      function devices() {
+        return sources[source];
+      }
+      function current() {
+        return devices()[selected];
+      }
+      function input(name, label, extra = "") {
+        return field(
+          label,
+          '<input required name="' + name + '" ' + extra + ">",
+        );
+      }
+      const policies = ["成功", "失败", "延迟", "晚到", "丢回执"];
+      function editor(p, i) {
+        const attr = ' data-i="' + i + '" aria-label="' + esc(p.name) + '"';
+        if (p.type === "boolean")
+          return (
+            '<label><input type="checkbox" class="switch" data-set="bool"' +
+            attr +
+            (p.value ? " checked" : "") +
+            "> " +
+            (p.value ? "开启" : "关闭") +
+            "</label>"
+          );
+        if (p.type === "enum")
+          return (
+            '<div class="segment">' +
+            p.values
+              .map(
+                (v, n) =>
+                  '<button data-enum="' +
+                  n +
+                  '"' +
+                  attr +
+                  ' aria-pressed="' +
+                  (v === p.value) +
+                  '">' +
+                  esc(v) +
+                  "</button>",
+              )
+              .join("") +
+            "</div>"
+          );
+        if (p.type === "string")
+          return (
+            '<input type="text" data-set="text"' +
+            attr +
+            ' value="' +
+            esc(p.value) +
+            '">'
+          );
+        return (
+          '<div class="controls"><input type="range" step="any" min="' +
+          Math.min(0, p.value) +
+          '" max="' +
+          Math.max(100, p.value * 2) +
+          '" data-set="range"' +
+          attr +
+          ' value="' +
+          p.value +
+          '"><input type="number" step="any" data-set="num"' +
+          attr +
+          ' value="' +
+          p.value +
+          '"><label><input type="checkbox" data-set="wave" data-i="' +
+          i +
+          '" ' +
+          (p.wave ? "checked" : "") +
+          ">自动波动</label></div>"
+        );
+      }
+      function logs(d) {
+        return (
+          (d.logs || [])
+            .map(
+              (l) =>
+                '<div class="entry"><div class="line"><strong>' +
+                esc(l.key) +
+                " ← " +
+                esc(l.value) +
+                '</strong><span class="pill">' +
+                l.state +
+                "</span></div><small>" +
+                l.id +
+                " · 受理 " +
+                l.accepted +
+                " · 执行回执 " +
+                (l.receipt || "—") +
+                "</small></div>",
+            )
+            .join("") || '<p class="empty">暂无下行指令</p>'
+        );
+      }
+      function render() {
+        const d = current(),
+          cfg = config();
+        $("app").innerHTML =
+          '<section class="panel pad toolbar stack"><div class="row">' +
+          field(
+            "模拟源",
+            '<select id="source">' +
+              opts(Object.keys(sources), source) +
+              "</select>",
+          ) +
+          field(
+            "回执策略",
+            '<select id="policy">' + opts(policies, cfg.policy) + "</select>",
+          ) +
+          field(
+            "延迟毫秒",
+            '<input type="number" min="0" max="60000" id="delay" value="' +
+              cfg.delay +
+              '">',
+          ) +
+          '</div><div class="chips"><strong>一键演练</strong>' +
+          ["恢复正常", "应急排烟", "批量故障", "批量离线"]
+            .map((s) => '<button data-scene="' + s + '">' + s + "</button>")
+            .join("") +
+          '</div></section><div class="cols"><section class="panel"><div class="section"><h2>虚拟物理设备</h2><span class="pill">' +
+          devices().length +
+          ' 台</span></div><div class="list">' +
+          devices()
+            .map(
+              (v, i) =>
+                '<button data-device="' +
+                i +
+                '" class="item ' +
+                (i === selected ? "selected" : "") +
+                '"><span class="line"><strong>' +
+                esc(v.name) +
+                "</strong>" +
+                badge(v.on) +
+                "</span><code>" +
+                esc(v.id) +
+                "</code><small>" +
+                v.points.length +
+                " 点位 · " +
+                v.subs +
+                " 活跃订阅</small></button>",
+            )
+            .join("") +
+          '</div><div class="pad"><button data-act="addDevice">＋ 新建虚拟设备</button></div></section><div class="stack">' +
+          (d
+            ? '<section class="panel"><div class="section"><div><small>' +
+              esc(d.id) +
+              "</small><h2>" +
+              esc(d.name) +
+              '</h2></div><div class="row"><label><input id="online" type="checkbox" ' +
+              (d.on ? "checked" : "") +
+              '> 在线</label><button data-act="delDevice" class="danger">删除设备</button></div></div><div class="pad"><div class="line"><h3>实时输出点位</h3><button data-act="addPoint">＋ 新增点位</button></div><table class="table"><thead><tr><th>名称 / 点位键</th><th>类型 / 访问</th><th>输出值</th><th>质量</th><th>操作</th></tr></thead><tbody>' +
+              d.points
+                .map(
+                  (p, i) =>
+                    '<tr><td data-label="点位"><div><strong>' +
+                    esc(p.name) +
+                    "</strong><code>" +
+                    esc(p.key) +
+                    '</code></div></td><td data-label="类型"><div>' +
+                    p.type +
+                    "<small>" +
+                    p.access +
+                    " " +
+                    esc(p.unit) +
+                    '</small></div></td><td data-label="输出值">' +
+                    editor(p, i) +
+                    '</td><td data-label="质量"><select data-set="quality" data-i="' +
+                    i +
+                    '" aria-label="点位质量">' +
+                    opts(["good", "bad", "stale"], p.quality) +
+                    '</select></td><td data-label="操作"><button class="danger" data-del="' +
+                    i +
+                    '">删除</button></td></tr>',
+                )
+                .join("") +
+              "</tbody></table>" +
+              (!d.points.length
+                ? '<p class="empty">暂无点位，可新增任意类型点位。</p>'
+                : "") +
+              '</div></section><section class="panel"><div class="section"><h2>下行输入 / 执行回执</h2><button data-act="command" ' +
+              (!d.on || !d.points.some((p) => p.access === "RW")
+                ? "disabled"
+                : "") +
+              '>模拟下行指令</button></div><div id="logs" class="pad">' +
+              logs(d) +
+              "</div></section>"
+            : '<section class="panel empty">当前源暂无虚拟设备，可先新建设备。</section>') +
+          "</div></div>";
+      }
+      function addDevice() {
+        modal(
+          "新建虚拟设备",
+          input("id", "设备键", 'maxlength="64"') +
+            input("name", "设备名称", 'maxlength="80"'),
+          (v) => {
+            if (!v.id.trim() || !v.name.trim()) return "请填写设备键与名称";
+            if (devices().some((d) => d.id === v.id)) return "设备键已存在";
+            devices().push({
+              id: v.id,
+              name: v.name,
+              on: true,
+              subs: 0,
+              points: [],
+            });
+            selected = devices().length - 1;
+          },
+        );
+      }
+      function parseValue(type, raw, values) {
+        if (type === "boolean")
+          return ["true", "false"].includes(raw) ? raw === "true" : undefined;
+        if (type === "number")
+          return raw.trim() && Number.isFinite(Number(raw))
+            ? Number(raw)
+            : undefined;
+        if (type === "enum") return values.includes(raw) ? raw : undefined;
+        return raw;
+      }
+      function addPoint() {
+        const d = current();
+        modal(
+          "新增点位",
+          input("key", "点位键", 'maxlength="64"') +
+            input("name", "名称", 'maxlength="80"') +
+            field(
+              "数据类型",
+              '<select name="type">' +
+                opts(["boolean", "number", "enum", "string"], "boolean") +
+                "</select>",
+            ) +
+            field("单位", '<input name="unit">') +
+            field(
+              "读写属性",
+              '<select name="access">' + opts(["RO", "RW"], "RW") + "</select>",
+            ) +
+            field(
+              "枚举选项（逗号分隔）",
+              '<input name="values" placeholder="通行,禁行">',
+            ) +
+            field("初始值", '<input name="initial" value="true">'),
+          (v) => {
+            if (!v.key.trim() || !v.name.trim()) return "请填写点位键与名称";
+            if (d.points.some((p) => p.key === v.key)) return "点位键已存在";
+            const vs = [
+                ...new Set(
+                  v.values
+                    .split(/[,，]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                ),
+              ],
+              value = parseValue(v.type, v.initial, vs);
+            if (value === undefined)
+              return "初始值与类型不符（布尔值使用 true 或 false）";
+            d.points.push(
+              point(v.key, v.name, v.type, value, v.unit, v.access, vs),
+            );
+          },
+        );
+      }
+      function command() {
+        const d = current(),
+          w = d.points.filter((p) => p.access === "RW");
+        modal(
+          "模拟下行写点",
+          field(
+            "目标点位",
+            '<select name="key">' +
+              opts(
+                w.map((p) => p.key),
+                w[0].key,
+              ) +
+              "</select>",
+          ) +
+            field(
+              "写入值",
+              '<input name="value" value="' + esc(w[0].value) + '">',
+            ),
+          (v) => {
+            const p = w.find((p) => p.key === v.key),
+              value = parseValue(p.type, v.value, p.values);
+            if (value === undefined) return "请按所选点位类型填写有效值";
+            const { policy, delay } = config(),
+              stamp = () =>
+                new Date().toLocaleTimeString("zh-CN", { hour12: false });
+            const l = {
+              key: p.key,
+              value,
+              id: "CMD-" + ++sequence,
+              accepted: stamp(),
+              state: "已受理",
+            };
+            (d.logs ??= []).unshift(l);
+            function refresh() {
+              if (current() === d) render();
+            }
+            function finish() {
+              l.receipt = stamp();
+              l.state =
+                policy === "失败"
+                  ? "执行失败"
+                  : policy === "晚到"
+                    ? "晚到已执行"
+                    : "已执行";
+              if (policy !== "失败") p.value = value;
+              refresh();
+            }
+            if (["晚到", "丢回执"].includes(policy))
+              setTimeout(() => {
+                l.state = "结果未知";
+                refresh();
+              }, 300);
+            if (policy !== "丢回执")
+              setTimeout(
+                finish,
+                policy === "晚到"
+                  ? 500 + delay
+                  : policy === "延迟"
+                    ? delay
+                    : 200,
+              );
+          },
+        );
+      }
+      function scene(s) {
+        for (const d of devices()) {
+          d.on = s !== "批量离线";
+          for (const p of d.points) {
+            if (s === "恢复正常") p.quality = "good";
+            if (p.key === "fault" && p.type === "boolean")
+              p.value = s === "批量故障";
+            if (s === "应急排烟" || s === "恢复正常") {
+              if (p.key === "rpm" && p.type === "number")
+                p.value = s === "应急排烟" ? 1450 : 960;
+              if (p.key === "running" && p.type === "boolean") p.value = true;
+            }
+          }
+        }
+        say("已执行 " + s + " · " + devices().length + " 台设备");
+        render();
+      }
+      $("app").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        const a = b.dataset,
+          d = current();
+        if (a.device !== undefined) {
+          selected = +a.device;
+          render();
+        }
+        if (a.scene) scene(a.scene);
+        if (a.act === "addDevice") addDevice();
+        if (a.act === "addPoint") addPoint();
+        if (a.act === "command") command();
+        if (a.act === "delDevice")
+          modal(
+            "删除 " + d.name + "？",
+            "<p>同时移除本设备的模拟点位。</p>",
+            () => {
+              devices().splice(selected, 1);
+              selected = 0;
+            },
+          );
+        if (a.del !== undefined)
+          modal("删除点位 " + d.points[a.del].name + "？", "", () => {
+            d.points.splice(+a.del, 1);
+          });
+        if (a.enum !== undefined) {
+          d.points[a.i].value = d.points[a.i].values[a.enum];
+          render();
+        }
+      };
+      $("app").onchange = (e) => {
+        const el = e.target,
+          a = el.dataset;
+        if (el.id === "source") {
+          source = el.value;
+          selected = 0;
+        }
+        if (el.id === "policy") config().policy = el.value;
+        if (el.id === "delay")
+          config().delay = Math.min(
+            60000,
+            Math.max(0, Math.round(Number(el.value))),
+          );
+        if (el.id === "online") current().on = el.checked;
+        if (a.set) {
+          const p = current().points[a.i];
+          if (a.set === "quality") p.quality = el.value;
+          else if (a.set === "wave") p.wave = el.checked;
+          else if (a.set === "bool") p.value = el.checked;
+          else if (a.set === "text") p.value = el.value;
+          else if (el.value !== "" && Number.isFinite(el.valueAsNumber))
+            p.value = el.valueAsNumber;
+        }
+        render();
+      };
+      setInterval(() => {
+        for (const list of Object.values(sources))
+          for (const d of list)
+            if (d.on)
+              for (const [i, p] of d.points.entries())
+                if (p.wave) {
+                  p.value =
+                    Math.round(
+                      (p.value + (Math.random() > 0.5 ? 1 : -1) * 0.3) * 10,
+                    ) / 10;
+                  if (current() === d)
+                    for (const el of document.querySelectorAll(
+                      'input[data-i="' +
+                        i +
+                        '"][type=range],input[data-i="' +
+                        i +
+                        '"][type=number]',
+                    ))
+                      if (el !== document.activeElement) el.value = p.value;
+                }
+      }, 900);
+      render();
+    </script>
+  </body>
+</html>

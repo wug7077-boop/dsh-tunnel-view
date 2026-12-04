@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 数据源管理",
+  "entry": "docs/explanation/design/data-sources-prototype/data-sources.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "createdAt": "2026-12-04T05:35:42.026Z",
+  "updatedAt": "2026-12-04T05:35:42.026Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "collectionId": "dsh-data-sources-simulator",
+  "collectionName": "DSH 数据源与物理设备仿真",
+  "screenIndex": 2,
+  "metadata": {
+    "format": "a3",
+    "brief": {
+      "text": "白瓷工作台 · 源实例台账、连接健康、修订与凭据核对、原始点位及绑定引用"
+    }
+  }
+}
