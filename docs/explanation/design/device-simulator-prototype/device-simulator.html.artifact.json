@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "DSH 设备模拟台",
+  "entry": "docs/explanation/design/device-simulator-prototype/device-simulator.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "createdAt": "2026-12-04T05:35:41.878Z",
+  "updatedAt": "2026-12-04T05:35:41.878Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "collectionId": "dsh-data-sources-simulator",
+  "collectionName": "DSH 数据源与物理设备仿真",
+  "screenIndex": 1,
+  "metadata": {
+    "format": "a3",
+    "brief": {
+      "text": "白瓷工作台 · 物理设备 I/O 模拟、自由点位、批量演练与下行回执"
+    }
+  }
+}

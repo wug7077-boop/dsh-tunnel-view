@@ -2,6 +2,8 @@
 
 > **本文回答什么问题**：为实现装配业务实例到物理设备点位绑定、平台网关/模拟源采集归约、指令执行回执与正式 3D 大屏实时联动，`dsh-tunnel-view` 采用何种插件拆分、持久化模型、跨插件扩展点、SSE 订阅范围、3D 视口热更新与工作台分工。
 
+> **演进注记**　[ADR 0006](0006-data-sources-and-flexible-point-binding.md) 将驱动注册与源目录移至第四个插件，增加数据源管理与设备模拟台，并以自由点位配对衔接三种固定动画动作。
+
 ## 背景
 
 `dsh-tunnel-view` 已具备工程对象与业务实例主绑定（`dsh-tunnel-view/assets`）、元模型模块网格路径/轴心（`MetaModel.modules`）、数据字典（`dsh-tunnel-view/dictionaries`）及正式场景槽位贡献者（`dsh-tunnel-view/formal-scene`）。此前业务实例仅保存人工登记的文本状态 `BusinessInstance.status`，尚无物理设备点位绑定、实时状态流、下行控制与 3D 设备动作联动。
