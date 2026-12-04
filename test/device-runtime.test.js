@@ -2175,3 +2175,82 @@ test('派发表拒绝零残留、全局 FIFO 容量、保护期定时清理及�
   t.mock.timers.tick(86400000)
   assert.equal((await counts()).terminalDispatches, 0)
 })
+
+test('旧种子空标记允许独立模拟台从 ds_sources 恢复停用 r7', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-null-marker-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'legacy.sqlite') }
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec('CREATE TABLE ds_sources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, scenario_json TEXT NOT NULL)')
+    db.prepare('INSERT INTO ds_sources VALUES (?,1,?,1,?)').run('S', '旧源', JSON.stringify({ devices: [{ id: 'F', profileKey: 'jet_fan' }] }))
+    const first = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await first.api(sim + '/devices?sourceId=S')).length, 1)
+    await first.ctx.fiber.dispose()
+    db.exec('ALTER TABLE sim_seed_imports DROP COLUMN source_json')
+    db.exec("UPDATE ds_sources SET enabled=0,revision=7 WHERE id='S'")
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    const [source] = await solo.api(sim + '/sources')
+    assert.deepEqual([source.enabled, source.revision], [false, 7])
+    await solo.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sim_devices').get().n, 1)
+  } finally {
+    db.close()
+  }
+})
+
+async function fillUncertainDispatches(t, service) {
+  const receipts = []
+  const unregister = service.register('pressure', {
+    open(address, emit) {
+      return {
+        close() {},
+        async send({ commandId }) {
+          receipts.push(success => emit({ ...address, type: 'receipt', commandId, success }))
+          return { accepted: true }
+        },
+      }
+    },
+  })
+  t.after(unregister)
+  const device = { driverKind: 'pressure', sourceId: 'S', externalDeviceKey: 'F' }
+  const session = service.watch('pressure', { ...device, sourceInstanceId: 'S', sessionEpoch: 'watch', profileKey: 'jet_fan' }, () => {})
+  const physical = service.snapshot().find(row => row.driverKind === 'pressure')
+  const send = (commandId, watched = false) => {
+    const command = { commandId, externalDeviceKey: 'F', action: 'stop', sessionEpoch: watched ? 'watch' : physical.sessionEpoch }
+    return watched ? session.send(command) : service.sendCommand(device, command)
+  }
+  for (let i = 0; i < 512; i++) {
+    const id = 'pending-' + i
+    await send(id, i % 2 === 0)
+    session.releaseCommand(id) // The linkage timeout releases the physical lock without an execution receipt.
+  }
+  assert.equal(receipts.length, 512)
+  await assert.rejects(send('full'), { status: 503 })
+  return { send, receipts, unregister, timeout: id => session.releaseCommand(id) }
+}
+
+test('派发前容量不足通过联动返回 503，恢复后同幂等键只下发一次', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const { unregister } = await fillUncertainDispatches(t, f.ctx.get('tunnelDataSources'))
+  const cmd = { clientRequestId: 'retry-capacity', bindingId: 'B', action: 'stop', fingerprint: (await f.detail()).fingerprint }
+  await f.api(base + '/commands', 'POST', cmd, 503)
+  assert.deepEqual(await f.api(sim + '/command-log?sourceId=S'), [])
+  unregister()
+  const sent = await f.api(base + '/commands', 'POST', cmd, 202)
+  await until(() => f.api(sent.queryUrl), row => row.status === 'executed')
+  assert.equal((await f.api(base + '/commands', 'POST', cmd, 202)).commandId, sent.commandId)
+  assert.equal((await f.api(sim + '/command-log?sourceId=S')).filter(row => row.phase === 'accepted').length, 1)
+})
+
+test('晚到终态回执使 512 个未明派发名额可立即复用', async t => {
+  const f = await fixture(t)
+  const { receipts, send, timeout } = await fillUncertainDispatches(t, f.ctx.get('tunnelDataSources'))
+  receipts.forEach((emit, i) => emit(i % 2 === 0))
+  // Both direct and linkage commands relinquish their protected slots.
+  for (let i = 0; i < 512; i++) {
+    await send('next-' + i)
+    timeout('next-' + i)
+  }
+})

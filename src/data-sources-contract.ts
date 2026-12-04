@@ -79,6 +79,8 @@ export type DriverMessage = { sessionEpoch: string; externalDeviceKey: string } 
   | { type: 'disconnected' }
 )
 export interface DriverSession {
+  /** Synchronous local admission check. A capacity error here precedes any physical dispatch. */
+  assertDispatchCapacity?(): void
   busy?(): boolean
   releaseCommand?(commandId: string): void
   send(command: SourceCommand): Promise<{ accepted: boolean }>

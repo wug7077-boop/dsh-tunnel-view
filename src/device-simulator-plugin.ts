@@ -165,7 +165,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   for (const row of legacy) {
     const id = String(row.id)
     if (!row.removed) legacyIds.add(id)
-    if (ledgerIds.has(id) || recovery.has(id)) continue
+    if (ledgerIds.has(id) || recovery.get(id) != null) continue
     if (row.removed) {
       recovery.set(id, { removed: true })
       continue

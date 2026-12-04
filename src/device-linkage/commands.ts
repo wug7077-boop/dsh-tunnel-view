@@ -103,6 +103,7 @@ export function commandBook(
         (target.profileKey !== 'jet_fan' && rpm !== undefined)
       )
         throw new HttpDomainError(400, '该设备不支持此指令。')
+      target.session.assertDispatchCapacity?.()
       reserveCapacity()
       const commandId = bootId + '.' + randomUUID()
       const row: CommandReceipt = {
@@ -124,8 +125,11 @@ export function commandBook(
         setTimeout(() => finish(row, 'outcome-unknown'), timeoutMs),
       )
       const command: DeviceCommand = { action: target.commandMap[action] ?? action, rpm }
-      queueMicrotask(async () => {
-        if (row.status !== 'created') return
+      const initial = { ...row }
+      // Reserve the physical dispatch in the same turn as its capacity check. Driver I/O stays asynchronous.
+      void dispatch()
+      return initial
+      async function dispatch() {
         row.status = 'sending'
         try {
           const ack = await target.session!.send({
@@ -144,8 +148,7 @@ export function commandBook(
         } catch {
           if (row.status === 'sending') finish(row, 'outcome-unknown')
         }
-      })
-      return { ...row }
+      }
     },
     receipt(id: string, epoch: string, device: string, success: boolean) {
       const row = records.get(id)

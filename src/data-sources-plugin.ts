@@ -32,21 +32,23 @@ function dispatchHistory() {
   const terminal = new Set<() => void>()
   const evictable = new Set<() => void>()
   let active = 0
+  function assertCapacity() {
+    if (active + terminal.size >= dispatchCapacity && !evictable.size)
+      throw new HttpDomainError(503, '派发记录已满，请在回执保护期结束后重试。', 'dispatch-not-sent')
+  }
   return {
+    assertCapacity,
     counts: () => ({ pendingDispatches: active, terminalDispatches: terminal.size }),
     session(epoch: string) {
       const byCaller = new Map<string, () => void>()
-      const lateReceipts = new Map<string, string>()
+      const lateReceipts = new Map<string, { expire: () => void; callerId?: string }>()
       const prefix = 'dsh-dispatch.' + epoch + '.'
       let historyExpired = false
       return {
         reserve(id: string) {
           if (byCaller.has(id)) throw new HttpDomainError(409, '命令仍在回执保护期，请使用新的 commandId。')
-          if (active + terminal.size >= dispatchCapacity) {
-            const oldest = evictable.values().next().value
-            if (!oldest) throw new HttpDomainError(503, '派发记录已满，请在回执保护期结束后重试。')
-            oldest()
-          }
+          assertCapacity()
+          if (active + terminal.size >= dispatchCapacity) evictable.values().next().value!()
           active++
           // After forgetting any ID we can no longer prove it is fresh. A new wire ID isolates
           // old gateway receipts; observers continue to see the caller's original commandId.
@@ -67,10 +69,14 @@ function dispatchHistory() {
           timer.unref()
           terminal.add(expire)
           if (outcome === 'executed') evictable.add(expire)
-          if (watched) lateReceipts.set(wireId, id)
+          if (outcome === 'unknown' || watched) lateReceipts.set(wireId, { expire, callerId: watched ? id : undefined })
           byCaller.set(id, expire)
         },
-        lateId: (wireId: string) => lateReceipts.get(wireId),
+        confirmLate(wireId: string) {
+          const record = lateReceipts.get(wireId)
+          if (record) evictable.add(record.expire)
+          return record?.callerId
+        },
         clear() {
           for (const expire of byCaller.values()) expire()
         },
@@ -235,7 +241,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
             event = { ...event, commandId: pending.id }
             pending.finish('executed')
           } else {
-            const id = state.dispatches.lateId(event.commandId)
+            const id = state.dispatches.confirmLate(event.commandId)
             if (id === undefined) return
             event = { ...event, commandId: id }
           }
@@ -429,6 +435,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           closed = true
           state.listeners.delete(listener)
         },
+        assertDispatchCapacity: history.assertCapacity,
         busy: () => Boolean(state.pending || state.writing || service.changing(kind, raw.sourceId)),
         releaseCommand: (id) => releaseCommand(state, id),
         async send(command) {
