@@ -40,7 +40,15 @@ export interface DeviceDriverFactory {
 export const deviceDriverService = 'tunnelDeviceDrivers'
 export interface DeviceDrivers {
   register(kind: DriverKind, factory: DeviceDriverFactory): () => void
-  changeSource<T>(kind: DriverKind, sourceInstanceId: string, change: () => Promise<T>): Promise<T>
+  /** remove 为 true（删除数据源）时先核对端点引用，仍被引用则以 409 拒绝。 */
+  changeSource<T>(
+    kind: DriverKind,
+    sourceInstanceId: string,
+    change: () => Promise<T>,
+    remove?: boolean,
+  ): Promise<T>
+  /** 仍指向该数据源的端点；数据源删除前据此做引用保护。 */
+  referencingEndpoints(kind: DriverKind, sourceInstanceId: string): Promise<DeviceEndpoint[]>
 }
 export interface SimulatedEngine {
   list(): DeviceSample[]

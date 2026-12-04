@@ -242,7 +242,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         return publicSource(row)
       }
       const drivers = ctx.get(deviceDriverService, false)
-      return drivers ? drivers.changeSource('gateway', id, change) : change()
+      return drivers ? drivers.changeSource('gateway', id, change, method === 'DELETE') : change()
     }
     throw new HttpDomainError(404, '接口不存在。')
   })

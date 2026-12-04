@@ -77,11 +77,13 @@ export function useProjection(scope: string) {
   useEffect(() => {
     if (!scope) return
     const abort = new AbortController(),
-      stream = new EventSource(resolveApiUrl('/api' + base + 'stream?' + scope))
-    let boot = '',
+      rows = new Map<string, Live>()
+    let stream: EventSource | undefined,
+      boot = '',
       seq = -1,
-      receivedStream = false
-    const rows = new Map<string, Live>()
+      receivedStream = false,
+      timer: ReturnType<typeof setTimeout> | undefined,
+      delay = 5000
     const commit = (error = '') => {
       if (!abort.signal.aborted) setView({ scope, rows: [...rows.values()], error })
     }
@@ -98,36 +100,89 @@ export function useProjection(scope: string) {
       }
       commit()
     }
-    for (const type of ['snapshot', 'patch', 'removed'])
-      stream.addEventListener(type, (event) => {
+    // 插件停用期间本页接口已移除；工作台菜单只在插件装配期间列出本页，探测它不会打出错误响应。
+    const online = async () => {
+      const menu = await get<string>(
+        '/workspace-navigation?path=' + encodeURIComponent('/twin/device-linkage'),
+        abort.signal,
+      )
+      return menu.includes('href="/twin/device-linkage"')
+    }
+    // 服务端结束订阅后按 5s → 15s 低频探测，插件恢复在线即重新订阅。
+    function probe() {
+      clearTimeout(timer)
+      timer = setTimeout(async () => {
+        delay = 15000
+        const back = await online().catch(() => false)
+        if (abort.signal.aborted) return
+        if (back) connect()
+        else probe()
+      }, delay)
+    }
+    function offline(interrupted = false) {
+      delay = 5000
+      rows.clear()
+      commit(interrupted ? '连接中断，正在重连' : '设备联动已停用')
+      probe()
+    }
+    // 服务端结束订阅后先确认本页仍在线再重连：停用插件时驱动注销同样广播 reset，
+    // 直接重连会打到已移除的接口。
+    async function reconnect(refresh: boolean) {
+      const back = await online().catch(() => undefined)
+      if (abort.signal.aborted) return
+      if (back) {
+        if (refresh) void client.invalidateQueries({ queryKey: ['linkage'] })
+        connect()
+      } else offline(back === undefined)
+    }
+    function connect() {
+      clearTimeout(timer)
+      stream?.close()
+      const opened = new EventSource(resolveApiUrl('/api' + base + 'stream?' + scope))
+      stream = opened
+      for (const type of ['snapshot', 'patch', 'removed'])
+        opened.addEventListener(type, (event) => {
+          receivedStream = true
+          accept(JSON.parse((event as MessageEvent).data), type)
+        })
+      opened.addEventListener('reset', () => {
+        // 配置变更是服务端主动断开：保留现有读数，确认在线后立即重连，不按网络中断提示。
         receivedStream = true
-        accept(JSON.parse((event as MessageEvent).data), type)
+        boot = ''
+        seq = -1
+        stream = undefined
+        opened.close()
+        void reconnect(scope === 'view=summary')
       })
-    stream.addEventListener('reset', () => {
-      rows.clear()
-      boot = ''
-      seq = -1
-      receivedStream = true
-      commit('配置已变更，等待新快照')
-      if (scope === 'view=summary') void client.invalidateQueries({ queryKey: ['linkage'] })
-    })
-    stream.addEventListener('disabled', () => {
-      stream.close()
-      rows.clear()
-      receivedStream = true
-      commit('设备联动已停用')
-    })
-    stream.onerror = () => commit('连接中断，正在重连')
-    get<Frame>(base + 'snapshot?' + scope, abort.signal)
-      .then((frame) => {
-        if (!receivedStream) accept(frame, 'snapshot')
+      opened.addEventListener('disabled', () => {
+        receivedStream = true
+        // 服务器已结束响应，主动关闭可避免浏览器按 3s 自动重连到已移除的接口。
+        stream = undefined
+        opened.close()
+        offline()
       })
-      .catch((e) => {
-        if (!receivedStream) commit(errorText(e))
-      })
+      opened.onerror = () => {
+        if (stream !== opened) return
+        commit('连接中断，正在重连')
+        // 非 200 响应后浏览器不再自行重连，转入低频探测。
+        if (opened.readyState === EventSource.CLOSED) {
+          delay = 5000
+          probe()
+        }
+      }
+      get<Frame>(base + 'snapshot?' + scope, abort.signal)
+        .then((frame) => {
+          if (!receivedStream) accept(frame, 'snapshot')
+        })
+        .catch((e) => {
+          if (!receivedStream) commit(errorText(e))
+        })
+    }
+    connect()
     return () => {
       abort.abort()
-      stream.close()
+      stream?.close()
+      clearTimeout(timer)
     }
   }, [scope, client])
   return view.scope === scope ? view : { rows: [] as Live[], error: '' }

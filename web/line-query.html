@@ -30,7 +30,9 @@
         <button id="search" class="btn" data-variant="primary" data-control-kind="button" disabled>查询</button>
       </form>
       <small>支持 K8+005、ZK8+005、K8+005.5 或纯米数 8005（注意：1～2 位米数按右侧补零，如 K6+69 解析为 K6+690）。共享边界会返回相邻候选。</small>
+      <p id="coverage" class="coverage" role="status" hidden></p>
       <p id="notice" class="notice" role="status" aria-live="polite">正在加载线路…</p>
+      <p id="notice-links" class="notice-links" hidden></p>
     </section>
     <div class="result-grid query-results split">
       <section class="panel base-card" data-surface="card" aria-labelledby="hits-heading">
@@ -39,7 +41,7 @@
         <div id="hits-diagram" class="diagram segment-diagram" aria-label="候选段序" hidden></div>
         <div id="hits-table" class="table-scroll" hidden>
           <table class="table">
-            <thead><tr><th scope="col">段编号</th><th scope="col">桩号区间</th><th scope="col">操作</th></tr></thead>
+            <thead><tr><th scope="col">段名 / 段编号</th><th scope="col">桩号区间</th><th scope="col">操作</th></tr></thead>
             <tbody id="hits"></tbody>
           </table>
         </div>
@@ -50,6 +52,9 @@
         <div id="detail" hidden>
           <h3 id="segment-name"></h3>
           <dl id="segment-fields"></dl>
+          <h4>参考点信息</h4>
+          <p id="reference-status" class="muted" role="status" aria-live="polite"></p>
+          <dl id="reference-fields"></dl>
         </div>
       </section>
     </div>

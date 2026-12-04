@@ -24,10 +24,11 @@ const grouping = [
 ]
 function categories(configured: boolean, live?: Live) {
   const bound = live?.diagnostic === 'bound'
+  // 3D 可解析 / 待复核 / 未验证只统计已绑定设备，未绑定与绑定异常的不打标签。
   return [
     bound ? '已绑定' : configured ? '绑定异常' : '未绑定',
     !bound ? '' : live!.state === 'fault' ? '故障' : live!.quality === 'good' ? '在线' : '离线',
-    !bound || !live!.plan.sha256 ? '未验证' : live!.plan.frozen ? '待复核' : '可解析',
+    !bound ? '' : !live!.plan.sha256 ? '未验证' : live!.plan.frozen ? '待复核' : '可解析',
   ]
 }
 function App() {
@@ -81,6 +82,7 @@ function App() {
   const selected =
     visible.find((r) => r.entry.instance.id === chosen) ??
     (initial && !rows.some((r) => r.entry.instance.id === initial) ? undefined : visible[0])
+  const names = new Map(rows.map((r) => [r.entry.instance.id, r.entry.instance.name]))
   const detail = useProjection(
     selected?.binding ? 'view=detail&bindingId=' + encodeURIComponent(selected.binding.id) : '',
   )
@@ -273,7 +275,7 @@ function App() {
                 {r.live ? sourceNames[r.live.sourceMode] + ' · ' + r.live.externalDeviceKey : '尚无物理端点'}
               </small>
               <div className="tags">
-                {[r.tags[0], r.tags[2]].map((t) => (
+                {[r.tags[0], r.tags[2]].filter(Boolean).map((t) => (
                   <span className={'chip ' + (t === '绑定异常' || t === '待复核' ? 'warn' : 'dim')} key={t}>
                     {t}
                   </span>
@@ -295,6 +297,7 @@ function App() {
                   entry={selected.entry}
                   binding={selected.binding}
                   config={settings}
+                  names={names}
                   refresh={refresh}
                 />
               )}
@@ -303,6 +306,7 @@ function App() {
                   key={selected.binding.id}
                   entry={selected.entry}
                   live={live}
+                  error={detail.error}
                   binding={selected.binding}
                   maps={settings.roles}
                   refresh={refresh}

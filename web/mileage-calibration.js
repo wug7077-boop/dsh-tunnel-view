@@ -9,6 +9,11 @@ const status = byId('calibration-status')
 const previewStatus = byId('preview-status')
 const related = document.querySelector('.related-lines')
 const statusNames = { ready: '可查桩号', 'mileage-unavailable': '缺少可用里程', 'layout-conflict': '布局冲突' }
+const fieldNames = {
+  axis: { x: 'X 轴', y: 'Y 轴', z: 'Z 轴' },
+  increasesToward: { positive: '正方向', negative: '负方向' },
+  source: { design: '设计', 'as-built': '竣工', surveyed: '实测', 'derived-arc': '推导弧长' },
+}
 
 let config
 let dirty = false
@@ -16,6 +21,8 @@ let conflict = false
 let saving = false
 let loadRequest
 let previewRequest
+let compareRequest
+let serverConfig
 
 function feedback(message, tone = '') {
   status.textContent = message
@@ -28,6 +35,7 @@ function updateControls() {
     ? station(fields.originChainage.valueAsNumber) : ''
   byId('save-calibration').disabled = !config?.editable || conflict || saving
   byId('restore-calibration').disabled = !config?.editable || config.source !== 'store' || conflict || saving
+  byId('reset-draft').disabled = !dirty || saving
   byId('reload-calibration').hidden = !conflict
 }
 
@@ -41,6 +49,65 @@ function currentDraft() {
     revision: fields.revision.value.trim(),
   }
   return { calibration, thresholds: { mismatchMeters: fields.mismatchMeters.valueAsNumber } }
+}
+
+// 时间戳按 UTC 解析（数据库默认 CURRENT_TIMESTAMP 为 UTC），无法识别时原样展示。
+function formatTime(raw) {
+  if (!raw) return '尚未写入数据库'
+  const text = String(raw)
+  const date = new Date(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text) ? text.replace(' ', 'T') + 'Z' : text)
+  return Number.isNaN(date.getTime()) ? text : date.toLocaleString('zh-CN', { hour12: false })
+}
+
+// 把标定参数逐项展开成「参数 / 取值」行，基线对照与冲突对照共用。
+function calibrationRows({ calibration, thresholds }) {
+  const name = (key, value) => fieldNames[key][value] ?? value
+  return [
+    ['标定', calibration ? '有标定' : '无标定'],
+    ['标定轴', calibration ? name('axis', calibration.axis) : '—'],
+    ['递增方向', calibration ? name('increasesToward', calibration.increasesToward) : '—'],
+    ['原点坐标（m）', calibration ? calibration.originAxisValue : '—'],
+    ['起算桩号', calibration ? `${station(calibration.originChainage)}（${calibration.originChainage} m）` : '—'],
+    ['标定来源', calibration ? name('source', calibration.source) : '—'],
+    ['标定版本', calibration?.revision ?? '—'],
+    ['偏差容差（m）', thresholds?.mismatchMeters ?? 0],
+  ]
+}
+
+// 两列取值不同的行标记 data-changed，便于一眼看到差异。
+function comparisonRows(current, other) {
+  return current.map(([label, value], index) => {
+    const row = tableRow(label, value, other[index][1])
+    row.toggleAttribute('data-changed', String(value) !== String(other[index][1]))
+    return row
+  })
+}
+
+function renderConflict() {
+  if (!serverConfig || !config) return
+  byId('conflict-rows').replaceChildren(
+    tableRow('修订', `rev ${serverConfig.revision}`, `rev ${config.revision}`),
+    ...comparisonRows(calibrationRows(serverConfig), calibrationRows(currentDraft())),
+  )
+  byId('conflict-compare').hidden = false
+}
+
+// 修订冲突后拉取服务端最新配置，与本机草稿逐项对照；读取失败不影响已保留的草稿。
+async function showConflict() {
+  compareRequest?.abort()
+  const controller = new AbortController()
+  compareRequest = controller
+  try {
+    const result = await query('mileage-config', { lineTagId: select.value }, controller.signal)
+    if (controller.signal.aborted) return
+    if (result.code !== 0) throw new Error(result.message)
+    serverConfig = result.data
+    renderConflict()
+  } catch (error) {
+    if (controller.signal.aborted) return
+    byId('conflict-rows').replaceChildren(tableRow('服务端最新配置', `读取失败：${error.message || '未知错误'}`, '—'))
+    byId('conflict-compare').hidden = false
+  }
 }
 
 async function send(method, body, signal) {
@@ -139,9 +206,7 @@ async function showPreview() {
   }
 }
 
-function displayConfig(data, message = '') {
-  config = data
-  dirty = conflict = false
+function applyConfigValues() {
   noCalibration.checked = !config.calibration
   const calibration = config.calibration ?? config.snapshotBaseline.calibration
   fields.axis.value = calibration?.axis ?? 'z'
@@ -151,11 +216,25 @@ function displayConfig(data, message = '') {
   fields.originChainage.value = calibration?.originChainage ?? ''
   fields.revision.value = calibration?.revision ?? ''
   fields.mismatchMeters.value = config.thresholds?.mismatchMeters ?? 0
-  let source = config.source === 'store' ? `数据库已保存 · rev ${config.revision}` : '只读快照基线'
-  if (!config.available) source += ' · 无有效标定'
-  byId('config-source').textContent = source
+}
+
+function displayConfig(data, message = '') {
+  config = data
+  dirty = conflict = false
+  serverConfig = undefined
+  compareRequest?.abort()
+  applyConfigValues()
+  byId('config-source').textContent = `里程标定管理（${config.editable ? '可编辑' : '只读试算'}）`
+    + (config.available ? '' : ' · 无有效标定')
+  byId('config-meta').textContent = `${config.source === 'store'
+    ? `数据库已保存 · rev ${config.revision}` : '只读快照基线'} · 更新于 ${formatTime(config.updatedAt)}`
+  const rows = comparisonRows(calibrationRows(config), calibrationRows(config.snapshotBaseline))
+  byId('baseline-rows').replaceChildren(...rows)
+  // 与快照基线有差异时默认展开，便于确认覆写内容。
+  byId('baseline-compare').open = rows.some(row => row.hasAttribute('data-changed'))
+  byId('baseline-compare').hidden = byId('conflict-compare').hidden = true
   for (const link of related.querySelectorAll('a')) link.setAttribute('href', lineHref(link.href, select.value))
-  related.hidden = form.hidden = false
+  related.hidden = byId('config-meta').hidden = form.hidden = false
   updateControls()
   feedback(config.editable ? message : '写仓储未启用，可修改草稿并试算。', config.editable ? '' : 'warning')
   void showPreview()
@@ -164,12 +243,15 @@ function displayConfig(data, message = '') {
 async function showCalibration() {
   loadRequest?.abort()
   previewRequest?.abort()
+  compareRequest?.abort()
+  serverConfig = undefined
   loadRequest = new AbortController()
   const { signal } = loadRequest
   config = null
   dirty = conflict = false
   updateControls()
   related.hidden = form.hidden = byId('preview-details').hidden = true
+  byId('config-meta').hidden = byId('baseline-compare').hidden = byId('conflict-compare').hidden = true
   byId('config-source').textContent = '正在加载…'
   previewStatus.textContent = '加载配置后可试算当前草稿。'
   feedback('正在读取线路标定…')
@@ -189,7 +271,13 @@ async function showCalibration() {
 async function persist(method) {
   if (saving || !config?.editable || conflict) return
   if (method === 'PUT' && !form.reportValidity()) return
-  if (method === 'DELETE' && !confirm('恢复快照默认将删除此线路的数据库标定和当前草稿。继续吗？')) return
+  if (method === 'DELETE') {
+    const base = config.snapshotBaseline
+    const summary = base.calibration
+      ? `${fieldNames.axis[base.calibration.axis]} · 起算桩号 ${station(base.calibration.originChainage)} · ${fieldNames.source[base.calibration.source]}`
+      : '快照基线没有有效标定，恢复后该线路将失去桩号能力'
+    if (!confirm(`恢复快照默认将删除此线路的数据库标定和当前草稿，改用快照基线。\n快照基线：${summary}。\n继续吗？`)) return
+  }
   const body = { expectRevision: config.revision }
   if (method === 'PUT') Object.assign(body, currentDraft())
   previewRequest?.abort()
@@ -203,6 +291,7 @@ async function persist(method) {
     if (error.status === 409) {
       conflict = true
       feedback(`修订冲突，服务端修订已变化${error.currentRevision == null ? '' : '（rev ' + error.currentRevision + '）'}。已保留当前草稿。`, 'warning')
+      void showConflict()
     } else {
       feedback(error.message || '标定写入失败。', 'danger')
     }
@@ -224,14 +313,14 @@ form.addEventListener('input', () => {
   previewRequest?.abort()
   byId('preview-details').hidden = true
   previewStatus.textContent = '草稿已更改，点击「试算预览」更新对比。'
-  if (!conflict) {
-    if (!config?.editable) {
-      feedback('只读模式：写仓储未启用，当前草稿仅支持试算预览，无法保存。', 'warning')
-    } else if (noCalibration.checked) {
-      feedback('已勾选「显式设为无标定」：保存后将清除该线路桩号能力（尚未保存）。', 'warning')
-    } else {
-      feedback('草稿尚未保存。')
-    }
+  if (conflict) {
+    renderConflict()
+  } else if (!config?.editable) {
+    feedback('只读模式：写仓储未启用，当前草稿仅支持试算预览，无法保存。', 'warning')
+  } else if (noCalibration.checked) {
+    feedback('已勾选「显式设为无标定」：保存后将清除该线路桩号能力（尚未保存）。', 'warning')
+  } else {
+    feedback('草稿尚未保存。')
   }
   updateControls()
 })
@@ -247,6 +336,15 @@ form.addEventListener('submit', event => {
 })
 byId('restore-calibration').addEventListener('click', () => persist('DELETE'))
 byId('reload-calibration').addEventListener('click', showCalibration)
+// 还原草稿只把表单恢复到上次加载的值，不向服务端写入。
+byId('reset-draft').addEventListener('click', () => {
+  if (!config || !dirty || saving) return
+  applyConfigValues()
+  dirty = false
+  updateControls()
+  feedback(config.editable ? '已还原为上次加载的配置，未保存的修改已放弃。' : '写仓储未启用，可修改草稿并试算。', config.editable ? '' : 'warning')
+  void showPreview()
+})
 
 try {
   if (!await loadLineSelect(select, showCalibration)) {

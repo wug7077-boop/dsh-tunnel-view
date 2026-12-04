@@ -277,6 +277,15 @@
 }
 #device-linkage-root .formnote {
   margin-top: 9px;
+  overflow-wrap: anywhere;
+}
+#device-linkage-root .maprows {
+  margin-top: 12px;
+}
+#device-linkage-root .maprows > b,
+#device-linkage-root .maprows > small,
+#device-linkage-root .fields > .span {
+  grid-column: 1 / -1;
 }
 #device-linkage-root .actions {
   margin: 8px 0;
