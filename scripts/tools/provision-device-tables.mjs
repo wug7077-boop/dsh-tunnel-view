@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import pg from 'pg'
 // Source checkouts can provision before building. The packed plugin carries the same compiled schema.
 const source = new URL('../../src/device-table-schema.ts', import.meta.url)
-const { deviceSchemaPlan, deviceTables } = await import(
+const { deviceSchemaPlan, deviceTables, DeviceIndexConflict } = await import(
   existsSync(source) ? source.href : '../../dist/device-table-schema.js'
 )
 
@@ -58,6 +58,8 @@ async function main() {
     }
     const { statements } = await deviceSchemaPlan(query, names, schema)
     for (const statement of statements) await client.query(statement)
+    if (statements.length && (await deviceSchemaPlan(query, names, schema)).missing.length)
+      throw new Error('设备表预配未完成。')
     // Some deployments retain their own legacy scene rows. Preserve their entire layout.
     await client.query(
       'CREATE TABLE IF NOT EXISTS ' +
@@ -83,6 +85,7 @@ async function main() {
 }
 main().catch((error) => {
   const code = /^[A-Z\d]{5}$/.test(error.code ?? '') ? ' (' + error.code + ')' : ''
+  if (error instanceof DeviceIndexConflict) console.error(error.message)
   console.error('设备表预配失败' + code + '。请核对连接配置、迁移角色权限和运行角色名称。\n' + usage)
   process.exitCode = 1
 })

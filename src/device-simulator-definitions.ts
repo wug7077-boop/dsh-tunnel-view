@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
-import { openRevisionTables, field, flag, identifier, json, record, invalid } from './revision-table.js'
-import type { PluginStorageConfig } from './plugin-storage.js'
+import { ensureDeviceTables, openRevisionTables, field, flag, identifier, json, record, invalid } from './revision-table.js'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { connectPluginStorage, openPluginStorage, type PluginStorage, type PluginStorageConfig } from './plugin-storage.js'
 import { pointDefinition } from './physical-points.js'
 import type { PointDefinition, PhysicalDevice } from './data-sources-contract.js'
 import { deviceTemplate, deviceProfiles, type ProfileKey } from './device-state-rules.js'
@@ -28,7 +30,7 @@ interface LocalSource {
   scenario: Record<string, unknown>
 }
 interface Seed {
-  source: LocalSource | null
+  source: LocalSource | { removed: true } | null
   id: string
   revision: number
   sourceId: string
@@ -58,6 +60,46 @@ export function templatePoints(template: string, initial: Record<string, unknown
       unit: pointKey === 'coPpm' ? 'ppm' : pointKey === 'rpm' ? 'rpm' : '',
     })
   })
+}
+// Read the ledger without creating its tables. SQLite deployments may keep it in a sibling file.
+async function simulatorLedger(db: PluginStorage) {
+  return db.transaction(async (q) => {
+    const exists = db.remote
+      ? (await q("SELECT to_regclass('tunnel_view.src_instances') AS t"))[0].t
+      : (await q("SELECT 1 FROM sqlite_master WHERE type='table' AND name='src_instances'")).length
+    if (!exists) return
+    return q(
+      'SELECT source_id,name,enabled,removed,revision,driver_config FROM ' +
+        (db.remote ? 'tunnel_view.' : '') +
+        "src_instances WHERE driver_kind='simulator'",
+    )
+  }, true)
+}
+
+export async function readSimulatorSources(config: PluginStorageConfig) {
+  const db = await connectPluginStorage(config)
+  try {
+    await ensureDeviceTables(db, ['ds_sources'])
+    const legacy = await db.transaction(
+      (q) => q('SELECT * FROM ' + (db.remote ? 'tunnel_view.' : '') + 'ds_sources'),
+      true,
+    )
+    let ledger = await simulatorLedger(db)
+    if (!ledger && db.localFile) {
+      const file = join(dirname(db.localFile), 'data-sources.sqlite')
+      if (file !== db.localFile && existsSync(file)) {
+        const sibling = await openPluginStorage({ stateFile: file })
+        try {
+          ledger = await simulatorLedger(sibling)
+        } finally {
+          await sibling.close()
+        }
+      }
+    }
+    return { legacy, ledger: ledger ?? [] }
+  } finally {
+    await db.close()
+  }
 }
 export async function simulatorDefinitions(config: PluginStorageConfig) {
   const db = await openRevisionTables<{ devices: Device; points: Definition; seeds: Seed }>(config, {
@@ -152,21 +194,44 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
         if (!persisted.has(device.sourceId)) persisted.set(device.sourceId, null)
       return persisted
     },
-    async removeSource(id: string) {
+    async removeSource(id: string, keepMarker: boolean) {
+      // Commit the local deletion intent first. An interrupted purge can then be retried even
+      // with a separately configured SQLite ledger unavailable on the next standalone boot.
+      const key = stable(id)
+      await db.atomic(async () => {
+        const marker = (await db.list('seeds')).find(row => row.id === key)
+        if (!marker && !keepMarker && !(await db.list('devices')).some(device => device.sourceId === id)) return
+        if (!marker?.source || !('removed' in marker.source)) {
+          await db.mutate('seeds', {
+            id: key, sourceId: id, source: { removed: true }, expectRevision: marker?.revision ?? 0,
+          })
+        }
+      })
       await db.atomic(async () => {
         for (const device of await db.list('devices'))
           if (device.sourceId === id)
             await db.mutate('devices', { id: device.id, expectRevision: device.revision }, true)
-        for (const seed of await db.list('seeds'))
-          if (seed.sourceId === id)
-            await db.mutate('seeds', { id: seed.id, expectRevision: seed.revision }, true)
+        if (!keepMarker) {
+          const marker = (await db.list('seeds')).find(row => row.id === key)
+          if (marker) await db.mutate('seeds', { id: key, expectRevision: marker.revision }, true)
+        }
       })
     },
     async seed(id: string, seeds: Record<string, unknown>[], source?: LocalSource) {
       await db.atomic(async () => {
         const marker = (await db.list('seeds')).find((s) => s.id === stable(id))
         if (marker && (!source || JSON.stringify(marker.source) === JSON.stringify(source))) return
-        if (!marker) for (const d of seeds) await saveDevice(id, { ...d, expectRevision: 0 })
+        const replacing = marker?.source && 'removed' in marker.source
+        if (!marker || replacing) {
+          const existing = new Set<string>()
+          for (const device of await db.list('devices')) {
+            if (device.sourceId !== id) continue
+            if (replacing) await db.mutate('devices', { id: device.id, expectRevision: device.revision }, true)
+            else existing.add(device.externalDeviceKey)
+          }
+          for (const d of seeds)
+            if (!existing.has(identifier(d.id))) await saveDevice(id, { ...d, expectRevision: 0 })
+        }
         await db.mutate('seeds', {
           id: stable(id),
           sourceId: id,

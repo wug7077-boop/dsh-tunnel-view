@@ -5,18 +5,9 @@ import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { dataSourcesService, type DeviceDriverFactory } from './data-sources-contract.js'
 import type { DeviceSample } from './device-state-rules.js'
-import { simulatorDefinitions } from './device-simulator-definitions.js'
+import { readSimulatorSources, simulatorDefinitions } from './device-simulator-definitions.js'
 import { SimulatedDeviceAdapter } from './device-simulator-engine.js'
-import {
-  field,
-  flag,
-  identifier,
-  invalid,
-  json,
-  openRevisionTables,
-  record,
-  type RevisionRow,
-} from './revision-table.js'
+import { identifier, invalid, record, type RevisionRow } from './revision-table.js'
 import { deviceRoutes, diagnostics, rawStream, streaming, storageFor } from './device-plugin-support.js'
 import { HttpDomainError } from './domain-error.js'
 import { readInput } from './web-resource.js'
@@ -75,21 +66,9 @@ interface SimulatorSource extends RevisionRow {
 export async function apply(ctx: Context, config: Config = {}) {
   const tickMs = config.tickMs ?? 1000
   if (!Number.isSafeInteger(tickMs) || tickMs < 0) invalid('采样周期无效。')
-  const db = await openRevisionTables<{ sources: SimulatorSource }>(
-    storageFor('device-simulator', config, ctx.root),
-    {
-      sources: {
-        table: 'ds_sources',
-        fields: {
-          name: field('name'),
-          enabled: flag,
-          scenario: json('scenario_json', scenario),
-        },
-      },
-    },
-  )
-  ctx.effect(() => () => db.close())
-  const defs = await simulatorDefinitions(storageFor('device-simulator', config, ctx.root))
+  const storage = storageFor('device-simulator', config, ctx.root)
+  const { legacy, ledger } = await readSimulatorSources(storage)
+  const defs = await simulatorDefinitions(storage)
   ctx.effect(() => () => defs.close())
   const localSources = new Map<string, SimulatorSource>()
   const sources = new Map<
@@ -170,18 +149,70 @@ export async function apply(ctx: Context, config: Config = {}) {
     })
     await syncDirectory(row.id)
   }
-  // Restore only IDs with surviving local definitions or seed markers. Legacy source rows alone
-  // cannot revive an ID after removal has cleared its simulator state.
-  const legacySources = new Map((await db.list('sources')).map(row => [row.id, row]))
-  for (const [id, stored] of await defs.localSources()) {
-    const config = stored ?? legacySources.get(id)
-    await load({
-      id,
-      name: config?.name ?? id,
-      enabled: config?.enabled ?? true,
-      revision: config?.revision ?? 0,
-      scenario: scenario(config?.scenario),
+  async function persistSource(row: SimulatorSource) {
+    const { devices, ...policy } = row.scenario
+    await defs.seed(row.id, devices, {
+      name: row.name,
+      enabled: row.enabled,
+      revision: row.revision,
+      scenario: policy,
     })
+  }
+  const legacySources: SimulatorSource[] = []
+  const legacyIds = new Set<string>()
+  const ledgerIds = new Set(ledger.map((row) => String(row.source_id)))
+  const recovery = await defs.localSources()
+  for (const row of legacy) {
+    const id = String(row.id)
+    if (!row.removed) legacyIds.add(id)
+    if (ledgerIds.has(id)) continue
+    const local = recovery.get(id)
+    if (row.removed || (local && 'removed' in local)) {
+      recovery.set(id, { removed: true })
+      continue
+    }
+    const config = {
+      id,
+      name: String(row.name),
+      enabled: Boolean(row.enabled),
+      revision: Number(row.revision),
+      scenario: scenario(JSON.parse(String(row.scenario_json))),
+    }
+    legacySources.push(config)
+    recovery.set(id, config)
+  }
+  for (const row of ledger) {
+    recovery.set(
+      String(row.source_id),
+      row.removed
+        ? { removed: true }
+        : {
+            name: String(row.name),
+            enabled: Boolean(row.enabled),
+            revision: Number(row.revision),
+            scenario: JSON.parse(String(row.driver_config)).scenario,
+          },
+    )
+  }
+  for (const [id, config] of recovery) {
+    if (config && 'removed' in config) {
+      // Hide it even if local storage still rejects the purge. The durable tombstone survives a retry.
+      try {
+        await defs.removeSource(id, legacyIds.has(id))
+      } catch {
+        log('模拟源残留定义清理未完成 ' + id, 'warn')
+      }
+    } else {
+      const row = {
+        id,
+        name: config?.name ?? id,
+        enabled: config?.enabled ?? true,
+        revision: config?.revision ?? 0,
+        scenario: scenario(config?.scenario),
+      }
+      await persistSource(row)
+      await load(row)
+    }
   }
   let managed = new Set<string>()
   const factory: DeviceDriverFactory = {
@@ -205,18 +236,12 @@ export async function apply(ctx: Context, config: Config = {}) {
           closeStreams(row.id)
           sources.delete(row.id)
           for (let i = history.length - 1; i >= 0; i--) if (history[i].sourceId === row.id) history.splice(i, 1)
-          await defs.removeSource(row.id)
+          await defs.removeSource(row.id, legacyIds.has(row.id))
         } else {
-          const normalized = scenario(row.driverConfig.scenario)
-          const { devices, ...policy } = normalized
-          await defs.seed(row.id, devices, {
-            name: row.name,
-            enabled: row.enabled,
-            revision: row.revision,
-            scenario: policy,
-          })
+          const local = { ...row, scenario: scenario(row.driverConfig.scenario) }
+          await persistSource(local)
           if (registration !== managed) return
-          await load({ ...row, scenario: normalized })
+          await load(local)
           registration.add(row.id)
         }
         log('模拟源配置变更')
@@ -313,7 +338,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     .inject([dataSourcesService], async (scope) => {
       const service = scope.get(dataSourcesService)!
       scope.effect(() => service.register('simulator', factory))
-      await service.importSources('simulator', await db.list('sources'))
+      await service.importSources('simulator', legacySources)
     })
     .await()
   if (tickMs)
@@ -330,7 +355,15 @@ export async function apply(ctx: Context, config: Config = {}) {
       const service = ctx.get(dataSourcesService, false)
       if (!service && method === 'GET')
         return [...localSources.values()].map(row => ({ ...row, managed: false }))
-      if (!service) throw new HttpDomainError(503, '数据源管理不可用。')
+      if (!service) {
+        if (method === 'PUT' || method === 'DELETE') {
+          const input = await readInput(req, 65536)
+          if ((method === 'DELETE' || Number(input.expectRevision) > 0) &&
+              !localSources.has(identifier(input.sourceId ?? input.id)))
+            throw new HttpDomainError(404, '模拟源不存在。')
+        }
+        throw new HttpDomainError(503, '数据源管理不可用。')
+      }
       const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({
         ...row,
         ...row.driverConfig,

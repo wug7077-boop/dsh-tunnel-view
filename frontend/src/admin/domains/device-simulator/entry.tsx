@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { reconcilePolicy, samePolicy, type PolicyDraft, type Scenario } from './policy-draft'
+import { policySaveRevision, reconcilePolicy, samePolicy, type PolicyDraft, type Scenario } from './policy-draft'
 import { useQueryClient } from '@tanstack/react-query'
 import type { PointDefinition } from '../../../../../src/data-sources-contract'
 import type { DeviceSample, Point } from '../../../../../src/device-state-rules'
@@ -268,8 +268,9 @@ function Policy({
     const dirty = !samePolicy(next, base)
     setEdit(dirty ? { revision: edit?.revision ?? source.revision, base, draft: next } : null)
   }
-  async function save(next: Scenario) {
-    if (!source.enabled || conflict || pending) return
+  async function save(next: Scenario, overwrite = false) {
+    const revision = policySaveRevision(edit, source, overwrite)
+    if (revision === null || pending) return
     change(next)
     setPending(true)
     try {
@@ -277,7 +278,7 @@ function Policy({
         id: source.id,
         name: source.name,
         enabled: source.enabled,
-        expectRevision: edit?.revision ?? source.revision,
+        expectRevision: revision,
         scenario: {
           ...source.scenario,
           receipt: next.receipt,
@@ -322,13 +323,25 @@ function Policy({
           />
         </Field>
       ))}
-      <button disabled={!source.enabled || pending || conflict} onClick={() => save(draft)}>
+      <button disabled={pending || policySaveRevision(edit, source) === null} onClick={() => save(draft)}>
         保存延迟
       </button>
       {!source.enabled && edit && (
         <span role="alert">该源已被其他会话停用，草稿已本地保留，重新启用后可保存。</span>
       )}
-      {source.enabled && conflict && <span role="alert">远端策略已更新，当前草稿已保留。</span>}
+      {source.enabled && conflict && (
+        <>
+          <span role="alert">远端策略已更新，当前草稿已保留。</span>
+          <span>
+            远端 r{source.revision} · {receipts[source.scenario.receipt as keyof typeof receipts]} ·
+            受理延迟 {source.scenario.acceptanceDelayMs} 毫秒 · 回执延迟 {source.scenario.delayMs} 毫秒 ·
+            网关{source.scenario.gatewayAcceptance === false ? '拒绝受理' : '允许受理'}
+          </span>
+          <button disabled={pending} onClick={() => save(draft, true)}>
+            基于最新 r{source.revision} 覆盖保存
+          </button>
+        </>
+      )}
       {edit && (
         <button disabled={pending} onClick={() => setEdit(null)}>
           放弃草稿并重新加载最新策略

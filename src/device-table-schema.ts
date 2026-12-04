@@ -28,7 +28,7 @@ export const deviceTables: Record<string, Table> = {
       "pairing_json TEXT NOT NULL DEFAULT 'null'",
     ],
     ['FOREIGN KEY(active_endpoint_id,device_id) REFERENCES @dl_endpoints(id,device_id)'],
-    { dl_binding_business: '(business_id) WHERE enabled=1', dl_binding_device: '(device_id) WHERE enabled=1' },
+    { dl_binding_business: 'business_id', dl_binding_device: 'device_id' },
   ),
   dl_role_maps: revision(
     [
@@ -61,6 +61,50 @@ export const deviceTables: Record<string, Table> = {
 }
 
 type ColumnQuery = (sql: string, params?: string[]) => Promise<Record<string, unknown>[]>
+export class DeviceIndexConflict extends Error {}
+
+// Inspect by schema-wide relation name: PostgreSQL shares that namespace across all tables and indexes.
+async function hasBindingIndex(
+  query: ColumnQuery,
+  schema: string,
+  table: string,
+  name: string,
+  column: string,
+) {
+  const [index] = await query(
+    `SELECT t.relname AS table_name, tn.nspname AS table_schema, i.indisunique, i.indisvalid, i.indisready,
+            i.indpred IS NOT NULL AS partial, pg_get_expr(i.indpred, i.indrelid) AS predicate,
+            pg_get_indexdef(i.indexrelid) AS definition,
+            pg_get_indexdef(i.indexrelid, 1, false) AS key_column, i.indnatts, am.amname
+       FROM pg_catalog.pg_class x
+       JOIN pg_catalog.pg_namespace xn ON xn.oid=x.relnamespace
+       LEFT JOIN pg_catalog.pg_index i ON i.indexrelid=x.oid
+       LEFT JOIN pg_catalog.pg_class t ON t.oid=i.indrelid
+       LEFT JOIN pg_catalog.pg_namespace tn ON tn.oid=t.relnamespace
+       LEFT JOIN pg_catalog.pg_am am ON am.oid=x.relam
+      WHERE xn.nspname=? AND x.relname=?`,
+    [schema, name],
+  )
+  if (!index) return false
+  const owner = index.table_name ? index.table_schema + '.' + index.table_name : schema + '.' + name
+  function conflict(reason: string): never {
+    throw new DeviceIndexConflict('索引 ' + name + ' 冲突（' + owner + '）：' + reason)
+  }
+  if (!index.definition) conflict('同名对象不是索引。')
+  if (index.table_schema !== schema || index.table_name !== table)
+    conflict('索引归属其他表，目标表为 ' + table + '。')
+  if (!index.indisvalid || !index.indisready) conflict('索引尚未生效。')
+  if (!index.indisunique) conflict('需要唯一索引。')
+  if (!index.partial || index.predicate !== '(enabled = 1)') conflict('需要部分索引 WHERE enabled = 1。')
+  if (
+    index.indnatts !== 1 ||
+    index.key_column !== column ||
+    index.amname !== 'btree' ||
+    !String(index.definition).includes(' USING btree (' + column + ') WHERE ')
+  )
+    conflict('需要在列 ' + column + ' 上建立唯一约束。')
+  return true
+}
 export async function deviceSchemaPlan(query: ColumnQuery, names: string[], schema?: string) {
   const quote = (s: string) => '"' + s.replaceAll('"', '""') + '"'
   const qualify = (sql: string) =>
@@ -97,13 +141,14 @@ export async function deviceSchemaPlan(query: ColumnQuery, names: string[], sche
       }
     }
     if (spec.indexes) {
-      const indexes = !columns.length ? [] : schema
-        ? await query('SELECT indexname AS name FROM pg_indexes WHERE schemaname=? AND tablename=?', [schema, table])
-        : await query('PRAGMA index_list(' + quote(table) + ')')
-      for (const [name, definition] of Object.entries(spec.indexes)) {
-        if (indexes.some(index => index.name === name)) continue
+      const local = schema ? [] : await query('PRAGMA index_list(' + quote(table) + ')')
+      for (const [name, column] of Object.entries(spec.indexes)) {
+        const present = schema
+          ? await hasBindingIndex(query, schema, table, name, column)
+          : local.some(index => index.name === name)
+        if (present) continue
         missing.push(name)
-        statements.push('CREATE UNIQUE INDEX IF NOT EXISTS ' + quote(name) + ' ON ' + target + definition)
+        statements.push('CREATE UNIQUE INDEX IF NOT EXISTS ' + quote(name) + ' ON ' + target + '(' + column + ') WHERE enabled=1')
       }
     }
   }

@@ -43,7 +43,10 @@ export async function sourceStore(config: PluginStorageConfig) {
       }
       if (rows.length)
         await db.transaction(async (q) => {
+          const existing = new Set((await q('SELECT source_id FROM ' + sources + ' WHERE driver_kind=?', [kind]))
+            .map(row => String(row.source_id)))
           for (const row of rows) {
+            if (row.removed || existing.has(String(row.id))) continue
             const driverConfig =
               kind === 'gateway' ? { baseUrl: row.base_url } : { scenario: JSON.parse(String(row.scenario_json)) }
             await q(
@@ -59,6 +62,7 @@ export async function sourceStore(config: PluginStorageConfig) {
                 Number(row.revision),
               ],
             )
+            existing.add(String(row.id))
           }
         })
     }

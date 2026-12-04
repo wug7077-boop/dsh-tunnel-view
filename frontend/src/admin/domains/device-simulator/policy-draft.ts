@@ -1,19 +1,28 @@
-export type Scenario = { receipt: string; acceptanceDelayMs: number; delayMs: number }
-export type PolicyDraft = { revision: number; base: Scenario; draft: Scenario; paused?: boolean }
+export type Scenario = {
+  receipt: string
+  acceptanceDelayMs: number
+  delayMs: number
+  gatewayAcceptance?: boolean
+}
+export type PolicyDraft = { revision: number; base: Scenario; draft: Scenario }
+type PolicySource = { enabled: boolean; revision: number; scenario: Scenario }
 
 export function samePolicy(a: Scenario, b: Scenario) {
-  return a.receipt === b.receipt && a.acceptanceDelayMs === b.acceptanceDelayMs && a.delayMs === b.delayMs
+  return (
+    a.receipt === b.receipt &&
+    a.acceptanceDelayMs === b.acceptanceDelayMs &&
+    a.delayMs === b.delayMs &&
+    (a.gatewayAcceptance ?? true) === (b.gatewayAcceptance ?? true)
+  )
 }
 
-export function reconcilePolicy(
-  edit: PolicyDraft | null,
-  source: { enabled: boolean; revision: number; scenario: Scenario },
-) {
-  if (!edit) return null
-  if (!source.enabled) return edit.paused ? edit : { ...edit, paused: true }
-  if (!edit.paused) return edit
-  // A pause/resume advances the source revision. Rebase only when the editable policy still matches.
-  return samePolicy(edit.base, source.scenario)
-    ? { ...edit, revision: source.revision, base: source.scenario, paused: false }
-    : { ...edit, paused: false }
+export function reconcilePolicy(edit: PolicyDraft | null, source: PolicySource) {
+  if (!edit || !source.enabled || source.revision <= edit.revision || !samePolicy(edit.base, source.scenario))
+    return edit
+  return { ...edit, revision: source.revision, base: source.scenario }
+}
+
+export function policySaveRevision(edit: PolicyDraft | null, source: PolicySource, overwrite = false) {
+  if (!source.enabled || (!overwrite && edit && edit.revision !== source.revision)) return null
+  return source.revision
 }

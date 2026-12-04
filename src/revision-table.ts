@@ -57,6 +57,7 @@ export async function ensureDeviceTables(db: PluginStorage, names: string[]) {
   try {
     await initializePluginTables(db, names[0], async q => {
       for (const statement of (await inspect(q)).statements) await q(statement)
+      if (db.remote && (await inspect(q)).missing.length) throw new Error('设备表结构尚未完整预配。')
     })
   } catch (error) {
     if (db.remote && (error as { code?: string }).code === '42501')

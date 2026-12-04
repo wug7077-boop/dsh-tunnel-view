@@ -250,8 +250,10 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await updateRemote(50)
     await expect(page.getByText('远端策略已更新，当前草稿已保留。')).toBeVisible({ timeout: 12000 })
     await expect(delayField).toHaveValue('444')
-    await discard.click()
-    await expect(delayField).toHaveValue('50')
+    await expect(page.getByText(/远端 r\d+.*回执延迟 50 毫秒/)).toBeVisible()
+    await page.getByRole('button', { name: /基于最新 r\d+ 覆盖保存/ }).click()
+    await expect(discard).toHaveCount(0)
+    await expect(delayField).toHaveValue('444')
     const toggleSource = async (enabled) => {
       const row = (await req('/twin/api/device-simulator/sources')).find((s) => s.id === 'console')
       await req('/twin/api/device-simulator/sources', 'PUT', {
@@ -280,6 +282,37 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
           (await req('/twin/api/device-simulator/sources')).find((s) => s.id === 'console').scenario.delayMs,
       )
       .toBe(555)
+    // Hide both intermediate list reads until the other session has completed its disable/enable pair.
+    await expect(discard).toHaveCount(0)
+    await delayField.fill('666')
+    const resumeAfterToggle = Promise.withResolvers()
+    await page.route(polling, async (route) => {
+      if (route.request().method() === 'GET') await resumeAfterToggle.promise
+      await route.continue()
+    })
+    try {
+      await toggleSource(false)
+      await toggleSource(true)
+      const latest = (await req('/twin/api/device-simulator/sources')).find((s) => s.id === 'console')
+      const refreshed = page.waitForResponse(
+        (r) => r.request().method() === 'GET' && r.url().endsWith('/device-simulator/sources'),
+      )
+      resumeAfterToggle.resolve()
+      await refreshed
+      await expect(delayField).toHaveValue('666')
+      await expect(saveDelay).toBeEnabled()
+      const saved = page.waitForResponse(
+        (r) => r.request().method() === 'PUT' && r.url().endsWith('/device-simulator/sources'),
+      )
+      await saveDelay.click()
+      const response = await saved
+      expect(response.request().postDataJSON().expectRevision).toBe(latest.revision)
+      expect(response.status()).toBe(200)
+      expect((await response.json()).data.scenario.delayMs).toBe(666)
+    } finally {
+      resumeAfterToggle.resolve()
+      await page.unroute(polling)
+    }
     await page.getByLabel('温度输出').fill('24')
     await page.getByLabel('温度输出').press('Enter')
     await page.getByRole('button', { name: '应急排烟' }).click()

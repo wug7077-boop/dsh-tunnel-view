@@ -1566,14 +1566,15 @@ test('公开命令自派发起限时十秒，迟到受理不会释放新命令�
   const source = { id: 's', name: 's', enabled: true, expectRevision: 0 }
   await service.mutateSource('hung', source)
   const [address] = service.snapshot()
-  const send = () => service.sendCommand(address, { ...address, commandId: 'cmd', action: 'go' })
+  const send = (commandId) => service.sendCommand(address, { ...address, commandId, action: 'go' })
   const disable = () => service.mutateSource('hung', { ...source, enabled: false, expectRevision: 1 })
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const expired = assert.rejects(send(), { status: 504 })
+  const expired = assert.rejects(send('expired'), { status: 504 })
   await assert.rejects(disable(), { status: 409 })
   t.mock.timers.tick(10001)
   await expired
-  const newer = send()
+  await assert.rejects(send('expired'), { status: 409, message: /commandId/ })
+  const newer = send('newer')
   gates[0].resolve({ accepted: false })
   await Promise.resolve()
   await assert.rejects(disable(), { status: 409 })
@@ -1582,7 +1583,7 @@ test('公开命令自派发起限时十秒，迟到受理不会释放新命令�
   assert.deepEqual(await newer, { accepted: true })
   await assert.rejects(disable(), { status: 409 })
   t.mock.timers.tick(1001)
-  const finalTimeout = assert.rejects(send(), { status: 504 })
+  const finalTimeout = assert.rejects(send('final'), { status: 504 })
   t.mock.timers.tick(10001)
   await finalTimeout
   const saved = await disable()
@@ -1695,12 +1696,283 @@ test('模拟源外部停用及恢复保持编辑中延迟，策略同时被修�
     { revision: 1, base, draft },
     { revision: 2, enabled: false, scenario: base },
   )
-  assert.equal(paused.paused, true)
+  assert.equal(paused.revision, 1)
   assert.equal(paused.draft, draft)
   const resumed = reconcilePolicy(paused, { revision: 3, enabled: true, scenario: base })
   assert.equal(resumed.revision, 3)
   assert.equal(resumed.draft, draft)
+  assert.equal(reconcilePolicy(paused, {
+    revision: 3, enabled: true, scenario: { ...base, gatewayAcceptance: false },
+  }).revision, 1)
   const conflict = reconcilePolicy(paused, { revision: 4, enabled: true, scenario: { ...base, delayMs: 99 } })
   assert.equal(conflict.revision, 1)
   assert.equal(conflict.draft, draft)
+})
+
+test('删除事务中断：旧墓碑优先于存留种子和旧台账，独立模拟台重试清理', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-tombstone-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'shared.sqlite') }
+  const f = await fixture(t, { storage })
+  await f.api(sim + '/sources', 'PUT', f.source)
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_purge BEFORE DELETE ON sim_devices BEGIN SELECT RAISE(ABORT, 'purge interrupted'); END",
+    )
+    await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 }, 500)
+    assert.equal(
+      f.ctx
+        .get('tunnelDataSources')
+        .snapshot()
+        .some((s) => s.sourceId === 'S'),
+      false,
+    )
+    await f.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.deepEqual(
+      { ...db.prepare("SELECT removed,revision FROM src_instances WHERE source_id='S'").get() },
+      { removed: 1, revision: 2 },
+    )
+    assert.ok(db.prepare('SELECT COUNT(*) AS n FROM sim_points').get().n > 0)
+    assert.deepEqual(
+      JSON.parse(
+        db.prepare("SELECT source_json FROM sim_seed_imports WHERE source_id='S'").get().source_json,
+      ),
+      { removed: true },
+    )
+    await f.ctx.fiber.dispose()
+    // An installation from before the local deletion marker was introduced.
+    db.exec("UPDATE sim_seed_imports SET source_json='null'")
+    db.prepare('INSERT INTO ds_sources (id,name,enabled,revision,scenario_json) VALUES (?,?,1,1,?)').run(
+      'S',
+      '已被墓碑取代的旧源',
+      'obsolete scenario',
+    )
+    for (const blocked of [true, false]) {
+      if (!blocked) db.exec('DROP TRIGGER fail_purge')
+      const simOnly = await fixture(t, { storage, simulatorOnly: true })
+      assert.deepEqual(await simOnly.api(sim + '/sources'), [])
+      for (const path of ['devices', 'point-definitions', 'command-log', 'stream'])
+        await simOnly.api(sim + '/' + path + '?sourceId=S', 'GET', undefined, 404)
+      await simOnly.api(
+        sim + '/points',
+        'POST',
+        { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 7 },
+        404,
+      )
+      await simOnly.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 2 }, 404)
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sim_devices').get().n, blocked ? 1 : 0)
+      const pointCount = db.prepare('SELECT COUNT(*) AS n FROM sim_points').get().n
+      assert.equal(pointCount > 0, blocked)
+      await simOnly.ctx.fiber.dispose()
+    }
+    const combined = await fixture(t, { storage })
+    assert.deepEqual(await combined.api(sim + '/sources'), [])
+    await combined.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    await combined.ctx.fiber.dispose()
+  } finally {
+    db.close()
+  }
+})
+
+test('旧版无 source_json 的种子从相邻 SQLite 统一台账恢复真实停用态', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-disabled-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'device-simulator.sqlite') }
+  const f = await fixture(t, { storage, simulatorOnly: true })
+  const ledger = await f.install(dataSources, { stateFile: join(dir, 'data-sources.sqlite') })
+  await f.api(sim + '/sources', 'PUT', f.source)
+  await ledger.dispose()
+  await f.ctx.fiber.dispose()
+  const local = new DatabaseSync(storage.stateFile)
+  try {
+    local.exec('ALTER TABLE sim_seed_imports DROP COLUMN source_json')
+  } finally {
+    local.close()
+  }
+  const author = new DatabaseSync(join(dir, 'data-sources.sqlite'))
+  try {
+    author.exec("UPDATE src_instances SET enabled=0,revision=2 WHERE source_id='S'")
+  } finally {
+    author.close()
+  }
+  const solo = await fixture(t, { storage, simulatorOnly: true })
+  const [row] = await solo.api(sim + '/sources')
+  assert.equal(row.enabled, false)
+  assert.equal(row.revision, 2)
+  assert.equal(row.name, f.source.name)
+  await solo.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+  await solo.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 9 }, 404)
+})
+
+test('仅有 ADR 0005 ds_sources 的库独立冷启恢复旧种子及停用源，两次冷启零重复', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-legacy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'legacy.sqlite') }
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec(
+      'CREATE TABLE ds_sources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, scenario_json TEXT NOT NULL)',
+    )
+    const insert = db.prepare('INSERT INTO ds_sources VALUES (?,4,?,?,?)')
+    const seeds = JSON.stringify({
+      devices: [{ id: 'fan', profileKey: 'jet_fan', points: { rpm: { value: 55, quality: 'bad' } } }],
+    })
+    insert.run('active', '老风机', 1, seeds)
+    insert.run('off', '停用', 0, seeds)
+    for (let pass = 0; pass < 2; pass++) {
+      const f = await fixture(t, { storage, simulatorOnly: true })
+      const rows = await f.api(sim + '/sources')
+      assert.deepEqual(rows.map((s) => [s.id, s.enabled, s.revision]).sort(), [
+        ['active', true, 4],
+        ['off', false, 4],
+      ])
+      const [device] = await f.api(sim + '/devices?sourceId=active')
+      assert.equal(device.points.rpm.value, 55)
+      assert.equal(device.points.rpm.quality, 'bad')
+      await f.api(sim + '/devices?sourceId=off', 'GET', undefined, 404)
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sim_devices').get().n, 2)
+      assert.equal(
+        db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='src_instances'").get().n,
+        0,
+      )
+      await f.ctx.fiber.dispose()
+      if (!pass) {
+        db.exec('ALTER TABLE ds_sources ADD COLUMN removed INTEGER NOT NULL DEFAULT 0')
+        db.prepare('INSERT INTO ds_sources VALUES (?,1,?,1,?,1)').run('deleted', '历史删除', seeds)
+      }
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('过期物理派发的迟到回执不能释放新命令锁或进入公共订阅', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  let receipt
+  const sent = []
+  const off = service.register('epoch', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open(address, emit) {
+      receipt = (commandId) => emit({ ...address, type: 'receipt', commandId, success: true })
+      return {
+        close() {},
+        send(c) {
+          sent.push(c.commandId)
+          return c.commandId === 'C' ? new Promise(() => {}) : Promise.resolve({ accepted: true })
+        },
+      }
+    },
+  })
+  t.after(off)
+  const source = { id: 's', name: 's', enabled: true, expectRevision: 0 }
+  await service.mutateSource('epoch', source)
+  const [a] = service.snapshot()
+  const send = (commandId) => service.sendCommand(a, { ...a, commandId, action: 'go' })
+  const observations = []
+  t.after(
+    service.subscribe((e) => {
+      if (e.message?.type === 'receipt') observations.push(e.message.commandId)
+    }),
+  )
+  const disable = () => service.mutateSource('epoch', { ...source, enabled: false, expectRevision: 1 })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const expired = assert.rejects(send('C'), { status: 504 })
+  t.mock.timers.tick(10001)
+  await expired
+  await assert.rejects(send('C'), { status: 409, message: /commandId/ })
+  assert.deepEqual(await send('D'), { accepted: true })
+  receipt('C')
+  assert.deepEqual(observations, [])
+  assert.deepEqual(sent, ['C', 'D'])
+  await assert.rejects(disable(), { status: 409 })
+  receipt('D')
+  assert.deepEqual(observations, ['D'])
+  assert.equal((await disable()).enabled, false)
+})
+
+test('PG 预配及运行期拒绝同名异表、非唯一、异列或异谓词索引', { skip: !databaseUrl }, async (t) => {
+  const pg = await postgresFixture(t)
+  const provision = () =>
+    promisify(execFile)(process.execPath, [
+      'scripts/tools/provision-device-tables.mjs',
+      '--storage-config',
+      pg.config.storageConfigFile,
+    ])
+  await provision()
+  const storage = await pg.runtimeConfig()
+  const { openRevisionTables } = await import('../dist/revision-table.js')
+  const { linkageTables } = await import('../dist/device-linkage/store.js')
+  await pg.database.query('CREATE TABLE tunnel_view.old_links (business_id TEXT, enabled INTEGER)')
+  for (const [ddl, owner, reason] of [
+    [
+      'INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id) WHERE enabled=1',
+      'dl_bindings',
+      '唯一',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.old_links(business_id) WHERE enabled=1',
+      'old_links',
+      '归属其他表',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(device_id) WHERE enabled=1',
+      'dl_bindings',
+      'business_id',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id) WHERE enabled=0',
+      'dl_bindings',
+      'WHERE enabled = 1',
+    ],
+    ['UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id)', 'dl_bindings', '部分索引'],
+  ]) {
+    await pg.database.query('DROP INDEX tunnel_view.dl_binding_business')
+    await pg.database.query('CREATE ' + ddl)
+    const diagnostic = (text) =>
+      text.includes('dl_binding_business') && text.includes('tunnel_view.' + owner) && text.includes(reason)
+    await assert.rejects(
+      provision(),
+      (e) => e.code === 1 && diagnostic(e.stderr) && !e.stderr.includes('postgresql://'),
+    )
+    await assert.rejects(openRevisionTables(storage, linkageTables), (e) => diagnostic(e.message))
+  }
+  await pg.database.query('DROP INDEX tunnel_view.dl_binding_business')
+  await provision()
+  const db = await openRevisionTables(storage, linkageTables)
+  await db.close()
+})
+
+test('策略草稿错过停用快照时直接变基到 r3，真实冲突按最新 CAS 覆盖', async (t) => {
+  const f = await fixture(t)
+  const { reconcilePolicy, policySaveRevision } =
+    await import('../frontend/src/admin/domains/device-simulator/policy-draft.ts')
+  const put = (source, patch, expectRevision = source.revision) =>
+    f.api(sim + '/sources', 'PUT', {
+      id: source.id,
+      name: source.name,
+      enabled: source.enabled,
+      scenario: source.scenario,
+      ...patch,
+      expectRevision,
+    })
+  const first = await f.api(sim + '/sources', 'PUT', f.source)
+  const draft = { ...first.scenario, delayMs: 123 }
+  const edit = { revision: 1, base: first.scenario, draft }
+  const paused = await put(first, { enabled: false })
+  const latest = await put(paused, { enabled: true })
+  const rebased = reconcilePolicy(edit, latest)
+  assert.equal(rebased.draft, draft)
+  assert.equal(policySaveRevision(rebased, latest), 3)
+  const saved = await put(latest, { scenario: draft }, policySaveRevision(rebased, latest))
+  assert.equal(saved.scenario.delayMs, 123)
+  const remote = await put(saved, { scenario: { ...saved.scenario, delayMs: 19 } })
+  const conflicting = reconcilePolicy(edit, remote)
+  assert.equal(conflicting.draft, draft)
+  assert.equal(policySaveRevision(conflicting, remote), null)
+  assert.equal(policySaveRevision(null, remote), remote.revision)
+  const overwritten = await put(remote, { scenario: draft }, policySaveRevision(conflicting, remote, true))
+  assert.equal(overwritten.scenario.delayMs, 123)
 })

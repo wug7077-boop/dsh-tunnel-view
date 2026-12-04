@@ -69,7 +69,9 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     session?: DriverSession
     listeners: Set<(event: DriverMessage) => void>
     writing?: boolean
-    pending?: { id: string; finish(error?: Error): void }
+    // A physical receipt carries only (epoch, device, commandId). Keep its dispatch identity for this epoch.
+    dispatches: Map<string, symbol | 'closed' | 'linkage-history'>
+    pending?: { token: symbol; finish(error?: Error): void }
   }
   const sessions = new Map<string, PhysicalSession>()
   async function guardSource<T>(kind: string, id: string, run: () => Promise<T>, importing = false) {
@@ -86,10 +88,13 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
 
   const conflict = () => new HttpDomainError(409, '设备已有在途命令或写点。')
   function releaseCommand(state: PhysicalSession, id: string) {
-    if (state.pending?.id === id) state.pending.finish()
+    const pending = state.pending
+    if (pending && state.dispatches.get(id) === pending.token) pending.finish()
   }
   async function sendPhysical(state: PhysicalSession, command: SourceCommand, watched: boolean) {
     const raw = state.raw
+    if (state.dispatches.has(command.commandId))
+      throw new HttpDomainError(409, '本设备会话已派发该命令，请使用新的 commandId。')
     if (state.pending || state.writing || service.changing(raw.driverKind, raw.sourceId)) throw conflict()
     const externallyTracked = [...contributors].some((c) =>
       c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey),
@@ -101,10 +106,15 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     const interrupted = new Promise<never>((_, reject) => {
       cancel = reject
     })
+    const token = Symbol()
+    state.dispatches.set(command.commandId, token)
     const pending = {
-      id: command.commandId,
+      token,
       finish(error?: Error) {
-        if (state.pending === pending) state.pending = undefined
+        if (state.pending?.token === token) {
+          state.pending = undefined
+          state.dispatches.set(command.commandId, watched ? 'linkage-history' : 'closed')
+        }
         if (error) cancel(error)
         // An early execution receipt releases the lock. Admission still has its own deadline.
         if (error || !accepting) clearTimeout(timer)
@@ -135,6 +145,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       if (state.raw.driverKind !== kind || (id && state.raw.sourceId !== id)) continue
       sessions.delete(k)
       state.pending?.finish(unavailable())
+      state.dispatches.clear()
       state.session?.close()
     }
     notify('reset', kind, id)
@@ -152,7 +163,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     if (!factory) throw unavailable()
     const sessionEpoch = randomUUID()
     const raw: RawState = { ...target, sessionEpoch, online: false, seq: -1, ts: 0, points: {} }
-    const state: PhysicalSession = { raw, listeners: new Set() }
+    const state: PhysicalSession = { raw, listeners: new Set(), dispatches: new Map() }
     sessions.set(k, state)
     try {
       state.session = factory.open({ ...address, ...target, sessionEpoch }, (event) => {
@@ -163,7 +174,12 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
         )
           return
         if (event.type === 'disconnected') state.pending?.finish(unavailable())
-        if (event.type === 'receipt') releaseCommand(state, event.commandId)
+        if (event.type === 'receipt') {
+          const dispatch = state.dispatches.get(event.commandId)
+          if (state.pending && state.pending.token === dispatch) state.pending.finish()
+          // Linkage still observes late receipts for its own command history, without releasing a lock.
+          else if (dispatch !== 'linkage-history') return
+        }
         if (event.type === 'points') {
           if (event.seq <= raw.seq) return
           raw.online = event.online
@@ -268,7 +284,13 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       const result = await service.changeSource(kind, id, async () => {
         if (remove) await service.assertUnreferenced({ driverKind: kind, sourceId: id })
         const row = (await store.save(kind, input, adapter, remove))!
-        await configure(factory, row, remove)
+        try {
+          await configure(factory, row, remove)
+        } catch (error) {
+          // The ledger CAS already committed. Close old sessions even if the driver's cleanup must retry.
+          reset(kind, id)
+          throw error
+        }
         log('源配置变更 ' + kind + ' ' + id)
         return mask(row)
       })
