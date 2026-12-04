@@ -12,8 +12,11 @@ import type {
   StorageTableSummary,
 } from './storage-profiles-contract.js'
 import {
+  areObjectsEquivalent,
   compareInventories,
   describeSyncDirection,
+  isMultipartEtag,
+  isPlainMd5Etag,
   redactDatabaseUrl,
   redactObjectStore,
   topologicalSortTables,
@@ -65,6 +68,12 @@ export interface StorageBackendDriver {
   inspectPostgres(settings: StorageSettings): Promise<StorageHealthReport['postgres']>
   inspectObjectStore(settings: StorageSettings): Promise<StorageHealthReport['objectStore']>
   listObjects(settings: StorageSettings, withSha256: boolean): Promise<ObjectRecord[]>
+  reconcileObjects?(
+    source: StorageSettings,
+    target: StorageSettings,
+    sourceObjects: ObjectRecord[],
+    targetObjects: ObjectRecord[],
+  ): Promise<void>
   snapshotDatabase(settings: StorageSettings): Promise<DatabaseSnapshot>
   applyDatabaseSnapshot(settings: StorageSettings, snapshot: DatabaseSnapshot): Promise<{
     tablesCreated: string[]
@@ -93,10 +102,28 @@ function openMinio(settings: StorageSettings) {
   return { bucket, client: new Client(options) }
 }
 
-async function streamSha256(stream: Readable): Promise<string> {
-  const hash = createHash('sha256')
+async function streamHash(stream: Readable, algorithm: 'sha256' | 'md5'): Promise<string> {
+  const hash = createHash(algorithm)
   for await (const chunk of stream) hash.update(chunk)
   return hash.digest('hex')
+}
+
+function readObjectMeta(metaData: Record<string, unknown> | undefined, name: string): string | null {
+  if (!metaData) return null
+  const lower = name.toLowerCase()
+  const prefixed = `x-amz-meta-${lower}`
+  for (const [k, v] of Object.entries(metaData)) {
+    const key = k.toLowerCase()
+    if ((key === lower || key === prefixed) && typeof v === 'string' && v.trim()) {
+      return v.trim()
+    }
+  }
+  return null
+}
+
+/** 保持 PostgreSQL 原始文本表达，避免 node-postgres 将 timestamp/timestamptz 转为毫秒精度 JS Date 丢失微秒 */
+const rawTextQueryTypes: pg.CustomTypesConfig = {
+  getTypeParser: (() => (value: string) => value) as pg.CustomTypesConfig['getTypeParser'],
 }
 
 async function mapConcurrent<T, R>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -123,7 +150,7 @@ function extractSequenceFromDefault(defaultSql: string | null): { schema: string
 
 function serializeCellValue(value: unknown, column: TableColumnDef): unknown {
   if (value === null || value === undefined) return null
-  if (column.isJson) return JSON.stringify(value)
+  if (column.isJson) return typeof value === 'string' ? value : JSON.stringify(value)
   return value
 }
 
@@ -250,6 +277,7 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
       try {
         return await withPgClient(settings.databaseUrl, async client => {
           await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+          await client.query("SET LOCAL TIME ZONE 'UTC'")
           try {
             const schemaCheck = await client.query<{ exists: boolean }>(
               'SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1) AS exists',
@@ -370,15 +398,57 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
       }
       if (withSha256 && records.length) {
         await mapConcurrent(records, 4, async item => {
-          item.sha256 = await streamSha256(await client.getObject(bucket, item.key))
+          item.sha256 = await streamHash(await client.getObject(bucket, item.key), 'sha256')
         })
       }
       return records
     },
 
+    async reconcileObjects(source, target, sourceObjects, targetObjects) {
+      const targetMap = new Map(targetObjects.map(o => [o.key, o]))
+      const candidates: Array<{ src: ObjectRecord; dst: ObjectRecord }> = []
+      for (const s of sourceObjects) {
+        const d = targetMap.get(s.key)
+        if (!d || s.size !== d.size || !s.etag || !d.etag || s.etag === d.etag) continue
+        if (isMultipartEtag(s.etag) || isMultipartEtag(d.etag)) {
+          candidates.push({ src: s, dst: d })
+        }
+      }
+      if (candidates.length === 0) return
+
+      const srcStore = openMinio(source)
+      const dstStore = openMinio(target)
+      await mapConcurrent(candidates, 4, async ({ src, dst }) => {
+        const [srcStat, dstStat] = await Promise.all([
+          srcStore.client.statObject(srcStore.bucket, src.key).catch(() => null),
+          dstStore.client.statObject(dstStore.bucket, dst.key).catch(() => null),
+        ])
+        src.sourceEtag = readObjectMeta(srcStat?.metaData, 'dtv-source-etag')
+        dst.sourceEtag = readObjectMeta(dstStat?.metaData, 'dtv-source-etag')
+        src.contentMd5 = isPlainMd5Etag(src.etag)
+          ? src.etag!.toLowerCase()
+          : readObjectMeta(srcStat?.metaData, 'dtv-content-md5')?.toLowerCase() ?? null
+        dst.contentMd5 = isPlainMd5Etag(dst.etag)
+          ? dst.etag!.toLowerCase()
+          : readObjectMeta(dstStat?.metaData, 'dtv-content-md5')?.toLowerCase() ?? null
+
+        // 若头部元数据已可确认一致或明确不同，无需拉取对象内容。
+        if (areObjectsEquivalent(src, dst, false, true)) return
+        if (src.contentMd5 && dst.contentMd5) return
+
+        // 兜底：若仅一侧为多段上传且另一侧已有单段 MD5，则仅对多段一侧流式计算 MD5 进行精确核验。
+        if (!src.contentMd5 && dst.contentMd5) {
+          src.contentMd5 = await streamHash(await srcStore.client.getObject(srcStore.bucket, src.key), 'md5')
+        } else if (!dst.contentMd5 && src.contentMd5) {
+          dst.contentMd5 = await streamHash(await dstStore.client.getObject(dstStore.bucket, dst.key), 'md5')
+        }
+      })
+    },
+
     async snapshotDatabase(settings) {
       return withPgClient(settings.databaseUrl, async client => {
         await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        await client.query("SET LOCAL TIME ZONE 'UTC'")
         try {
           const schemaCheck = await client.query<{ exists: boolean }>(
             'SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1) AS exists',
@@ -396,7 +466,10 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
           const indexesByTable = await readAllSchemaIndexes(client)
           const tables: TableSnapshot[] = []
           for (const name of tableNames) {
-            const result = await client.query<Record<string, unknown>>(`SELECT * FROM ${qualifiedTable(name)}`)
+            const result = await client.query<Record<string, unknown>>({
+              text: `SELECT * FROM ${qualifiedTable(name)}`,
+              types: rawTextQueryTypes,
+            })
             tables.push({
               name,
               columns: columnsByTable.get(name) ?? [],
@@ -424,6 +497,7 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
 
       return withPgClient(settings.databaseUrl, async client => {
         await client.query('BEGIN')
+        await client.query("SET LOCAL TIME ZONE 'UTC'")
         try {
           await client.query(`CREATE SCHEMA IF NOT EXISTS ${quoteIdent(targetSchema)}`)
           const existing = new Set(await listSchemaTables(client))
@@ -530,6 +604,9 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
         this.listObjects(source, options.verifySha256),
         this.listObjects(target, options.verifySha256),
       ])
+      if (!options.verifySha256 && this.reconcileObjects) {
+        await this.reconcileObjects(source, target, sourceList, targetList)
+      }
       const sourceMap = new Map(sourceList.map(item => [item.key, item]))
       const targetMap = new Map(targetList.map(item => [item.key, item]))
 
@@ -537,9 +614,7 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
       let skipped = 0
       for (const item of sourceList) {
         const existing = targetMap.get(item.key)
-        const same = existing && (options.verifySha256
-          ? existing.size === item.size && existing.sha256 === item.sha256
-          : existing.size === item.size && Boolean(item.etag && existing.etag && item.etag === existing.etag))
+        const same = Boolean(existing && areObjectsEquivalent(item, existing, options.verifySha256, true))
         if (same) skipped++
         else toCopy.push(item)
       }
@@ -559,10 +634,17 @@ export function createDefaultStorageBackendDriver(): StorageBackendDriver {
           sourceStream.pipe(pass)
           uploadStream = pass
         }
-        await dst.client.putObject(dst.bucket, item.key, uploadStream, size, { 'Content-Type': contentType })
+        const uploadMeta: Record<string, string> = { 'Content-Type': contentType }
+        const srcEtag = item.etag ?? (typeof stat?.etag === 'string' ? stat.etag.replace(/^"+|"+$/g, '') : null)
+        if (srcEtag) uploadMeta['x-amz-meta-dtv-source-etag'] = srcEtag
+        const srcMd5 = isPlainMd5Etag(srcEtag)
+          ? srcEtag!.toLowerCase()
+          : readObjectMeta(stat?.metaData, 'dtv-content-md5')?.toLowerCase() ?? item.contentMd5 ?? null
+        if (srcMd5) uploadMeta['x-amz-meta-dtv-content-md5'] = srcMd5
+        await dst.client.putObject(dst.bucket, item.key, uploadStream, size, uploadMeta)
         if (options.verifySha256) {
           const expected = item.sha256 ?? hash!.digest('hex')
-          const actual = await streamSha256(await dst.client.getObject(dst.bucket, item.key))
+          const actual = await streamHash(await dst.client.getObject(dst.bucket, item.key), 'sha256')
           if (actual !== expected) {
             throw new HttpDomainError(502, `对象同步后 SHA-256 校验不一致：${item.key}`)
           }
@@ -649,6 +731,9 @@ export async function compareProfiles(
   ])
   if (!sourcePg.ok) throw new HttpDomainError(503, `源数据库「${source.record.name}」不可用：${sourcePg.error}`)
   if (!targetPg.ok) throw new HttpDomainError(503, `目标数据库「${target.record.name}」不可用：${targetPg.error}`)
+  if (!options.verifySha256 && driver.reconcileObjects) {
+    await driver.reconcileObjects(source.settings, target.settings, sourceObjects, targetObjects)
+  }
   return compareInventories(
     source.record,
     target.record,
