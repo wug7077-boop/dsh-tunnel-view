@@ -9,12 +9,16 @@ const { deviceSchemaPlan, deviceTables } = await import(
 )
 
 const usage =
-  'node scripts/tools/provision-device-tables.mjs [--storage-config FILE | --connection-string URL] [--schema NAME] [--runtime-role ROLE]'
+  'node scripts/tools/provision-device-tables.mjs [--storage-config FILE] [--schema NAME] [--runtime-role ROLE]（也可使用 DATABASE_URL、PG_CONNECTION_STRING 或 PG* 环境变量）'
 async function main() {
+  if (process.argv.slice(2).some(arg => arg === '--connection-string' || arg.startsWith('--connection-string='))) {
+    console.error('请改用 --storage-config <path> 或数据库环境变量传递连接配置。')
+    process.exitCode = 1
+    return
+  }
   const { values } = parseArgs({
     options: {
       'storage-config': { type: 'string' },
-      'connection-string': { type: 'string' },
       schema: { type: 'string', default: 'tunnel_view' },
       'runtime-role': { type: 'string' },
       help: { type: 'boolean' },
@@ -30,16 +34,18 @@ async function main() {
   const ns = quote(schema),
     runtime = role === undefined ? undefined : quote(role)
   const configFile = values['storage-config'] ?? process.env.DSH_TUNNEL_STORAGE_CONFIG
-  const connectionString =
-    values['connection-string'] ??
-    (configFile ? JSON.parse(await readFile(configFile, 'utf8')).databaseUrl : process.env.DATABASE_URL)
-  if (!connectionString && (configFile || !process.env.PGDATABASE)) throw new Error('configuration')
+  const connectionString = configFile
+    ? JSON.parse(await readFile(configFile, 'utf8')).databaseUrl
+    : process.env.DATABASE_URL || process.env.PG_CONNECTION_STRING
+  if (configFile && !connectionString) throw new Error('configuration')
+  if (!connectionString && !Object.keys(process.env).some(key => /^PG[A-Z]+$/.test(key))) throw new Error('configuration')
   const client = new pg.Client({ connectionString })
   await client.connect()
   try {
     await client.query('BEGIN')
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['device-provision:' + schema])
-    await client.query('CREATE SCHEMA IF NOT EXISTS ' + ns)
+    const namespace = await client.query('SELECT 1 FROM pg_namespace WHERE nspname=$1', [schema])
+    if (!namespace.rowCount) await client.query('CREATE SCHEMA ' + ns)
     const names = Object.keys(deviceTables)
     const query = async (sql, params) => {
       let n = 0

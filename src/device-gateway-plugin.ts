@@ -111,6 +111,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   const factory: DeviceDriverFactory = {
     capabilities: ['directory', 'sample', 'command', 'writePoint'],
     adapter: {
+      detach: () => sources.clear(),
       redact: (row) => row.driverConfig,
       normalize(input, previous) {
         const config = record(input.driverConfig ?? input)

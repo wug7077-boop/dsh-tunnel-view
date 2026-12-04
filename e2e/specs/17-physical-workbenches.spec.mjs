@@ -252,6 +252,34 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await expect(delayField).toHaveValue('444')
     await discard.click()
     await expect(delayField).toHaveValue('50')
+    const toggleSource = async (enabled) => {
+      const row = (await req('/twin/api/device-simulator/sources')).find((s) => s.id === 'console')
+      await req('/twin/api/device-simulator/sources', 'PUT', {
+        id: row.id,
+        name: row.name,
+        enabled,
+        expectRevision: row.revision,
+        scenario: row.scenario,
+      })
+    }
+    const saveDelay = page.getByRole('button', { name: '保存延迟' })
+    await delayField.fill('555')
+    await toggleSource(false)
+    await expect(page.getByText('该源已被其他会话停用，草稿已本地保留，重新启用后可保存。')).toBeVisible({
+      timeout: 12000,
+    })
+    await expect(saveDelay).toBeDisabled()
+    await expect(delayField).toHaveValue('555')
+    await toggleSource(true)
+    await expect(saveDelay).toBeEnabled({ timeout: 12000 })
+    await expect(delayField).toHaveValue('555')
+    await saveDelay.click()
+    await expect
+      .poll(
+        async () =>
+          (await req('/twin/api/device-simulator/sources')).find((s) => s.id === 'console').scenario.delayMs,
+      )
+      .toBe(555)
     await page.getByLabel('温度输出').fill('24')
     await page.getByLabel('温度输出').press('Enter')
     await page.getByRole('button', { name: '应急排烟' }).click()

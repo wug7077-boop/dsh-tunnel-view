@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
+import { reconcilePolicy, samePolicy, type PolicyDraft, type Scenario } from './policy-draft'
 import { useQueryClient } from '@tanstack/react-query'
 import type { PointDefinition } from '../../../../../src/data-sources-contract'
 import type { DeviceSample, Point } from '../../../../../src/device-state-rules'
@@ -24,7 +25,6 @@ const scenarios = {
   batch_fault: '批量故障',
   batch_offline: '批量离线',
 }
-type Scenario = { receipt: string; acceptanceDelayMs: number; delayMs: number }
 type SimSource = Source & { scenario: Scenario; managed?: boolean }
 type Device = DeviceSample & {
   name: string
@@ -258,17 +258,18 @@ function Policy({
   refresh: () => Promise<void>
   report: (text: string) => void
 }) {
-  const [edit, setEdit] = useState<{ revision: number; base: Scenario; draft: Scenario } | null>(null)
+  const [edit, setEdit] = useState<PolicyDraft | null>(null)
   const [pending, setPending] = useState(false)
+  useEffect(() => setEdit((current) => reconcilePolicy(current, source)), [source])
   const draft = edit?.draft ?? source.scenario
   const conflict = edit !== null && edit.revision !== source.revision
   function change(next: Scenario) {
     const base = edit?.base ?? source.scenario
-    const dirty = next.receipt !== base.receipt || next.delayMs !== base.delayMs || next.acceptanceDelayMs !== base.acceptanceDelayMs
+    const dirty = !samePolicy(next, base)
     setEdit(dirty ? { revision: edit?.revision ?? source.revision, base, draft: next } : null)
   }
   async function save(next: Scenario) {
-    if (conflict || pending) return
+    if (!source.enabled || conflict || pending) return
     change(next)
     setPending(true)
     try {
@@ -277,7 +278,12 @@ function Policy({
         name: source.name,
         enabled: source.enabled,
         expectRevision: edit?.revision ?? source.revision,
-        scenario: next,
+        scenario: {
+          ...source.scenario,
+          receipt: next.receipt,
+          acceptanceDelayMs: next.acceptanceDelayMs,
+          delayMs: next.delayMs,
+        },
       })
       await refresh()
       setEdit(null)
@@ -293,7 +299,7 @@ function Policy({
     <div className="fields">
       <Field label="回执策略">
         <select
-          disabled={pending || conflict}
+          disabled={!source.enabled || pending || conflict}
           value={draft.receipt}
           onChange={(e) => save({ ...draft, receipt: e.target.value })}
         >
@@ -310,29 +316,28 @@ function Policy({
             type="number"
             min="0"
             max="300000"
-            disabled={pending}
+            disabled={!source.enabled || pending}
             value={draft[key]}
             onChange={(e) => change({ ...draft, [key]: Number(e.target.value) })}
           />
         </Field>
       ))}
-      <button disabled={pending || conflict} onClick={() => save(draft)}>
+      <button disabled={!source.enabled || pending || conflict} onClick={() => save(draft)}>
         保存延迟
       </button>
-      {conflict && <span role="alert">远端策略已更新，当前草稿已保留。</span>}
-      {edit && <button disabled={pending} onClick={() => setEdit(null)}>放弃草稿并重新加载最新策略</button>}
+      {!source.enabled && edit && (
+        <span role="alert">该源已被其他会话停用，草稿已本地保留，重新启用后可保存。</span>
+      )}
+      {source.enabled && conflict && <span role="alert">远端策略已更新，当前草稿已保留。</span>}
+      {edit && (
+        <button disabled={pending} onClick={() => setEdit(null)}>
+          放弃草稿并重新加载最新策略
+        </button>
+      )}
     </div>
   )
 }
-function Console({
-  source,
-  selector,
-  report,
-}: {
-  source: SimSource
-  selector: ReactNode
-  report: (s: string) => void
-}) {
+function Console({ source, report }: { source: SimSource; report: (s: string) => void }) {
   const client = useQueryClient(),
     sourceId = source.id,
     q = queryString({ sourceId }),
@@ -365,6 +370,10 @@ function Console({
     sample: (s: DeviceSample) => setSamples((prev) => ({ ...prev, [s.deviceId]: s })),
     command: () => void logs.refetch(),
   })
+  useEffect(() => {
+    // An external disable closes the stream. Re-read the source before attempting to reconnect.
+    if (stream) void client.invalidateQueries({ queryKey: ['physical', base + 'sources'] })
+  }, [client, stream])
   async function reload() {
     await client.invalidateQueries({ queryKey: ['physical'] })
   }
@@ -389,24 +398,6 @@ function Console({
   const err = devices.error || defs.error || logs.error
   return (
     <>
-      <div className="panel pad stack toolbar">
-        <div className="source-policy">
-          {selector}
-          {source.managed === false ? (
-            <small>数据源管理离线，可继续现场仿真。</small>
-          ) : (
-            <Policy source={source} refresh={reload} report={report} />
-          )}
-        </div>
-        <div className="row">
-          <strong>一键演练</strong>
-          {Object.entries(scenarios).map(([k, v]) => (
-            <button key={k} onClick={() => run(() => act('scenarios', 'post', { scenario: k }))}>
-              {v}
-            </button>
-          ))}
-        </div>
-      </div>
       <p role="alert">{stream || (err && message(err))}</p>
       <div className="cols">
         <Section title="虚拟物理设备" aside={<span className="pill">{devices.data?.length ?? 0} 台</span>}>
@@ -568,6 +559,17 @@ function Console({
   )
 }
 function Page() {
+  const client = useQueryClient()
+  const reload = () => client.invalidateQueries({ queryKey: ['physical'] })
+  async function runScenario(sourceId: string, scenario: string) {
+    try {
+      await mutate(base + 'scenarios', 'post', { sourceId, scenario })
+      await reload()
+      report('操作已生效')
+    } catch (error) {
+      report(message(error))
+    }
+  }
   const sources = useRows<SimSource>(base + 'sources', true, 5000),
     [id, setId] = useState(new URLSearchParams(location.search).get('sourceId') ?? ''),
     [status, report] = useState('')
@@ -592,11 +594,33 @@ function Page() {
       <p className="feedback" role="status">
         {status || (sources.error && message(sources.error))}
       </p>
+      {source && (
+        <div className="panel pad stack toolbar">
+          <div className="source-policy">
+            {selector}
+            {source.managed === false ? (
+              <small>数据源管理离线，可继续现场仿真。</small>
+            ) : (
+              <Policy source={source} key={source.id} refresh={reload} report={report} />
+            )}
+          </div>
+          {source.enabled && (
+            <div className="row">
+              <strong>一键演练</strong>
+              {Object.entries(scenarios).map(([k, v]) => (
+                <button key={k} onClick={() => runScenario(source.id, k)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {source?.enabled ? (
-        <Console key={source.id} source={source} selector={selector} report={report} />
+        <Console key={source.id} source={source} report={report} />
       ) : (
         <div className="panel pad">
-          {selector}
+          {!source && selector}
           <p className="empty">
             {source ? '模拟源已停用' : '暂无模拟源'} · <a href="/twin/data-sources">前往数据源管理 ↗</a>
           </p>

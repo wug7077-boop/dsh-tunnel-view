@@ -21,7 +21,14 @@ interface Definition {
   pointKey: string
   definition: PointDefinition
 }
+interface LocalSource {
+  name: string
+  enabled: boolean
+  revision: number
+  scenario: Record<string, unknown>
+}
 interface Seed {
+  source: LocalSource | null
   id: string
   revision: number
   sourceId: string
@@ -72,7 +79,10 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
         definition: json('definition', (v) => pointDefinition(record(v))),
       },
     },
-    seeds: { table: 'sim_seed_imports', fields: { sourceId: field('source_id') } },
+    seeds: {
+      table: 'sim_seed_imports',
+      fields: { sourceId: field('source_id'), source: json('source_json', (v) => v ?? null) },
+    },
   })
   async function savePoint(
     sourceId: string,
@@ -134,19 +144,35 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
     savePoint,
     saveDevice,
     directory,
+    async localSources() {
+      const data = await db.snapshot()
+      const persisted = new Map(data.seeds.map((row) => [row.sourceId, row.source]))
+      // Earlier simulator stores can contain physical definitions without a seed import.
+      for (const device of data.devices)
+        if (!persisted.has(device.sourceId)) persisted.set(device.sourceId, null)
+      return persisted
+    },
     async removeSource(id: string) {
       await db.atomic(async () => {
         for (const device of await db.list('devices'))
-          if (device.sourceId === id) await db.mutate('devices', { id: device.id, expectRevision: device.revision }, true)
+          if (device.sourceId === id)
+            await db.mutate('devices', { id: device.id, expectRevision: device.revision }, true)
         for (const seed of await db.list('seeds'))
-          if (seed.sourceId === id) await db.mutate('seeds', { id: seed.id, expectRevision: seed.revision }, true)
+          if (seed.sourceId === id)
+            await db.mutate('seeds', { id: seed.id, expectRevision: seed.revision }, true)
       })
     },
-    async seed(id: string, seeds: Record<string, unknown>[]) {
+    async seed(id: string, seeds: Record<string, unknown>[], source?: LocalSource) {
       await db.atomic(async () => {
-        if ((await db.list('seeds')).some((s) => s.id === stable(id))) return
-        for (const d of seeds) await saveDevice(id, { ...d, expectRevision: 0 })
-        await db.mutate('seeds', { id: stable(id), sourceId: id, expectRevision: 0 })
+        const marker = (await db.list('seeds')).find((s) => s.id === stable(id))
+        if (marker && (!source || JSON.stringify(marker.source) === JSON.stringify(source))) return
+        if (!marker) for (const d of seeds) await saveDevice(id, { ...d, expectRevision: 0 })
+        await db.mutate('seeds', {
+          id: stable(id),
+          sourceId: id,
+          source,
+          expectRevision: marker?.revision ?? 0,
+        })
       })
     },
   }

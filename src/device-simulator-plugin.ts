@@ -91,11 +91,10 @@ export async function apply(ctx: Context, config: Config = {}) {
   ctx.effect(() => () => db.close())
   const defs = await simulatorDefinitions(storageFor('device-simulator', config, ctx.root))
   ctx.effect(() => () => defs.close())
+  const localSources = new Map<string, SimulatorSource>()
   const sources = new Map<
     string,
     {
-      revision: number
-      name: string
       engine: SimulatedDeviceAdapter
       scenario: ReturnType<typeof scenario>
       directory: Awaited<ReturnType<typeof defs.directory>>
@@ -157,24 +156,40 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   ctx.effect(() => () => closeStreams())
   async function load(row: SimulatorSource) {
-    await defs.seed(row.id, row.scenario.devices)
+    const { id, name, enabled, revision, scenario } = row
+    localSources.set(id, { id, name, enabled, revision, scenario })
     if (!row.enabled) {
       closeStreams(row.id)
       sources.delete(row.id)
       return
     }
     sources.set(row.id, {
-      revision: row.revision,
-      name: row.name,
       engine: sources.get(row.id)?.engine ?? new SimulatedDeviceAdapter(),
       scenario: row.scenario,
       directory: [],
     })
     await syncDirectory(row.id)
   }
+  // Restore only IDs with surviving local definitions or seed markers. Legacy source rows alone
+  // cannot revive an ID after removal has cleared its simulator state.
+  const legacySources = new Map((await db.list('sources')).map(row => [row.id, row]))
+  for (const [id, stored] of await defs.localSources()) {
+    const config = stored ?? legacySources.get(id)
+    await load({
+      id,
+      name: config?.name ?? id,
+      enabled: config?.enabled ?? true,
+      revision: config?.revision ?? 0,
+      scenario: scenario(config?.scenario),
+    })
+  }
+  let managed = new Set<string>()
   const factory: DeviceDriverFactory = {
     capabilities: ['directory', 'sample', 'command', 'writePoint'],
     adapter: {
+      detach() {
+        managed = new Set()
+      },
       redact: (row) => row.driverConfig,
       normalize(input) {
         return {
@@ -183,20 +198,35 @@ export async function apply(ctx: Context, config: Config = {}) {
         }
       },
       async configure(row, removed) {
+        const registration = managed
         if (removed) {
+          managed.delete(row.id)
+          localSources.delete(row.id)
           closeStreams(row.id)
           sources.delete(row.id)
           for (let i = history.length - 1; i >= 0; i--) if (history[i].sourceId === row.id) history.splice(i, 1)
           await defs.removeSource(row.id)
-        } else await load({ ...row, scenario: scenario(row.driverConfig.scenario) })
+        } else {
+          const normalized = scenario(row.driverConfig.scenario)
+          const { devices, ...policy } = normalized
+          await defs.seed(row.id, devices, {
+            name: row.name,
+            enabled: row.enabled,
+            revision: row.revision,
+            scenario: policy,
+          })
+          if (registration !== managed) return
+          await load({ ...row, scenario: normalized })
+          registration.add(row.id)
+        }
         log('模拟源配置变更')
       },
     },
-    directory: (id) => sources.get(id)?.directory ?? [],
-    sourceRevision: (id) => sources.get(id)?.revision,
+    directory: (id) => managed.has(id) ? sources.get(id)?.directory ?? [] : [],
+    sourceRevision: (id) => localSources.get(id)?.revision,
     open(address, emit) {
       const source = sources.get(address.sourceInstanceId)
-      if (!source) throw new HttpDomainError(503, '模拟源不可用。')
+      if (!managed.has(address.sourceInstanceId) || !source) throw new HttpDomainError(503, '模拟源不可用。')
       const { externalDeviceKey: id, sessionEpoch } = address,
         tag = { externalDeviceKey: id, sessionEpoch }
       const session = new AbortController()
@@ -299,14 +329,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (path === '/sources') {
       const service = ctx.get(dataSourcesService, false)
       if (!service && method === 'GET')
-        return [...sources].map(([id, local]) => ({
-          id,
-          name: local.name,
-          enabled: true,
-          revision: local.revision,
-          scenario: local.scenario,
-          managed: false,
-        }))
+        return [...localSources.values()].map(row => ({ ...row, managed: false }))
       if (!service) throw new HttpDomainError(503, '数据源管理不可用。')
       const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({
         ...row,
@@ -329,7 +352,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     )
     const service = ctx.get(dataSourcesService, false)
     const source = sources.get(id)
-    if (!source) throw new HttpDomainError(404, '模拟源不存在。')
+    if (!source || (service && !managed.has(id))) throw new HttpDomainError(404, '模拟源不存在。')
     const device = input.externalDeviceKey ?? input.deviceId ?? params.get('externalDeviceKey')
     if (path === '/stream' && method === 'GET') {
       const send = rawStream(res)

@@ -1,5 +1,5 @@
 import { registerAdminPages } from './admin-pages.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   dataSourcesService,
@@ -30,6 +30,27 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   const store = await sourceStore(storageFor('data-sources', config, ctx.root))
   ctx.effect(() => () => store.close())
   const factories = new Map<string, DeviceDriverFactory>()
+  // Scoped to this ledger and registration. Driver revisions alone do not identify a configuration.
+  const configured = new Map<string, Map<string, string>>()
+  async function configure(factory: DeviceDriverFactory, row: SourceRecord, removed: boolean) {
+    const stamps = configured.get(row.driverKind)
+    if (!stamps || factories.get(row.driverKind) !== factory || !factory.adapter) throw unavailable()
+    const digest = createHash('sha256')
+      .update(JSON.stringify([row, removed]))
+      .digest('hex')
+    if (stamps.get(row.id) === digest) return false
+    await factory.adapter.configure(row, removed)
+    if (configured.get(row.driverKind) !== stamps) return false
+    stamps.set(row.id, digest)
+    return true
+  }
+  function unregister(kind: string, factory: DeviceDriverFactory) {
+    if (factories.get(kind) !== factory) return
+    factories.delete(kind)
+    configured.delete(kind)
+    factory.adapter?.detach?.()
+    reset(kind)
+  }
   const mask = (row: SourceRecord) => ({
     ...row,
     driverConfig: factories.get(row.driverKind)?.adapter?.redact?.(row) ?? {},
@@ -39,13 +60,16 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   const listeners = new Set<Parameters<DataSources['subscribe']>[0]>()
   const locks = new Map<string, { done: Promise<void>; importing: boolean }>()
   const clients = new Set<import('node:http').ServerResponse>()
-  const log = diagnostics(ctx, 'data-sources', () => ({ drivers: [...factories.keys()], sessions: sessions.size }))
+  const log = diagnostics(ctx, 'data-sources', () => ({
+    drivers: [...factories.keys()],
+    sessions: sessions.size,
+  }))
   interface PhysicalSession {
     raw: RawState
     session?: DriverSession
     listeners: Set<(event: DriverMessage) => void>
     writing?: boolean
-    pending?: { id: string; timeout?: ReturnType<typeof setTimeout> }
+    pending?: { id: string; finish(error?: Error): void }
   }
   const sessions = new Map<string, PhysicalSession>()
   async function guardSource<T>(kind: string, id: string, run: () => Promise<T>, importing = false) {
@@ -62,27 +86,45 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
 
   const conflict = () => new HttpDomainError(409, '设备已有在途命令或写点。')
   function releaseCommand(state: PhysicalSession, id: string) {
-    if (state.pending?.id !== id) return
-    clearTimeout(state.pending.timeout)
-    state.pending = undefined
+    if (state.pending?.id === id) state.pending.finish()
   }
   async function sendPhysical(state: PhysicalSession, command: SourceCommand, watched: boolean) {
     const raw = state.raw
     if (state.pending || state.writing || service.changing(raw.driverKind, raw.sourceId)) throw conflict()
-    if (!watched && [...contributors].some(c => c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey))) throw conflict()
-    const pending: NonNullable<PhysicalSession['pending']> = { id: command.commandId }
+    const externallyTracked = [...contributors].some((c) =>
+      c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey),
+    )
+    if (!watched && externallyTracked) throw conflict()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let accepting = true
+    let cancel!: (error: Error) => void
+    const interrupted = new Promise<never>((_, reject) => {
+      cancel = reject
+    })
+    const pending = {
+      id: command.commandId,
+      finish(error?: Error) {
+        if (state.pending === pending) state.pending = undefined
+        if (error) cancel(error)
+        // An early execution receipt releases the lock. Admission still has its own deadline.
+        if (error || !accepting) clearTimeout(timer)
+      },
+    }
     state.pending = pending
+    if (!watched || !externallyTracked) {
+      timer = setTimeout(() => pending.finish(new HttpDomainError(504, '设备命令等待超时。')), 10000)
+      timer.unref()
+    }
     try {
-      const ack = await state.session!.send(command)
-      if (!ack.accepted) releaseCommand(state, command.commandId)
-      else if (state.pending === pending && (!watched || ![...contributors].some(c => c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey)))) {
-        pending.timeout = setTimeout(() => releaseCommand(state, command.commandId), 10000)
-        pending.timeout.unref()
-      }
+      const ack = await Promise.race([interrupted, state.session!.send(command)])
+      if (!ack.accepted) pending.finish()
       return ack
     } catch (error) {
-      releaseCommand(state, command.commandId)
+      pending.finish()
       throw error
+    } finally {
+      accepting = false
+      if (state.pending !== pending) clearTimeout(timer)
     }
   }
   function notify(type: 'sample' | 'reset', kind: string, sourceId?: string, message?: DriverMessage) {
@@ -92,7 +134,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     for (const [k, state] of sessions) {
       if (state.raw.driverKind !== kind || (id && state.raw.sourceId !== id)) continue
       sessions.delete(k)
-      clearTimeout(state.pending?.timeout)
+      state.pending?.finish(unavailable())
       state.session?.close()
     }
     notify('reset', kind, id)
@@ -120,10 +162,8 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           event.externalDeviceKey !== target.externalDeviceKey
         )
           return
-        if (event.type === 'disconnected' || (event.type === 'receipt' && event.commandId === state.pending?.id)) {
-          clearTimeout(state.pending?.timeout)
-          state.pending = undefined
-        }
+        if (event.type === 'disconnected') state.pending?.finish(unavailable())
+        if (event.type === 'receipt') releaseCommand(state, event.commandId)
         if (event.type === 'points') {
           if (event.seq <= raw.seq) return
           raw.online = event.online
@@ -181,13 +221,9 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       identifier(kind)
       if (factories.has(kind)) throw new Error('重复驱动')
       factories.set(kind, factory)
+      configured.set(kind, new Map())
       if (!factory.adapter) notify('reset', kind)
-      return () => {
-        if (factories.get(kind) === factory) {
-          factories.delete(kind)
-          reset(kind)
-        }
-      }
+      return () => unregister(kind, factory)
     },
     async importSources(kind, rows) {
       const factory = factories.get(kind)
@@ -198,16 +234,18 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
         }, true)
       }
       for (const id of await store.sourceIds(kind)) {
-        await guardSource(kind, id, async () => {
-          if (factories.get(kind) !== factory) return
-          const current = await store.get(kind, id)
-          if (!current) return
-          if (current.removed || factory.sourceRevision?.(id) !== current.source.revision) {
-            await factory.adapter!.configure(current.source, current.removed)
-            reset(kind, id)
-          }
-          await service.refreshDirectory(kind, id)
-        }, true)
+        await guardSource(
+          kind,
+          id,
+          async () => {
+            if (factories.get(kind) !== factory) return
+            const current = await store.get(kind, id)
+            if (!current) return
+            if (await configure(factory, current.source, current.removed)) reset(kind, id)
+            await service.refreshDirectory(kind, id)
+          },
+          true,
+        )
       }
     },
     listDrivers: () =>
@@ -223,13 +261,14 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     listDevices: catalog,
     listPoints: (a) => catalog(a.driverKind, a.sourceId, a.externalDeviceKey),
     async mutateSource(kind, input, remove = false) {
-      const adapter = factories.get(kind)?.adapter
-      if (!adapter) throw unavailable()
+      const factory = factories.get(kind)
+      const adapter = factory?.adapter
+      if (!factory || !adapter) throw unavailable()
       const id = identifier(input.sourceId ?? input.id)
       const result = await service.changeSource(kind, id, async () => {
         if (remove) await service.assertUnreferenced({ driverKind: kind, sourceId: id })
         const row = (await store.save(kind, input, adapter, remove))!
-        await adapter.configure(row, remove)
+        await configure(factory, row, remove)
         log('源配置变更 ' + kind + ' ' + id)
         return mask(row)
       })
@@ -357,8 +396,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   ctx.provide(deviceDriverService, service)
   ctx.effect(() => () => {
     listeners.clear()
-    for (const kind of factories.keys()) reset(kind)
-    factories.clear()
+    for (const [kind, factory] of factories) unregister(kind, factory)
     contributors.clear()
     for (const client of clients) client.end()
   })

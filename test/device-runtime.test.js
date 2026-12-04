@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -191,12 +192,12 @@ async function fixture(t, options = {}) {
     return fiber
   }
   const sources = await install(simulator, { tickMs: 0 })
-  const bridge = await install(gateway, {
+  const bridge = !options.simulatorOnly && await install(gateway, {
     resolveSecret: (ref) => (ref === 'secret-id' ? 'test-token' : undefined),
     baseDelayMs: 20,
   })
-  const sourceCore = await install(dataSources)
-  const core = await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
+  const sourceCore = !options.simulatorOnly && await install(dataSources)
+  const core = !options.simulatorOnly && await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
   async function api(path, method = 'GET', body, status = 200, headers = {}) {
     const response = await fetch(origin + path, {
       method,
@@ -229,6 +230,7 @@ async function fixture(t, options = {}) {
   }
   return {
     api,
+    install,
     origin,
     instance,
     source,
@@ -1428,4 +1430,277 @@ test('联动已受理命令与统一写点共享物理设备锁，同源其他�
     (r) => r.status === 'executed',
   )
   await service.writePoint(address('F'), 3)
+})
+
+test('同一网关 Fiber 切换同修订台账后，采集和命令采用新地址与凭据', async (t) => {
+  const f = await fixture(t, { simulatorOnly: true })
+  const dir = await mkdtemp(join(tmpdir(), 'ledger-switch-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { sourceStore } = await import('../dist/data-sources/store.js')
+  const calls = []
+  await f.install(gateway, {
+    resolveSecret: (ref) => ref,
+    async fetch(url, options) {
+      const { origin, pathname, searchParams } = new URL(url)
+      calls.push([origin, pathname, options.headers.Authorization])
+      if (pathname === '/commands') {
+        return Response.json(
+          { gatewayAcceptance: true, commandId: JSON.parse(options.body).commandId },
+          { status: 202 },
+        )
+      }
+      assert.equal(pathname, '/events')
+      const frame = {
+        ...Object.fromEntries(searchParams),
+        type: 'points',
+        online: true,
+        seq: 0,
+        ts: 1,
+        points: { origin: { value: origin, ts: 1, quality: 'good' } },
+      }
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'))
+            options.signal.addEventListener('abort', () => controller.close(), { once: true })
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+  })
+  for (const instance of ['a', 'b']) {
+    const stateFile = join(dir, instance + '.sqlite')
+    const store = await sourceStore({ stateFile })
+    const origin = 'https://' + instance + '.invalid'
+    const driverConfig = { baseUrl: origin, devices: [{ externalDeviceKey: 'D', name: 'D', points: [] }] }
+    try {
+      await store.save(
+        'gateway',
+        { id: 'S', name: 'S', enabled: true, expectRevision: 0 },
+        { normalize: () => ({ driverConfig, secretRef: instance }) },
+      )
+    } finally {
+      await store.close()
+    }
+    const ledger = await f.install(dataSources, { stateFile })
+    const service = f.ctx.get('tunnelDataSources')
+    const [row] = await service.listSources('gateway')
+    assert.equal(row.revision, 1)
+    const address = await until(
+      () => service.snapshot()[0],
+      (s) => s?.points.origin?.value === origin,
+    )
+    const ack = await service.sendCommand(address, {
+      ...address,
+      commandId: 'cmd-' + instance,
+      action: 'forward',
+    })
+    assert.equal(ack.accepted, true)
+    await ledger.dispose()
+  }
+  assert.deepEqual(
+    calls,
+    ['a', 'b'].flatMap((i) =>
+      ['/events', '/commands'].map((path) => ['https://' + i + '.invalid', path, 'Bearer ' + i]),
+    ),
+  )
+})
+
+test('独立模拟台冷启动恢复持久源与空源，删除的源独立和联合启动均不可访问', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-local-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'state.sqlite') }
+  const initial = await fixture(t, { storage })
+  await initial.api(sim + '/sources', 'PUT', initial.source)
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'empty', scenario: {} })
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'disabled', enabled: false })
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'gone' })
+  await initial.api(sim + '/sources', 'DELETE', { id: 'gone', expectRevision: 1 })
+  await initial.ctx.fiber.dispose()
+  for (const simulatorOnly of [true, false]) {
+    const next = await fixture(t, { storage, simulatorOnly })
+    const rows = await next.api(sim + '/sources')
+    assert.deepEqual(rows.map((s) => s.id).sort(), ['S', 'disabled', 'empty'])
+    assert.equal(rows.find((row) => row.id === 'disabled').enabled, false)
+    await next.api(sim + '/devices?sourceId=disabled', 'GET', undefined, 404)
+    const s = rows.find((row) => row.id === 'S')
+    assert.equal(s.name, initial.source.name)
+    assert.equal(s.revision, 1)
+    assert.equal(s.scenario.delayMs, initial.source.scenario.delayMs)
+    if (simulatorOnly) assert.equal(s.managed, false)
+    await next.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 88 })
+    const [d] = await next.api(sim + '/devices?sourceId=S')
+    assert.equal(d.points.rpm.value, 88)
+    assert.deepEqual(await next.api(sim + '/devices?sourceId=empty'), [])
+    await next.api(sim + '/devices?sourceId=gone', 'GET', undefined, 404)
+    await next.api(
+      sim + '/points',
+      'POST',
+      { sourceId: 'gone', deviceId: 'F', pointKey: 'rpm', value: 88 },
+      404,
+    )
+    await next.ctx.fiber.dispose()
+  }
+})
+
+test('公开命令自派发起限时十秒，迟到受理不会释放新命令锁', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  const gates = []
+  const off = service.register('hung', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open() {
+      return {
+        close() {},
+        send() {
+          const gate = Promise.withResolvers()
+          gates.push(gate)
+          return gate.promise
+        },
+      }
+    },
+  })
+  t.after(off)
+  const source = { id: 's', name: 's', enabled: true, expectRevision: 0 }
+  await service.mutateSource('hung', source)
+  const [address] = service.snapshot()
+  const send = () => service.sendCommand(address, { ...address, commandId: 'cmd', action: 'go' })
+  const disable = () => service.mutateSource('hung', { ...source, enabled: false, expectRevision: 1 })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const expired = assert.rejects(send(), { status: 504 })
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(10001)
+  await expired
+  const newer = send()
+  gates[0].resolve({ accepted: false })
+  await Promise.resolve()
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(9000)
+  gates[1].resolve({ accepted: true })
+  assert.deepEqual(await newer, { accepted: true })
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(1001)
+  const finalTimeout = assert.rejects(send(), { status: 504 })
+  t.mock.timers.tick(10001)
+  await finalTimeout
+  const saved = await disable()
+  assert.equal(saved.enabled, false)
+})
+
+test('预配工具拒绝命令行连接串且错误不回显参数', async () => {
+  const fixtureUrl = 'postgresql://example:private-argv-value@example.invalid/example'
+  for (const args of [['--connection-string', fixtureUrl], ['--connection-string=' + fixtureUrl]]) {
+    await assert.rejects(
+      promisify(execFile)(process.execPath, ['scripts/tools/provision-device-tables.mjs', ...args]),
+      (error) => {
+        const output = error.stdout + error.stderr
+        assert.match(output, /--storage-config/)
+        assert.doesNotMatch(output, /private-argv-value|postgresql:\/\//)
+        return error.code === 1
+      },
+    )
+  }
+})
+
+test('schema 所有者无数据库 CREATE 仍可预配及修复两个缺失部分唯一索引', { skip: !databaseUrl }, async (t) => {
+  const pg = await postgresFixture(t)
+  const owner = pg.name + '_owner'
+  const password = randomBytes(16).toString('hex')
+  await pg.admin.query('CREATE ROLE ' + owner + " LOGIN PASSWORD '" + password + "'")
+  try {
+    await pg.database.query('CREATE SCHEMA tunnel_view AUTHORIZATION ' + owner)
+    const storage = await pg.runtimeConfig()
+    const runtime = new URL(JSON.parse(await readFile(storage.storageConfigFile)).databaseUrl).username
+    const url = new URL(JSON.parse(await readFile(pg.config.storageConfigFile)).databaseUrl)
+    url.username = owner
+    url.password = password
+    const env = { ...process.env, PG_CONNECTION_STRING: url.href }
+    delete env.DATABASE_URL
+    delete env.DSH_TUNNEL_STORAGE_CONFIG
+    const provision = () =>
+      promisify(execFile)(
+        process.execPath,
+        ['scripts/tools/provision-device-tables.mjs', '--runtime-role', runtime],
+        { env },
+      )
+    const sql = (query, params) => pg.database.query(query, params)
+    assert.equal(
+      (await sql("SELECT has_database_privilege($1,current_database(),'CREATE') AS allowed", [owner])).rows[0]
+        .allowed,
+      false,
+    )
+    await provision()
+    const indexes = ['dl_binding_business', 'dl_binding_device']
+    assert.equal(
+      (await sql("SELECT has_table_privilege($1,'tunnel_view.dl_bindings','INSERT') AS granted", [runtime]))
+        .rows[0].granted,
+      true,
+    )
+    await sql('DROP INDEX tunnel_view.dl_binding_business, tunnel_view.dl_binding_device')
+    const { openRevisionTables } = await import('../dist/revision-table.js')
+    const { linkageTables } = await import('../dist/device-linkage/store.js')
+    await assert.rejects(
+      openRevisionTables(storage, linkageTables),
+      (error) =>
+        indexes.every((i) => error.message.includes(i)) &&
+        error.message.includes('provision-device-tables.mjs') &&
+        error.cause?.code === '42501',
+    )
+    await provision()
+    const result = await sql(
+      "SELECT indexname FROM pg_indexes WHERE schemaname='tunnel_view' AND indexname=ANY($1) ORDER BY indexname",
+      [indexes],
+    )
+    assert.deepEqual(
+      result.rows.map((i) => i.indexname),
+      indexes,
+    )
+    const db = await openRevisionTables(storage, linkageTables)
+    try {
+      for (const suffix of ['1', '2']) {
+        await db.mutate('devices', { ...device, id: 'D' + suffix })
+        await db.mutate('endpoints', {
+          ...endpoint,
+          id: 'E' + suffix,
+          deviceId: 'D' + suffix,
+          externalDeviceKey: 'F' + suffix,
+        })
+      }
+      const insert = (id, businessId, n, enabled) =>
+        sql(
+          "INSERT INTO tunnel_view.dl_bindings(id,revision,business_id,expected_placement_id,expected_type_key,device_id,active_endpoint_id,role_overrides_json,enabled) VALUES ($1,1,$2,7,'meta-model:1',$3,$4,'{}',$5)",
+          [id, businessId, 'D' + n, 'E' + n, enabled],
+        )
+      await insert('B1', 'I', '1', 1)
+      await assert.rejects(insert('B2', 'I', '2', 1), { code: '23505', constraint: indexes[0] })
+      await assert.rejects(insert('B3', 'J', '1', 1), { code: '23505', constraint: indexes[1] })
+      await insert('B4', 'I', '1', 0)
+    } finally {
+      await db.close()
+    }
+  } finally {
+    await pg.database.query('REASSIGN OWNED BY ' + owner + ' TO CURRENT_USER')
+    await pg.database.query('DROP OWNED BY ' + owner)
+    await pg.admin.query('DROP ROLE ' + owner)
+  }
+})
+
+test('模拟源外部停用及恢复保持编辑中延迟，策略同时被修改时继续保留冲突', async () => {
+  const { reconcilePolicy } = await import('../frontend/src/admin/domains/device-simulator/policy-draft.ts')
+  const base = { receipt: 'success', delayMs: 50, acceptanceDelayMs: 0 }
+  const draft = { ...base, delayMs: 333 }
+  const paused = reconcilePolicy(
+    { revision: 1, base, draft },
+    { revision: 2, enabled: false, scenario: base },
+  )
+  assert.equal(paused.paused, true)
+  assert.equal(paused.draft, draft)
+  const resumed = reconcilePolicy(paused, { revision: 3, enabled: true, scenario: base })
+  assert.equal(resumed.revision, 3)
+  assert.equal(resumed.draft, draft)
+  const conflict = reconcilePolicy(paused, { revision: 4, enabled: true, scenario: { ...base, delayMs: 99 } })
+  assert.equal(conflict.revision, 1)
+  assert.equal(conflict.draft, draft)
 })

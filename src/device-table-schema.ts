@@ -1,8 +1,8 @@
 // Shared by the runtime stores and the administrator's offline provisioning command.
-type Table = { columns: string[]; constraints?: string[]; indexes?: string[] }
+type Table = { columns: string[]; constraints?: string[]; indexes?: Record<string, string> }
 const text = (names: string) => names.split(' ').map((name) => name + ' TEXT NOT NULL')
 const integers = (names: string) => names.split(' ').map((name) => name + ' INTEGER NOT NULL')
-const revision = (columns: string[], constraints?: string[], indexes?: string[]): Table => ({
+const revision = (columns: string[], constraints?: string[], indexes?: Record<string, string>): Table => ({
   columns: ['id TEXT PRIMARY KEY', 'revision INTEGER NOT NULL', ...columns],
   constraints,
   indexes,
@@ -28,10 +28,7 @@ export const deviceTables: Record<string, Table> = {
       "pairing_json TEXT NOT NULL DEFAULT 'null'",
     ],
     ['FOREIGN KEY(active_endpoint_id,device_id) REFERENCES @dl_endpoints(id,device_id)'],
-    [
-      'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_business ON @dl_bindings(business_id) WHERE enabled=1',
-      'CREATE UNIQUE INDEX IF NOT EXISTS dl_binding_device ON @dl_bindings(device_id) WHERE enabled=1',
-    ],
+    { dl_binding_business: '(business_id) WHERE enabled=1', dl_binding_device: '(device_id) WHERE enabled=1' },
   ),
   dl_role_maps: revision(
     [
@@ -60,7 +57,7 @@ export const deviceTables: Record<string, Table> = {
     'UNIQUE(device_id,point_key)',
     'FOREIGN KEY(device_id) REFERENCES @sim_devices(id) ON DELETE CASCADE',
   ]),
-  sim_seed_imports: revision(text('source_id')),
+  sim_seed_imports: revision([...text('source_id'), "source_json TEXT NOT NULL DEFAULT 'null'"]),
 }
 
 type ColumnQuery = (sql: string, params?: string[]) => Promise<Record<string, unknown>[]>
@@ -90,7 +87,6 @@ export async function deviceSchemaPlan(query: ColumnQuery, names: string[], sche
             ')',
         ),
       )
-      statements.push(...(spec.indexes ?? []).map(qualify))
     } else {
       const known = new Set(columns.map((c) => c.name))
       for (const definition of spec.columns) {
@@ -98,6 +94,16 @@ export async function deviceSchemaPlan(query: ColumnQuery, names: string[], sche
         if (known.has(name)) continue
         missing.push(table + '.' + name)
         statements.push('ALTER TABLE ' + target + ' ADD COLUMN ' + (schema ? 'IF NOT EXISTS ' : '') + definition)
+      }
+    }
+    if (spec.indexes) {
+      const indexes = !columns.length ? [] : schema
+        ? await query('SELECT indexname AS name FROM pg_indexes WHERE schemaname=? AND tablename=?', [schema, table])
+        : await query('PRAGMA index_list(' + quote(table) + ')')
+      for (const [name, definition] of Object.entries(spec.indexes)) {
+        if (indexes.some(index => index.name === name)) continue
+        missing.push(name)
+        statements.push('CREATE UNIQUE INDEX IF NOT EXISTS ' + quote(name) + ' ON ' + target + definition)
       }
     }
   }

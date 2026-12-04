@@ -15,7 +15,7 @@
 
 ## PostgreSQL 设备表升级
 
-停止四个设备插件后，使用管理员或迁移角色的配置运行 `node scripts/tools/provision-device-tables.mjs --storage-config /absolute/path/storage-config.json --runtime-role dtv_runtime`。重复执行保留既有配置与绑定。脚本默认处理 `tunnel_view`，支持 `--schema`，连接可改用 `--connection-string`、`DSH_TUNNEL_STORAGE_CONFIG`、`DATABASE_URL` 或 PostgreSQL 标准 PG 环境变量（指定 `PGDATABASE`）。运行角色获得 schema USAGE、设备表 DML 和旧源表读取权限。预配后首次启动即可用运行账号完成行迁移。
+停止四个设备插件后，使用管理员或迁移角色的配置运行 `node scripts/tools/provision-device-tables.mjs --storage-config /absolute/path/storage-config.json --runtime-role dtv_runtime`。重复执行保留既有配置与绑定。脚本默认处理 `tunnel_view`，支持 `--schema`，连接配置从文件、`DSH_TUNNEL_STORAGE_CONFIG`、`DATABASE_URL`、`PG_CONNECTION_STRING` 或 PostgreSQL 标准 PG 环境变量读取。已有 schema 可由其所有者预配，数据库级 CREATE 仅在新建 schema 时需要。从旧版升级时也应重跑预配，以补齐有效绑定唯一索引与独立模拟台恢复源配置所用的 `sim_seed_imports.source_json` 列。运行角色获得 schema USAGE、设备表 DML 和旧源表读取权限。预配后首次启动即可用运行账号完成行迁移。
 
 ## 路径约定
 

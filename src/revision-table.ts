@@ -60,7 +60,7 @@ export async function ensureDeviceTables(db: PluginStorage, names: string[]) {
     })
   } catch (error) {
     if (db.remote && (error as { code?: string }).code === '42501')
-      throw new Error('缺少设备表或列（或当前角色不可见）：' + missing.join(', ') +
+      throw new Error('缺少设备表、列或索引（或当前角色不可见）：' + missing.join(', ') +
         '。请先使用迁移或管理员角色运行 scripts/tools/provision-device-tables.mjs 并指定 --runtime-role，再重启插件。', { cause: error })
     throw error
   }

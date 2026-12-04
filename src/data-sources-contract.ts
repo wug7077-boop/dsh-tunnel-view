@@ -38,6 +38,8 @@ export interface SourceRecord {
   revision: number
 }
 export interface SourceAdapter {
+  /** Release transient configuration when this ledger registration ends. Persisted physical definitions stay local. */
+  detach?(): void
   normalize(input: Record<string, unknown>, previous?: SourceRecord): Pick<SourceRecord, 'driverConfig' | 'secretRef'>
   redact?(source: SourceRecord): Record<string, unknown>
   configure(source: SourceRecord, removed: boolean): void | Promise<void>
