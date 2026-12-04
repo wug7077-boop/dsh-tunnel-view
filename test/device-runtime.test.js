@@ -1088,3 +1088,22 @@ for (const remote of [false, true])
       }
     },
   )
+
+test('兼容编辑器回传完整绑定修改角色时保留模板归约及风机反转投影', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const [saved] = await f.api(base + '/bindings')
+  await f.api(base + '/bindings', 'PUT', {
+    ...saved, expectRevision: saved.revision, roleOverrides: { rotor: { pivot: [0, 0, 0], axis: [0, 0, 1] } },
+  })
+  const row = await f.detail()
+  assert.equal(row.legacy, true)
+  assert.equal(row.plan.frozen, false)
+  const sent = await f.api(base + '/commands', 'POST', {
+    bindingId: 'B', clientRequestId: 'reverse-projection', fingerprint: row.fingerprint, action: 'reverse', rpm: 36,
+  }, 202)
+  await until(() => f.api(sent.queryUrl), r => r.status === 'executed')
+  const scene = await f.api(base + '/snapshot?view=scene&containerId=c&generation=g1')
+  assert.equal(scene.states[0].state, 'running_reverse')
+  assert.ok(scene.states[0].visual.radPerSec < 0)
+})

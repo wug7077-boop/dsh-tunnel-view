@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { businessTypeKey, engineeringBusinessService } from '../engineering-objects-contract.js'
@@ -400,13 +401,15 @@ export function createRuntime(
           if (key !== 'bindings' || remove) return db.mutate(key, body, remove)
           const old = (await db.list('bindings')).find((b) => b.id === body.id)
           if ((old?.revision ?? 0) !== body.expectRevision) throw new HttpDomainError(409, '绑定修订已变更。')
-          const config =
-            body.pointBindings !== undefined || body.actionBindings !== undefined
-              ? pairing(
-                  body.pointBindings ?? old?.pairing?.pointBindings ?? [],
-                  body.actionBindings ?? old?.pairing?.actionBindings ?? [],
-                )
-              : old?.pairing
+          // Existing editors PUT the entire GET result when changing only a role or placement.
+          // Keep template reduction and the single-mesh fallback until the pairing itself changes.
+          const previous = old?.pairing
+          const pairsChanged =
+            (body.pointBindings !== undefined && !isDeepStrictEqual(body.pointBindings, previous?.pointBindings)) ||
+            (body.actionBindings !== undefined && !isDeepStrictEqual(body.actionBindings, previous?.actionBindings))
+          const config = pairsChanged
+            ? pairing(body.pointBindings ?? previous?.pointBindings ?? [], body.actionBindings ?? previous?.actionBindings ?? [])
+            : previous
           if (config && !config.legacyEndpoint) await validateEndpoint(config, target)
           return db.mutate(key, { ...body, pairing: config ?? null })
         }
