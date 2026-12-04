@@ -971,7 +971,7 @@
       { "from": "device-linkage", "to": "reg:businessDetail", "kind": "registry", "service": "tunnelBusinessDetailContributions", "contract": "src/business-detail-contract.ts", "detail": "向装配管理业务详情页贡献「物理实时状态」卡片（端点、来源、质量与深链）。" },
 
       { "from": "device-simulator", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-simulator 模拟源管理接口与配置面板模块。" },
-      { "from": "device-simulator", "to": "data-sources", "kind": "optional", "service": "tunnelDataSources", "contract": "src/data-sources-contract.ts", "detail": "向统一源服务注册 simulator 驱动工厂；变更源配置时经 changeSource 串行切换会话；联动离线时独立保存模拟源。" },
+      { "from": "device-simulator", "to": "data-sources", "kind": "optional", "service": "tunnelDataSources", "contract": "src/data-sources-contract.ts", "detail": "向统一源服务注册 simulator 驱动。prepareRemoval 在台账删除前归档并清理本地定义，提交失败时恢复原修订。独立模拟台按同库台账、本地标记、旧源的顺序恢复。" },
       { "from": "device-simulator", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记模拟源配置面板 /twin/device-simulator/assets/config-panel.js 与诊断。" },
 
       { "from": "device-gateway", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-gateway 网关源管理接口与配置面板模块。" },

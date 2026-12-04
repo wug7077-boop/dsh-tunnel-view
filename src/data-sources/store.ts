@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
   connectPluginStorage,
+  sharePluginTransaction,
   openPluginStorage,
   type PluginStorage,
   type PluginStorageConfig,
@@ -112,6 +113,7 @@ export async function sourceStore(config: PluginStorageConfig) {
         rev = Number(migrate ? input.revision : input.expectRevision)
       if (!Number.isSafeInteger(rev) || rev < 0 || (!migrate && typeof input.expectRevision !== 'number'))
         invalid('需要有效修订。')
+      let undo: (() => Promise<void>) | undefined
       return db.transaction(async (q) => {
         const args = [kind, id]
         const [row] = await q(`SELECT * FROM ${sources} WHERE ${where}${db.remote ? ' FOR UPDATE' : ''}`, args)
@@ -122,6 +124,8 @@ export async function sourceStore(config: PluginStorageConfig) {
         )
           throw new HttpDomainError(409, '源修订已变更。')
         const next = row && decode(row)
+        if (remove && adapter.prepareRemoval)
+          undo = await sharePluginTransaction(db, q, () => adapter.prepareRemoval!(next!))
         const data = remove
           ? next!
           : {
@@ -148,6 +152,16 @@ export async function sourceStore(config: PluginStorageConfig) {
             )
         if (!saved.length && !migrate) throw new HttpDomainError(409, '源修订已变更。')
         return saved.length ? decode(saved[0]) : undefined
+      }).catch(async (error) => {
+        if (undo) {
+          const compensate = undo
+          await db.transaction(async q => {
+            const [current] = await q(`SELECT removed,revision FROM ${sources} WHERE ${where}${db.remote ? ' FOR UPDATE' : ''}`, [kind, id])
+            if (current && !current.removed && Number(current.revision) === rev)
+              await sharePluginTransaction(db, q, compensate)
+          })
+        }
+        throw error
       })
     },
     project(kind: string, id: string, directory: PhysicalDevice[]) {

@@ -25,6 +25,60 @@ export const name = 'dsh-tunnel-data-sources'
 export const inject = ['webServer']
 const unavailable = () => new HttpDomainError(503, '数据源驱动不可用。')
 const key = (a: PhysicalAddress) => JSON.stringify([a.driverKind, a.sourceId, a.externalDeviceKey])
+const dispatchCapacity = 512
+const receiptProtectionMs = 5 * 60_000
+// All sessions share these slots. An ambiguous dispatch keeps its slot for the full replay window.
+function dispatchHistory() {
+  const terminal = new Set<() => void>()
+  const evictable = new Set<() => void>()
+  let active = 0
+  return {
+    counts: () => ({ pendingDispatches: active, terminalDispatches: terminal.size }),
+    session(epoch: string) {
+      const byCaller = new Map<string, () => void>()
+      const lateReceipts = new Map<string, string>()
+      const prefix = 'dsh-dispatch.' + epoch + '.'
+      let historyExpired = false
+      return {
+        reserve(id: string) {
+          if (byCaller.has(id)) throw new HttpDomainError(409, '命令仍在回执保护期，请使用新的 commandId。')
+          if (active + terminal.size >= dispatchCapacity) {
+            const oldest = evictable.values().next().value
+            if (!oldest) throw new HttpDomainError(503, '派发记录已满，请在回执保护期结束后重试。')
+            oldest()
+          }
+          active++
+          // After forgetting any ID we can no longer prove it is fresh. A new wire ID isolates
+          // old gateway receipts; observers continue to see the caller's original commandId.
+          return historyExpired || id.startsWith(prefix) ? prefix + randomUUID() : id
+        },
+        finish(id: string, wireId: string, watched: boolean, outcome: 'rejected' | 'executed' | 'unknown') {
+          active--
+          if (outcome === 'rejected') return
+          const expire = () => {
+            clearTimeout(timer)
+            terminal.delete(expire)
+            evictable.delete(expire)
+            byCaller.delete(id)
+            lateReceipts.delete(wireId)
+            historyExpired = true
+          }
+          const timer = setTimeout(expire, receiptProtectionMs)
+          timer.unref()
+          terminal.add(expire)
+          if (outcome === 'executed') evictable.add(expire)
+          if (watched) lateReceipts.set(wireId, id)
+          byCaller.set(id, expire)
+        },
+        lateId: (wireId: string) => lateReceipts.get(wireId),
+        clear() {
+          for (const expire of byCaller.values()) expire()
+        },
+      }
+    },
+  }
+}
+
 export async function apply(ctx: Context, config: { stateFile?: string; storageConfigFile?: string } = {}) {
   if (ctx.get(dataSourcesService, false)) throw new Error('统一设备源已装配。')
   const store = await sourceStore(storageFor('data-sources', config, ctx.root))
@@ -60,18 +114,19 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   const listeners = new Set<Parameters<DataSources['subscribe']>[0]>()
   const locks = new Map<string, { done: Promise<void>; importing: boolean }>()
   const clients = new Set<import('node:http').ServerResponse>()
+  const history = dispatchHistory()
   const log = diagnostics(ctx, 'data-sources', () => ({
     drivers: [...factories.keys()],
     sessions: sessions.size,
+    ...history.counts(),
   }))
   interface PhysicalSession {
     raw: RawState
     session?: DriverSession
     listeners: Set<(event: DriverMessage) => void>
     writing?: boolean
-    // A physical receipt carries only (epoch, device, commandId). Keep its dispatch identity for this epoch.
-    dispatches: Map<string, symbol | 'closed' | 'linkage-history'>
-    pending?: { token: symbol; finish(error?: Error): void }
+    dispatches: ReturnType<typeof history.session>
+    pending?: { id: string; wireId: string; token: symbol; finish(outcome: 'rejected' | 'executed' | 'unknown', error?: Error): void }
   }
   const sessions = new Map<string, PhysicalSession>()
   async function guardSource<T>(kind: string, id: string, run: () => Promise<T>, importing = false) {
@@ -89,12 +144,10 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   const conflict = () => new HttpDomainError(409, '设备已有在途命令或写点。')
   function releaseCommand(state: PhysicalSession, id: string) {
     const pending = state.pending
-    if (pending && state.dispatches.get(id) === pending.token) pending.finish()
+    if (pending?.id === id) pending.finish('unknown', new HttpDomainError(504, '命令等待结束。'))
   }
   async function sendPhysical(state: PhysicalSession, command: SourceCommand, watched: boolean) {
     const raw = state.raw
-    if (state.dispatches.has(command.commandId))
-      throw new HttpDomainError(409, '本设备会话已派发该命令，请使用新的 commandId。')
     if (state.pending || state.writing || service.changing(raw.driverKind, raw.sourceId)) throw conflict()
     const externallyTracked = [...contributors].some((c) =>
       c.busy(raw.driverKind, raw.sourceId, raw.externalDeviceKey),
@@ -107,13 +160,15 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       cancel = reject
     })
     const token = Symbol()
-    state.dispatches.set(command.commandId, token)
+    const wireId = state.dispatches.reserve(command.commandId)
     const pending = {
       token,
-      finish(error?: Error) {
+      id: command.commandId,
+      wireId,
+      finish(outcome: 'rejected' | 'executed' | 'unknown', error?: Error) {
         if (state.pending?.token === token) {
           state.pending = undefined
-          state.dispatches.set(command.commandId, watched ? 'linkage-history' : 'closed')
+          state.dispatches.finish(command.commandId, wireId, watched, outcome)
         }
         if (error) cancel(error)
         // An early execution receipt releases the lock. Admission still has its own deadline.
@@ -122,15 +177,15 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     }
     state.pending = pending
     if (!watched || !externallyTracked) {
-      timer = setTimeout(() => pending.finish(new HttpDomainError(504, '设备命令等待超时。')), 10000)
+      timer = setTimeout(() => pending.finish('unknown', new HttpDomainError(504, '设备命令等待超时。')), 10000)
       timer.unref()
     }
     try {
-      const ack = await Promise.race([interrupted, state.session!.send(command)])
-      if (!ack.accepted) pending.finish()
+      const ack = await Promise.race([interrupted, state.session!.send({ ...command, commandId: wireId })])
+      if (!ack.accepted) pending.finish('rejected')
       return ack
     } catch (error) {
-      pending.finish()
+      pending.finish('unknown')
       throw error
     } finally {
       accepting = false
@@ -144,7 +199,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     for (const [k, state] of sessions) {
       if (state.raw.driverKind !== kind || (id && state.raw.sourceId !== id)) continue
       sessions.delete(k)
-      state.pending?.finish(unavailable())
+      state.pending?.finish('unknown', unavailable())
       state.dispatches.clear()
       state.session?.close()
     }
@@ -163,7 +218,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     if (!factory) throw unavailable()
     const sessionEpoch = randomUUID()
     const raw: RawState = { ...target, sessionEpoch, online: false, seq: -1, ts: 0, points: {} }
-    const state: PhysicalSession = { raw, listeners: new Set(), dispatches: new Map() }
+    const state: PhysicalSession = { raw, listeners: new Set(), dispatches: history.session(sessionEpoch) }
     sessions.set(k, state)
     try {
       state.session = factory.open({ ...address, ...target, sessionEpoch }, (event) => {
@@ -173,12 +228,17 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           event.externalDeviceKey !== target.externalDeviceKey
         )
           return
-        if (event.type === 'disconnected') state.pending?.finish(unavailable())
+        if (event.type === 'disconnected') state.pending?.finish('unknown', unavailable())
         if (event.type === 'receipt') {
-          const dispatch = state.dispatches.get(event.commandId)
-          if (state.pending && state.pending.token === dispatch) state.pending.finish()
-          // Linkage still observes late receipts for its own command history, without releasing a lock.
-          else if (dispatch !== 'linkage-history') return
+          const pending = state.pending
+          if (pending && pending.wireId === event.commandId) {
+            event = { ...event, commandId: pending.id }
+            pending.finish('executed')
+          } else {
+            const id = state.dispatches.lateId(event.commandId)
+            if (id === undefined) return
+            event = { ...event, commandId: id }
+          }
         }
         if (event.type === 'points') {
           if (event.seq <= raw.seq) return

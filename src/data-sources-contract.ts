@@ -40,6 +40,8 @@ export interface SourceRecord {
 export interface SourceAdapter {
   /** Release transient configuration when this ledger registration ends. Persisted physical definitions stay local. */
   detach?(): void
+  /** Stage durable local removal after the ledger CAS check. Return compensation if that CAS cannot commit. */
+  prepareRemoval?(source: SourceRecord): Promise<() => Promise<void>>
   normalize(input: Record<string, unknown>, previous?: SourceRecord): Pick<SourceRecord, 'driverConfig' | 'secretRef'>
   redact?(source: SourceRecord): Record<string, unknown>
   configure(source: SourceRecord, removed: boolean): void | Promise<void>

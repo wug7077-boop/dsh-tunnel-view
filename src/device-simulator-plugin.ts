@@ -165,9 +165,8 @@ export async function apply(ctx: Context, config: Config = {}) {
   for (const row of legacy) {
     const id = String(row.id)
     if (!row.removed) legacyIds.add(id)
-    if (ledgerIds.has(id)) continue
-    const local = recovery.get(id)
-    if (row.removed || (local && 'removed' in local)) {
+    if (ledgerIds.has(id) || recovery.has(id)) continue
+    if (row.removed) {
       recovery.set(id, { removed: true })
       continue
     }
@@ -178,7 +177,6 @@ export async function apply(ctx: Context, config: Config = {}) {
       revision: Number(row.revision),
       scenario: scenario(JSON.parse(String(row.scenario_json))),
     }
-    legacySources.push(config)
     recovery.set(id, config)
   }
   for (const row of ledger) {
@@ -196,6 +194,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
   for (const [id, config] of recovery) {
     if (config && 'removed' in config) {
+      if (config.prepared && !ledgerIds.has(id)) continue
       // Hide it even if local storage still rejects the purge. The durable tombstone survives a retry.
       try {
         await defs.removeSource(id, legacyIds.has(id))
@@ -210,6 +209,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         revision: config?.revision ?? 0,
         scenario: scenario(config?.scenario),
       }
+      if (config && legacyIds.has(id) && !ledgerIds.has(id)) legacySources.push(row)
       await persistSource(row)
       await load(row)
     }
@@ -218,6 +218,19 @@ export async function apply(ctx: Context, config: Config = {}) {
   const factory: DeviceDriverFactory = {
     capabilities: ['directory', 'sample', 'command', 'writePoint'],
     adapter: {
+      async prepareRemoval(row) {
+        const undo = await defs.prepareRemoval(row.id, row.revision, legacyIds.has(row.id))
+        const local = localSources.get(row.id)
+        const running = sources.get(row.id)
+        localSources.delete(row.id)
+        sources.delete(row.id)
+        closeStreams(row.id)
+        return async () => {
+          await undo()
+          if (local) localSources.set(row.id, local)
+          if (running) sources.set(row.id, running)
+        }
+      },
       detach() {
         managed = new Set()
       },
@@ -236,7 +249,10 @@ export async function apply(ctx: Context, config: Config = {}) {
           closeStreams(row.id)
           sources.delete(row.id)
           for (let i = history.length - 1; i >= 0; i--) if (history[i].sourceId === row.id) history.splice(i, 1)
-          await defs.removeSource(row.id, legacyIds.has(row.id))
+          // Source and physical definitions are already removed on a coordinated delete.
+          // An interrupted journal reclamation is retried when the ledger is next attached.
+          try { await defs.removeSource(row.id, legacyIds.has(row.id)) }
+          catch { log('模拟源删除记录待清理 ' + row.id, 'warn') }
         } else {
           const local = { ...row, scenario: scenario(row.driverConfig.scenario) }
           await persistSource(local)

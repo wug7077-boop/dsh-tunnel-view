@@ -157,7 +157,24 @@ export async function openRevisionTables<T extends RowMap<T>>(
   }
   return {
     list,
+    async get<K extends keyof T>(key: K, id: string) {
+      const { fields, sql } = table(key)
+      return joinPluginTransaction(db, async q => {
+        const [row] = await q('SELECT * FROM ' + sql + ' WHERE id=?', [id])
+        return row && decode<K>(row, fields)
+      }, true)
+    },
     mutate,
+    // Reinsert a row archived by a reversible cross-database operation, preserving its CAS revision.
+    async restore<K extends keyof T>(key: K, row: T[K]) {
+      const { fields, sql } = table(key)
+      const entries = Object.entries(fields)
+      const columns = ['id', 'revision', ...entries.map(([, f]) => f.column)]
+      const data = record(row)
+      const values = [row.id, row.revision, ...entries.map(([key, f]) => f.parse(data[key]))]
+      await joinPluginTransaction(db, q => q('INSERT INTO ' + sql + '(' + columns.join(',') + ') VALUES (' +
+        columns.map(() => '?').join(',') + ')', values))
+    },
     async migrateField<K extends keyof T>(
       key: K,
       id: string,

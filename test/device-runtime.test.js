@@ -18,6 +18,7 @@ import { commandBook } from '../dist/device-linkage/commands.js'
 import { createStreams } from '../dist/device-linkage/stream.js'
 import { EventEmitter } from 'node:events'
 import { SimulatedDeviceAdapter } from '../dist/device-simulator-engine.js'
+import { simulatorDefinitions } from '../dist/device-simulator-definitions.js'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view/device-linkage'
 import * as dataSources from 'dsh-tunnel-view/data-sources'
@@ -196,7 +197,7 @@ async function fixture(t, options = {}) {
     resolveSecret: (ref) => (ref === 'secret-id' ? 'test-token' : undefined),
     baseDelayMs: 20,
   })
-  const sourceCore = !options.simulatorOnly && await install(dataSources)
+  const sourceCore = !options.simulatorOnly && await install(dataSources, options.ledgerFile ? { stateFile: options.ledgerFile } : {})
   const core = !options.simulatorOnly && await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
   async function api(path, method = 'GET', body, status = 200, headers = {}) {
     const response = await fetch(origin + path, {
@@ -1720,28 +1721,16 @@ test('删除事务中断：旧墓碑优先于存留种子和旧台账，独立�
     db.exec(
       "CREATE TRIGGER fail_purge BEFORE DELETE ON sim_devices BEGIN SELECT RAISE(ABORT, 'purge interrupted'); END",
     )
+    // A same-database delete is atomic, including the physical definitions.
     await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 }, 500)
-    assert.equal(
-      f.ctx
-        .get('tunnelDataSources')
-        .snapshot()
-        .some((s) => s.sourceId === 'S'),
-      false,
-    )
-    await f.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.equal((await f.api(sim + '/devices?sourceId=S')).length, 1)
     assert.deepEqual(
       { ...db.prepare("SELECT removed,revision FROM src_instances WHERE source_id='S'").get() },
-      { removed: 1, revision: 2 },
-    )
-    assert.ok(db.prepare('SELECT COUNT(*) AS n FROM sim_points').get().n > 0)
-    assert.deepEqual(
-      JSON.parse(
-        db.prepare("SELECT source_json FROM sim_seed_imports WHERE source_id='S'").get().source_json,
-      ),
-      { removed: true },
+      { removed: 0, revision: 1 },
     )
     await f.ctx.fiber.dispose()
-    // An installation from before the local deletion marker was introduced.
+    // An old deployment could already have committed the ledger tombstone but left local rows.
+    db.exec("UPDATE src_instances SET removed=1,revision=2 WHERE source_id='S'")
     db.exec("UPDATE sim_seed_imports SET source_json='null'")
     db.prepare('INSERT INTO ds_sources (id,name,enabled,revision,scenario_json) VALUES (?,?,1,1,?)').run(
       'S',
@@ -1775,12 +1764,12 @@ test('删除事务中断：旧墓碑优先于存留种子和旧台账，独立�
   }
 })
 
-test('旧版无 source_json 的种子从相邻 SQLite 统一台账恢复真实停用态', async (t) => {
+test('旧版无 source_json 的种子从同一 SQLite 数据库的统一台账恢复真实停用态', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'sim-disabled-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const storage = { stateFile: join(dir, 'device-simulator.sqlite') }
   const f = await fixture(t, { storage, simulatorOnly: true })
-  const ledger = await f.install(dataSources, { stateFile: join(dir, 'data-sources.sqlite') })
+  const ledger = await f.install(dataSources, storage)
   await f.api(sim + '/sources', 'PUT', f.source)
   await ledger.dispose()
   await f.ctx.fiber.dispose()
@@ -1790,7 +1779,7 @@ test('旧版无 source_json 的种子从相邻 SQLite 统一台账恢复真实�
   } finally {
     local.close()
   }
-  const author = new DatabaseSync(join(dir, 'data-sources.sqlite'))
+  const author = new DatabaseSync(storage.stateFile)
   try {
     author.exec("UPDATE src_instances SET enabled=0,revision=2 WHERE source_id='S'")
   } finally {
@@ -1975,4 +1964,214 @@ test('策略草稿错过停用快照时直接变基到 r3，真实冲突按最�
   assert.equal(policySaveRevision(null, remote), remote.revision)
   const overwritten = await put(remote, { scenario: draft }, policySaveRevision(conflicting, remote, true))
   assert.equal(overwritten.scenario.delayMs, 123)
+})
+
+test('模拟台仅读自身数据库，邻库墓碑无法清除自定义台账的手工设备', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-decoy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const options = {
+    storage: { stateFile: join(dir, 'console.sqlite') },
+    ledgerFile: join(dir, 'configured.sqlite'),
+  }
+  const first = await fixture(t, options)
+  await first.api(sim + '/sources', 'PUT', { ...first.source, scenario: {} })
+  await first.api(sim + '/devices', 'PUT', {
+    sourceId: 'S',
+    deviceId: 'manual',
+    name: '手工设备',
+    expectRevision: 0,
+  })
+  await first.ctx.fiber.dispose()
+  const decoy = new DatabaseSync(join(dir, 'data-sources.sqlite'))
+  try {
+    decoy.exec(
+      'CREATE TABLE src_instances(driver_kind, source_id, name, enabled, removed, revision, driver_config)',
+    )
+    decoy.exec("INSERT INTO src_instances VALUES ('simulator','S','废弃台账',0,1,9,'{}')")
+  } finally {
+    decoy.close()
+  }
+  const f = await fixture(t, options)
+  assert.equal((await f.api(sim + '/sources'))[0].enabled, true)
+  const devices = await f.api(sim + '/devices?sourceId=S')
+  assert.deepEqual(
+    devices.map((row) => row.name),
+    ['手工设备'],
+  )
+  const db = new DatabaseSync(options.storage.stateFile)
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sim_devices WHERE source_id='S'").get().n, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('分库删除先通过本地标记与清理，共享台账提交失败按原修订恢复手工点位', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-compensate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'console.sqlite') }
+  const ledgerFile = join(dir, 'configured.sqlite')
+  const f = await fixture(t, { storage, ledgerFile })
+  await f.api(sim + '/sources', 'PUT', { ...f.source, scenario: {} })
+  const dev = { sourceId: 'S', deviceId: 'manual', name: '手工', expectRevision: 0 }
+  await f.api(sim + '/devices', 'PUT', dev)
+  await f.api(sim + '/devices', 'PUT', { ...dev, name: '修订二', expectRevision: 1 })
+  const point = { ...dev, pointKey: 'temp', type: 'number', access: 'rw', initialValue: 31 }
+  await f.api(sim + '/point-definitions', 'PUT', point)
+  await f.api(sim + '/point-definitions', 'PUT', { ...point, initialValue: 32, expectRevision: 1 })
+  const local = new DatabaseSync(storage.stateFile),
+    ledger = new DatabaseSync(ledgerFile)
+  const rows = () =>
+    ['sim_seed_imports', 'sim_devices', 'sim_points'].map((t) =>
+      local.prepare('SELECT * FROM ' + t + ' ORDER BY id').all(),
+    )
+  const state = () => ({
+    ...ledger.prepare("SELECT removed,revision FROM src_instances WHERE source_id='S'").get(),
+  })
+  const before = rows()
+  try {
+    for (const [db, operation] of [
+      [local, 'INSERT ON sim_seed_imports'],
+      [local, 'UPDATE OF source_json ON sim_seed_imports'],
+      [local, 'DELETE ON sim_seed_imports'],
+      [local, 'DELETE ON sim_devices'],
+      [ledger, 'UPDATE OF removed ON src_instances'],
+    ]) {
+      db.exec('CREATE TRIGGER injected BEFORE ' + operation + " BEGIN SELECT RAISE(ABORT,'failure'); END")
+      await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 }, 500)
+      assert.deepEqual(state(), { removed: 0, revision: 1 })
+      assert.deepEqual(rows(), before)
+      assert.equal((await f.api(sim + '/devices?sourceId=S'))[0].name, '修订二')
+      db.exec('DROP TRIGGER injected')
+    }
+    await f.ctx.fiber.dispose()
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await solo.api(sim + '/devices?sourceId=S'))[0].points.temp.value, 32)
+    await solo.ctx.fiber.dispose()
+    // Stop between the durable local preparation and the ledger decision.
+    const defs = await simulatorDefinitions(storage)
+    try {
+      await defs.prepareRemoval('S', 1, false)
+    } finally {
+      await defs.close()
+    }
+    const interrupted = await fixture(t, { storage, simulatorOnly: true })
+    await interrupted.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.equal(rows()[0].length, 1)
+    assert.deepEqual(state(), { removed: 0, revision: 1 })
+    await interrupted.ctx.fiber.dispose()
+    const retry = await fixture(t, { storage, ledgerFile })
+    assert.deepEqual(rows(), before)
+    assert.equal((await retry.api(sim + '/devices?sourceId=S'))[0].points.temp.value, 32)
+    await retry.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 })
+    assert.deepEqual(state(), { removed: 1, revision: 2 })
+    assert.deepEqual(rows(), [[], [], []])
+    await retry.ctx.fiber.dispose()
+    const restarted = await fixture(t, { storage, simulatorOnly: true })
+    assert.deepEqual(await restarted.api(sim + '/sources'), [])
+    await restarted.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+  } finally {
+    local.close()
+    ledger.close()
+  }
+})
+
+test('分库独立冷启保留停用 r2 快照，旧 ds_sources 的启用 r1 无法降级本地修订', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-priority-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'console.sqlite') },
+    ledgerFile = join(dir, 'configured.sqlite')
+  const local = new DatabaseSync(storage.stateFile)
+  try {
+    local.exec(
+      'CREATE TABLE ds_sources (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,scenario_json TEXT NOT NULL)',
+    )
+    local.exec("INSERT INTO ds_sources VALUES ('S',1,'旧源',1,'{}')")
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await solo.api(sim + '/sources'))[0].revision, 1)
+    await solo.ctx.fiber.dispose()
+    const f = await fixture(t, { storage, ledgerFile })
+    await f.api(sim + '/sources', 'PUT', { ...f.source, enabled: false, expectRevision: 1 })
+    await f.ctx.fiber.dispose()
+    const marker = () =>
+      local.prepare("SELECT source_json,revision FROM sim_seed_imports WHERE source_id='S'").get()
+    const saved = marker()
+    assert.equal(JSON.parse(saved.source_json).enabled, false)
+    for (let boot = 0; boot < 2; boot++) {
+      const next = await fixture(t, { storage, simulatorOnly: true })
+      const [row] = await next.api(sim + '/sources')
+      assert.equal(row.enabled, false)
+      assert.equal(row.revision, 2)
+      await next.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+      assert.deepEqual(marker(), saved)
+      await next.ctx.fiber.dispose()
+    }
+  } finally {
+    local.close()
+  }
+})
+
+test('派发表拒绝零残留、全局 FIFO 容量、保护期定时清理及同 ID 淘汰后回执隔离', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  const registry = f.ctx.get('tunnelPluginDetails')
+  const counts = async () => (await registry.get('data-sources').runtimeConfig()).values
+  let accept = false,
+    receipt,
+    wireId
+  const off = service.register('bounded', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open(address, emit) {
+      receipt = (commandId) => emit({ ...address, type: 'receipt', commandId, success: true })
+      return {
+        close() {},
+        async send(c) {
+          wireId = c.commandId
+          return { accepted: accept }
+        },
+      }
+    },
+  })
+  t.after(off)
+  await service.mutateSource('bounded', { id: 's', name: 's', enabled: true, expectRevision: 0 })
+  const [a] = service.snapshot()
+  const send = (id) => service.sendCommand(a, { ...a, commandId: id, action: 'go' })
+  const events = []
+  t.after(
+    service.subscribe((e) => {
+      if (e.message?.type === 'receipt') events.push(e.message.commandId)
+    }),
+  )
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (let i = 0; i < 4096; i++) assert.equal((await send('reject-' + i)).accepted, false)
+  assert.equal((await counts()).terminalDispatches, 0)
+  assert.equal((await counts()).pendingDispatches, 0)
+  accept = true
+  await send('uncertain')
+  const oldWire = wireId
+  t.mock.timers.tick(10001)
+  await assert.rejects(send('uncertain'), { status: 409 })
+  for (let i = 0; i < 1024; i++) {
+    await send('done-' + i)
+    receipt(wireId)
+  }
+  assert.equal((await counts()).terminalDispatches, 512)
+  await assert.rejects(send('uncertain'), { status: 409 })
+  await send('done-0') // FIFO evicts finished commands before an unexpired timeout.
+  receipt('done-0')
+  assert.equal((await counts()).pendingDispatches, 1)
+  receipt(wireId)
+  t.mock.timers.tick(86400000)
+  assert.equal((await counts()).terminalDispatches, 0)
+  await send('uncertain')
+  assert.notEqual(wireId, oldWire)
+  const n = events.length
+  receipt(oldWire)
+  assert.equal(events.length, n)
+  assert.equal((await counts()).pendingDispatches, 1)
+  receipt(wireId)
+  assert.equal(events.at(-1), 'uncertain')
+  t.mock.timers.tick(86400000)
+  assert.equal((await counts()).terminalDispatches, 0)
 })
