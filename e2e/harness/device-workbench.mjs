@@ -2,6 +2,42 @@
 // prototypes are opened in an isolated browser context, separate from DSH.
 import { expect, recordShot, record } from './assertions.mjs'
 
+import { call, minimalGlb, must, readBindings, segments } from './seed-minimal.mjs'
+export async function placeDevice(base, tagName, spaceId = segments[0].tagId) {
+  const request = async (path, method = 'GET', body) =>
+    must(await call(base, path, { method, body }), 200, path).body
+  const meta = (await request('/twin/api/meta-models', 'POST', { name: tagName })).data
+  const path = '/twin/api/meta-models/' + meta.id
+  const bytes = minimalGlb()
+  const version = (
+    await request(path + '/versions/presign-upload', 'POST', {
+      fileName: 'device.glb',
+      fileSize: bytes.length,
+    })
+  ).data
+  must(
+    await call(base, version.uploadUrl, { method: 'PUT', type: 'model/gltf-binary', body: bytes }),
+    204,
+    '上传模型',
+  )
+  await request('/twin/api/meta-models/versions/' + version.versionId + '/confirm', 'POST')
+  await request(path + '/versions/' + version.versionId + '/publish', 'POST')
+  const { instanceId } = (await request(path + '/instances', 'POST', { tagName: tagName })).data
+  await request('/twin/api/spaces/import', 'POST')
+  const detail = (await request('/twin/api/engineering-objects/placement/' + instanceId)).data
+  await request('/twin/api/spaces/placements/' + instanceId, 'PUT', {
+    spaceId,
+    expectRevision: detail.object.revision,
+    anchor: { kind: 'world', position: [0, 0, 0], rotation: [0, 0, 0] },
+  })
+  const selection = await readBindings(base)
+  await request('/twin/api/formal-scene/containers', 'POST', {
+    id: 'scene-s0',
+    spaceIds: [spaceId],
+    expectRevision: selection.revision,
+  })
+  return { instanceId, metaId: meta.id }
+}
 export async function configureSources(page, base) {
   for (const [kind, id] of [
     ['simulator', 'sim'],
@@ -59,9 +95,11 @@ export async function commandFrom(page, action, rpm) {
     (r) => r.url().endsWith('/api/device-runtime/commands') && r.request().method() === 'POST',
   )
   await page.getByRole('button', { name: action, exact: true }).click()
-  expect((await accepted).status()).toBe(202)
+  const response = await accepted
+  expect(response.status()).toBe(202)
   await expect(page.locator('.receipt')).toContainText('等待设备执行回执')
   await expect(page.locator('.receipt')).toContainText('执行成功 (executed)')
+  return (await response.json()).data.commandId
 }
 async function dimensions(page) {
   return page.evaluate(() => ({
@@ -122,12 +160,16 @@ export async function compareScreens(browser, name, page, info) {
           target === ref ? target.locator('.phys') : target.getByRole('region', { name: '物理实时状态' })
         if (name === 'assembly-status-card') {
           await card.scrollIntoViewIfNeeded()
-          const manual = target === ref ? target.locator('.manual') : target.getByRole('region', { name: '业务状态', exact: true })
+          const manual =
+            target === ref
+              ? target.locator('.manual')
+              : target.getByRole('region', { name: '业务状态', exact: true })
           const above = await manual.boundingBox()
           const below = await card.boundingBox()
           expect(below.y).toBeGreaterThanOrEqual(above.y + above.height - 1)
-          expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor))
-            .toBe('rgb(242, 247, 252)')
+          expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+            'rgb(242, 247, 252)',
+          )
         }
         if (name === 'device-linkage') {
           // Earlier controls can leave the real page scrolled far below its prototype.

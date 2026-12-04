@@ -1,12 +1,9 @@
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  deviceDriverService,
-  type DeviceDriverFactory,
-  type DriverMessage,
-  type Point,
-} from './device-runtime-contract.js'
-import { field, flag, identifier, invalid, openRevisionTables, type RevisionRow } from './revision-table.js'
+import { dataSourcesService, type DeviceDriverFactory, type DriverMessage } from './data-sources-contract.js'
+import type { Point } from './device-state-rules.js'
+import { pointDefinition } from './physical-points.js'
+import { record, field, flag, identifier, invalid, openRevisionTables, type RevisionRow } from './revision-table.js'
 import { deviceRoutes, diagnostics, storageFor } from './device-plugin-support.js'
 import { HttpDomainError } from './domain-error.js'
 import { readInput } from './web-resource.js'
@@ -44,9 +41,17 @@ interface GatewaySource extends RevisionRow {
   enabled: boolean
   secretRef: string
   baseUrl: string
+  devices?: import('./data-sources-contract.js').PhysicalDevice[]
 }
 function publicSource(row: GatewaySource) {
-  return { ...row, secretRef: '••••' }
+  return {
+    id: row.id,
+    name: row.name,
+    enabled: row.enabled,
+    revision: row.revision,
+    baseUrl: row.baseUrl,
+    secretRef: '••••',
+  }
 }
 async function consumeEvents(response: Response, consume: (v: Record<string, unknown>) => void) {
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body)
@@ -63,18 +68,18 @@ async function consumeEvents(response: Response, consume: (v: Record<string, unk
       let end: number
       while ((end = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, end).replace(/\r$/, '')
+        size += Buffer.byteLength(buffer.slice(0, end + 1))
+        if (size > 65536) throw new Error('网关事件过大')
         buffer = buffer.slice(end + 1)
         if (line === '') {
           if (data.length) consume(JSON.parse(data.join('\n')))
           data = []
           size = 0
         } else if (line.startsWith('data:')) {
-          size += line.length
-          if (size > 65536) throw new Error('网关事件过大')
           data.push(line.slice(5).trimStart())
         }
       }
-      if (buffer.length > 65536) throw new Error('网关事件过大')
+      if (size + Buffer.byteLength(buffer) > 65536) throw new Error('网关事件过大')
     }
   } finally {
     await reader.cancel().catch(() => {})
@@ -94,12 +99,64 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   })
   ctx.effect(() => () => db.close())
-  const sources = new Map((await db.list('sources')).map((row) => [row.id, row]))
+  const sources = new Map<string, GatewaySource>()
   await registerInstanceAssets(ctx, 'device-gateway', ['config-panel.js'])
-  const log = diagnostics(ctx, 'device-gateway', () => ({ sources: [...sources.values()].map(publicSource) }), '/twin/device-gateway/assets/config-panel.js')
+  const log = diagnostics(
+    ctx,
+    'device-gateway',
+    () => ({ sources: [...sources.values()].map(publicSource) }),
+    '/twin/device-gateway/assets/config-panel.js',
+  )
   const request = config.fetch ?? fetch
   const factory: DeviceDriverFactory = {
-    sourceRevision: id => sources.get(id)?.revision,
+    capabilities: ['directory', 'sample', 'command', 'writePoint'],
+    adapter: {
+      detach: () => sources.clear(),
+      redact: (row) => row.driverConfig,
+      normalize(input, previous) {
+        const config = record(input.driverConfig ?? input)
+        const url = baseUrl(config.baseUrl)
+        let ref = input.secretRef
+        if (ref === '••••') {
+          if (!previous || new URL(String(previous.driverConfig.baseUrl)).origin !== new URL(url).origin)
+            invalid('网关来源已改变，请重新填写已授权的凭据引用。')
+          ref = previous.secretRef
+        }
+        const devices = config.devices ?? []
+        if (!Array.isArray(devices)) invalid('设备目录无效。')
+        return {
+          secretRef: secretRef(ref),
+          driverConfig: {
+            baseUrl: url,
+            devices: devices.map((raw) => {
+              const d = record(raw),
+                points = d.points ?? []
+              if (!Array.isArray(points)) invalid('点位目录无效。')
+              return {
+                externalDeviceKey: identifier(d.externalDeviceKey),
+                name: identifier(d.name ?? d.externalDeviceKey),
+                points: points.map((p) => pointDefinition(record(p))),
+              }
+            }),
+          },
+        }
+      },
+      configure(row, removed) {
+        log('网关源配置变更')
+        if (removed) sources.delete(row.id)
+        else
+          sources.set(row.id, {
+            ...row,
+            baseUrl: String(row.driverConfig.baseUrl),
+            devices: row.driverConfig.devices as GatewaySource['devices'],
+          })
+      },
+    },
+    directory: (id) => {
+      const row = sources.get(id)
+      return row?.enabled ? (row.devices ?? []) : []
+    },
+    sourceRevision: (id) => sources.get(id)?.revision,
     open(address, emit) {
       const row = sources.get(address.sourceInstanceId)
       if (!row?.enabled) throw new HttpDomainError(503, '网关源不可用。')
@@ -149,6 +206,32 @@ export async function apply(ctx: Context, config: Config = {}) {
             ts: Number(v.ts),
           }
         } else return
+        if (event.type === 'points' && row) {
+          const devices = (row.devices ??= [])
+          let device = devices.find((d) => d.externalDeviceKey === tag.externalDeviceKey)
+          if (!device && devices.length < 256) {
+            device = { externalDeviceKey: tag.externalDeviceKey, name: tag.externalDeviceKey, points: [] }
+            devices.push(device)
+          }
+          let changed = false
+          if (device)
+            for (const [pointKey, p] of Object.entries(event.points)) {
+              if (device.points.length >= 256 || device.points.some((d) => d.pointKey === pointKey)) continue
+              device.points.push({
+                pointKey,
+                name: pointKey,
+                type: typeof p.value as 'number' | 'boolean' | 'string',
+                access: 'ro',
+                unit: '',
+              })
+              changed = true
+            }
+          if (changed)
+            void ctx
+              .get(dataSourcesService, false)
+              ?.refreshDirectory('gateway', row.id)
+              .catch(() => log('网关目录刷新失败', 'warn'))
+        }
         emit(event)
       }
       let connected = false
@@ -182,6 +265,18 @@ export async function apply(ctx: Context, config: Config = {}) {
       void connect()
       return {
         close: () => abort.abort(),
+        async writePoint(pointKey, value) {
+          if (!connected) throw new HttpDomainError(503, '网关不可用。')
+          const response = await request(row.baseUrl + '/points', {
+            method: 'POST',
+            headers: { ...headers(), 'content-type': 'application/json' },
+            redirect: 'error',
+            signal: AbortSignal.any([abort.signal, AbortSignal.timeout(10000)]),
+            body: JSON.stringify({ ...tag, pointKey, value }),
+          })
+          await response.body?.cancel()
+          if (!response.ok) throw new HttpDomainError(502, '网关拒绝写点。')
+        },
         async send(command) {
           if (!connected) return { accepted: false }
           const response = await request(row.baseUrl + '/commands', {
@@ -220,29 +315,20 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   }
   await ctx
-    .inject([deviceDriverService], (scope) => {
-      scope.effect(() => scope.get(deviceDriverService)!.register('gateway', factory))
+    .inject([dataSourcesService], async (scope) => {
+      const service = scope.get(dataSourcesService)!
+      scope.effect(() => service.register('gateway', factory))
+      await service.importSources('gateway', await db.list('sources'))
     })
     .await()
   deviceRoutes(ctx, '/twin/api/device-gateway', async (method, path, params, req) => {
-    if (path === '/sources' && method === 'GET') return (await db.list('sources')).map(publicSource)
-    if (path === '/sources' && (method === 'PUT' || method === 'DELETE')) {
-      const input = await readInput(req)
-      const id = identifier(input.id)
-      async function change() {
-        const masked = method === 'PUT' && input.secretRef === '••••'
-        const row = await db.mutate('sources', input, method === 'DELETE', masked ? current => {
-          if (!current || new URL(current.baseUrl).origin !== new URL(baseUrl(input.baseUrl)).origin)
-            invalid('网关来源已改变，请重新填写已授权的凭据引用。')
-          return { ...input, secretRef: current.secretRef }
-        } : undefined)
-        if (method === 'DELETE') sources.delete(row.id)
-        else sources.set(row.id, row)
-        log('网关源配置变更')
-        return publicSource(row)
-      }
-      const drivers = ctx.get(deviceDriverService, false)
-      return drivers ? drivers.changeSource('gateway', id, change, method === 'DELETE') : change()
+    const service = ctx.get(dataSourcesService, false)
+    if (!service) throw new HttpDomainError(503, '数据源管理不可用。')
+    if (path === '/sources') {
+      const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({ ...row, ...row.driverConfig })
+      if (method === 'GET') return (await service.listSources('gateway')).map(legacy)
+      if (method === 'PUT' || method === 'DELETE')
+        return legacy(await service.mutateSource('gateway', await readInput(req), method === 'DELETE'))
     }
     throw new HttpDomainError(404, '接口不存在。')
   })

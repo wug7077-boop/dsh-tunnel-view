@@ -14,7 +14,7 @@ export async function streamScope(ctx: Context, params: URLSearchParams) {
     generation = params.get('generation')
   let ids: Set<number> | undefined,
     memberRevision = ''
-  if (view === 'summary' && (!type || Object.hasOwn(deviceProfiles, type))) allowed.add('type')
+  if (view === 'summary') allowed.add('type')
   else if (view === 'detail' && id) allowed.add('bindingId')
   else if (
     view === 'scene' &&
@@ -47,9 +47,9 @@ export async function streamScope(ctx: Context, params: URLSearchParams) {
         .map(({ sessionKey, points, pointMap, commandMap, ...state }) => {
           if (view === 'detail') {
             const logicalPoints = Object.fromEntries(
-              Object.keys(deviceProfiles[state.profileKey].points).map((key) => [
-                key,
-                points[pointMap[key] ?? key] ?? null,
+              state.fields.map((p) => [
+                p.key,
+                p.value === null ? null : { ...points[p.physicalKey], value: p.value, quality: p.quality },
               ]),
             )
             return { ...state, points, logicalPoints, pointMap, commandMap }
@@ -61,6 +61,10 @@ export async function streamScope(ctx: Context, params: URLSearchParams) {
               businessInstanceId: state.businessInstanceId,
               profileKey: state.profileKey,
               state: state.state,
+              actions: state.actions.map((a) => ({
+                ...a,
+                frozen: a.frozen || Boolean(state.plan.diagnostics.model || state.plan.diagnostics[a.role]),
+              })),
               visual: state.plan.frozen ? { ...state.visual, radPerSec: 0, blink: false } : state.visual,
             }
           return state
@@ -88,9 +92,10 @@ export function createStreams(ctx: Context, runtime: LinkageRuntime) {
       }
       const maxBytes = 1024 * 1024
       const frames: { text: string; bytes: number; end: boolean }[] = []
-      let buffered = 0, ending = false
+      let buffered = 0,
+        ending = false
       let timer: ReturnType<typeof setTimeout> | undefined
-      function write(frame: typeof frames[number]) {
+      function write(frame: (typeof frames)[number]) {
         if (frame.end) res.end(frame.text)
         else if (!res.write(frame.text)) {
           timer = setTimeout(() => res.destroy(), 10000)

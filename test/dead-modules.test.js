@@ -22,6 +22,8 @@ test('孤儿模块检查只拦截未被构建入口、类型导入和测试脚�
     [renderer + '/tsconfig.frontend.json']: '{"compilerOptions":{"moduleResolution":"bundler"}}',
     'frontend/src/admin/management.tsx': 'import { helper } from "@shared/helper.js"\nimport type { Shape } from "@shared/types/shape.js"\n' +
       'export default helper satisfies Shape\n',
+    'frontend/src/admin/domains/data-sources/entry.tsx': 'export {}\n',
+    'frontend/src/admin/domains/device-simulator/entry.tsx': 'export {}\n',
     'frontend/src/admin/domains/device-linkage/entry.tsx': 'export {}\n',
     'frontend/src/admin/domains/environment-presets/editor.tsx': 'export {}\n',
     'frontend/src/admin/vegetation-editor.tsx': 'export {}\n',

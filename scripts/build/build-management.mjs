@@ -2,6 +2,8 @@ import { build } from 'esbuild'
 
 await build({
   entryPoints: {
+    'data-sources': 'frontend/src/admin/domains/data-sources/entry.tsx',
+    'device-simulator': 'frontend/src/admin/domains/device-simulator/entry.tsx',
     'device-linkage': 'frontend/src/admin/domains/device-linkage/entry.tsx',
     management: 'frontend/src/admin/management.tsx',
     'environment-editor': 'frontend/src/admin/domains/environment-presets/editor.tsx',

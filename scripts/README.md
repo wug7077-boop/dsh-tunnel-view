@@ -13,6 +13,10 @@
 | `diagnostics/` | 离线诊断与对照：桥底 GPU、模型分组与着色 `diagnose-formal-bridge-*`、`compare-formal-bridge-shader`、`summarize-formal-bridge-shader.py`，远卡提交回放 `diagnose-vegetation-bridge`，植被画面对照 `compare-vegetation-reference.py`，隔离 profile 准备 `prepare-seedthree-profile.py`。 | `node scripts/diagnostics/<脚本>` 或 `python3 scripts/diagnostics/<脚本>` |
 | `fixtures/` | `verify/` 与 `diagnostics/` 共用的夹具、配置和浏览器内探针：`bridge-*`、`seedthree-profile*`、`seedthree-variant-build.json`、`vegetation-admin-profile`、`vegetation-harness`、`vegetation-legacy-reference`。 | 不单独运行 |
 
+## PostgreSQL 设备表升级
+
+停止四个设备插件后，使用管理员或迁移角色的配置运行 `node scripts/tools/provision-device-tables.mjs --storage-config /absolute/path/storage-config.json --runtime-role dtv_runtime`。重复执行保留既有配置与绑定。脚本默认处理 `tunnel_view`，支持 `--schema`，连接配置从文件、`DSH_TUNNEL_STORAGE_CONFIG`、`DATABASE_URL`、`PG_CONNECTION_STRING` 或 PostgreSQL 标准 PG 环境变量读取。已有 schema 可由其所有者预配，数据库级 CREATE 仅在新建 schema 时需要。从旧版升级时也应重跑预配，以补齐有效绑定唯一索引与独立模拟台恢复源配置所用的 `sim_seed_imports.source_json` 列。脚本会核对两个绑定唯一索引的所属表、键列和启用谓词。同名索引定义冲突时，报告列出索引、所属表和修复原因，迁移角色可据此核对并处理后重跑。运行角色获得 schema USAGE、设备表 DML 和旧源表读取权限。预配后首次启动即可用运行账号完成行迁移。
+
 ## 路径约定
 
 - 仓库内文件按脚本自身位置定位，用 `new URL('../..', import.meta.url)` 取仓库根。`build/` 是例外：入口与输出（`frontend/src/…`、`web/…`、`dist/web`）相对当前目录，所以必须在仓库根运行。

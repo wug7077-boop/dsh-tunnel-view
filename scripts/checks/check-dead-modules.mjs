@@ -14,6 +14,8 @@ const projects = [
 // 入口与别名同 scripts/build/build-management.mjs、scripts/build/build-vegetation-admin.mjs、packages/dsh-seedthree-renderer/scripts/build.mjs。
 const management = { '@shared': './frontend/src/shared', '@admin': './frontend/src/admin' }
 const builds = [
+  { entry: 'frontend/src/admin/domains/data-sources/entry.tsx', alias: management },
+  { entry: 'frontend/src/admin/domains/device-simulator/entry.tsx', alias: management },
   { entry: 'frontend/src/admin/domains/device-linkage/entry.tsx', alias: management },
   { entry: 'frontend/src/admin/management.tsx', alias: management },
   { entry: 'frontend/src/admin/domains/environment-presets/editor.tsx', alias: management },

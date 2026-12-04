@@ -1,3 +1,7 @@
+import PairingEditor from './PairingEditor'
+import type { Pairing } from '../../../../../src/device-binding-rules'
+import type { CatalogDevice } from '../../../../../src/data-sources-contract'
+import { queryString, useRows } from '@shared/physical/workbench'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
@@ -53,6 +57,7 @@ export function BindingEditor({
   const [server, setServer] = useState<DeviceBinding | null | undefined>()
   const devices = config.devices,
     endpoints = config.endpoints.filter((e) => e.deviceId === device)
+  const [draft, setDraft] = useState<{ endpoint: string; pairs: Pairing }>()
   const selected = endpoints.find((e) => e.id === endpoint)
   const boundTo = config.bindings.filter((b) => b.activeEndpointId === endpoint)
   const profiles = useQuery({
@@ -111,10 +116,14 @@ export function BindingEditor({
             activeEndpointId: endpoint,
             enabled: true,
             roleOverrides: initial?.roleOverrides ?? {},
+            ...(draft?.endpoint === endpoint
+              ? { pointBindings: draft.pairs.pointBindings, actionBindings: draft.pairs.actionBindings }
+              : {}),
           },
           initial?.revision ?? 0,
         )
         setInitial(data)
+        setDraft(undefined)
       }
       if (remove) {
         setInitial(undefined)
@@ -189,13 +198,19 @@ export function BindingEditor({
         </label>
       </div>
       {selected && (
-        <div className="mappreview">
-          <b>映射预览</b>
-          <p>
-            点位 {JSON.stringify(selected.pointMap)}　动作 {JSON.stringify(selected.commandMap)}
-          </p>
-          <small>空映射沿用 Profile 的同名点位与动作。</small>
-        </div>
+        <PairingEditor
+          key={endpoint}
+          endpoint={selected}
+          profile={devices.find((d) => d.id === device)?.profileKey ?? ''}
+          config={
+            draft?.endpoint === endpoint
+              ? draft.pairs
+              : initial?.activeEndpointId === endpoint
+                ? (initial.pairing ?? undefined)
+                : undefined
+          }
+          change={(pairs) => setDraft({ endpoint, pairs })}
+        />
       )}
       {initial && endpoint !== initial.activeEndpointId && (
         <p className="notice">切源有在途指令保护。保存后清空旧热态。</p>
@@ -218,6 +233,7 @@ export function BindingEditor({
           ；草稿 {device} / {endpoint}
           <button
             onClick={() => {
+              setDraft(undefined)
               setInitial(server ?? undefined)
               setDevice(server?.deviceId ?? '')
               setEndpoint(server?.activeEndpointId ?? '')
@@ -314,6 +330,7 @@ function ResourceForm({
     [key, setKey] = useState(e?.externalDeviceKey ?? '')
   const [points, setPoints] = useState(json(e?.pointMap ?? {})),
     [actions, setActions] = useState(json(e?.commandMap ?? {}))
+  const template = deviceProfile === 'jet_fan' || deviceProfile === 'lane_indicator' ? deviceProfile : undefined
   const pointRows = mappings(points),
     actionRows = mappings(actions)
   // 表单行与 JSON 视图共用同一份映射：清空输入即删除该键，留空的逻辑点沿用同名点位。
@@ -331,8 +348,15 @@ function ResourceForm({
     enabled: !isDevice,
     retry: false,
     queryFn: ({ signal }) =>
-      get<{ id: string; name: string; enabled: boolean }[]>('/device-' + kind + '/sources', signal),
+      get<{ id: string; name: string; enabled: boolean }[]>(
+        '/data-sources/sources?driverKind=' + encodeURIComponent(kind),
+        signal,
+      ),
   })
+  const catalog = useRows<CatalogDevice>(
+    '/data-sources/devices' + queryString({ driverKind: kind, sourceId: source }),
+    !isDevice && !!source,
+  )
   const table = isDevice ? 'devices' : 'endpoints'
   return (
     <form
@@ -381,6 +405,7 @@ function ResourceForm({
             <label>
               设备档案
               <select value={profile} onChange={(ev) => setProfile(ev.target.value)}>
+                <option value="">空白自定义监测设备</option>
                 {Object.entries(profileNames).map(([v, n]) => (
                   <option key={v} value={v}>
                     {n}
@@ -426,14 +451,28 @@ function ResourceForm({
             {sources.isError && <p role="alert">{errorText(sources.error)}</p>}
             <label>
               物理设备 ID
-              <input required value={key} onChange={(ev) => setKey(ev.target.value)} />
+              <input
+                list="physical-device-keys"
+                required
+                value={key}
+                onChange={(ev) => setKey(ev.target.value)}
+              />
             </label>
-            {deviceProfile && profiles && (
+            <datalist id="physical-device-keys">
+              {catalog.data
+                ?.filter((d) => !d.retired)
+                .map((d) => (
+                  <option key={d.externalDeviceKey} value={d.externalDeviceKey}>
+                    {d.name}
+                  </option>
+                ))}
+            </datalist>
+            {template && profiles?.[template] && (
               <>
                 <div className="fields maprows" role="group" aria-label="逻辑点位映射">
                   <b>逻辑点位映射</b>
-                  <small>留空时沿用「{profileNames[deviceProfile]}」档案的同名点位。</small>
-                  {Object.keys(profiles[deviceProfile].points).map((key) => (
+                  <small>留空时沿用「{profileNames[template]}」档案的同名点位。</small>
+                  {Object.keys(profiles[template].points).map((key) => (
                     <label key={key}>
                       {key} → 物理点位
                       <input
@@ -448,7 +487,7 @@ function ResourceForm({
                 <div className="fields maprows" role="group" aria-label="动作映射">
                   <b>动作映射</b>
                   <small>留空时沿用同名动作。</small>
-                  {profiles[deviceProfile].actions.map((key) => (
+                  {profiles[template].actions.map((key) => (
                     <label key={key}>
                       {key} → 物理动作
                       <input
@@ -462,14 +501,17 @@ function ResourceForm({
                 </div>
               </>
             )}
-            <label>
-              点位映射 JSON
-              <textarea value={points} onChange={(ev) => setPoints(ev.target.value)} />
-            </label>
-            <label>
-              动作映射 JSON
-              <textarea value={actions} onChange={(ev) => setActions(ev.target.value)} />
-            </label>
+            <details>
+              <summary>兼容端点别名</summary>
+              <label>
+                点位映射 JSON
+                <textarea value={points} onChange={(ev) => setPoints(ev.target.value)} />
+              </label>
+              <label>
+                动作映射 JSON
+                <textarea value={actions} onChange={(ev) => setActions(ev.target.value)} />
+              </label>
+            </details>
             {(!pointRows || !actionRows) && (
               <p className="span" role="alert">
                 映射 JSON 暂不可解析，修正后可继续使用映射表单行。

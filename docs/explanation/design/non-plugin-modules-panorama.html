@@ -475,15 +475,18 @@
         { "path": "src/linear-span.ts", "note": "线段范围汇总、桩号区间、中心线与诊断投影算法" },
         { "path": "src/linear-span-input.ts", "note": "线性快照纯输入 DTO 与结构类型定义" },
         { "path": "src/mileage.ts", "note": "分段里程计算、标定轴解析与容差校验" },
+        { "path": "src/physical-points.ts", "note": "物理点位定义与类型检查" },
+        { "path": "src/device-binding-rules.ts", "note": "业务点位映射与固定动作归约" },
         { "path": "src/device-state-rules.ts", "note": "设备点位质量、离线归约与旋转求值" },
         { "path": "src/reference-point.ts", "note": "测量参考点纯结构与定位模型" }
       ],
       "L1": [
-        { "path": "src/domain-error.ts", "note": "跨插件统一 HttpDomainError（状态码与错误信封映射）" },
         { "path": "src/scene-types.ts", "note": "场景布局、容器与视口通用领域类型" },
         { "path": "src/line-snapshots-contract.ts", "note": "线路快照服务契约 tunnelLineSnapshots" },
         { "path": "src/scene-assets-contract.ts", "note": "公开包导出 ./scene-assets-contract：空间目录、场景资产查询与轻量模型目录" },
         { "path": "src/business-detail-contract.ts", "note": "声明式业务只读卡贡献契约" },
+        { "path": "src/domain-error.ts", "note": "跨插件统一 HttpDomainError（状态码与错误信封映射）" },
+        { "path": "src/data-sources-contract.ts", "note": "采集会话、源配置、目录、命令与引用贡献契约" },
         { "path": "src/device-runtime-contract.ts", "note": "采集适配器、物理点位绑定与运行态契约" },
         { "path": "src/engineering-objects-contract.ts", "note": "公开包导出 ./engineering-objects-contract：工程对象、Assembly 成员、摆放装饰标记与业务绑定契约" },
         { "path": "src/dsh-dialogue-contract.ts", "note": "DSH 对话工具与回合上下文共享契约" },
@@ -510,6 +513,7 @@
       "L2": [
         { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒" },
         { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，并提供根作用域与磁盘指针级激活数据源统一解析" },
+        { "path": "src/device-table-schema.ts", "note": "运行库与管理员预配共用的设备表结构" },
         { "path": "src/revision-table.ts", "note": "独立行修订表与引用完整性" },
         { "path": "src/device-plugin-support.ts", "note": "设备插件诊断与受保护路由" },
         { "path": "src/business-detail-registry.ts", "note": "业务详情发现与快照" },
@@ -553,6 +557,8 @@
       "pluginExtensions": ["web/device-linkage/viewport-extension.js", "web/viewport-extension.js", "web/terrain/viewport-extension.js"]
     },
     "frontendDomains": [
+      { "id": "data-sources", "name": "数据源管理", "desc": "统一源实例配置、连接健康、只读目录与联动引用" },
+      { "id": "device-simulator", "name": "设备模拟台", "desc": "自由物理设备与点位定义、现场 I/O、演练、执行回执" },
       { "id": "device-linkage", "name": "设备联动", "desc": "汇总与单台 SSE、设备和端点绑定、控制执行回执、元模型覆写" },
       { "id": "assembly-management", "name": "装配管理", "desc": "工程对象树、直属成员、递归摆放与业务绑定面板" },
       { "id": "environment-presets", "name": "环境预设编辑器", "desc": "天空/灯光/阴影/雾/云/风场/深浅主题分类参数面板" },

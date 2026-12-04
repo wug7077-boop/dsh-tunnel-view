@@ -14,6 +14,7 @@ export function resolvePlan(
   model: ModuleSnapshot | undefined,
   maps: DeviceRoleMap[],
   overrides: DeviceBinding['roleOverrides'],
+  actionRoles?: string[],
 ): Plan {
   const published = model?.published,
     diagnostics: Record<string, string> = {},
@@ -22,7 +23,7 @@ export function resolvePlan(
   if (!published)
     return { rule, roles, frozen: true, diagnostics: { model: '已发布模型或资产服务不可验证' }, sha256: null }
   const paths = [...new Set(published.primitives.map((p) => p.meshPath))]
-  const roleNames = profile === 'jet_fan' ? ['rotor'] : lamps
+  const roleNames = actionRoles ? [...new Set(actionRoles)] : profile === 'jet_fan' ? ['rotor'] : lamps
   const used = new Map<string, string>()
   for (const role of roleNames) {
     const mapping = maps.find((m) => m.roleKey === role),
@@ -32,9 +33,13 @@ export function resolvePlan(
     let selected: string[]
     if (moduleKey) {
       selected = module?.meshPaths ?? []
-      const confirmation = override?.confirmation ?? (mapping && {
-        moduleKey: mapping.moduleKey, sha256: mapping.confirmedModelSha, moduleRevision: mapping.confirmedModuleRevision,
-      })
+      const confirmation =
+        override?.confirmation ??
+        (mapping && {
+          moduleKey: mapping.moduleKey,
+          sha256: mapping.confirmedModelSha,
+          moduleRevision: mapping.confirmedModuleRevision,
+        })
       if (
         !module ||
         confirmation?.moduleKey !== moduleKey ||
@@ -44,12 +49,16 @@ export function resolvePlan(
       )
         diagnostics[role] = '请重新确认所选模块、模型摘要和模块修订'
       if (!selected.length || selected.some((path) => !paths.includes(path))) diagnostics[role] = '模块网格路径缺失'
+    } else if (actionRoles) {
+      selected = []
+      diagnostics[role] = '动作角色尚未确认模型模块映射'
     } else
       selected = paths.filter((path) =>
         role === 'rotor'
           ? /rotor|impeller|blade|leaf|叶轮|叶片/i.test(path)
           : path.toLowerCase().includes(role.toLowerCase()),
       )
+    if (actionRoles && !selected.length) diagnostics[role] ??= '动作模块缺失'
     if (role === 'rotor' && !selected.length && paths.length > 1) diagnostics[role] = '无法确定叶轮模块'
     roles[role] = selected
     for (const p of published.primitives.filter((p) => selected.includes(p.meshPath))) {
@@ -68,6 +77,7 @@ export function resolvePlan(
       })
   }
   if (
+    !actionRoles &&
     profile === 'lane_indicator' &&
     (maps.length || Object.keys(overrides ?? {}).length || Object.values(roles).some((p) => p.length))
   ) {

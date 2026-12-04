@@ -1,19 +1,14 @@
+import { registerAdminPages } from './admin-pages.js'
+import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { deviceDriverService, type DeviceDriverFactory, type DeviceSample } from './device-runtime-contract.js'
-import { SimulatedDeviceAdapter, requireProfile } from './device-simulator-engine.js'
-import {
-  field,
-  flag,
-  identifier,
-  invalid,
-  json,
-  openRevisionTables,
-  record,
-  type RevisionRow,
-} from './revision-table.js'
-import { deviceRoutes, diagnostics, storageFor } from './device-plugin-support.js'
+import { dataSourcesService, type DeviceDriverFactory } from './data-sources-contract.js'
+import type { DeviceSample } from './device-state-rules.js'
+import { readSimulatorSources, simulatorDefinitions } from './device-simulator-definitions.js'
+import { SimulatedDeviceAdapter } from './device-simulator-engine.js'
+import { identifier, invalid, record, type RevisionRow } from './revision-table.js'
+import { deviceRoutes, diagnostics, rawStream, streaming, storageFor } from './device-plugin-support.js'
 import { HttpDomainError } from './domain-error.js'
 import { readInput } from './web-resource.js'
 
@@ -34,24 +29,34 @@ function scenario(v: unknown) {
     engine.register(seed.id, seed.profileKey, seed.points ?? {})
   }
   const receipt = input.receipt ?? 'success',
-    delayMs = input.delayMs ?? 20, acceptanceDelayMs = Number(input.acceptanceDelayMs ?? 0)
+    delayMs = input.delayMs ?? 20,
+    acceptanceDelayMs = Number(input.acceptanceDelayMs ?? 0)
   if (
     !['success', 'failure', 'drop', 'late', 'delayed'].includes(String(receipt)) ||
-    !Number.isSafeInteger(acceptanceDelayMs) || acceptanceDelayMs < 0 || acceptanceDelayMs > 300000 ||
+    !Number.isSafeInteger(acceptanceDelayMs) ||
+    acceptanceDelayMs < 0 ||
+    acceptanceDelayMs > 300000 ||
     !Number.isSafeInteger(delayMs) ||
     Number(delayMs) < 0 ||
     Number(delayMs) > 300000
   )
     invalid('回执策略无效。')
-  if (input.gatewayAcceptance !== undefined && typeof input.gatewayAcceptance !== 'boolean') invalid('受理策略无效。')
-  const devices = engine
-    .list()
-    .map((s) => ({
-      id: s.deviceId,
-      profileKey: s.profileKey,
-      points: Object.fromEntries(Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }])),
-    }))
-  return { devices, acceptanceDelayMs, receipt: String(receipt), delayMs: Number(delayMs), gatewayAcceptance: input.gatewayAcceptance !== false }
+  if (input.gatewayAcceptance !== undefined && typeof input.gatewayAcceptance !== 'boolean')
+    invalid('受理策略无效。')
+  const devices = engine.list().map((s) => ({
+    id: s.deviceId,
+    profileKey: s.profileKey,
+    points: Object.fromEntries(
+      Object.entries(s.points).map(([k, { value, quality }]) => [k, { value, quality }]),
+    ),
+  }))
+  return {
+    devices,
+    acceptanceDelayMs,
+    receipt: String(receipt),
+    delayMs: Number(delayMs),
+    gatewayAcceptance: input.gatewayAcceptance !== false,
+  }
 }
 interface SimulatorSource extends RevisionRow {
   name: string
@@ -61,42 +66,215 @@ interface SimulatorSource extends RevisionRow {
 export async function apply(ctx: Context, config: Config = {}) {
   const tickMs = config.tickMs ?? 1000
   if (!Number.isSafeInteger(tickMs) || tickMs < 0) invalid('采样周期无效。')
-  const db = await openRevisionTables<{ sources: SimulatorSource }>(storageFor('device-simulator', config, ctx.root), {
-    sources: {
-      table: 'ds_sources',
-      fields: {
-        name: field('name'),
-        enabled: flag,
-        scenario: json('scenario_json', scenario),
+  const storage = storageFor('device-simulator', config, ctx.root)
+  const { legacy, ledger } = await readSimulatorSources(storage)
+  const defs = await simulatorDefinitions(storage)
+  ctx.effect(() => () => defs.close())
+  const localSources = new Map<string, SimulatorSource>()
+  const sources = new Map<
+    string,
+    {
+      engine: SimulatedDeviceAdapter
+      scenario: ReturnType<typeof scenario>
+      directory: Awaited<ReturnType<typeof defs.directory>>
+    }
+  >()
+  const history: {
+    sourceId: string
+    externalDeviceKey: string
+    commandId: string
+    sessionEpoch: string
+    phase: string
+    request?: string
+    ts: number
+  }[] = []
+  const active = new Map<string, { sourceId: string; deviceId: string }>()
+  const receiptHooks = new Map<string, (commandId: string, success: boolean) => void>()
+  function observe(
+    sourceId: string,
+    tag: { externalDeviceKey: string; sessionEpoch: string },
+    commandId: string,
+    phase: string,
+    request?: string,
+  ) {
+    const entry = { sourceId, ...tag, commandId, phase, request, ts: Date.now() }
+    history.push(entry)
+    for (const client of streams.values()) if (client.id === sourceId) client.send('command', entry)
+    if (history.length > 200) history.shift()
+  }
+  await registerInstanceAssets(ctx, 'device-simulator', ['config-panel.js'])
+  const log = diagnostics(
+    ctx,
+    'device-simulator',
+    async () => ({
+      tickMs,
+      sources: ((await ctx.get(dataSourcesService, false)?.listSources('simulator')) ?? []).map((row) => ({
+        id: row.id,
+        name: row.name,
+        revision: row.revision,
+        enabled: row.enabled,
+        scenario: scenario(row.driverConfig.scenario),
+      })),
+    }),
+    '/twin/device-simulator/assets/config-panel.js',
+  )
+  async function syncDirectory(id: string) {
+    const source = sources.get(id)
+    if (!source) return
+    source.directory = await defs.directory(id)
+    const keys = new Set(source.directory.map((d) => d.externalDeviceKey))
+    for (const d of source.engine.list()) if (!keys.has(d.deviceId)) source.engine.remove(d.deviceId)
+    for (const d of source.directory) source.engine.configure(d, d.enabled)
+  }
+  const streams = new Map<
+    import('node:http').ServerResponse,
+    { id: string; send: ReturnType<typeof rawStream> }
+  >()
+  const closeStreams = (id?: string) => {
+    for (const [res, sourceId] of streams) if (!id || id === sourceId.id) res.end()
+  }
+  ctx.effect(() => () => closeStreams())
+  async function load(row: SimulatorSource) {
+    const { id, name, enabled, revision, scenario } = row
+    localSources.set(id, { id, name, enabled, revision, scenario })
+    if (!row.enabled) {
+      closeStreams(row.id)
+      sources.delete(row.id)
+      return
+    }
+    sources.set(row.id, {
+      engine: sources.get(row.id)?.engine ?? new SimulatedDeviceAdapter(),
+      scenario: row.scenario,
+      directory: [],
+    })
+    await syncDirectory(row.id)
+  }
+  async function persistSource(row: SimulatorSource) {
+    const { devices, ...policy } = row.scenario
+    await defs.seed(row.id, devices, {
+      name: row.name,
+      enabled: row.enabled,
+      revision: row.revision,
+      scenario: policy,
+    })
+  }
+  const legacySources: SimulatorSource[] = []
+  const legacyIds = new Set<string>()
+  const ledgerIds = new Set(ledger.map((row) => String(row.source_id)))
+  const recovery = await defs.localSources()
+  for (const row of legacy) {
+    const id = String(row.id)
+    if (!row.removed) legacyIds.add(id)
+    if (ledgerIds.has(id) || recovery.get(id) != null) continue
+    if (row.removed) {
+      recovery.set(id, { removed: true })
+      continue
+    }
+    const config = {
+      id,
+      name: String(row.name),
+      enabled: Boolean(row.enabled),
+      revision: Number(row.revision),
+      scenario: scenario(JSON.parse(String(row.scenario_json))),
+    }
+    recovery.set(id, config)
+  }
+  for (const row of ledger) {
+    recovery.set(
+      String(row.source_id),
+      row.removed
+        ? { removed: true }
+        : {
+            name: String(row.name),
+            enabled: Boolean(row.enabled),
+            revision: Number(row.revision),
+            scenario: JSON.parse(String(row.driver_config)).scenario,
+          },
+    )
+  }
+  for (const [id, config] of recovery) {
+    if (config && 'removed' in config) {
+      if (config.prepared && !ledgerIds.has(id)) continue
+      // Hide it even if local storage still rejects the purge. The durable tombstone survives a retry.
+      try {
+        await defs.removeSource(id, legacyIds.has(id))
+      } catch {
+        log('模拟源残留定义清理未完成 ' + id, 'warn')
+      }
+    } else {
+      const row = {
+        id,
+        name: config?.name ?? id,
+        enabled: config?.enabled ?? true,
+        revision: config?.revision ?? 0,
+        scenario: scenario(config?.scenario),
+      }
+      if (config && legacyIds.has(id) && !ledgerIds.has(id)) legacySources.push(row)
+      await persistSource(row)
+      await load(row)
+    }
+  }
+  let managed = new Set<string>()
+  const factory: DeviceDriverFactory = {
+    capabilities: ['directory', 'sample', 'command', 'writePoint'],
+    adapter: {
+      async prepareRemoval(row) {
+        const undo = await defs.prepareRemoval(row.id, row.revision, legacyIds.has(row.id))
+        const local = localSources.get(row.id)
+        const running = sources.get(row.id)
+        localSources.delete(row.id)
+        sources.delete(row.id)
+        closeStreams(row.id)
+        return async () => {
+          await undo()
+          if (local) localSources.set(row.id, local)
+          if (running) sources.set(row.id, running)
+        }
+      },
+      detach() {
+        managed = new Set()
+      },
+      redact: (row) => row.driverConfig,
+      normalize(input) {
+        return {
+          driverConfig: { scenario: scenario(record(input.driverConfig ?? input).scenario) },
+          secretRef: '',
+        }
+      },
+      async configure(row, removed) {
+        const registration = managed
+        if (removed) {
+          managed.delete(row.id)
+          localSources.delete(row.id)
+          closeStreams(row.id)
+          sources.delete(row.id)
+          for (let i = history.length - 1; i >= 0; i--) if (history[i].sourceId === row.id) history.splice(i, 1)
+          // Source and physical definitions are already removed on a coordinated delete.
+          // An interrupted journal reclamation is retried when the ledger is next attached.
+          try { await defs.removeSource(row.id, legacyIds.has(row.id)) }
+          catch { log('模拟源删除记录待清理 ' + row.id, 'warn') }
+        } else {
+          const local = { ...row, scenario: scenario(row.driverConfig.scenario) }
+          await persistSource(local)
+          if (registration !== managed) return
+          await load(local)
+          registration.add(row.id)
+        }
+        log('模拟源配置变更')
       },
     },
-  })
-  ctx.effect(() => () => db.close())
-  const sources = new Map<string, { revision: number; engine: SimulatedDeviceAdapter; scenario: ReturnType<typeof scenario> }>()
-  await registerInstanceAssets(ctx, 'device-simulator', ['config-panel.js'])
-  const log = diagnostics(ctx, 'device-simulator', async () => ({ tickMs,
-    sources: (await db.list('sources')).map(({ id, name, enabled, revision, scenario }) => ({ id, name, enabled, revision, scenario })),
-  }), '/twin/device-simulator/assets/config-panel.js')
-  function load(row: Awaited<ReturnType<typeof db.mutate>>) {
-    sources.delete(row.id)
-    if (!row.enabled) return
-    const engine = new SimulatedDeviceAdapter()
-    for (const device of row.scenario.devices) engine.register(device.id, device.profileKey, device.points ?? {})
-    sources.set(row.id, { revision: row.revision, engine, scenario: row.scenario })
-  }
-  for (const row of await db.list('sources')) load(row)
-  const factory: DeviceDriverFactory = {
-    sourceRevision: id => sources.get(id)?.revision,
+    directory: (id) => managed.has(id) ? sources.get(id)?.directory ?? [] : [],
+    sourceRevision: (id) => localSources.get(id)?.revision,
     open(address, emit) {
       const source = sources.get(address.sourceInstanceId)
-      if (!source) throw new HttpDomainError(503, '模拟源不可用。')
+      if (!managed.has(address.sourceInstanceId) || !source) throw new HttpDomainError(503, '模拟源不可用。')
       const { externalDeviceKey: id, sessionEpoch } = address,
         tag = { externalDeviceKey: id, sessionEpoch }
       const session = new AbortController()
       const timers = new Set<ReturnType<typeof setTimeout>>()
       const previous = new Map<string, string>()
       function sample(row: DeviceSample, initial = false) {
-        if (row.deviceId !== id || row.profileKey !== address.profileKey) return
+        if (row.deviceId !== id) return
         const points = Object.fromEntries(
           Object.entries(row.points).filter(([key, value]) => {
             const stamp = JSON.stringify(value),
@@ -107,17 +285,40 @@ export async function apply(ctx: Context, config: Config = {}) {
         )
         emit({ ...tag, type: 'points', points, online: row.online, ts: row.ts, seq: row.seq })
       }
+      active.set(sessionEpoch, { sourceId: address.sourceInstanceId, deviceId: id })
+      receiptHooks.set(sessionEpoch, (commandId, success) =>
+        emit({ ...tag, type: 'receipt', commandId, success }),
+      )
       const off = source.engine.subscribe(sample)
       for (const row of source.engine.list()) sample(row, true)
       return {
+        async writePoint(key, value) {
+          const def = source.directory
+            .find((d) => d.externalDeviceKey === id)
+            ?.points.find((p) => p.pointKey === key)
+          if (def?.access !== 'rw') throw new HttpDomainError(403, '该点位只读。')
+          const writeId = randomUUID()
+          const request = key + ' ← ' + JSON.stringify(value)
+          observe(address.sourceInstanceId, tag, writeId, 'received', request)
+          source.engine.update(id, { [key]: value })
+          observe(address.sourceInstanceId, tag, writeId, 'writePoint', request)
+        },
         close() {
+          active.delete(sessionEpoch)
+          receiptHooks.delete(sessionEpoch)
           session.abort()
           off()
           for (const timer of timers) clearTimeout(timer)
         },
         async send(command) {
-          if (source.scenario.acceptanceDelayMs) await wait(source.scenario.acceptanceDelayMs, undefined, { signal: session.signal })
-          if (!source.scenario.gatewayAcceptance) return { accepted: false }
+          observe(address.sourceInstanceId, tag, command.commandId, 'received', command.action)
+          if (source.scenario.acceptanceDelayMs)
+            await wait(source.scenario.acceptanceDelayMs, undefined, { signal: session.signal })
+          if (!source.scenario.gatewayAcceptance) {
+            observe(address.sourceInstanceId, tag, command.commandId, 'rejected', command.action)
+            return { accepted: false }
+          }
+          observe(address.sourceInstanceId, tag, command.commandId, 'accepted', command.action)
           const timer = setTimeout(
             async () => {
               timers.delete(timer)
@@ -129,6 +330,13 @@ export async function apply(ctx: Context, config: Config = {}) {
                   success = false
                 }
               log('模拟设备执行' + (success ? '成功' : '失败') + '，回执模式 ' + source.scenario.receipt)
+              observe(
+                address.sourceInstanceId,
+                tag,
+                command.commandId,
+                source.scenario.receipt === 'drop' ? 'drop' : success ? 'success' : 'failure',
+                command.action,
+              )
               if (source.scenario.receipt !== 'drop')
                 emit({ ...tag, type: 'receipt', commandId: command.commandId, success })
             },
@@ -143,8 +351,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   }
   await ctx
-    .inject([deviceDriverService], (scope) => {
-      scope.effect(() => scope.get(deviceDriverService)!.register('simulator', factory))
+    .inject([dataSourcesService], async (scope) => {
+      const service = scope.get(dataSourcesService)!
+      scope.effect(() => service.register('simulator', factory))
+      await service.importSources('simulator', legacySources)
     })
     .await()
   if (tickMs)
@@ -155,29 +365,136 @@ export async function apply(ctx: Context, config: Config = {}) {
       timer.unref()
       return () => clearInterval(timer)
     })
-  deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req) => {
-    if (path === '/sources' && method === 'GET') return db.list('sources')
-    if (path === '/sources' && (method === 'PUT' || method === 'DELETE')) {
-      const input = await readInput(req, 65536)
-      const id = identifier(input.id)
-      async function change() {
-        const row = await db.mutate('sources', input, method === 'DELETE')
-        if (method === 'DELETE') sources.delete(row.id)
-        else load(row)
-        log('模拟源配置变更')
+  await registerAdminPages(ctx, 'deviceSimulator')
+  deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req, res) => {
+    if (path === '/sources') {
+      const service = ctx.get(dataSourcesService, false)
+      if (!service && method === 'GET')
+        return [...localSources.values()].map(row => ({ ...row, managed: false }))
+      if (!service) {
+        if (method === 'PUT' || method === 'DELETE') {
+          const input = await readInput(req, 65536)
+          if ((method === 'DELETE' || Number(input.expectRevision) > 0) &&
+              !localSources.has(identifier(input.sourceId ?? input.id)))
+            throw new HttpDomainError(404, '模拟源不存在。')
+        }
+        throw new HttpDomainError(503, '数据源管理不可用。')
+      }
+      const legacy = (row: import('./data-sources-contract.js').SourceRecord) => ({
+        ...row,
+        ...row.driverConfig,
+      })
+      if (method === 'GET') return (await service.listSources('simulator')).map(legacy)
+      if (method === 'PUT' || method === 'DELETE') {
+        const input = await readInput(req, 65536)
+        if (method === 'DELETE' || Number(input.expectRevision) > 0) {
+          const id = identifier(input.sourceId ?? input.id)
+          if (!(await service.listSources('simulator')).some(row => row.sourceId === id))
+            throw new HttpDomainError(404, '模拟源不存在。')
+        }
+        return legacy(await service.mutateSource('simulator', input, method === 'DELETE'))
+      }
+    }
+    const input = method === 'GET' ? {} : await readInput(req, 65536)
+    const id = identifier(
+      input.sourceId ?? input.sourceInstanceId ?? params.get('sourceId') ?? params.get('sourceInstanceId'),
+    )
+    const service = ctx.get(dataSourcesService, false)
+    const source = sources.get(id)
+    if (!source || (service && !managed.has(id))) throw new HttpDomainError(404, '模拟源不存在。')
+    const device = input.externalDeviceKey ?? input.deviceId ?? params.get('externalDeviceKey')
+    if (path === '/stream' && method === 'GET') {
+      const send = rawStream(res)
+      const off = source.engine.subscribe((s) => send('sample', s))
+      streams.set(res, { id, send })
+      res.once('close', () => {
+        off()
+        streams.delete(res)
+      })
+      send('snapshot', source.engine.list())
+      return streaming
+    }
+    if (path === '/command-log') {
+      if (method === 'GET') return history.filter((r) => r.sourceId === id)
+      if (method === 'POST') {
+        const row = history.find(
+          (r) => r.sourceId === id && r.commandId === input.commandId && r.externalDeviceKey === device,
+        )
+        if (!row || !receiptHooks.has(row.sessionEpoch))
+          throw new HttpDomainError(409, '执行回执会话不匹配。')
+        if (typeof input.success !== 'boolean') invalid('回执状态无效。')
+        receiptHooks.get(row.sessionEpoch)!(row.commandId, input.success)
         return row
       }
-      const drivers = ctx.get(deviceDriverService, false)
-      return drivers ? drivers.changeSource('simulator', id, change, method === 'DELETE') : change()
     }
-    const input = method === 'POST' ? await readInput(req) : {}
-    const source = sources.get(identifier(input.sourceInstanceId ?? params.get('sourceInstanceId')))
-    if (!source) throw new HttpDomainError(404, '模拟源不存在。')
-    if (path === '/devices' && method === 'GET') return source.engine.list()
-    if (path === '/devices' && method === 'POST')
-      return source.engine.register(input.deviceId, requireProfile(input.profileKey), input.points)
+    if (path === '/scenarios' && method === 'POST') {
+      const mode = input.scenario ?? input.mode
+      if (!['normal', 'emergency_smoke', 'batch_fault', 'batch_offline'].includes(String(mode)))
+        invalid('未知演练场景。')
+      for (const d of source.directory) {
+        const changes: Record<string, unknown> = {}
+        for (const p of d.points) {
+          if (mode === 'normal') changes[p.pointKey] = p.initialValue
+          if (mode === 'emergency_smoke' && p.type === 'number' && /co|smoke/i.test(p.pointKey))
+            changes[p.pointKey] = 150
+          if (mode === 'batch_fault')
+            changes[p.pointKey] =
+              p.pointKey === 'fault' && p.type === 'boolean'
+                ? true
+                : { value: p.initialValue, quality: 'bad' }
+        }
+        source.engine.update(d.externalDeviceKey, changes, mode !== 'batch_offline')
+      }
+      return source.engine.list()
+    }
+    if (path === '/devices' || path === '/point-definitions') {
+      const devices = path === '/devices'
+      if (method === 'GET')
+        return devices
+          ? source.directory.map((d) => ({
+              ...d,
+              subscriptions: [...active.values()].filter(
+                (a) => a.sourceId === id && a.deviceId === d.externalDeviceKey,
+              ).length,
+              ...source.engine.list().find((s) => s.deviceId === d.externalDeviceKey),
+            }))
+          : (source.directory.find((d) => d.externalDeviceKey === device)?.points ?? [])
+      if (['POST', 'PUT', 'DELETE'].includes(method)) {
+        const remove = method === 'DELETE',
+          externalDeviceKey = identifier(device ?? input.id)
+        const change = async () => {
+          if (remove) {
+            if (!service) throw new HttpDomainError(409, '引用信息不可用。')
+            await service.assertUnreferenced({
+              driverKind: 'simulator',
+              sourceId: id,
+              externalDeviceKey,
+              pointKey: devices ? undefined : identifier(input.pointKey),
+            })
+          }
+          const result = devices
+            ? await defs.saveDevice(
+                id,
+                { ...input, externalDeviceKey, expectRevision: method === 'POST' ? 0 : input.expectRevision },
+                remove,
+              )
+            : await defs.savePoint(id, externalDeviceKey, input, remove)
+          await syncDirectory(id)
+          return result
+        }
+        const result = service ? await service.changeSource('simulator', id, change) : await change()
+        await service?.refreshDirectory('simulator', id)
+        return result
+      }
+    }
     if (path === '/points' && method === 'POST')
-      return source.engine.update(identifier(input.deviceId), input.points ?? {}, input.online)
+      return source.engine.update(
+        identifier(device),
+        input.pointKey
+          ? { [identifier(input.pointKey)]: { value: input.value, quality: input.quality ?? 'good' } }
+          : (input.points ?? {}),
+        input.online,
+      )
     throw new HttpDomainError(404, '接口不存在。')
   })
 }

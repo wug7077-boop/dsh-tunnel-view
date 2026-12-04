@@ -14,7 +14,7 @@
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
-| 设备联动与来源 | `dsh-tunnel-view/device-linkage`、`device-gateway`、`device-simulator` | 三者仅需 webServer。核心发布 tunnelDeviceDrivers，来源按会话登记。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
+| 设备联动与来源 | `dsh-tunnel-view/data-sources`、`device-linkage`、`device-gateway`、`device-simulator` | 四者仅需 webServer。`data-sources` 发布 tunnelDataSources 并托管采集会话。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，按需接入地形、环境和 DSH 工具服务。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
@@ -389,17 +389,30 @@ RETURNING revision, body
 7. **通过双包公开入口运行实包 E2E。** 在隔离 DSH 实例中安装主包 `dsh-tunnel-view` 和渲染包 `dsh-seedthree-renderer` 的 tarball，使用各自的公开插件入口装配，再经公开 HTTP 接口和浏览器页面验证行为。用例及测试辅助代码禁止导入任一包的私有源码。运行方法见 [实包 E2E 运行指南](../../e2e/README.md)。
 8. **插件目录与入口同源。** [`src/plugin-manager-catalog.ts`](../../src/plugin-manager-catalog.ts) 的 `pluginDirectory` 是插件管理页的单一事实源，由 `check:architecture` 联动校验。目录与主包、渲染包 `exports` 中的插件入口一一对应，契约和静态文件导出不算入口。条目的 `runtimeName`、`required` 与入口源码导出的 `name`、`inject` 逐项同序一致；入口不声明 `inject` 即无必需依赖，`inject` 引用的服务名须是字符串常量。主包入口须登记五层架构表、`publicExports` 与 `moduleId`，渲染包入口须进 `rendererEntries`。`id`、`entry`、`runtimeName` 唯一，`exclusiveWith` 指向目录中的另一个插件且双向对称。校验只读取字面量，不执行源码，遇到其它表达式按违规报告。[联动测试](../../test/architecture.test.js)
 
+### 设备数据源与模拟定义
+
+`dsh-tunnel-view/data-sources` 提供 `tunnelDataSources`，持有两个驱动共用的源台账、物理目录、内存遥测与采集会话。网关与模拟器通过可选注入登记工厂。兼容的来源配置路由委托台账执行行级 CAS，旧表只供升级读取。联动贡献业务引用，缺少贡献时拒绝删除。模拟器的设备与点位定义独立持久化，现场拨动可更新只读输出，平台写点校验访问属性。模拟器独立启动时依次采用当前连接中的统一台账、本地源快照或墓碑、ADR 0005 旧模拟源。早期种子标记若缺少源快照，仍从旧源恢复启停状态和修订。分库部署通过驱动注册同步台账。
+
+删除模拟源时，台账先核对修订，再由驱动在本地事务中保存恢复记录并删除物理定义。台账提交失败会恢复原设备、点位及其修订。若进程中断，独立模拟台暂时隐藏该源，重新接入台账时按台账修订恢复或完成删除。
+
+命令被驱动明确拒绝时立即释放派发记录。已执行和结果未明的命令保留 5 分钟，所有物理会话共用 512 个名额。满额时优先淘汰最早完成的已执行记录，若所有名额都在途或结果未明，联动在下发前返回 503，调用方可用原幂等键重试。晚到执行回执会将结果未明的记录转为可淘汰。保护期内重用已有命令号返回 409。会话淘汰过记录后，为后续命令生成独立的驱动端命令号，向业务调用方转发回执时还原其原命令号。
+
 ### 设备联动工作台与来源配置
 
+数据源管理插件在「资源管理」登记 `/twin/data-sources`，通过驱动适配器维护源实例，展示原始值、质量、健康与逐点业务引用。编辑源实例按修订保存；更换网关 origin 时须重新填写凭据引用。
+模拟器插件在「场景运维」登记 `/twin/device-simulator`，支持空白设备、模板、四类物理点位、质量、在线状态、波动、演练和回执策略。现场拨动允许修改 RO 输出。卸载模拟器会移除页面和菜单，已配置网关继续采集。
+
+联动编辑器从活动端点的物理目录选择业务点位。每一行可设单位、状态必需项、数值缩放或枚举转换；动作槽支持旋转、可见性和故障高亮。纯监测点进入热态与装配卡。
+
 核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
-模拟源和平台网关分别在自己的插件配置项管理来源与修订；删除仍被设备端点引用的来源或网关返回 409 并列出受影响端点。网关仅接受凭据引用，读取时遮罩。模拟种子随源持久化，手动注册的调试设备存在于当前模拟会话。
+模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。删除仍被端点引用的源会返回 409，并列出需解绑或改指的端点。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
 
 ## 数据源管理与双向同步插件
 
 `dsh-tunnel-view/storage-profiles` 依赖 `webServer`，主包 `cordis.patch.yml` 默认装配（条目 ID `tunnel-storage-profiles`），也可在自定义 Profile 独立装配或在插件管理页启停。管理界面位于「插件管理 → 数据源管理 → 配置」（`/twin/plugins?plugin=storage-profiles&tab=config`），不新增侧栏菜单。
 
-每个命名数据源仅保存角色（`local` / `remote`）、模式（`postgres-minio` / `local-fallback`）与仓库外 `storage-config.*.json` 的绝对路径，数据库密码与对象库密钥不经由前端或接口传输，接口仅返回脱敏后的主机、库名和桶摘要。清单持久化在 `stateFile`（默认 `${DSH_HOME}/storage-profiles.json`），激活指针写入 `pointerFile`（默认 `${DSH_HOME}/active-storage-profile.json`）。所有依赖存储的有状态插件（线路里程、资产与空间、正式场景、环境、地形、画质、视口交互、植被、数据字典与设备联动三插件）均通过 L2 [storage-settings.ts](../../src/storage-settings.ts) 统一识别当前激活数据源。双端 Docker Compose 编排、ECS 部署脚本与 SSH 加密隧道归档见 [双端存储部署说明](../../deploy/storage/README.md)。
+每个命名数据源仅保存角色（`local` / `remote`）、模式（`postgres-minio` / `local-fallback`）与仓库外 `storage-config.*.json` 的绝对路径，数据库密码与对象库密钥不经由前端或接口传输，接口仅返回脱敏后的主机、库名和桶摘要。清单持久化在 `stateFile`（默认 `${DSH_HOME}/storage-profiles.json`），激活指针写入 `pointerFile`（默认 `${DSH_HOME}/active-storage-profile.json`）。所有依赖存储的有状态插件（线路里程、资产与空间、正式场景、环境、地形、画质、视口交互、植被、数据字典、统一数据源、设备模拟器、网关与联动插件）均通过 L2 [storage-settings.ts](../../src/storage-settings.ts) 统一识别当前激活数据源。双端 Docker Compose 编排、ECS 部署脚本与 SSH 加密隧道归档见 [双端存储部署说明](../../deploy/storage/README.md)。
 
 | 受保护接口（相对 `/twin/api/storage-profiles`） | 用途 |
 | --- | --- |

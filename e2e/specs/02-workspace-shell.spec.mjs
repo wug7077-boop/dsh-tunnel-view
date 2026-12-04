@@ -25,7 +25,7 @@ const leaf = path => path.split('/').pop()
 // 线路域页面把选中的线路透传进线路域菜单链接，其它菜单保持无参数。
 const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
 const expectedHref = (base, path, href) => {
-  if (path !== '/twin/line-query') return href
+  if (!linePages.has(path)) return href
   const url = new URL(href, base)
   if (!linePages.has(url.pathname)) return href
   url.searchParams.set('lineTagId', String(line.tagId))
@@ -68,10 +68,9 @@ for (const path of [...adminPages, ...boards]) {
       await expect(nav.getByRole('link', { name: '插件管理', exact: true })).not.toHaveAttribute('target', '_blank')
       expect(groups.flatMap(group => group.links.filter(link => link.current).map(link => link.href)))
         .toEqual([expectedHref(base, path, path)])
-      const params = await nav.locator('a.admin-menu-link').evaluateAll((links, pages) =>
-        links.map(link => pages.includes(new URL(link.href).pathname)
-          ? new URL(link.href).searchParams.get('lineTagId') : null), [...linePages])
-      expect([...new Set(params)]).toEqual(path === '/twin/line-query' ? [String(line.tagId), null] : [null])
+      const params = await nav.locator('a.admin-menu-link').evaluateAll(links =>
+        links.map(link => new URL(link.href).searchParams.get('lineTagId')))
+      expect(params).toEqual(items().map(([,href]) => new URL(expectedHref(base,path,href),base).searchParams.get('lineTagId')))
     })
 }
 
@@ -145,7 +144,12 @@ test('插件管理与 Open Design 同尺寸对照，桌面三列、窄屏单列�
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await Promise.all([page.setViewportSize(viewport), draft.setViewportSize(viewport)])
     await Promise.all([page.goto('/twin/plugins'), draft.goto(draftPath + 'plugin-manager.html')])
-    await expect(page.locator('.plugin-card')).toHaveCount(18)
+    const response = await page.request.get('/twin/api/plugins')
+    const {data} = await response.json()
+    const catalog = data.plugins.map(p => p.id).sort()
+    expect(catalog).toEqual(expect.arrayContaining(['data-sources','device-simulator','device-gateway','device-linkage']))
+    await expect(page.locator('.plugin-card')).toHaveCount(catalog.length)
+    expect(await page.locator('.plugin-card').evaluateAll(cards => cards.map(c => c.dataset.plugin).sort())).toEqual(catalog)
     await expect(draft.locator('.card').first()).toBeVisible()
     await Promise.all([settle(page), settle(draft)])
     const [actual, prototype] = await Promise.all([measure(page, '.plugin-grid'), measure(draft, '.cards')])

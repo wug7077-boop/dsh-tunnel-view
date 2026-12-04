@@ -17,6 +17,7 @@ const statefulPluginPriority = new Map<string, number>([
   ['dsh-tunnel-viewport-interaction', 50],
   ['dsh-tunnel-device-linkage', 60],
   ['dsh-tunnel-device-simulator', 70],
+  ['dsh-tunnel-data-sources', 79],
   ['dsh-tunnel-device-gateway', 80],
   ['dsh-tunnel-assets', 90],
   ['dsh-tunnel-vegetation', 100],

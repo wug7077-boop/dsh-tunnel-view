@@ -1,4 +1,13 @@
-import { connectPluginStorage, initializePluginTables, type PluginStorageConfig, type Query } from './plugin-storage.js'
+import {
+  connectPluginStorage,
+  joinPluginTransaction,
+  sharePluginTransaction,
+  initializePluginTables,
+  type PluginStorageConfig,
+  type PluginStorage,
+  type Query,
+} from './plugin-storage.js'
+import { deviceSchemaPlan } from './device-table-schema.js'
 import { HttpDomainError } from './domain-error.js'
 
 export function invalid(message: string): never {
@@ -34,14 +43,29 @@ export const json = (column: string, normalize: (v: unknown) => unknown): Field 
 export interface TableSpec {
   table: string
   fields: Fields
-  constraints?: string[]
-  indexes?: string[]
 }
 export interface RevisionRow {
   id: string
   revision: number
 }
 type RowMap<T> = { [K in keyof T]: RevisionRow }
+export async function ensureDeviceTables(db: PluginStorage, names: string[]) {
+  const schema = db.remote ? 'tunnel_view' : undefined
+  const inspect = (q: Query) => deviceSchemaPlan(q, names, schema)
+  const { missing } = await db.transaction(inspect, true)
+  if (!missing.length) return
+  try {
+    await initializePluginTables(db, names[0], async q => {
+      for (const statement of (await inspect(q)).statements) await q(statement)
+      if (db.remote && (await inspect(q)).missing.length) throw new Error('设备表结构尚未完整预配。')
+    })
+  } catch (error) {
+    if (db.remote && (error as { code?: string }).code === '42501')
+      throw new Error('缺少设备表、列或索引（或当前角色不可见）：' + missing.join(', ') +
+        '。请先使用迁移或管理员角色运行 scripts/tools/provision-device-tables.mjs 并指定 --runtime-role，再重启插件。', { cause: error })
+    throw error
+  }
+}
 export async function openRevisionTables<T extends RowMap<T>>(
   config: PluginStorageConfig,
   specs: Record<keyof T, TableSpec>,
@@ -51,31 +75,7 @@ export async function openRevisionTables<T extends RowMap<T>>(
   const db = await connectPluginStorage(config)
   const qualify = (value: string) => value.replace(/@(\w+)/g, (_, table) => (db.remote ? 'tunnel_view.' : '') + table)
   try {
-    const ready =
-      db.remote &&
-      (await db.transaction(async (q) => {
-        for (const spec of tables)
-          if (!(await q('SELECT to_regclass(?) AS t', [qualify('@' + spec.table)]))[0].t) return false
-        return true
-      }, true))
-    if (!ready)
-      await initializePluginTables(db, tables[0].table, async (q) => {
-        for (const { table, fields, constraints = [], indexes = [] } of tables) {
-          const cols = Object.values(fields).map(
-            (f) => f.column + (f.read === Number || f === flag ? ' INTEGER' : ' TEXT') + ' NOT NULL',
-          )
-          await q(
-            qualify(
-              'CREATE TABLE IF NOT EXISTS @' +
-                table +
-                ' (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,' +
-                [...cols, ...constraints].join(',') +
-                ')',
-            ),
-          )
-          for (const index of indexes) await q(qualify(index))
-        }
-      })
+    await ensureDeviceTables(db, tables.map(spec => spec.table))
   } catch (error) {
     await db.close()
     throw error
@@ -98,13 +98,15 @@ export async function openRevisionTables<T extends RowMap<T>>(
     const { fields, sql } = table(key)
     const select = async (q: Query) =>
       (await q('SELECT * FROM ' + sql + ' ORDER BY id')).map((row) => decode<K>(row, fields))
-    return query ? select(query) : db.transaction(select, true)
+    return query ? select(query) : joinPluginTransaction(db, select, true)
   }
   function revision(v: unknown) {
     return Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : invalid('缺少有效 expectRevision。')
   }
   async function mutate<K extends keyof T>(
-    key: K, body: Record<string, unknown>, remove = false,
+    key: K,
+    body: Record<string, unknown>,
+    remove = false,
     prepare?: (current: T[K] | undefined) => Record<string, unknown>,
   ) {
     const id = identifier(body.id),
@@ -112,7 +114,7 @@ export async function openRevisionTables<T extends RowMap<T>>(
       { fields, sql } = table(key)
     const cols = Object.values(fields).map((f) => f.column)
     try {
-      return await db.transaction(async (q) => {
+      return await joinPluginTransaction(db, async (q) => {
         let input = body
         if (prepare) {
           const [row] = await q('SELECT * FROM ' + sql + ' WHERE id=?' + (db.remote ? ' FOR UPDATE' : ''), [id])
@@ -155,8 +157,54 @@ export async function openRevisionTables<T extends RowMap<T>>(
   }
   return {
     list,
+    async get<K extends keyof T>(key: K, id: string) {
+      const { fields, sql } = table(key)
+      return joinPluginTransaction(db, async q => {
+        const [row] = await q('SELECT * FROM ' + sql + ' WHERE id=?', [id])
+        return row && decode<K>(row, fields)
+      }, true)
+    },
     mutate,
+    // Reinsert a row archived by a reversible cross-database operation, preserving its CAS revision.
+    async restore<K extends keyof T>(key: K, row: T[K]) {
+      const { fields, sql } = table(key)
+      const entries = Object.entries(fields)
+      const columns = ['id', 'revision', ...entries.map(([, f]) => f.column)]
+      const data = record(row)
+      const values = [row.id, row.revision, ...entries.map(([key, f]) => f.parse(data[key]))]
+      await joinPluginTransaction(db, q => q('INSERT INTO ' + sql + '(' + columns.join(',') + ') VALUES (' +
+        columns.map(() => '?').join(',') + ')', values))
+    },
+    async migrateField<K extends keyof T>(
+      key: K,
+      id: string,
+      rev: number,
+      field: keyof T[K] & string,
+      old: unknown,
+      value: unknown,
+    ) {
+      const { fields, sql } = table(key),
+        f = fields[field]
+      return joinPluginTransaction(
+        db,
+        async (q) =>
+          (
+            await q(
+              'UPDATE ' +
+                sql +
+                ' SET ' +
+                f.column +
+                '=? WHERE id=? AND revision=? AND ' +
+                f.column +
+                '=? RETURNING revision',
+              [f.parse(value), id, rev, f.parse(old)],
+            )
+          ).length > 0,
+      )
+    },
     close: db.close,
+    atomic: <R>(operation: () => Promise<R>) =>
+      joinPluginTransaction(db, (q) => sharePluginTransaction(db, q, operation)),
     snapshot: () =>
       db.transaction(async (q) => {
         const rows = {} as { [K in keyof T]: T[K][] }

@@ -1,8 +1,9 @@
 // Exercise the installed plugins and real board. The GLB deliberately has only one
 // mesh so pixel evidence exercises the lane indicator's material fallback.
-import { expect, test, recordShot, pixelDiff } from '../harness/assertions.mjs'
+import { expect, test, recordShot, pixelDiffOnPage } from '../harness/assertions.mjs'
 import {
   configureSources,
+  placeDevice,
   makeEndpoint,
   commandFrom,
   compareScreens,
@@ -10,7 +11,7 @@ import {
 } from '../harness/device-workbench.mjs'
 import { openBoard, markCanvases } from '../harness/boards.mjs'
 import { runContext } from '../harness/run-context.mjs'
-import { call, minimalGlb, must, readBindings, segments } from '../harness/seed-minimal.mjs'
+import { call, must } from '../harness/seed-minimal.mjs'
 
 test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed @smoke @webgl', async ({
   page,
@@ -23,36 +24,9 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     api = '/twin/api/device-runtime'
   const request = async (path, method = 'GET', body) =>
     must(await call(base, path, { method, body }), path === api + '/commands' ? 202 : 200, path).body
-  for (const plugin of ['device-linkage', 'device-gateway', 'device-simulator'])
+  for (const plugin of ['data-sources', 'device-linkage', 'device-gateway', 'device-simulator'])
     await request('/twin/api/plugins/' + plugin + '/enable', 'POST')
-  const meta = (await request('/twin/api/meta-models', 'POST', { name: 'E2E 实时车道指示器' })).data
-  const path = '/twin/api/meta-models/' + meta.id
-  const bytes = minimalGlb()
-  const version = (
-    await request(path + '/versions/presign-upload', 'POST', { fileName: 'lane.glb', fileSize: bytes.length })
-  ).data
-  must(
-    await call(base, version.uploadUrl, { method: 'PUT', type: 'model/gltf-binary', body: bytes }),
-    204,
-    '上传模型',
-  )
-  await request('/twin/api/meta-models/versions/' + version.versionId + '/confirm', 'POST')
-  await request(path + '/versions/' + version.versionId + '/publish', 'POST')
-  const { instanceId } = (await request(path + '/instances', 'POST', { tagName: 'E2E Lane' })).data
-  await request('/twin/api/spaces/import', 'POST')
-  const spaceId = segments[0].tagId
-  const detail = (await request('/twin/api/engineering-objects/placement/' + instanceId)).data
-  await request('/twin/api/spaces/placements/' + instanceId, 'PUT', {
-    spaceId,
-    expectRevision: detail.object.revision,
-    anchor: { kind: 'world', position: [0, 0, 0], rotation: [0, 0, 0] },
-  })
-  const selection = await readBindings(base)
-  await request('/twin/api/formal-scene/containers', 'POST', {
-    id: 'scene-s0',
-    spaceIds: [spaceId],
-    expectRevision: selection.revision,
-  })
+  const { instanceId, metaId } = await placeDevice(base, 'E2E Lane')
   const work = await context.newPage()
   await configureSources(work, base)
   await work.goto(base + '/twin/device-linkage?businessId=' + instanceId)
@@ -62,6 +36,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await expect(page.locator('.formal-part')).toHaveAttribute('data-phase', 'settled')
   await markCanvases(page)
   await makeEndpoint(work, 'lane', 'lane_indicator')
+  let lastCommandId
   await expect(work.getByRole('link', { name: '在大屏中聚焦查看 ↗' })).toHaveAttribute(
     'href',
     '/twin/scene-overview?focusPlacement=' + instanceId,
@@ -75,7 +50,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     ['green_arrow', 1],
     ['red_cross', 0],
   ]) {
-    await commandFrom(work, action === 'green_arrow' ? '正向' : '禁行')
+    lastCommandId = await commandFrom(work, action === 'green_arrow' ? '正向' : '禁行')
     await expect
       .poll(
         async () => {
@@ -106,6 +81,17 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
       .toBeGreaterThan(500)
     await recordShot(info, action, await canvas.screenshot())
   }
+  const consolePage = await context.newPage()
+  await consolePage.goto(base + '/twin/device-simulator?sourceId=sim')
+  await consolePage.getByRole('button', { name: /lane.*个活跃订阅/ }).click()
+  const log = consolePage.locator('.entry').filter({ hasText: lastCommandId })
+  await expect(log.filter({ hasText: '收到请求' })).toHaveCount(1)
+  await expect(log.filter({ hasText: '已受理' })).toHaveCount(1)
+  await expect(log.filter({ hasText: '执行成功' })).toHaveCount(1)
+  const commandIds = await log.locator('code').allTextContents()
+  expect(new Set(commandIds).size).toBe(1)
+  await recordShot(info, 'simulator-execution-log', await consolePage.screenshot())
+  await consolePage.close()
   await makeEndpoint(work, 'fan', 'jet_fan')
   // 端点表单按设备档案列出映射行并与高级 JSON 同步；保存后回读，再还原为空映射。
   const fanPointMap = async () =>
@@ -134,16 +120,17 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await expect(work.getByText('已保存动作配置。')).toBeVisible()
   await commandFrom(work, '反转', 36)
   const difference = async () => {
+    await page.bringToFront()
     const first = await canvas.screenshot()
     await page.evaluate(
       () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
-    return (await pixelDiff(browser, first, await canvas.screenshot())).count
+    return (await pixelDiffOnPage(page, first, await canvas.screenshot())).count
   }
   await expect.poll(difference, { timeout: 30000 }).toBeGreaterThan(500)
   await recordShot(info, 'running-reverse', await canvas.screenshot())
   await commandFrom(work, '停机')
-  await expect.poll(difference).toBe(0)
+  await expect.poll(difference, { timeout: 30000 }).toBe(0)
   await work.getByText('模拟调试', { exact: true }).click()
   await work.getByRole('button', { name: '注入故障' }).click()
   await expect(work.locator('.band .state')).toHaveText('故障告警')
@@ -212,7 +199,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     method: 'POST',
     body: { id: 'e2e-focus', name: 'E2E 聚焦布局', gridTemplate: 'single', slots: [{ containerId: 'scene-s0' }] },
   }), 200, '新建正式布局')
-  await request(path + '/modules', 'PUT', {
+  await request('/twin/api/meta-models/' + metaId + '/modules', 'PUT', {
     expectModules: [],
     modules: [{ moduleKey: 'blade', name: '叶轮网格', revision: 1, meshNodeIds: [] }],
   })

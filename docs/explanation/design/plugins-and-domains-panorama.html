@@ -369,7 +369,7 @@
       <span class="badge">dsh-tunnel-view · 架构全景（插件、服务与业务域依赖）</span>
       <h1>插件、服务与业务域依赖全景图</h1>
       <p class="subtitle">
-        与 <code>non-plugin-modules-panorama.html</code>（服务端 L0～L2 + 前端/视口底座）和 <code>scripts-and-testing-panorama.html</code>（脚本与测试体系）配套，补齐整个仓库 2 个 npm 包、17 个 DSH 插件、17+4 份公共契约、25 个 Cordis 服务、15 个 L3 业务域 + 2 个 L4 组合入口、33 张 PostgreSQL 独立表与 10 条 BroadcastChannel / 3 条 SSE 的依赖全景。点击拓扑节点或依赖矩阵单元格可查看精确契约、服务名与离线降级语义。
+        与 <code>non-plugin-modules-panorama.html</code>（服务端 L0～L2 + 前端/视口底座）和 <code>scripts-and-testing-panorama.html</code>（脚本与测试体系）配套，补齐整个仓库 2 个 npm 包、19 个 DSH 插件、公开与内部契约、Cordis 服务、L3 业务域与 L4 组合入口、PostgreSQL 独立表、BroadcastChannel 和 SSE 的依赖全景。点击拓扑节点或依赖矩阵单元格可查看精确契约、服务名与离线降级语义。
       </p>
       <div class="kpis" id="kpi-strip"></div>
     </header>
@@ -378,7 +378,7 @@
     <section class="card">
       <div class="card-head">
         <h2>一、全仓插件与业务域协作拓扑</h2>
-        <span class="hint">点击左侧任意插件或渲染包节点查看详情；L3 同层 15 个业务域严禁横向导入，跨插件仅经 L1 契约与 Cordis 服务协作</span>
+        <span class="hint">点击左侧任意插件或渲染包节点查看详情；L3 同层业务域严禁横向导入，跨插件仅经 L1 契约与 Cordis 服务协作</span>
       </div>
       <div class="split-grid">
         <div class="svg-wrap">
@@ -462,25 +462,28 @@
               <text x="610" y="312" font-size="9.5" fill="#6d28d9">rebuild-slot · 双源</text>
             </g>
 
-            <!-- L3 设备实时联动域（ADR 0005：1 核心 + 2 驱动源） -->
             <rect x="14" y="342" width="732" height="74" rx="8" fill="#ecfdf5" stroke="#6ee7b7" />
-            <text x="26" y="359" font-size="11" font-weight="700" fill="#047857">L3 实时设备联动域（ADR 0005：核心运行时 + 可插拔驱动源；贡献视口动画槽位与业务详情卡片）</text>
-            <g class="node-btn" data-plugin="device-linkage">
-              <rect class="node-frame" x="26" y="366" width="268" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.7" />
-              <text x="36" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-linkage · 设备联动</text>
-              <text x="36" y="398" font-size="9.5" fill="#047857">tunnelDeviceDrivers · 槽位贡献 · 业务卡片 · SSE</text>
-            </g>
-            <g class="node-btn" data-plugin="device-simulator">
-              <rect class="node-frame" x="308" y="366" width="206" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.5" />
-              <text x="318" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-simulator · 设备模拟源</text>
-              <text x="318" y="398" font-size="9.5" fill="#047857">注册 simulator 驱动 · ds_sources</text>
+            <text x="26" y="359" font-size="11" font-weight="700" fill="#047857">L3 设备源、物理驱动与业务联动（ADR 0006）</text>
+            <g class="node-btn" data-plugin="data-sources">
+              <rect class="node-frame" x="26" y="366" width="169" height="42" rx="6" fill="#fff" stroke="#059669" />
+              <text x="34" y="383" font-size="11.5" font-weight="700" fill="#065f46">data-sources</text>
+              <text x="34" y="398" font-size="9.5" fill="#047857">统一台账、目录与采集会话</text>
             </g>
             <g class="node-btn" data-plugin="device-gateway">
-              <rect class="node-frame" x="528" y="366" width="206" height="42" rx="6" fill="#fff" stroke="#059669" stroke-width="1.5" />
-              <text x="538" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-gateway · 平台网关</text>
-              <text x="538" y="398" font-size="9.5" fill="#047857">注册 gateway 驱动 · HTTP/SSE · dg_sources</text>
+              <rect class="node-frame" x="204" y="366" width="169" height="42" rx="6" fill="#fff" stroke="#059669" />
+              <text x="212" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-gateway</text>
+              <text x="212" y="398" font-size="9.5" fill="#047857">网关协议与执行回执</text>
             </g>
-
+            <g class="node-btn" data-plugin="device-simulator">
+              <rect class="node-frame" x="382" y="366" width="169" height="42" rx="6" fill="#fff" stroke="#059669" />
+              <text x="390" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-simulator</text>
+              <text x="390" y="398" font-size="9.5" fill="#047857">自由物理点位与现场演练</text>
+            </g>
+            <g class="node-btn" data-plugin="device-linkage">
+              <rect class="node-frame" x="560" y="366" width="169" height="42" rx="6" fill="#fff" stroke="#059669" />
+              <text x="568" y="383" font-size="11.5" font-weight="700" fill="#065f46">device-linkage</text>
+              <text x="568" y="398" font-size="9.5" fill="#047857">业务配对、归约与动作</text>
+            </g>
             <!-- L3 其他可选域 + 独立渲染包 -->
             <rect x="14" y="426" width="504" height="74" rx="8" fill="#fffbeb" stroke="#fcd34d" />
             <text x="26" y="443" font-size="11" font-weight="700" fill="#92400e">L3 平行验证沙箱、会话治理与枚举主数据（单例可选插件）</text>
@@ -511,7 +514,7 @@
 
             <!-- L2 根作用域六张登记表 + L1/L0 底座 -->
             <rect x="14" y="510" width="732" height="90" rx="8" fill="#f0f9ff" stroke="#7dd3fc" />
-            <text x="26" y="528" font-size="11" font-weight="700" fill="#0369a1">L2 根作用域六张跨插件登记表 + L1 公开契约（17+4）+ L0 纯领域（6）（详见 non-plugin-modules-panorama.html）</text>
+            <text x="26" y="528" font-size="11" font-weight="700" fill="#0369a1">L2 根作用域六张跨插件登记表 + L1 公开及内部契约+ L0 纯领域（8）（详见 non-plugin-modules-panorama.html）</text>
             <rect x="26" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
             <text x="34" y="552" font-size="10.2" font-weight="600" fill="#0c4a6e">tunnelWorkspaceShell（5 菜单组）</text>
             <rect x="264" y="536" width="228" height="24" rx="5" fill="#fff" stroke="#38bdf8" />
@@ -533,12 +536,12 @@
     <!-- 板块二：业务域依赖矩阵 -->
     <section class="card">
       <div class="card-head">
-        <h2>二、17 个 DSH 插件 × 业务域依赖矩阵（消费方 → 被依赖方）</h2>
+        <h2>二、19 个 DSH 插件 × 业务域依赖矩阵（消费方 → 被依赖方）</h2>
         <span class="hint">行 = 消费方插件，列 = 被依赖插件 / 外部宿主 / L2 根登记表；悬停高亮行列，点击有标记的单元格或行首查看详细契约与离线降级行为</span>
       </div>
       <div class="toolbar" id="matrix-filters">
         <button class="tab-btn active" data-mode="all">全部关系（插件 + 宿主 + 根登记表）</button>
-        <button class="tab-btn" data-mode="plugins">仅 17×17 插件间业务依赖</button>
+        <button class="tab-btn" data-mode="plugins">仅 19×19 插件间业务依赖</button>
         <button class="tab-btn" data-mode="container">容器级装配与大屏槽位链</button>
         <button class="tab-btn" data-mode="device">实时设备联动与业务卡片链</button>
         <button class="tab-btn" data-mode="guards">反向守卫、订阅回流与组合互斥</button>
@@ -590,9 +593,9 @@
       </div>
       <div class="toolbar" id="inventory-tabs">
         <button class="tab-btn active" data-tab="all">全部</button>
-        <button class="tab-btn" data-tab="plugins">17 个 DSH 插件</button>
-        <button class="tab-btn" data-tab="contracts">17+4 公共契约</button>
-        <button class="tab-btn" data-tab="services">25 个 Cordis 服务</button>
+        <button class="tab-btn" data-tab="plugins">19 个 DSH 插件</button>
+        <button class="tab-btn" data-tab="contracts">公开及内部契约</button>
+        <button class="tab-btn" data-tab="services">Cordis 服务</button>
         <button class="tab-btn" data-tab="layers">L3 15 域 + L4 模块</button>
         <button class="tab-btn" data-tab="storage">存储库表（33 PG 表）</button>
         <button class="tab-btn" data-tab="comms">通信总线（10 BC · 3 SSE · 工具）</button>
@@ -642,7 +645,7 @@
   {
     "schemaVersion": 1,
     "packages": [
-      { "name": "dsh-tunnel-view", "version": "0.4.0", "pluginCount": 17, "contractCount": 17, "defaultBundle": ["core", "image-adjustments", "viewport-interaction", "plugin-manager", "storage-profiles", "dictionaries", "device-linkage", "device-gateway"] },
+      { "name": "dsh-tunnel-view", "version": "0.4.0", "pluginCount": 18, "contractCount": 18, "defaultBundle": ["core", "image-adjustments", "viewport-interaction", "plugin-manager", "storage-profiles", "dictionaries", "data-sources", "device-linkage", "device-gateway"] },
       { "name": "dsh-seedthree-renderer", "version": "1.2.0", "pluginCount": 1, "contractCount": 1, "defaultBundle": ["seedthree-renderer"] }
     ],
     "plugins": [
@@ -752,10 +755,16 @@
         "summary": "维护 SMAA 抗锯齿与 Bloom 辉光画质实例，通过容器插槽与热更新向正式视口供数。"
       },
       {
+        "id":"data-sources", "name":"设备数据源", "entry":"dsh-tunnel-view/data-sources", "runtimeName":"dsh-tunnel-data-sources", "layer":"可选", "multiInstance":false,
+        "required":["webServer"], "optional":[], "services":["tunnelDataSources","tunnelDeviceDrivers"], "registries":["tunnelPluginDetails"], "guards":["引用贡献与在途命令"],
+        "pages":["/twin/data-sources"], "api":["/twin/api/data-sources"], "storage":"src_instances / src_devices / src_points", "channels":["SSE"], "l3Domains":["L3:dataSources"],
+        "summary":"统一台账、目录投影与物理采集会话。"
+      },
+      {
         "id": "device-linkage", "name": "设备联动", "entry": "dsh-tunnel-view/device-linkage", "runtimeName": "dsh-tunnel-device-linkage",
         "layer": "可选", "multiInstance": false,
-        "required": ["webServer"], "optional": ["tunnelEngineeringBusiness", "tunnelEngineeringObjects", "tunnelSceneAssets", "tunnelFormalContainerDirectory"],
-        "services": ["tunnelDeviceDrivers"],
+        "required": ["webServer"], "optional": ["tunnelDataSources","tunnelEngineeringBusiness", "tunnelEngineeringObjects", "tunnelSceneAssets", "tunnelFormalContainerDirectory"],
+        "services": [],
         "registries": ["tunnelWorkspaceShell", "tunnelPluginDetails", "tunnelSceneSlotContributors (hot-update · modelExtension)", "tunnelBusinessDetailContributions (物理实时状态卡片)"],
         "guards": ["engineeringBusiness.subscribe (业务变更自动重校验设备绑定)"],
         "pages": ["/twin/device-linkage"], "api": ["/twin/api/device-runtime"],
@@ -767,21 +776,21 @@
       {
         "id": "device-simulator", "name": "设备模拟源", "entry": "dsh-tunnel-view/device-simulator", "runtimeName": "dsh-tunnel-device-simulator",
         "layer": "可选", "multiInstance": false,
-        "required": ["webServer"], "optional": ["tunnelDeviceDrivers"],
+        "required": ["webServer"], "optional": ["tunnelDataSources"],
         "services": [],
-        "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 simulator 驱动工厂"],
-        "pages": [], "api": ["/twin/api/device-simulator"],
+        "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDataSources 注册 simulator 驱动工厂"],
+        "pages": ["/twin/device-simulator"], "api": ["/twin/api/device-simulator"],
         "storage": "SQLite / PG tunnel_view.ds_sources (经 L2 revision-table)",
         "channels": [],
         "l3Domains": ["L3:deviceSimulator"],
-        "summary": "维护模拟设备种子与回执延迟策略，在设备联动上线时注册 simulator 驱动，用于离线联调与回归验证。"
+        "summary": "维护模拟设备种子与回执延迟策略，在数据源服务上线时注册 simulator 驱动，用于离线联调与回归验证。"
       },
       {
         "id": "device-gateway", "name": "平台网关", "entry": "dsh-tunnel-view/device-gateway", "runtimeName": "dsh-tunnel-device-gateway",
         "layer": "可选", "multiInstance": false,
-        "required": ["webServer"], "optional": ["tunnelDeviceDrivers"],
+        "required": ["webServer"], "optional": ["tunnelDataSources"],
         "services": [],
-        "registries": ["tunnelPluginDetails (脱敏凭据配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 gateway 驱动工厂"],
+        "registries": ["tunnelPluginDetails (脱敏凭据配置面板)"], "guards": ["向 tunnelDataSources 注册 gateway 驱动工厂"],
         "pages": [], "api": ["/twin/api/device-gateway"],
         "storage": "SQLite / PG tunnel_view.dg_sources (经 L2 revision-table)",
         "channels": [],
@@ -850,7 +859,7 @@
         "storage": "无持久化库（读取 Cordis 根注册表实时状态）",
         "channels": ["BC tunnel-scene-contributors (启停后通知大屏)"],
         "l3Domains": ["L3:pluginManager"],
-        "summary": "查看全仓 18 个插件的 Cordis 运行状态、架构双图、配置面板与诊断，执行串行热启停与依赖影响确认。"
+        "summary": "查看全仓 19 个插件的 Cordis 运行状态、架构双图、配置面板与诊断，执行串行热启停与依赖影响确认。"
       },
       {
         "id": "storage-profiles", "name": "数据源管理", "entry": "dsh-tunnel-view/storage-profiles", "runtimeName": "dsh-tunnel-storage-profiles",
@@ -888,6 +897,8 @@
       { "id": "reg:businessDetail", "short": "业务卡片", "name": "tunnelBusinessDetailContributions", "group": "registry" }
     ],
     "dependencyEdges": [
+      {"from":"data-sources","to":"host:webServer","kind":"required","service":"webServer","contract":"src/web-resource.ts","detail":"源管理与原始采集 API"},
+      {"from":"device-linkage","to":"data-sources","kind":"optional","service":"tunnelDataSources","contract":"src/data-sources-contract.ts","detail":"业务配对、采集消费及引用贡献"},
       { "from": "core", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册线路 4 页、/twin/api/lines 等 8 组受保护接口与里程标定写接口。" },
       { "from": "core", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记主工作台首页（primary）与「线路工程」菜单分组。" },
       { "from": "core", "to": "legacy-bundle", "kind": "exclusive", "service": "claimAssembly", "contract": "src/legacy-bundle-plugin.ts", "detail": "同作用域与 legacy-bundle 双向互斥，避免重复挂载组合子插件。" },
@@ -952,17 +963,19 @@
       { "from": "device-linkage", "to": "assets", "kind": "optional", "service": "tunnelEngineeringBusiness / Objects / SceneAssets", "contract": "src/engineering-objects-contract.ts", "detail": "读取业务实例、摆放与元模型模块快照，用于校验设备绑定、确认动作角色与生成 3D 动作计划。" },
       { "from": "device-linkage", "to": "assets", "kind": "guard", "service": "tunnelEngineeringBusiness.subscribe", "contract": "src/engineering-objects-contract.ts", "detail": "订阅业务实例与摆放变更，自动重算设备绑定有效性并推送 SSE 刷新。" },
       { "from": "device-linkage", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "按布局/容器与代次解析场景成员摆放 ID（readMembers），限定 scene 视图 SSE 推送范围。" },
+      { "from": "data-sources", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "在资源管理登记源台账与物理目录浏览器。" },
+      { "from": "device-simulator", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "在场景运维登记物理 I/O 模拟台。" },
       { "from": "device-linkage", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「设备联动」工作台页面（/twin/device-linkage）。" },
       { "from": "device-linkage", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "经 device-plugin-support 登记运行诊断（超时、活跃流数与事件日志）。" },
       { "from": "device-linkage", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记设备联动槽位贡献者（hot-update，频道 tunnel-device-linkage，附 modelExtension 视口动作扩展与 SSE 地址）。" },
       { "from": "device-linkage", "to": "reg:businessDetail", "kind": "registry", "service": "tunnelBusinessDetailContributions", "contract": "src/business-detail-contract.ts", "detail": "向装配管理业务详情页贡献「物理实时状态」卡片（端点、来源、质量与深链）。" },
 
       { "from": "device-simulator", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-simulator 模拟源管理接口与配置面板模块。" },
-      { "from": "device-simulator", "to": "device-linkage", "kind": "guard", "service": "tunnelDeviceDrivers", "contract": "src/device-runtime-contract.ts", "detail": "向设备联动注册 simulator 驱动工厂；变更源配置时经 changeSource 串行切换会话；联动离线时独立保存模拟源。" },
+      { "from": "device-simulator", "to": "data-sources", "kind": "optional", "service": "tunnelDataSources", "contract": "src/data-sources-contract.ts", "detail": "向统一源服务注册 simulator 驱动。prepareRemoval 在台账删除前归档并清理本地定义，提交失败时恢复原修订。独立模拟台按同库台账、本地标记、旧源的顺序恢复。" },
       { "from": "device-simulator", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记模拟源配置面板 /twin/device-simulator/assets/config-panel.js 与诊断。" },
 
       { "from": "device-gateway", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册 /twin/api/device-gateway 网关源管理接口与配置面板模块。" },
-      { "from": "device-gateway", "to": "device-linkage", "kind": "guard", "service": "tunnelDeviceDrivers", "contract": "src/device-runtime-contract.ts", "detail": "向设备联动注册 gateway 驱动工厂，对接外部认证 HTTP+SSE 平台网关；联动离线时独立保存网关配置。" },
+      { "from": "device-gateway", "to": "data-sources", "kind": "optional", "service": "tunnelDataSources", "contract": "src/data-sources-contract.ts", "detail": "向统一源服务注册 gateway 驱动工厂，对接外部认证 HTTP+SSE 平台网关；联动离线时独立保存网关配置。" },
       { "from": "device-gateway", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "登记网关脱敏配置面板 /twin/device-gateway/assets/config-panel.js 与诊断。" },
 
       { "from": "viewport-interaction", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册交互实例/绑定/候选/遥测 API 以及面板与拾取视口扩展模块。" },
@@ -1039,6 +1052,7 @@
       { "export": "dsh-tunnel-view/workspace-shell-contract", "source": "src/workspace-shell-contract.ts", "services": ["tunnelWorkspaceShell"], "note": "微内核工作台 5 菜单分组与壳层渲染协议" },
       { "export": "dsh-tunnel-view/plugin-detail-contract", "source": "src/plugin-detail-contract.ts", "services": ["tunnelPluginDetails"], "note": "插件详情四 Tab 提供方与动态配置面板协议" },
       { "export": "dsh-tunnel-view/business-detail-contract", "source": "src/business-detail-contract.ts", "services": ["tunnelBusinessDetailContributions"], "note": "装配管理业务详情页扩展状态卡片贡献协议" },
+      { "export": "dsh-tunnel-view/data-sources-contract", "source":"src/data-sources-contract.ts", "services":["tunnelDataSources"], "note":"物理驱动与统一源服务" },
       { "export": "dsh-tunnel-view/device-runtime-contract", "source": "src/device-runtime-contract.ts", "services": ["tunnelDeviceDrivers"], "note": "实时设备驱动工厂、逻辑设备/端点/绑定/角色映射与命令回执契约" },
       { "export": "dsh-tunnel-view/scene-assets-contract", "source": "src/scene-assets-contract.ts", "services": ["tunnelSceneAssets"], "note": "空间目录、摆放解析、模块快照与发布模型清单契约" },
       { "export": "dsh-tunnel-view/engineering-objects-contract", "source": "src/engineering-objects-contract.ts", "services": ["tunnelEngineeringObjects", "tunnelEngineeringBusiness"], "note": "工程对象层级、Assembly 成员、装配分组与业务实例契约" },
@@ -1078,7 +1092,8 @@
       { "name": "tunnelSceneEnvironment", "kind": "业务服务", "provider": "environment", "note": "环境解析、音频与反向引用守卫" },
       { "name": "tunnelTerrain", "kind": "业务服务", "provider": "terrain", "note": "地形容器解析、发布清单与删除守卫" },
       { "name": "tunnelImageAdjustments", "kind": "业务服务", "provider": "image-adjustments", "note": "画质 SMAA/Bloom 只读快照" },
-      { "name": "tunnelDeviceDrivers", "kind": "业务服务", "provider": "device-linkage", "note": "设备驱动工厂注册与源配置串行切换服务" },
+      { "name":"tunnelDataSources", "kind":"业务服务", "provider":"data-sources", "note":"物理目录、原始样本、指令与绑定引用" },
+      { "name": "tunnelDeviceDrivers", "kind": "业务服务", "provider": "data-sources", "note": "统一源服务的兼容入口，支持驱动注册、源配置串行切换和端点引用查询" },
       { "name": "tunnelViewportInteraction", "kind": "业务服务", "provider": "viewport-interaction", "note": "拾取/聚焦策略只读快照" },
       { "name": "tunnelSceneVegetation", "kind": "业务服务", "provider": "vegetation", "note": "按模型版本或容器代次解析植被绑定" },
       { "name": "tunnelDialogueWorkbench", "kind": "业务服务", "provider": "dialogue-workbench", "note": "会话用例、回归集与运行证据" },
@@ -1109,7 +1124,8 @@
         "src/device-linkage-plugin.ts", "src/device-linkage/store.ts", "src/device-linkage/runtime.ts",
         "src/device-linkage/commands.ts", "src/device-linkage/scene/plan.ts", "src/device-linkage/stream.ts"
       ],
-      "L3:deviceSimulator": ["src/device-simulator-plugin.ts", "src/device-simulator-engine.ts"],
+      "L3:dataSources":["src/data-sources-plugin.ts","src/data-sources/store.ts"],
+      "L3:deviceSimulator": ["src/device-simulator-plugin.ts", "src/device-simulator-engine.ts","src/device-simulator-definitions.ts"],
       "L3:deviceGateway": ["src/device-gateway-plugin.ts"],
       "L3:viewportInteraction": ["src/viewport-interaction-plugin.ts", "src/viewport-interaction-store.ts", "src/viewport-interaction-detail-diagrams.ts"],
       "L3:vegetation": [
@@ -1130,8 +1146,9 @@
       { "domain": "environment", "driver": "SQLite / PostgreSQL", "tables": ["environment_instances", "environment_container_bindings", "environment_binding_versions", "environment_binding_directory", "environment_migrations", "environment_stage_sources", "environment_pending_formal"], "note": "PG 咨询锁 (20261202, 88) + 离线舞台来源登记" },
       { "domain": "terrain", "driver": "SQLite+本地 / PG+MinIO", "tables": ["terrain_models", "terrain_versions", "terrain_instances", "terrain_container_bindings"], "note": "对象键 terrain/<uuid>.glb" },
       { "domain": "image-adjustments", "driver": "SQLite / PostgreSQL", "tables": ["image_adjustment_instances", "image_adjustment_container_bindings", "image_adjustment_revision"], "note": "复用 L2 plugin-instance-store" },
+      { "domain":"data-sources", "driver":"SQLite / PostgreSQL", "tables":["src_instances","src_devices","src_points"], "note":"源身份、目录投影与退役修订" },
       { "domain": "device-linkage", "driver": "SQLite / PostgreSQL", "tables": ["dl_devices", "dl_endpoints", "dl_bindings", "dl_role_maps"], "note": "复用 L2 revision-table，启用态业务/设备唯一局部索引" },
-      { "domain": "device-simulator", "driver": "SQLite / PostgreSQL", "tables": ["ds_sources"], "note": "复用 L2 revision-table，保存模拟场景与回执策略" },
+      { "domain": "device-simulator", "driver": "SQLite / PostgreSQL", "tables": ["sim_devices","sim_points","sim_seed_imports","ds_sources"], "note": "复用 L2 revision-table，保存模拟场景与回执策略" },
       { "domain": "device-gateway", "driver": "SQLite / PostgreSQL", "tables": ["dg_sources"], "note": "复用 L2 revision-table，保存网关地址与凭据引用名" },
       { "domain": "viewport-interaction", "driver": "SQLite / PostgreSQL", "tables": ["viewport_interaction_instances", "viewport_interaction_container_bindings", "viewport_interaction_revision"], "note": "复用 L2 plugin-instance-store + 内存遥测" },
       { "domain": "vegetation", "driver": "SQLite / PostgreSQL", "tables": ["vegetation_presets", "vegetation_instances", "vegetation_models", "vegetation_instance_mesh_bindings", "vegetation_container_bindings", "vegetation_directory"], "note": "6 张规范化表，preset 外键 ON DELETE RESTRICT" },
@@ -1238,7 +1255,7 @@
       'dialogue-workbench': 'dialogue', 'dictionaries': 'dict', 'plugin-manager': 'pm', 'seedthree-renderer': 'seed3',
     }
     const containerIds = new Set(['formal-scene', 'environment', 'terrain', 'image-adjustments', 'viewport-interaction', 'vegetation', 'seedthree-renderer', 'assets', 'device-linkage'])
-    const deviceIds = new Set(['device-linkage', 'device-simulator', 'device-gateway', 'assets', 'formal-scene'])
+    const deviceIds = new Set(['data-sources','device-linkage', 'device-simulator', 'device-gateway', 'assets', 'formal-scene'])
 
     let matrixMode = 'all'
     let selectedPair = null

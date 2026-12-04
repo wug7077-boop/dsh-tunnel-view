@@ -28,6 +28,9 @@ export function mountSourcePanel(container, { signal }, kind) {
   }
   const title = sim ? '模拟源配置' : '网关源配置'
   el('h3', title)
+  const nav = el('p', '')
+  el('a', '数据源管理 ↗', nav).href = '/twin/data-sources'
+  if (sim) el('a', '　设备模拟台 ↗', nav).href = '/twin/device-simulator'
   const list = field(root, '选择数据源', 'select')
   const form = el('form', ''),
     grid = el('div', '', form)
@@ -140,7 +143,7 @@ export function mountSourcePanel(container, { signal }, kind) {
       el('li', row.deviceId + ' · ' + row.profileKey + ' · ' + (row.online ? '在线' : '离线'), ul)
     const hint = el(
       'p',
-      '说明：此处注册仅在当前运行内存中临时生效；保存上方数据源配置或重启服务后将按「设备种子 JSON」恢复。',
+      '手工注册的设备与点位会保存到设备模拟台，重启后可继续演练。',
       physical,
     )
     hint.className = 'muted'

@@ -581,10 +581,12 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ## 装配设备实时联动
 
-`device-linkage` 管理物理逻辑设备、端点、绑定、角色映射及设备执行回执。生产 Profile 启用 `device-gateway`，开发环境可独立启用 `device-simulator`。三个插件各自仅依赖宿主 webServer。设备使用同源受保护接口，写请求采用 JSON，配置首次写入用 `expectRevision: 0`，更新和删除携带当前修订，冲突返回 409。
+`device-linkage` 管理物理逻辑设备、端点、绑定、角色映射及设备执行回执。生产 Profile 启用 `device-gateway`，开发环境可独立启用 `device-simulator`。四个插件均只要求宿主 webServer。独立启用 `data-sources` 后，两个驱动共享源台账和采集会话。设备使用同源受保护接口，写请求采用 JSON，配置首次写入用 `expectRevision: 0`，更新和删除携带当前修订，冲突返回 409。
 
 | 路径 | 约定 |
 | --- | --- |
+| `/twin/api/data-sources/{drivers,sources,devices,points,snapshot,stream}` | GET 查驱动、源、设备、点位、原始快照及 SSE。目录按 driverKind、sourceId 筛选，点位再按 externalDeviceKey 筛选。PUT/DELETE sources 执行源修订 CAS |
+| `/twin/api/device-simulator/{point-definitions,scenarios,command-log,stream}` | 按 sourceId 查询及编辑自由点位，POST scenarios 演练，GET command-log 核对下行，GET stream 订阅现场值 |
 | `/twin/api/device-runtime/profiles` | GET 读取风机与车道指示器的逻辑点名和动作 |
 | `/twin/api/device-runtime/{devices,endpoints,bindings,role-maps}` | GET 列表，PUT 保存完整行，DELETE 传入 id、expectRevision。绑定可按 businessId、placementId 筛选 |
 | `/twin/api/device-runtime/role-maps/confirm` | POST 提交 id、expectRevision、人工预览的 sha256 与 moduleRevision |
@@ -598,11 +600,15 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 网关使用 Bearer 鉴权，GET `{baseUrl}/events?sessionEpoch=…&externalDeviceKey=…` 接收 SSE。点位事件携带 type=points、会话地址、seq、ts、online 和 points，独立设备执行事件携带 type=deviceExecutionReceipt、会话地址、commandId 和布尔 success。POST `{baseUrl}/commands` 返回 202 和 JSON 对象（commandId、gatewayAcceptance）。受理后按原 commandId 等待设备回执，超时与断连禁止自动重发。过期判定按必需测点的本地单调接收时间，SSE 心跳不刷新点位。
 
-六张修订表在本地 SQLite 或 PostgreSQL 的 tunnel_view 模式中独立持久化。遥测、指令串行锁与执行记录位于进程内存。同一运行期内，相同 clientRequestId 和载荷的重试返回原执行记录。幂等键在命令进入终态后至少保留 5 分钟，晚到回执更新终态时重新计时。每个运行期最多同时保留 1024 条命令记录；满额且没有可淘汰的终态时，新命令返回 503。正式场景读取元模型模块与当前发布版本，按角色继承和单台参数覆写解析动作。每个布局共用一条实时流，风机按带符号 rad/s 积分，车道指示器按正反面四灯面矩阵显示。
+台账、目录、模拟定义与业务绑定在本地 SQLite 或 PostgreSQL 的 tunnel_view 模式中独立持久化。遥测、指令串行锁与执行记录位于进程内存。同一运行期内，相同 clientRequestId 和载荷的重试返回原执行记录。幂等键在命令进入终态后至少保留 5 分钟，晚到回执更新终态时重新计时。每个运行期最多同时保留 1024 条命令记录；满额且没有可淘汰的终态时，新命令返回 503。正式场景读取元模型模块与当前发布版本，按角色继承和单台参数覆写解析动作。每个布局共用一条实时流，风机按带符号 rad/s 积分，车道指示器按正反面四灯面矩阵显示。
 
-从早期试验库升级时，可以保留旧库作核对。旧绑定只有业务实例、物理编号、点名和网格规则。实施人员需按当前装配确认预期摆放及类型，在新台账建立逻辑设备和端点，再在已发布模型上复核角色。旧库中的标识本身不足以确定应启用哪一个网关或模拟端点。
+从上一版升级时，先备份各插件 SQLite 文件或 PostgreSQL schema。新台账按驱动和源 ID 迁入 dg_sources、ds_sources 的配置与修订。模拟设备种子只导入一次。绑定的配对配置依旧端点展开，角色与命令映射保留，运行值从新会话采集。[升级与恢复](.scratch/data-sources-and-device-simulator/spec.md#4178-升级与恢复)
+
+从更早的试验库升级时，可以保留旧库作核对。旧绑定只有业务实例、物理编号、点名和网格规则。实施人员需按当前装配确认预期摆放及类型，在新台账建立逻辑设备和端点，再在已发布模型上复核角色。旧库中的标识本身不足以确定应启用哪一个网关或模拟端点。
 
 ### 设备联动工作台
 
-在「插件管理 → 设备模拟源 / 平台网关 → 插件配置项」维护来源。打开「场景运维 → 设备联动」选择装配实例，建立逻辑设备和端点，保存绑定。工作台可按线路、来源与运行诊断筛选，支持 `/twin/device-linkage?businessId=…` 直达。控制按钮显示受理和设备回执，结果未知时不会自动重发。切源受在途保护，修订冲突可重读核对草稿。
+在「资源管理 → 数据源管理」新增模拟源或平台网关源，查看设备、原始点位、实时值和绑定引用。网关换 origin 须重填凭据引用。模拟源可直接打开「场景运维 → 设备模拟台」，新建空白设备或从模板初始化，添加点位并拨动现场输出。
+
+在「场景运维 → 设备联动」选择装配实例，建立逻辑设备和活动端点。展开自由配对表，从物理目录下拉选择点位，可配置数值缩放、枚举转换及状态必需项，再按需绑定旋转、可见性或故障高亮。保存后可在联动工作台查看所有监测点。生产部署可单独卸载模拟器。
 「资源管理 → 装配管理」在人工状态下展示可见时每五秒更新的物理实时卡；设备联动离线或未绑定时自动隐藏。原型与实包的对照方法见 [实包验收](e2e/README.md)。

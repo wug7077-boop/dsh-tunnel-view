@@ -310,7 +310,7 @@
           <text x="798" y="172" font-size="12.5" font-weight="700" fill="#115e59">数据导出与迁移工具（scripts/tools/）</text>
           <text x="798" y="192" font-size="11" fill="#134e4a">snapshot:export → 线路快照导出</text>
           <text x="798" y="211" font-size="11" fill="#134e4a">vegetation:export → 植被导出（随包发布）</text>
-          <text x="798" y="230" font-size="11" fill="#134e4a">migrate-legacy-storage · verify-storage-objects</text>
+          <text x="798" y="230" font-size="11" fill="#134e4a">migrate-legacy-storage · provision-device-tables · verify-storage-objects</text>
           <text x="798" y="250" font-size="10.2" fill="#0f766e">全部脚本须从仓库根目录调用，内部按 ../.. 取根</text>
         </svg>
       </div>
@@ -436,6 +436,7 @@
           "export-vegetation-vocabulary.mjs",
           "export-vegetation.mjs",
           "migrate-legacy-storage.mjs",
+          "provision-device-tables.mjs",
           "verify-storage-objects.mjs"
         ]
       },
@@ -567,6 +568,7 @@
       "vegetation-vocabulary.test.js",
       "vegetation.test.js",
       "device-runtime.test.js",
+      "data-sources.test.js",
       "device-viewport.test.js",
       "viewport-core.test.js",
       "terrain.test.js",
@@ -589,6 +591,7 @@
       { "file": "12-dictionaries.spec.mjs", "scope": "数据字典独立装配维护与内置保护、与资产联动的类型候选、停用降级与恢复、三尺寸原型对照" },
       { "file": "13-viewport-interaction.spec.mjs", "scope": "视口交互详情、无地形及远距刚性位移下的拾取与聚焦、工具打断、停用回退、配置热更新及调试" },
       { "file": "14-terrain.spec.mjs", "scope": "地形一键启停、两阶段上传与历史版本、容器绑定、双源植被删除守卫、远距位移、大屏重载与恢复自动取景、双尺寸原型对照" },
+      { "file": "17-physical-workbenches.spec.mjs", "scope": "物理工作台三尺寸原型对照、网关与模拟 I/O、自由点位和动作配对、实时展示、停卸与引用" },
       { "file": "16-device-runtime.spec.mjs", "scope": "三尺寸工作台与装配卡、源配置和插件生命周期、设备执行回执、短语义 SSE、旋转和原画布热降级" },
       { "file": "15-mileage-calibration.spec.mjs", "scope": "里程标定试算、保存、冲突、恢复快照、重启持久化与双尺寸原型对照" }
     ],

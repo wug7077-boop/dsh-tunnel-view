@@ -83,6 +83,14 @@
       "types": "./dist/business-detail-contract.d.ts",
       "default": "./dist/business-detail-contract.js"
     },
+    "./data-sources": {
+      "types": "./dist/data-sources-plugin.d.ts",
+      "default": "./dist/data-sources-plugin.js"
+    },
+    "./data-sources-contract": {
+      "types": "./dist/data-sources-contract.d.ts",
+      "default": "./dist/data-sources-contract.js"
+    },
     "./device-runtime-contract": {
       "types": "./dist/device-runtime-contract.d.ts",
       "default": "./dist/device-runtime-contract.js"
@@ -146,6 +154,7 @@
   },
   "files": [
     "dist",
+    "scripts/tools/provision-device-tables.mjs",
     "!dist/web/seedthree-viewport.js",
     "!dist/web/config-panel.*",
     "!dist/web/viewport-extension.js",

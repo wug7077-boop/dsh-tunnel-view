@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { PointConfigurationError } from './physical-points.js'
 import { HttpDomainError } from './domain-error.js'
 import { registerProtectedHandler, allowOrigin } from './web-resource.js'
 import type { PluginDiagnosticEvent, PluginDetailJson } from './plugin-detail-contract.js'
@@ -15,7 +16,12 @@ export function storageFor(plugin: string, config: { stateFile?: string; storage
       join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'data', plugin + '.sqlite'),
   }
 }
-export function diagnostics(ctx: Context, pluginId: string, values: () => PluginDetailJson | Promise<PluginDetailJson>, panelModuleUrl?: string) {
+export function diagnostics(
+  ctx: Context,
+  pluginId: string,
+  values: () => PluginDetailJson | Promise<PluginDetailJson>,
+  panelModuleUrl?: string,
+) {
   const events: PluginDiagnosticEvent[] = []
   ctx.effect(() =>
     ensurePluginDetailRegistry(ctx).register({
@@ -58,14 +64,54 @@ export function deviceRoutes(ctx: Context, base: string, route: Route) {
           if (data !== streaming) json(req.method === 'POST' && path === '/commands' ? 202 : 200, data, 'ok')
         } catch (err) {
           if (res.headersSent || res.destroyed) return void res.end()
-          json(
-            err instanceof HttpDomainError ? err.status : 500,
-            null,
-            err instanceof HttpDomainError ? err.message : '请求失败。',
-          )
+          const domain = err instanceof HttpDomainError || err instanceof PointConfigurationError
+          json(domain ? err.status : 500, null, domain ? err.message : '请求失败。')
         }
       },
       'prefix',
     ),
   )
+}
+
+/** Scope each raw stream to its request. Drain normal large frames, disconnect clients that fall behind. */
+export function rawStream(res: ServerResponse) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+  const limit = 1024 * 1024
+  const queued: string[] = []
+  let bytes = 0
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  function write(frame: string) {
+    if (res.write(frame)) return
+    timeout = setTimeout(() => res.destroy(), 10000)
+    timeout.unref()
+    res.once('drain', drain)
+  }
+  function drain() {
+    clearTimeout(timeout)
+    timeout = undefined
+    while (!timeout && queued.length && !res.destroyed) {
+      const frame = queued.shift()!
+      bytes -= Buffer.byteLength(frame)
+      write(frame)
+    }
+  }
+  res.once('close', () => {
+    clearTimeout(timeout)
+    queued.length = 0
+    res.off('drain', drain)
+  })
+  return (type: string, value: unknown) => {
+    if (res.destroyed || res.writableEnded) return
+    const frame = 'event: ' + type + '\ndata: ' + JSON.stringify(value) + '\n\n'
+    const size = Buffer.byteLength(frame)
+    if (size + bytes + res.writableLength > limit || queued.length >= 512) {
+      res.destroy()
+      return
+    }
+    if (!timeout) write(frame)
+    else {
+      queued.push(frame)
+      bytes += size
+    }
+  }
 }

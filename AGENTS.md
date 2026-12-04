@@ -22,7 +22,7 @@
 | 技术债与恢复条件 | [TECH_DEBT.md](docs/other/TECH_DEBT.md) |
 | 脚本目录、运行位置与路径约定 | [脚本目录索引](scripts/README.md) |
 | 非插件模块全景图（服务端底座 + 前端/3D 视口） | [非插件模块全景图](docs/explanation/design/non-plugin-modules-panorama.html) |
-| 插件、服务与业务域依赖全景图（17 插件 + 依赖矩阵 + 契约/服务/库表） | [插件、服务与业务域依赖全景图](docs/explanation/design/plugins-and-domains-panorama.html) |
+| 插件、服务与业务域依赖全景图（19 插件 + 依赖矩阵 + 契约/服务/库表） | [插件、服务与业务域依赖全景图](docs/explanation/design/plugins-and-domains-panorama.html) |
 | 脚本与测试体系全景图（`scripts/` + `test/` + `e2e/`） | [脚本与测试体系全景图](docs/explanation/design/scripts-and-testing-panorama.html) |
 
 ## 现行约束

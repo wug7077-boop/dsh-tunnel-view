@@ -12,11 +12,24 @@ export const deviceProfiles = {
   },
 } as const
 export const stateLabels: Record<string, string> = {
-  running_forward: '正转运行', running_reverse: '反转运行', stopped: '已停机', fault: '故障告警',
-  offline: '离线', stale: '数据过期', 'invalid-input': '输入无效', green_arrow: '正向通行', forward: '正向通行',
-  reverse: '反向通行', red_cross: '双面禁行', prohibited: '双面禁行', off: '已关闭',
+  running_forward: '正转运行',
+  running_reverse: '反转运行',
+  stopped: '已停机',
+  fault: '故障告警',
+  offline: '离线',
+  stale: '数据过期',
+  'invalid-input': '输入无效',
+  green_arrow: '正向通行',
+  forward: '正向通行',
+  reverse: '反向通行',
+  red_cross: '双面禁行',
+  prohibited: '双面禁行',
+  off: '已关闭',
 }
-export type ProfileKey = keyof typeof deviceProfiles
+export type ProfileKey = string
+export function deviceTemplate(profile: string) {
+  return Object.hasOwn(deviceProfiles, profile) ? deviceProfiles[profile as keyof typeof deviceProfiles] : undefined
+}
 export type PointValue = string | number | boolean
 export interface Point {
   value: PointValue
@@ -47,7 +60,7 @@ export function reduceDevice(
   staleMs = 15000,
 ) {
   const get = (key: string) => sample?.points[mappings[key] ?? key]
-  const fields = Object.entries(deviceProfiles[profile].points)
+  const fields = Object.entries(deviceTemplate(profile)?.points ?? {})
   const invalid = fields.some(([key, schema]) => {
     const point = get(key)
     return !point || !['good', 'stale'].includes(point.quality) || !validValue(schema, point.value)
@@ -63,7 +76,7 @@ export function reduceDevice(
   })
   let state: string
   if (!sample?.online) state = 'offline'
-  else if (sample.profileKey !== profile || invalid) state = 'invalid-input'
+  else if (!deviceTemplate(profile) || sample.profileKey !== profile || invalid) state = 'invalid-input'
   else if (expired) state = 'stale'
   else if (get('fault')!.value) state = 'fault'
   else if (profile === 'lane_indicator') state = String(get('mode')!.value)

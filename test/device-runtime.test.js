@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -15,8 +18,10 @@ import { commandBook } from '../dist/device-linkage/commands.js'
 import { createStreams } from '../dist/device-linkage/stream.js'
 import { EventEmitter } from 'node:events'
 import { SimulatedDeviceAdapter } from '../dist/device-simulator-engine.js'
+import { simulatorDefinitions } from '../dist/device-simulator-definitions.js'
 import { Context } from '@deepseek-ai/cordis'
 import * as plugin from 'dsh-tunnel-view/device-linkage'
+import * as dataSources from 'dsh-tunnel-view/data-sources'
 import * as simulator from 'dsh-tunnel-view/device-simulator'
 import * as gateway from 'dsh-tunnel-view/device-gateway'
 import { reduceDevice } from 'dsh-tunnel-view/device-runtime-contract'
@@ -188,11 +193,12 @@ async function fixture(t, options = {}) {
     return fiber
   }
   const sources = await install(simulator, { tickMs: 0 })
-  const bridge = await install(gateway, {
+  const bridge = !options.simulatorOnly && await install(gateway, {
     resolveSecret: (ref) => (ref === 'secret-id' ? 'test-token' : undefined),
     baseDelayMs: 20,
   })
-  const core = await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
+  const sourceCore = !options.simulatorOnly && await install(dataSources, options.ledgerFile ? { stateFile: options.ledgerFile } : {})
+  const core = !options.simulatorOnly && await install(plugin, { staleMs: options.ttl ?? 10000, commandTimeoutMs: options.timeout ?? 1000 })
   async function api(path, method = 'GET', body, status = 200, headers = {}) {
     const response = await fetch(origin + path, {
       method,
@@ -225,6 +231,7 @@ async function fixture(t, options = {}) {
   }
   return {
     api,
+    install,
     origin,
     instance,
     source,
@@ -235,6 +242,7 @@ async function fixture(t, options = {}) {
     detail,
     ctx,
     core,
+    sourceCore,
     bridge,
     sources,
     routes,
@@ -529,11 +537,11 @@ for (const backend of ['SQLite', 'PostgreSQL'])
       await other.api(sourcePath, 'PUT', { ...masked, expectRevision: 2, secretRef: 'rotated' })
       assert.equal((await f.api(sourcePath, 'PUT', { ...masked, expectRevision: 3 })).revision, 4)
       if (pg) {
-        const { rows } = await pg.database.query('SELECT secret_ref FROM tunnel_view.dg_sources WHERE id=$1', [maskedId])
+        const { rows } = await pg.database.query('SELECT secret_ref FROM tunnel_view.src_instances WHERE source_id=$1', [maskedId])
         assert.equal(rows[0].secret_ref, 'rotated')
       } else {
         const db = new DatabaseSync(config.stateFile, { readOnly: true })
-        try { assert.equal(db.prepare('SELECT secret_ref FROM dg_sources WHERE id=?').get(maskedId).secret_ref, 'rotated') }
+        try { assert.equal(db.prepare('SELECT secret_ref FROM src_instances WHERE source_id=?').get(maskedId).secret_ref, 'rotated') }
         finally { db.close() }
       }
       await f.api(sourcePath, 'DELETE', { id: maskedId, expectRevision: 4 })
@@ -541,7 +549,7 @@ for (const backend of ['SQLite', 'PostgreSQL'])
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate', deviceId: 'D2' }, 409)
       await f.api(base + '/bindings', 'PUT', { ...binding, id: 'duplicate' }, 409)
       await f.api(base + '/devices', 'DELETE', { id: 'D', expectRevision: 2 }, 409)
-      const names = ['dg_sources', 'dl_bindings', 'dl_devices', 'dl_endpoints', 'dl_role_maps', 'ds_sources']
+      const names = ['dg_sources', 'dl_bindings', 'dl_devices', 'dl_endpoints', 'dl_role_maps', 'ds_sources','sim_devices','sim_points','sim_seed_imports','src_devices','src_instances','src_points']
       if (pg)
         assert.deepEqual(
           (
@@ -911,4 +919,1380 @@ test('异常装配保留台账行，重复刷新只查询仍绑定的摆放', as
     assert.deepEqual(entries.map(row => row.path), ['摆放0', '有效摆放'])
   }
   assert.deepEqual(reads, [1, 1])
+})
+
+test('统一源目录、四类现场 I/O、绑定引用与用户自定义监测动作', async (t) => {
+  const f = await fixture(t)
+  const sourceApi = '/twin/api/data-sources'
+  const source = { driverKind: 'simulator', sourceId: 'S', name: '物理模拟', enabled: true, expectRevision: 0 }
+  await f.api(sourceApi + '/sources', 'PUT', source)
+  await f.api(sim + '/devices', 'PUT', { sourceId: 'S', deviceId: 'F', name: '空白 PLC', expectRevision: 0 })
+  const address = { driverKind: 'simulator', sourceId: 'S', externalDeviceKey: 'F' }
+  const defs = [
+    { pointKey: 'co', type: 'number', initialValue: 10, unit: 'ppm', fluctuation: { min: 0, max: 20, step: 1 } },
+    { pointKey: 'alarm', type: 'boolean', initialValue: false },
+    { pointKey: 'mode', type: 'enum', enumValues: ['on', 'off'], initialValue: 'off' },
+    { pointKey: 'note', type: 'string', initialValue: '检修', access: 'rw' },
+  ]
+  for (const p of defs) await f.api(sim + '/point-definitions', 'PUT', { ...address, ...p, expectRevision: 0 })
+  const service = f.ctx.get('tunnelDataSources')
+  const catalog = () => f.api(sourceApi + '/points?' + new URLSearchParams(address))
+  assert.equal((await catalog()).length, 4)
+  assert.equal(service.snapshot().length, 1)
+  await assert.rejects(service.writePoint({ ...address, pointKey: 'co' }, 11), { status: 403 })
+  await service.writePoint({ ...address, pointKey: 'note' }, '巡检')
+  await f.api(sim + '/points', 'POST', { ...address, pointKey: 'co', value: 21 })
+  const pointBindings = [
+    {
+      key: 'coPpm',
+      label: '浓度',
+      unit: 'ppm',
+      type: 'number',
+      physicalKey: 'co',
+      map: { kind: 'scale', factor: 2, offset: 1 },
+    },
+    { key: 'alarm', type: 'boolean', physicalKey: 'alarm' },
+  ]
+  for (const [route, row] of [
+    ['devices', { ...device, profileKey: '' }],
+    ['endpoints', endpoint],
+    ['bindings', { ...binding, pointBindings, actionBindings: [] }],
+  ])
+    await f.api(base + '/' + route, 'PUT', row)
+  const state = await f.detail()
+  assert.equal(state.state, 'online')
+  assert.deepEqual(state.actions, [])
+  assert.equal(state.fields[0].value, 43)
+  await f.api(base+'/endpoints','PUT',{...endpoint,expectRevision:1,externalDeviceKey:'unknown'},400)
+  assert.equal((await f.api(base+'/endpoints'))[0].revision,1)
+  const card = (await f.api('/twin/api/business-detail-contributions?businessId=I'))[0]
+  assert.equal(card.fields.find((p) => p.label === '浓度').value, '43 ppm')
+  assert.equal((await catalog()).find((p) => p.pointKey === 'co').references[0].businessId, 'I')
+  const stream = await events(f.origin + base + '/stream?view=detail&bindingId=B')
+  t.after(stream.close)
+  await stream.next('snapshot')
+  await f.api(sim + '/points', 'POST', { ...address, points: { co: 31, alarm: true } })
+  assert.equal((await stream.next('patch')).states[0].fields[0].value, 63)
+  stream.close()
+  await f.api(sim + '/point-definitions', 'DELETE', { ...address, pointKey: 'co', expectRevision: 1 }, 409)
+  await f.api(sourceApi + '/sources', 'DELETE', { ...source, expectRevision: 1 }, 409)
+  for (const mode of ['emergency_smoke', 'batch_fault', 'batch_offline', 'normal']) {
+    const [sample] = await f.api(sim + '/scenarios', 'POST', { sourceId: 'S', mode })
+    if (mode === 'batch_fault') assert.equal(sample.points.co.quality, 'bad')
+    if (mode === 'batch_offline') assert.equal(sample.online, false)
+    if (mode === 'emergency_smoke') assert.equal(sample.points.co.value, 150)
+    if (mode === 'normal') assert.equal(sample.points.co.value, 10)
+  }
+  await f.core.dispose()
+  assert.equal((await catalog())[0].referencesAvailable, false)
+  assert.equal(service.snapshot().length, 1)
+  await f.api(sim + '/devices', 'DELETE', { ...address, expectRevision: 1 }, 409)
+  await f.sources.dispose()
+  assert.deepEqual(
+    service.listDrivers().map((d) => d.kind),
+    ['gateway'],
+  )
+  assert.equal((await catalog()).length, 4)
+  await f.api(sourceApi + '/sources', 'PUT', { ...source, expectRevision: 1 }, 503)
+})
+
+test('生产网关配置及原始采集独立于模拟器与联动生命周期', async (t) => {
+  const f = await fixture(t, { bare: true })
+  await f.sources.dispose()
+  await f.core.dispose()
+  const core = f.ctx.get('tunnelDataSources')
+  assert.deepEqual(
+    core.listDrivers().map((d) => d.kind),
+    ['gateway'],
+  )
+  const g = await f.api('/twin/api/data-sources/sources', 'PUT', {
+    driverKind: 'gateway',
+    sourceId: 'physical',
+    name: '现场',
+    enabled: true,
+    expectRevision: 0,
+    driverConfig: {
+      baseUrl: 'https://test.invalid',
+      devices: [
+        {
+          externalDeviceKey: 'PLC',
+          name: '现场设备',
+          points: [{ pointKey: 'V', type: 'number', access: 'ro', unit: 'V' }],
+        },
+      ],
+    },
+    secretRef: 'unused',
+  })
+  assert.equal(g.secretRef, '••••')
+  assert.equal(core.snapshot().length, 1)
+  assert.equal((await core.listDevices('gateway', 'physical'))[0].referencesAvailable, false)
+  assert.equal(
+    (await core.listPoints({ driverKind: 'gateway', sourceId: 'physical', externalDeviceKey: 'PLC' }))[0].unit,
+    'V',
+  )
+  assert.throws(() => core.register('gateway', { open: () => assert.fail('重复采集') }))
+  assert.equal(core.snapshot().length, 1)
+  await f.bridge.dispose()
+  assert.equal(core.snapshot().length, 0)
+  assert.equal((await core.listDevices('gateway', 'physical'))[0].driverAvailable, false)
+})
+
+test('现场数值波动、读写类型约束与延迟回执日志', async (t) => {
+  let clock = 0
+  const engine = new SimulatedDeviceAdapter(() => clock)
+  engine.configure(
+    {
+      externalDeviceKey: 'PLC',
+      name: 'PLC',
+      points: [
+        {
+          pointKey: 'co',
+          type: 'number',
+          initialValue: 0,
+          access: 'ro',
+          unit: 'ppm',
+          fluctuation: { min: 0, max: 2, step: 1 },
+        },
+      ],
+    },
+    true,
+  )
+  for (const value of [1, 2, 0]) {
+    clock++
+    engine.tick()
+    assert.equal(engine.list()[0].points.co.value, value)
+  }
+  const f = await fixture(t)
+  await f.seed()
+  await f.api(sim + '/sources', 'PUT', {
+    ...f.source,
+    expectRevision: 1,
+    scenario: { ...f.source.scenario, receipt: 'delayed', delayMs: 100 },
+  })
+  const sent = await f.api(
+    base + '/commands',
+    'POST',
+    { bindingId: 'B', clientRequestId: 'delayed', fingerprint: (await f.detail()).fingerprint, action: 'stop' },
+    202,
+  )
+  await until(
+    () => f.api(sent.queryUrl),
+    (row) => row.status === 'executed',
+  )
+  const logs = await f.api(sim + '/command-log?sourceId=S')
+  assert.deepEqual(
+    logs.filter((r) => r.commandId === sent.commandId).map((r) => r.phase),
+    ['received', 'accepted', 'success'],
+  )
+  const redirect = await fetch(f.origin + '/twin/device-runtime?businessId=I', { redirect: 'manual' })
+  assert.equal(redirect.status, 302)
+  assert.equal(redirect.headers.get('location'), '/twin/device-linkage?businessId=I')
+  await f.sourceCore.dispose()
+  assert.equal((await f.detail()).state, 'offline')
+  await f.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', points: { rpm: 90 } })
+  await f.api(
+    base + '/commands',
+    'POST',
+    { bindingId: 'B', clientRequestId: 'offline', fingerprint: (await f.detail()).fingerprint, action: 'stop' },
+    409,
+  )
+})
+
+test('SQLite 旧绑定原位转换一次并保留端点、角色和行修订', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'binding-upgrade-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'domains.db') }
+  const original = await fixture(t, { storage })
+  await original.seed()
+  await original.ctx.fiber.dispose()
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec('ALTER TABLE dl_bindings DROP COLUMN pairing_json')
+  } finally {
+    db.close()
+  }
+  let first
+  for (let pass = 0; pass < 2; pass++) {
+    const next = await fixture(t, { storage })
+    const [row] = await next.api(base + '/bindings')
+    assert.equal(row.revision, 1)
+    assert.equal(row.activeEndpointId, 'E')
+    assert.ok(row.pointBindings.some((p) => p.key === 'rpm' && p.requiredForState))
+    assert.ok(row.actionBindings.some((a) => a.action === 'rotate'))
+    assert.equal((await next.api(base + '/role-maps'))[0].revision, 1)
+    if (pass) assert.deepEqual(row, first)
+    first = row
+    await next.ctx.fiber.dispose()
+  }
+})
+
+test(
+  'ADR 0005 旧库经管理员幂等预配后由 DML 账号首次迁移，保留种子质量且全程零 DDL',
+  { skip: !databaseUrl },
+  async (t) => {
+    const pg = await postgresFixture(t)
+    // These are the six deployed ADR 0005 tables, prior to any source or simulator schema.
+    await pg.database.query(`
+    CREATE SCHEMA tunnel_view;
+    SET search_path=tunnel_view;
+    CREATE TABLE dg_sources (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,base_url TEXT NOT NULL,secret_ref TEXT NOT NULL);
+    CREATE TABLE ds_sources (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,scenario_json TEXT NOT NULL);
+    CREATE TABLE dl_devices (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,profile_key TEXT NOT NULL,enabled INTEGER NOT NULL);
+    CREATE TABLE dl_endpoints (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,device_id TEXT NOT NULL REFERENCES dl_devices(id),driver_kind TEXT NOT NULL,source_instance_id TEXT NOT NULL,external_device_key TEXT NOT NULL,point_map_json TEXT NOT NULL,command_map_json TEXT NOT NULL,UNIQUE(id,device_id),UNIQUE(driver_kind,source_instance_id,external_device_key));
+    CREATE TABLE dl_bindings (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,business_id TEXT NOT NULL,expected_placement_id INTEGER NOT NULL,expected_type_key TEXT NOT NULL,device_id TEXT NOT NULL,active_endpoint_id TEXT NOT NULL,role_overrides_json TEXT NOT NULL,enabled INTEGER NOT NULL,FOREIGN KEY(active_endpoint_id,device_id) REFERENCES dl_endpoints(id,device_id));
+    CREATE UNIQUE INDEX dl_binding_business ON dl_bindings(business_id) WHERE enabled=1;
+    CREATE UNIQUE INDEX dl_binding_device ON dl_bindings(device_id) WHERE enabled=1;
+    CREATE TABLE dl_role_maps (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,meta_model_id INTEGER NOT NULL,action_preset TEXT NOT NULL,role_key TEXT NOT NULL,module_key TEXT NOT NULL,confirmed_model_sha TEXT NOT NULL,confirmed_module_revision INTEGER NOT NULL,UNIQUE(meta_model_id,action_preset,role_key));
+    INSERT INTO dl_devices VALUES ('D',3,'风机','jet_fan',1);
+    INSERT INTO dl_endpoints VALUES ('E',4,'D','simulator','S','F','{}','{}');
+    INSERT INTO dl_bindings VALUES ('B',5,'I',7,'meta-model:1','D','E','{}',1);
+    INSERT INTO dl_role_maps VALUES ('R',2,1,'jet_fan','rotor','blades','published',1);
+    INSERT INTO dg_sources VALUES ('S',7,'旧网关',0,'https://gateway.invalid','secret-id');
+  `)
+    const points = {
+      running: { value: true, quality: 'good' },
+      rpm: { value: 55, quality: 'bad' },
+      fault: { value: false, quality: 'stale' },
+    }
+    await pg.database.query('INSERT INTO tunnel_view.ds_sources VALUES ($1,8,$2,1,$3)', [
+      'S',
+      '旧模拟',
+      JSON.stringify({ devices: [{ id: 'F', profileKey: 'jet_fan', points }] }),
+    ])
+    const storage = await pg.runtimeConfig()
+    const role = new URL(JSON.parse(await readFile(storage.storageConfigFile)).databaseUrl).username
+    const { sourceStore } = await import('../dist/data-sources/store.js')
+    const { simulatorDefinitions } = await import('../dist/device-simulator-definitions.js')
+    const { openRevisionTables } = await import('../dist/revision-table.js')
+    const { linkageTables } = await import('../dist/device-linkage/store.js')
+    for (const [open, missing] of [
+      [() => sourceStore(storage), 'src_instances'],
+      [() => simulatorDefinitions(storage), 'sim_seed_imports'],
+      [() => openRevisionTables(storage, linkageTables), 'dl_bindings.pairing_json'],
+    ])
+      await assert.rejects(
+        open(),
+        (e) =>
+          e.message.includes(missing) &&
+          e.message.includes('scripts/tools/provision-device-tables.mjs') &&
+          e.cause?.code === '42501',
+      )
+    const run = promisify(execFile)
+    await pg.database.query('CREATE TABLE tunnel_view.unrelated (id INTEGER)')
+    const args = [
+      'scripts/tools/provision-device-tables.mjs',
+      '--storage-config',
+      pg.config.storageConfigFile,
+      '--runtime-role',
+      role,
+    ]
+    for (let i = 0; i < 2; i++) {
+      const { stdout, stderr } = await run(process.execPath, args)
+      assert.doesNotMatch(stdout + stderr, /postgres(?:ql)?:\/\//)
+    }
+    const rights = (
+      await pg.database.query(
+        "SELECT has_schema_privilege($1,'tunnel_view','CREATE') AS ddl, has_table_privilege($1,'tunnel_view.unrelated','SELECT') AS unrelated, has_table_privilege($1,'tunnel_view.sim_points','DELETE') AS dml",
+        [role],
+      )
+    ).rows[0]
+    assert.deepEqual(rights, { ddl: false, unrelated: false, dml: true })
+    await pg.database
+      .query(`CREATE FUNCTION public.fail_runtime_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN IF current_user = '${role}' THEN RAISE EXCEPTION 'unexpected runtime DDL'; END IF; END $$;
+    CREATE EVENT TRIGGER runtime_guard ON ddl_command_start EXECUTE FUNCTION public.fail_runtime_ddl()`)
+    for (let pass = 0; pass < 2; pass++) {
+      const f = await fixture(t, { storage })
+      const [bound] = await f.api(base + '/bindings')
+      assert.equal(bound.revision, 5)
+      assert.equal(bound.activeEndpointId, 'E')
+      assert.ok(bound.pointBindings.some((p) => p.key === 'rpm' && p.requiredForState))
+      assert.equal((await f.api(base + '/role-maps'))[0].revision, 2)
+      const fan = (await f.api(sim + '/devices?sourceId=S')).find((row) => row.deviceId === 'F')
+      assert.equal(fan.points.rpm.value, 55)
+      for (const [k, p] of Object.entries(points)) assert.equal(fan.points[k].quality, p.quality)
+      assert.equal((await f.api(gw + '/sources'))[0].revision, 7)
+      if (!pass)
+        await f.api(sim + '/devices', 'PUT', {
+          sourceId: 'S',
+          externalDeviceKey: 'new',
+          name: 'new',
+          expectRevision: 0,
+        })
+      assert.equal((await f.api(sim + '/devices?sourceId=S')).length, 2)
+      await f.ctx.fiber.dispose()
+    }
+  },
+)
+
+test('兼容编辑器回传完整绑定修改角色时保留模板归约及风机反转投影', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const [saved] = await f.api(base + '/bindings')
+  await f.api(base + '/bindings', 'PUT', {
+    ...saved, expectRevision: saved.revision, roleOverrides: { rotor: { pivot: [0, 0, 0], axis: [0, 0, 1] } },
+  })
+  const row = await f.detail()
+  assert.equal(row.legacy, true)
+  assert.equal(row.plan.frozen, false)
+  const sent = await f.api(base + '/commands', 'POST', {
+    bindingId: 'B', clientRequestId: 'reverse-projection', fingerprint: row.fingerprint, action: 'reverse', rpm: 36,
+  }, 202)
+  await until(() => f.api(sent.queryUrl), r => r.status === 'executed')
+  const scene = await f.api(base + '/snapshot?view=scene&containerId=c&generation=g1')
+  assert.equal(scene.states[0].state, 'running_reverse')
+  assert.ok(scene.states[0].visual.radPerSec < 0)
+})
+
+test('注册导入在源锁内重读配置，后续源的并发更新、删除不会回退', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources'),
+    seen = new Map()
+  const entered = Promise.withResolvers(),
+    resume = Promise.withResolvers()
+  const adapter = {
+    normalize: () => ({ driverConfig: {}, secretRef: '' }),
+    async configure(row, removed) {
+      if (row.id === 'A') {
+        entered.resolve()
+        await resume.promise
+      }
+      if (removed) seen.delete(row.id)
+      else seen.set(row.id, [row.revision, row.enabled])
+    },
+  }
+  const off = service.register('racing', {
+    adapter,
+    open() {
+      throw Error('no physical devices')
+    },
+  })
+  t.after(off)
+  const rows = ['A', 'B', 'C'].map((id) => ({ id, revision: 1, enabled: true, name: id }))
+  const importing = service.importSources('racing', rows)
+  await entered.promise
+  try {
+    await service.mutateSource('racing', { ...rows[1], enabled: false, expectRevision: 1 })
+    await service.mutateSource('racing', { id: 'C', expectRevision: 1 }, true)
+  } finally {
+    resume.resolve()
+  }
+  await importing
+  assert.deepEqual(seen.get('B'), [2, false])
+  assert.equal(seen.has('C'), false)
+  assert.deepEqual(
+    (await service.listSources('racing')).map((s) => [s.id, s.revision]),
+    [
+      ['A', 1],
+      ['B', 2],
+    ],
+  )
+})
+
+test('按物理设备互斥命令和写点，执行回执或写入完成后释放', async (t) => {
+  const f = await fixture(t),
+    service = f.ctx.get('tunnelDataSources')
+  const emitters = new Map(),
+    sends = [],
+    writes = []
+  const paused = Promise.withResolvers(),
+    resume = Promise.withResolvers()
+  const off = service.register('bench', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () =>
+      ['A', 'B'].map((externalDeviceKey) => ({
+        externalDeviceKey,
+        name: externalDeviceKey,
+        points: [{ pointKey: 'v', type: 'number', name: 'v', unit: '', access: 'rw' }],
+      })),
+    open(address, emit) {
+      const tag = { sessionEpoch: address.sessionEpoch, externalDeviceKey: address.externalDeviceKey }
+      emitters.set(address.externalDeviceKey, (id) => emit({ ...tag, type: 'receipt', commandId: id, success: true }))
+      emit({ ...tag, type: 'connected' })
+      return {
+        async send(c) {
+          sends.push(c.commandId)
+          return { accepted: true }
+        },
+        async writePoint(k, v) {
+          writes.push([address.externalDeviceKey, v])
+          if (v === 3) {
+            paused.resolve()
+            await resume.promise
+          }
+        },
+        close() {},
+      }
+    },
+  })
+  t.after(off)
+  await service.mutateSource('bench', { id: 'src', name: 'src', enabled: true, expectRevision: 0 })
+  const [a, b] = service
+    .snapshot()
+    .filter((s) => s.driverKind === 'bench')
+    .map((s) => ({ ...s, pointKey: 'v' }))
+  const command = (addr, id) => service.sendCommand(addr, { ...addr, commandId: id, action: 'go' })
+  await command(a, 'cmd')
+  await assert.rejects(service.writePoint(a, 1), { status: 409 })
+  await service.writePoint(b, 2)
+  emitters.get('A')('unrelated')
+  await assert.rejects(command(a, 'again'), { status: 409 })
+  emitters.get('A')('cmd')
+  const writing = service.writePoint(a, 3)
+  await paused.promise
+  try {
+    await assert.rejects(command(a, 'blocked'), { status: 409 })
+    await assert.rejects(service.writePoint(a, 4), { status: 409 })
+    await command(b, 'other')
+  } finally {
+    resume.resolve()
+  }
+  await writing
+  await command(a, 'after')
+  assert.deepEqual(writes, [
+    ['B', 2],
+    ['A', 3],
+  ])
+  assert.deepEqual(sends, ['cmd', 'other', 'after'])
+})
+
+test('显式角色没有已确认模块时冻结，名称命中网格也不投影', () => {
+  const housing = { meshPath: 'HousingMesh', gltfNodeIndex: 4, gltfMeshIndex: 0, primitiveIndex: 1 }
+  const published = { ...model.published, primitives: [...model.published.primitives, housing] }
+  const empty = resolvePlan('', { ...model, published, modules: [] }, [], {}, ['housing'])
+  assert.equal(empty.frozen, true)
+  assert.match(empty.diagnostics.housing, /确认/)
+  assert.deepEqual(empty.roles.housing, [])
+  const mixed = resolvePlan('', { ...model, published }, [mapping], {}, ['rotor', 'housing'])
+  assert.equal(mixed.diagnostics.rotor, undefined)
+  assert.deepEqual(mixed.roles.rotor, ['Fan/Rotor'])
+  assert.deepEqual(mixed.roles.housing, [])
+})
+
+test('删除模拟源持久清理定义和种子标记，所有按源接口与重启均无法复活', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-remove-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'devices.sqlite') }
+  const f = await fixture(t, { storage })
+  await f.api(sim + '/sources', 'PUT', f.source)
+  await f.api(sim + '/point-definitions', 'PUT', {
+    sourceId: 'S',
+    deviceId: 'F',
+    pointKey: 'x',
+    type: 'number',
+    access: 'rw',
+    initialValue: 1,
+    expectRevision: 0,
+  })
+  await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 })
+  for (const [path, method] of [
+    ['devices', 'GET'],
+    ['devices', 'PUT'],
+    ['point-definitions', 'GET'],
+    ['points', 'POST'],
+    ['scenarios', 'POST'],
+    ['command-log', 'GET'],
+    ['command-log', 'POST'],
+    ['stream', 'GET'],
+  ])
+    await f.api(sim + '/' + path + '?sourceId=S', method, method === 'GET' ? undefined : { sourceId: 'S' }, 404)
+  await f.api(sim + '/sources', 'PUT', { ...f.source, expectRevision: 1 }, 404)
+  assert.deepEqual(await f.api('/twin/api/data-sources/devices?driverKind=simulator&sourceId=S'), [])
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    for (const table of ['sim_devices', 'sim_points', 'sim_seed_imports'])
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ' + table).get().n, 0)
+  } finally {
+    db.close()
+  }
+  await f.ctx.fiber.dispose()
+  const next = await fixture(t, { storage })
+  assert.deepEqual(await next.api(sim + '/sources'), [])
+  await next.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+  await next.sourceCore.dispose()
+  await next.api(sim + '/devices', 'PUT', { sourceId: 'S', deviceId: 'F', expectRevision: 0 }, 404)
+})
+
+test('浏览器原始点位同 epoch 断线、全量快照与归零序号立即收敛', async () => {
+  const { mergeRaw, rawSnapshot } = await import('../frontend/src/shared/physical/raw-state.ts')
+  const source = { driverKind: 'gateway', sourceId: 'g' }
+  const tag = { externalDeviceKey: 'a', sessionEpoch: 'epoch' }
+  const sample = (seq, value, online = true) => ({
+    ...tag,
+    type: 'points',
+    online,
+    seq,
+    ts: 50,
+    points: { v: { value, quality: 'good', ts: 50 } },
+  })
+  const initial = mergeRaw({}, source, sample(10, 8))
+  for (const offline of [{ ...tag, type: 'disconnected' }, sample(-1, 8, false), sample(11, 8, false)]) {
+    const down = mergeRaw(initial, source, offline)
+    assert.equal(down.a.seq, -1)
+    const up = mergeRaw(down, source, { ...tag, type: 'connected' })
+    const recovered = mergeRaw(up, source, sample(0, 27))
+    assert.equal(recovered.a.points.v.value, 27)
+    assert.equal(mergeRaw(recovered, source, sample(0, 12)), recovered)
+  }
+  assert.equal(mergeRaw(rawSnapshot([initial.a]), source, sample(0, 42)).a.points.v.value, 42)
+})
+
+test('联动已受理命令与统一写点共享物理设备锁，同源其他设备可继续写入', async (t) => {
+  const f = await fixture(t)
+  await f.seed()
+  await f.api(sim + '/sources', 'PUT', {
+    ...f.source,
+    expectRevision: 1,
+    scenario: { ...f.source.scenario, receipt: 'drop' },
+  })
+  await f.api(sim + '/devices', 'PUT', { sourceId: 'S', deviceId: 'peer', name: 'peer', expectRevision: 0 })
+  const address = (id) => ({ driverKind: 'simulator', sourceId: 'S', externalDeviceKey: id, pointKey: 'value' })
+  for (const id of ['F', 'peer'])
+    await f.api(sim + '/point-definitions', 'PUT', {
+      ...address(id),
+      type: 'number',
+      initialValue: 1,
+      access: 'rw',
+      expectRevision: 0,
+    })
+  const service = f.ctx.get('tunnelDataSources')
+  const command = await f.api(
+    base + '/commands',
+    'POST',
+    { bindingId: 'B', clientRequestId: 'mutex', fingerprint: (await f.detail()).fingerprint, action: 'stop' },
+    202,
+  )
+  await until(
+    () => f.api(command.queryUrl),
+    (r) => r.status === 'awaiting-execution',
+  )
+  await assert.rejects(service.writePoint(address('F'), 3), { status: 409 })
+  await service.writePoint(address('peer'), 4)
+  await f.api(sim + '/command-log', 'POST', { ...address('F'), commandId: command.commandId, success: true })
+  await until(
+    () => f.api(command.queryUrl),
+    (r) => r.status === 'executed',
+  )
+  await service.writePoint(address('F'), 3)
+})
+
+test('同一网关 Fiber 切换同修订台账后，采集和命令采用新地址与凭据', async (t) => {
+  const f = await fixture(t, { simulatorOnly: true })
+  const dir = await mkdtemp(join(tmpdir(), 'ledger-switch-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const { sourceStore } = await import('../dist/data-sources/store.js')
+  const calls = []
+  await f.install(gateway, {
+    resolveSecret: (ref) => ref,
+    async fetch(url, options) {
+      const { origin, pathname, searchParams } = new URL(url)
+      calls.push([origin, pathname, options.headers.Authorization])
+      if (pathname === '/commands') {
+        return Response.json(
+          { gatewayAcceptance: true, commandId: JSON.parse(options.body).commandId },
+          { status: 202 },
+        )
+      }
+      assert.equal(pathname, '/events')
+      const frame = {
+        ...Object.fromEntries(searchParams),
+        type: 'points',
+        online: true,
+        seq: 0,
+        ts: 1,
+        points: { origin: { value: origin, ts: 1, quality: 'good' } },
+      }
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'))
+            options.signal.addEventListener('abort', () => controller.close(), { once: true })
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+  })
+  for (const instance of ['a', 'b']) {
+    const stateFile = join(dir, instance + '.sqlite')
+    const store = await sourceStore({ stateFile })
+    const origin = 'https://' + instance + '.invalid'
+    const driverConfig = { baseUrl: origin, devices: [{ externalDeviceKey: 'D', name: 'D', points: [] }] }
+    try {
+      await store.save(
+        'gateway',
+        { id: 'S', name: 'S', enabled: true, expectRevision: 0 },
+        { normalize: () => ({ driverConfig, secretRef: instance }) },
+      )
+    } finally {
+      await store.close()
+    }
+    const ledger = await f.install(dataSources, { stateFile })
+    const service = f.ctx.get('tunnelDataSources')
+    const [row] = await service.listSources('gateway')
+    assert.equal(row.revision, 1)
+    const address = await until(
+      () => service.snapshot()[0],
+      (s) => s?.points.origin?.value === origin,
+    )
+    const ack = await service.sendCommand(address, {
+      ...address,
+      commandId: 'cmd-' + instance,
+      action: 'forward',
+    })
+    assert.equal(ack.accepted, true)
+    await ledger.dispose()
+  }
+  assert.deepEqual(
+    calls,
+    ['a', 'b'].flatMap((i) =>
+      ['/events', '/commands'].map((path) => ['https://' + i + '.invalid', path, 'Bearer ' + i]),
+    ),
+  )
+})
+
+test('独立模拟台冷启动恢复持久源与空源，删除的源独立和联合启动均不可访问', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-local-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'state.sqlite') }
+  const initial = await fixture(t, { storage })
+  await initial.api(sim + '/sources', 'PUT', initial.source)
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'empty', scenario: {} })
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'disabled', enabled: false })
+  await initial.api(sim + '/sources', 'PUT', { ...initial.source, id: 'gone' })
+  await initial.api(sim + '/sources', 'DELETE', { id: 'gone', expectRevision: 1 })
+  await initial.ctx.fiber.dispose()
+  for (const simulatorOnly of [true, false]) {
+    const next = await fixture(t, { storage, simulatorOnly })
+    const rows = await next.api(sim + '/sources')
+    assert.deepEqual(rows.map((s) => s.id).sort(), ['S', 'disabled', 'empty'])
+    assert.equal(rows.find((row) => row.id === 'disabled').enabled, false)
+    await next.api(sim + '/devices?sourceId=disabled', 'GET', undefined, 404)
+    const s = rows.find((row) => row.id === 'S')
+    assert.equal(s.name, initial.source.name)
+    assert.equal(s.revision, 1)
+    assert.equal(s.scenario.delayMs, initial.source.scenario.delayMs)
+    if (simulatorOnly) assert.equal(s.managed, false)
+    await next.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 88 })
+    const [d] = await next.api(sim + '/devices?sourceId=S')
+    assert.equal(d.points.rpm.value, 88)
+    assert.deepEqual(await next.api(sim + '/devices?sourceId=empty'), [])
+    await next.api(sim + '/devices?sourceId=gone', 'GET', undefined, 404)
+    await next.api(
+      sim + '/points',
+      'POST',
+      { sourceId: 'gone', deviceId: 'F', pointKey: 'rpm', value: 88 },
+      404,
+    )
+    await next.ctx.fiber.dispose()
+  }
+})
+
+test('公开命令自派发起限时十秒，迟到受理不会释放新命令锁', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  const gates = []
+  const off = service.register('hung', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open() {
+      return {
+        close() {},
+        send() {
+          const gate = Promise.withResolvers()
+          gates.push(gate)
+          return gate.promise
+        },
+      }
+    },
+  })
+  t.after(off)
+  const source = { id: 's', name: 's', enabled: true, expectRevision: 0 }
+  await service.mutateSource('hung', source)
+  const [address] = service.snapshot()
+  const send = (commandId) => service.sendCommand(address, { ...address, commandId, action: 'go' })
+  const disable = () => service.mutateSource('hung', { ...source, enabled: false, expectRevision: 1 })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const expired = assert.rejects(send('expired'), { status: 504 })
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(10001)
+  await expired
+  await assert.rejects(send('expired'), { status: 409, message: /commandId/ })
+  const newer = send('newer')
+  gates[0].resolve({ accepted: false })
+  await Promise.resolve()
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(9000)
+  gates[1].resolve({ accepted: true })
+  assert.deepEqual(await newer, { accepted: true })
+  await assert.rejects(disable(), { status: 409 })
+  t.mock.timers.tick(1001)
+  const finalTimeout = assert.rejects(send('final'), { status: 504 })
+  t.mock.timers.tick(10001)
+  await finalTimeout
+  const saved = await disable()
+  assert.equal(saved.enabled, false)
+})
+
+test('预配工具拒绝命令行连接串且错误不回显参数', async () => {
+  const fixtureUrl = 'postgresql://example:private-argv-value@example.invalid/example'
+  for (const args of [['--connection-string', fixtureUrl], ['--connection-string=' + fixtureUrl]]) {
+    await assert.rejects(
+      promisify(execFile)(process.execPath, ['scripts/tools/provision-device-tables.mjs', ...args]),
+      (error) => {
+        const output = error.stdout + error.stderr
+        assert.match(output, /--storage-config/)
+        assert.doesNotMatch(output, /private-argv-value|postgresql:\/\//)
+        return error.code === 1
+      },
+    )
+  }
+})
+
+test('schema 所有者无数据库 CREATE 仍可预配及修复两个缺失部分唯一索引', { skip: !databaseUrl }, async (t) => {
+  const pg = await postgresFixture(t)
+  const owner = pg.name + '_owner'
+  const password = randomBytes(16).toString('hex')
+  await pg.admin.query('CREATE ROLE ' + owner + " LOGIN PASSWORD '" + password + "'")
+  try {
+    await pg.database.query('CREATE SCHEMA tunnel_view AUTHORIZATION ' + owner)
+    const storage = await pg.runtimeConfig()
+    const runtime = new URL(JSON.parse(await readFile(storage.storageConfigFile)).databaseUrl).username
+    const url = new URL(JSON.parse(await readFile(pg.config.storageConfigFile)).databaseUrl)
+    url.username = owner
+    url.password = password
+    const env = { ...process.env, PG_CONNECTION_STRING: url.href }
+    delete env.DATABASE_URL
+    delete env.DSH_TUNNEL_STORAGE_CONFIG
+    const provision = () =>
+      promisify(execFile)(
+        process.execPath,
+        ['scripts/tools/provision-device-tables.mjs', '--runtime-role', runtime],
+        { env },
+      )
+    const sql = (query, params) => pg.database.query(query, params)
+    assert.equal(
+      (await sql("SELECT has_database_privilege($1,current_database(),'CREATE') AS allowed", [owner])).rows[0]
+        .allowed,
+      false,
+    )
+    await provision()
+    const indexes = ['dl_binding_business', 'dl_binding_device']
+    assert.equal(
+      (await sql("SELECT has_table_privilege($1,'tunnel_view.dl_bindings','INSERT') AS granted", [runtime]))
+        .rows[0].granted,
+      true,
+    )
+    await sql('DROP INDEX tunnel_view.dl_binding_business, tunnel_view.dl_binding_device')
+    const { openRevisionTables } = await import('../dist/revision-table.js')
+    const { linkageTables } = await import('../dist/device-linkage/store.js')
+    await assert.rejects(
+      openRevisionTables(storage, linkageTables),
+      (error) =>
+        indexes.every((i) => error.message.includes(i)) &&
+        error.message.includes('provision-device-tables.mjs') &&
+        error.cause?.code === '42501',
+    )
+    await provision()
+    const result = await sql(
+      "SELECT indexname FROM pg_indexes WHERE schemaname='tunnel_view' AND indexname=ANY($1) ORDER BY indexname",
+      [indexes],
+    )
+    assert.deepEqual(
+      result.rows.map((i) => i.indexname),
+      indexes,
+    )
+    const db = await openRevisionTables(storage, linkageTables)
+    try {
+      for (const suffix of ['1', '2']) {
+        await db.mutate('devices', { ...device, id: 'D' + suffix })
+        await db.mutate('endpoints', {
+          ...endpoint,
+          id: 'E' + suffix,
+          deviceId: 'D' + suffix,
+          externalDeviceKey: 'F' + suffix,
+        })
+      }
+      const insert = (id, businessId, n, enabled) =>
+        sql(
+          "INSERT INTO tunnel_view.dl_bindings(id,revision,business_id,expected_placement_id,expected_type_key,device_id,active_endpoint_id,role_overrides_json,enabled) VALUES ($1,1,$2,7,'meta-model:1',$3,$4,'{}',$5)",
+          [id, businessId, 'D' + n, 'E' + n, enabled],
+        )
+      await insert('B1', 'I', '1', 1)
+      await assert.rejects(insert('B2', 'I', '2', 1), { code: '23505', constraint: indexes[0] })
+      await assert.rejects(insert('B3', 'J', '1', 1), { code: '23505', constraint: indexes[1] })
+      await insert('B4', 'I', '1', 0)
+    } finally {
+      await db.close()
+    }
+  } finally {
+    await pg.database.query('REASSIGN OWNED BY ' + owner + ' TO CURRENT_USER')
+    await pg.database.query('DROP OWNED BY ' + owner)
+    await pg.admin.query('DROP ROLE ' + owner)
+  }
+})
+
+test('模拟源外部停用及恢复保持编辑中延迟，策略同时被修改时继续保留冲突', async () => {
+  const { reconcilePolicy } = await import('../frontend/src/admin/domains/device-simulator/policy-draft.ts')
+  const base = { receipt: 'success', delayMs: 50, acceptanceDelayMs: 0 }
+  const draft = { ...base, delayMs: 333 }
+  const paused = reconcilePolicy(
+    { revision: 1, base, draft },
+    { revision: 2, enabled: false, scenario: base },
+  )
+  assert.equal(paused.revision, 1)
+  assert.equal(paused.draft, draft)
+  const resumed = reconcilePolicy(paused, { revision: 3, enabled: true, scenario: base })
+  assert.equal(resumed.revision, 3)
+  assert.equal(resumed.draft, draft)
+  assert.equal(reconcilePolicy(paused, {
+    revision: 3, enabled: true, scenario: { ...base, gatewayAcceptance: false },
+  }).revision, 1)
+  const conflict = reconcilePolicy(paused, { revision: 4, enabled: true, scenario: { ...base, delayMs: 99 } })
+  assert.equal(conflict.revision, 1)
+  assert.equal(conflict.draft, draft)
+})
+
+test('删除事务中断：旧墓碑优先于存留种子和旧台账，独立模拟台重试清理', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-tombstone-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'shared.sqlite') }
+  const f = await fixture(t, { storage })
+  await f.api(sim + '/sources', 'PUT', f.source)
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_purge BEFORE DELETE ON sim_devices BEGIN SELECT RAISE(ABORT, 'purge interrupted'); END",
+    )
+    // A same-database delete is atomic, including the physical definitions.
+    await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 }, 500)
+    assert.equal((await f.api(sim + '/devices?sourceId=S')).length, 1)
+    assert.deepEqual(
+      { ...db.prepare("SELECT removed,revision FROM src_instances WHERE source_id='S'").get() },
+      { removed: 0, revision: 1 },
+    )
+    await f.ctx.fiber.dispose()
+    // An old deployment could already have committed the ledger tombstone but left local rows.
+    db.exec("UPDATE src_instances SET removed=1,revision=2 WHERE source_id='S'")
+    db.exec("UPDATE sim_seed_imports SET source_json='null'")
+    db.prepare('INSERT INTO ds_sources (id,name,enabled,revision,scenario_json) VALUES (?,?,1,1,?)').run(
+      'S',
+      '已被墓碑取代的旧源',
+      'obsolete scenario',
+    )
+    for (const blocked of [true, false]) {
+      if (!blocked) db.exec('DROP TRIGGER fail_purge')
+      const simOnly = await fixture(t, { storage, simulatorOnly: true })
+      assert.deepEqual(await simOnly.api(sim + '/sources'), [])
+      for (const path of ['devices', 'point-definitions', 'command-log', 'stream'])
+        await simOnly.api(sim + '/' + path + '?sourceId=S', 'GET', undefined, 404)
+      await simOnly.api(
+        sim + '/points',
+        'POST',
+        { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 7 },
+        404,
+      )
+      await simOnly.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 2 }, 404)
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sim_devices').get().n, blocked ? 1 : 0)
+      const pointCount = db.prepare('SELECT COUNT(*) AS n FROM sim_points').get().n
+      assert.equal(pointCount > 0, blocked)
+      await simOnly.ctx.fiber.dispose()
+    }
+    const combined = await fixture(t, { storage })
+    assert.deepEqual(await combined.api(sim + '/sources'), [])
+    await combined.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    await combined.ctx.fiber.dispose()
+  } finally {
+    db.close()
+  }
+})
+
+test('旧版无 source_json 的种子从同一 SQLite 数据库的统一台账恢复真实停用态', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-disabled-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'device-simulator.sqlite') }
+  const f = await fixture(t, { storage, simulatorOnly: true })
+  const ledger = await f.install(dataSources, storage)
+  await f.api(sim + '/sources', 'PUT', f.source)
+  await ledger.dispose()
+  await f.ctx.fiber.dispose()
+  const local = new DatabaseSync(storage.stateFile)
+  try {
+    local.exec('ALTER TABLE sim_seed_imports DROP COLUMN source_json')
+  } finally {
+    local.close()
+  }
+  const author = new DatabaseSync(storage.stateFile)
+  try {
+    author.exec("UPDATE src_instances SET enabled=0,revision=2 WHERE source_id='S'")
+  } finally {
+    author.close()
+  }
+  const solo = await fixture(t, { storage, simulatorOnly: true })
+  const [row] = await solo.api(sim + '/sources')
+  assert.equal(row.enabled, false)
+  assert.equal(row.revision, 2)
+  assert.equal(row.name, f.source.name)
+  await solo.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+  await solo.api(sim + '/points', 'POST', { sourceId: 'S', deviceId: 'F', pointKey: 'rpm', value: 9 }, 404)
+})
+
+test('仅有 ADR 0005 ds_sources 的库独立冷启恢复旧种子及停用源，两次冷启零重复', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-legacy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'legacy.sqlite') }
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec(
+      'CREATE TABLE ds_sources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, scenario_json TEXT NOT NULL)',
+    )
+    const insert = db.prepare('INSERT INTO ds_sources VALUES (?,4,?,?,?)')
+    const seeds = JSON.stringify({
+      devices: [{ id: 'fan', profileKey: 'jet_fan', points: { rpm: { value: 55, quality: 'bad' } } }],
+    })
+    insert.run('active', '老风机', 1, seeds)
+    insert.run('off', '停用', 0, seeds)
+    for (let pass = 0; pass < 2; pass++) {
+      const f = await fixture(t, { storage, simulatorOnly: true })
+      const rows = await f.api(sim + '/sources')
+      assert.deepEqual(rows.map((s) => [s.id, s.enabled, s.revision]).sort(), [
+        ['active', true, 4],
+        ['off', false, 4],
+      ])
+      const [device] = await f.api(sim + '/devices?sourceId=active')
+      assert.equal(device.points.rpm.value, 55)
+      assert.equal(device.points.rpm.quality, 'bad')
+      await f.api(sim + '/devices?sourceId=off', 'GET', undefined, 404)
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sim_devices').get().n, 2)
+      assert.equal(
+        db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name='src_instances'").get().n,
+        0,
+      )
+      await f.ctx.fiber.dispose()
+      if (!pass) {
+        db.exec('ALTER TABLE ds_sources ADD COLUMN removed INTEGER NOT NULL DEFAULT 0')
+        db.prepare('INSERT INTO ds_sources VALUES (?,1,?,1,?,1)').run('deleted', '历史删除', seeds)
+      }
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('过期物理派发的迟到回执不能释放新命令锁或进入公共订阅', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  let receipt
+  const sent = []
+  const off = service.register('epoch', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open(address, emit) {
+      receipt = (commandId) => emit({ ...address, type: 'receipt', commandId, success: true })
+      return {
+        close() {},
+        send(c) {
+          sent.push(c.commandId)
+          return c.commandId === 'C' ? new Promise(() => {}) : Promise.resolve({ accepted: true })
+        },
+      }
+    },
+  })
+  t.after(off)
+  const source = { id: 's', name: 's', enabled: true, expectRevision: 0 }
+  await service.mutateSource('epoch', source)
+  const [a] = service.snapshot()
+  const send = (commandId) => service.sendCommand(a, { ...a, commandId, action: 'go' })
+  const observations = []
+  t.after(
+    service.subscribe((e) => {
+      if (e.message?.type === 'receipt') observations.push(e.message.commandId)
+    }),
+  )
+  const disable = () => service.mutateSource('epoch', { ...source, enabled: false, expectRevision: 1 })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const expired = assert.rejects(send('C'), { status: 504 })
+  t.mock.timers.tick(10001)
+  await expired
+  await assert.rejects(send('C'), { status: 409, message: /commandId/ })
+  assert.deepEqual(await send('D'), { accepted: true })
+  receipt('C')
+  assert.deepEqual(observations, [])
+  assert.deepEqual(sent, ['C', 'D'])
+  await assert.rejects(disable(), { status: 409 })
+  receipt('D')
+  assert.deepEqual(observations, ['D'])
+  assert.equal((await disable()).enabled, false)
+})
+
+test('PG 预配及运行期拒绝同名异表、非唯一、异列或异谓词索引', { skip: !databaseUrl }, async (t) => {
+  const pg = await postgresFixture(t)
+  const provision = () =>
+    promisify(execFile)(process.execPath, [
+      'scripts/tools/provision-device-tables.mjs',
+      '--storage-config',
+      pg.config.storageConfigFile,
+    ])
+  await provision()
+  const storage = await pg.runtimeConfig()
+  const { openRevisionTables } = await import('../dist/revision-table.js')
+  const { linkageTables } = await import('../dist/device-linkage/store.js')
+  await pg.database.query('CREATE TABLE tunnel_view.old_links (business_id TEXT, enabled INTEGER)')
+  for (const [ddl, owner, reason] of [
+    [
+      'INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id) WHERE enabled=1',
+      'dl_bindings',
+      '唯一',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.old_links(business_id) WHERE enabled=1',
+      'old_links',
+      '归属其他表',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(device_id) WHERE enabled=1',
+      'dl_bindings',
+      'business_id',
+    ],
+    [
+      'UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id) WHERE enabled=0',
+      'dl_bindings',
+      'WHERE enabled = 1',
+    ],
+    ['UNIQUE INDEX dl_binding_business ON tunnel_view.dl_bindings(business_id)', 'dl_bindings', '部分索引'],
+  ]) {
+    await pg.database.query('DROP INDEX tunnel_view.dl_binding_business')
+    await pg.database.query('CREATE ' + ddl)
+    const diagnostic = (text) =>
+      text.includes('dl_binding_business') && text.includes('tunnel_view.' + owner) && text.includes(reason)
+    await assert.rejects(
+      provision(),
+      (e) => e.code === 1 && diagnostic(e.stderr) && !e.stderr.includes('postgresql://'),
+    )
+    await assert.rejects(openRevisionTables(storage, linkageTables), (e) => diagnostic(e.message))
+  }
+  await pg.database.query('DROP INDEX tunnel_view.dl_binding_business')
+  await provision()
+  const db = await openRevisionTables(storage, linkageTables)
+  await db.close()
+})
+
+test('策略草稿错过停用快照时直接变基到 r3，真实冲突按最新 CAS 覆盖', async (t) => {
+  const f = await fixture(t)
+  const { reconcilePolicy, policySaveRevision } =
+    await import('../frontend/src/admin/domains/device-simulator/policy-draft.ts')
+  const put = (source, patch, expectRevision = source.revision) =>
+    f.api(sim + '/sources', 'PUT', {
+      id: source.id,
+      name: source.name,
+      enabled: source.enabled,
+      scenario: source.scenario,
+      ...patch,
+      expectRevision,
+    })
+  const first = await f.api(sim + '/sources', 'PUT', f.source)
+  const draft = { ...first.scenario, delayMs: 123 }
+  const edit = { revision: 1, base: first.scenario, draft }
+  const paused = await put(first, { enabled: false })
+  const latest = await put(paused, { enabled: true })
+  const rebased = reconcilePolicy(edit, latest)
+  assert.equal(rebased.draft, draft)
+  assert.equal(policySaveRevision(rebased, latest), 3)
+  const saved = await put(latest, { scenario: draft }, policySaveRevision(rebased, latest))
+  assert.equal(saved.scenario.delayMs, 123)
+  const remote = await put(saved, { scenario: { ...saved.scenario, delayMs: 19 } })
+  const conflicting = reconcilePolicy(edit, remote)
+  assert.equal(conflicting.draft, draft)
+  assert.equal(policySaveRevision(conflicting, remote), null)
+  assert.equal(policySaveRevision(null, remote), remote.revision)
+  const overwritten = await put(remote, { scenario: draft }, policySaveRevision(conflicting, remote, true))
+  assert.equal(overwritten.scenario.delayMs, 123)
+})
+
+test('模拟台仅读自身数据库，邻库墓碑无法清除自定义台账的手工设备', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-decoy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const options = {
+    storage: { stateFile: join(dir, 'console.sqlite') },
+    ledgerFile: join(dir, 'configured.sqlite'),
+  }
+  const first = await fixture(t, options)
+  await first.api(sim + '/sources', 'PUT', { ...first.source, scenario: {} })
+  await first.api(sim + '/devices', 'PUT', {
+    sourceId: 'S',
+    deviceId: 'manual',
+    name: '手工设备',
+    expectRevision: 0,
+  })
+  await first.ctx.fiber.dispose()
+  const decoy = new DatabaseSync(join(dir, 'data-sources.sqlite'))
+  try {
+    decoy.exec(
+      'CREATE TABLE src_instances(driver_kind, source_id, name, enabled, removed, revision, driver_config)',
+    )
+    decoy.exec("INSERT INTO src_instances VALUES ('simulator','S','废弃台账',0,1,9,'{}')")
+  } finally {
+    decoy.close()
+  }
+  const f = await fixture(t, options)
+  assert.equal((await f.api(sim + '/sources'))[0].enabled, true)
+  const devices = await f.api(sim + '/devices?sourceId=S')
+  assert.deepEqual(
+    devices.map((row) => row.name),
+    ['手工设备'],
+  )
+  const db = new DatabaseSync(options.storage.stateFile)
+  try {
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sim_devices WHERE source_id='S'").get().n, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('分库删除先通过本地标记与清理，共享台账提交失败按原修订恢复手工点位', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-compensate-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'console.sqlite') }
+  const ledgerFile = join(dir, 'configured.sqlite')
+  const f = await fixture(t, { storage, ledgerFile })
+  await f.api(sim + '/sources', 'PUT', { ...f.source, scenario: {} })
+  const dev = { sourceId: 'S', deviceId: 'manual', name: '手工', expectRevision: 0 }
+  await f.api(sim + '/devices', 'PUT', dev)
+  await f.api(sim + '/devices', 'PUT', { ...dev, name: '修订二', expectRevision: 1 })
+  const point = { ...dev, pointKey: 'temp', type: 'number', access: 'rw', initialValue: 31 }
+  await f.api(sim + '/point-definitions', 'PUT', point)
+  await f.api(sim + '/point-definitions', 'PUT', { ...point, initialValue: 32, expectRevision: 1 })
+  const local = new DatabaseSync(storage.stateFile),
+    ledger = new DatabaseSync(ledgerFile)
+  const rows = () =>
+    ['sim_seed_imports', 'sim_devices', 'sim_points'].map((t) =>
+      local.prepare('SELECT * FROM ' + t + ' ORDER BY id').all(),
+    )
+  const state = () => ({
+    ...ledger.prepare("SELECT removed,revision FROM src_instances WHERE source_id='S'").get(),
+  })
+  const before = rows()
+  try {
+    for (const [db, operation] of [
+      [local, 'INSERT ON sim_seed_imports'],
+      [local, 'UPDATE OF source_json ON sim_seed_imports'],
+      [local, 'DELETE ON sim_seed_imports'],
+      [local, 'DELETE ON sim_devices'],
+      [ledger, 'UPDATE OF removed ON src_instances'],
+    ]) {
+      db.exec('CREATE TRIGGER injected BEFORE ' + operation + " BEGIN SELECT RAISE(ABORT,'failure'); END")
+      await f.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 }, 500)
+      assert.deepEqual(state(), { removed: 0, revision: 1 })
+      assert.deepEqual(rows(), before)
+      assert.equal((await f.api(sim + '/devices?sourceId=S'))[0].name, '修订二')
+      db.exec('DROP TRIGGER injected')
+    }
+    await f.ctx.fiber.dispose()
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await solo.api(sim + '/devices?sourceId=S'))[0].points.temp.value, 32)
+    await solo.ctx.fiber.dispose()
+    // Stop between the durable local preparation and the ledger decision.
+    const defs = await simulatorDefinitions(storage)
+    try {
+      await defs.prepareRemoval('S', 1, false)
+    } finally {
+      await defs.close()
+    }
+    const interrupted = await fixture(t, { storage, simulatorOnly: true })
+    await interrupted.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.equal(rows()[0].length, 1)
+    assert.deepEqual(state(), { removed: 0, revision: 1 })
+    await interrupted.ctx.fiber.dispose()
+    const retry = await fixture(t, { storage, ledgerFile })
+    assert.deepEqual(rows(), before)
+    assert.equal((await retry.api(sim + '/devices?sourceId=S'))[0].points.temp.value, 32)
+    await retry.api(sim + '/sources', 'DELETE', { id: 'S', expectRevision: 1 })
+    assert.deepEqual(state(), { removed: 1, revision: 2 })
+    assert.deepEqual(rows(), [[], [], []])
+    await retry.ctx.fiber.dispose()
+    const restarted = await fixture(t, { storage, simulatorOnly: true })
+    assert.deepEqual(await restarted.api(sim + '/sources'), [])
+    await restarted.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+  } finally {
+    local.close()
+    ledger.close()
+  }
+})
+
+test('分库独立冷启保留停用 r2 快照，旧 ds_sources 的启用 r1 无法降级本地修订', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-priority-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'console.sqlite') },
+    ledgerFile = join(dir, 'configured.sqlite')
+  const local = new DatabaseSync(storage.stateFile)
+  try {
+    local.exec(
+      'CREATE TABLE ds_sources (id TEXT PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,enabled INTEGER NOT NULL,scenario_json TEXT NOT NULL)',
+    )
+    local.exec("INSERT INTO ds_sources VALUES ('S',1,'旧源',1,'{}')")
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await solo.api(sim + '/sources'))[0].revision, 1)
+    await solo.ctx.fiber.dispose()
+    const f = await fixture(t, { storage, ledgerFile })
+    await f.api(sim + '/sources', 'PUT', { ...f.source, enabled: false, expectRevision: 1 })
+    await f.ctx.fiber.dispose()
+    const marker = () =>
+      local.prepare("SELECT source_json,revision FROM sim_seed_imports WHERE source_id='S'").get()
+    const saved = marker()
+    assert.equal(JSON.parse(saved.source_json).enabled, false)
+    for (let boot = 0; boot < 2; boot++) {
+      const next = await fixture(t, { storage, simulatorOnly: true })
+      const [row] = await next.api(sim + '/sources')
+      assert.equal(row.enabled, false)
+      assert.equal(row.revision, 2)
+      await next.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+      assert.deepEqual(marker(), saved)
+      await next.ctx.fiber.dispose()
+    }
+  } finally {
+    local.close()
+  }
+})
+
+test('派发表拒绝零残留、全局 FIFO 容量、保护期定时清理及同 ID 淘汰后回执隔离', async (t) => {
+  const f = await fixture(t)
+  const service = f.ctx.get('tunnelDataSources')
+  const registry = f.ctx.get('tunnelPluginDetails')
+  const counts = async () => (await registry.get('data-sources').runtimeConfig()).values
+  let accept = false,
+    receipt,
+    wireId
+  const off = service.register('bounded', {
+    adapter: { normalize: () => ({ driverConfig: {}, secretRef: '' }), configure() {} },
+    directory: () => [{ externalDeviceKey: 'd', name: 'd', points: [] }],
+    open(address, emit) {
+      receipt = (commandId) => emit({ ...address, type: 'receipt', commandId, success: true })
+      return {
+        close() {},
+        async send(c) {
+          wireId = c.commandId
+          return { accepted: accept }
+        },
+      }
+    },
+  })
+  t.after(off)
+  await service.mutateSource('bounded', { id: 's', name: 's', enabled: true, expectRevision: 0 })
+  const [a] = service.snapshot()
+  const send = (id) => service.sendCommand(a, { ...a, commandId: id, action: 'go' })
+  const events = []
+  t.after(
+    service.subscribe((e) => {
+      if (e.message?.type === 'receipt') events.push(e.message.commandId)
+    }),
+  )
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (let i = 0; i < 4096; i++) assert.equal((await send('reject-' + i)).accepted, false)
+  assert.equal((await counts()).terminalDispatches, 0)
+  assert.equal((await counts()).pendingDispatches, 0)
+  accept = true
+  await send('uncertain')
+  const oldWire = wireId
+  t.mock.timers.tick(10001)
+  await assert.rejects(send('uncertain'), { status: 409 })
+  for (let i = 0; i < 1024; i++) {
+    await send('done-' + i)
+    receipt(wireId)
+  }
+  assert.equal((await counts()).terminalDispatches, 512)
+  await assert.rejects(send('uncertain'), { status: 409 })
+  await send('done-0') // FIFO evicts finished commands before an unexpired timeout.
+  receipt('done-0')
+  assert.equal((await counts()).pendingDispatches, 1)
+  receipt(wireId)
+  t.mock.timers.tick(86400000)
+  assert.equal((await counts()).terminalDispatches, 0)
+  await send('uncertain')
+  assert.notEqual(wireId, oldWire)
+  const n = events.length
+  receipt(oldWire)
+  assert.equal(events.length, n)
+  assert.equal((await counts()).pendingDispatches, 1)
+  receipt(wireId)
+  assert.equal(events.at(-1), 'uncertain')
+  t.mock.timers.tick(86400000)
+  assert.equal((await counts()).terminalDispatches, 0)
+})
+
+test('旧种子空标记允许独立模拟台从 ds_sources 恢复停用 r7', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'sim-null-marker-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const storage = { stateFile: join(dir, 'legacy.sqlite') }
+  const db = new DatabaseSync(storage.stateFile)
+  try {
+    db.exec('CREATE TABLE ds_sources (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, name TEXT NOT NULL, enabled INTEGER NOT NULL, scenario_json TEXT NOT NULL)')
+    db.prepare('INSERT INTO ds_sources VALUES (?,1,?,1,?)').run('S', '旧源', JSON.stringify({ devices: [{ id: 'F', profileKey: 'jet_fan' }] }))
+    const first = await fixture(t, { storage, simulatorOnly: true })
+    assert.equal((await first.api(sim + '/devices?sourceId=S')).length, 1)
+    await first.ctx.fiber.dispose()
+    db.exec('ALTER TABLE sim_seed_imports DROP COLUMN source_json')
+    db.exec("UPDATE ds_sources SET enabled=0,revision=7 WHERE id='S'")
+    const solo = await fixture(t, { storage, simulatorOnly: true })
+    const [source] = await solo.api(sim + '/sources')
+    assert.deepEqual([source.enabled, source.revision], [false, 7])
+    await solo.api(sim + '/devices?sourceId=S', 'GET', undefined, 404)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM sim_devices').get().n, 1)
+  } finally {
+    db.close()
+  }
+})
+
+async function fillUncertainDispatches(t, service) {
+  const receipts = []
+  const unregister = service.register('pressure', {
+    open(address, emit) {
+      return {
+        close() {},
+        async send({ commandId }) {
+          receipts.push(success => emit({ ...address, type: 'receipt', commandId, success }))
+          return { accepted: true }
+        },
+      }
+    },
+  })
+  t.after(unregister)
+  const device = { driverKind: 'pressure', sourceId: 'S', externalDeviceKey: 'F' }
+  const session = service.watch('pressure', { ...device, sourceInstanceId: 'S', sessionEpoch: 'watch', profileKey: 'jet_fan' }, () => {})
+  const physical = service.snapshot().find(row => row.driverKind === 'pressure')
+  const send = (commandId, watched = false) => {
+    const command = { commandId, externalDeviceKey: 'F', action: 'stop', sessionEpoch: watched ? 'watch' : physical.sessionEpoch }
+    return watched ? session.send(command) : service.sendCommand(device, command)
+  }
+  for (let i = 0; i < 512; i++) {
+    const id = 'pending-' + i
+    await send(id, i % 2 === 0)
+    session.releaseCommand(id) // The linkage timeout releases the physical lock without an execution receipt.
+  }
+  assert.equal(receipts.length, 512)
+  await assert.rejects(send('full'), { status: 503 })
+  return { send, receipts, unregister, timeout: id => session.releaseCommand(id) }
+}
+
+test('派发前容量不足通过联动返回 503，恢复后同幂等键只下发一次', async t => {
+  const f = await fixture(t)
+  await f.seed()
+  const { unregister } = await fillUncertainDispatches(t, f.ctx.get('tunnelDataSources'))
+  const cmd = { clientRequestId: 'retry-capacity', bindingId: 'B', action: 'stop', fingerprint: (await f.detail()).fingerprint }
+  await f.api(base + '/commands', 'POST', cmd, 503)
+  assert.deepEqual(await f.api(sim + '/command-log?sourceId=S'), [])
+  unregister()
+  const sent = await f.api(base + '/commands', 'POST', cmd, 202)
+  await until(() => f.api(sent.queryUrl), row => row.status === 'executed')
+  assert.equal((await f.api(base + '/commands', 'POST', cmd, 202)).commandId, sent.commandId)
+  assert.equal((await f.api(sim + '/command-log?sourceId=S')).filter(row => row.phase === 'accepted').length, 1)
+})
+
+test('晚到终态回执使 512 个未明派发名额可立即复用', async t => {
+  const f = await fixture(t)
+  const { receipts, send, timeout } = await fillUncertainDispatches(t, f.ctx.get('tunnelDataSources'))
+  receipts.forEach((emit, i) => emit(i % 2 === 0))
+  // Both direct and linkage commands relinquish their protected slots.
+  for (let i = 0; i < 512; i++) {
+    await send('next-' + i)
+    timeout('next-' + i)
+  }
 })

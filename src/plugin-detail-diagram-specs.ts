@@ -64,6 +64,11 @@ const architectures: Record<string, () => string> = {
     { title: '领域', idPrefix: '领域', nodes: [{ id: '领域', name: '处理', subtitle: '命令关联与执行回执', description: '命令关联与执行回执', source: 'src/device-linkage/commands.ts#commandBook' }] },
     { title: '存储', idPrefix: '存储', nodes: [{ id: '存储', name: '修订表', subtitle: '独立 SQLite / PostgreSQL', description: '独立 SQLite / PostgreSQL', source: 'src/revision-table.ts#openRevisionTables' }] },
   ], [['装配', '领域'], ['装配', '存储']]),
+  'data-sources': () => layout([
+    { title: '装配', idPrefix: '装配', nodes: [{ id: '装配', name: '入口', subtitle: 'dsh-tunnel-view/data-sources', description: 'dsh-tunnel-view/data-sources', source: 'src/data-sources-plugin.ts#apply' }] },
+    { title: '领域', idPrefix: '领域', nodes: [{ id: '领域', name: '处理', subtitle: '物理源目录与会话', description: '物理源目录与会话', source: 'src/data-sources/store.ts#sourceStore' }] },
+    { title: '存储', idPrefix: '存储', nodes: [{ id: '存储', name: '修订表', subtitle: '独立 SQLite / PostgreSQL', description: '独立 SQLite / PostgreSQL', source: 'src/data-sources/store.ts#sourceStore' }] },
+  ], [['装配', '领域'], ['装配', '存储']]),
   'device-gateway': () => layout([
     { title: '装配', idPrefix: '装配', nodes: [{ id: '装配', name: '入口', subtitle: 'dsh-tunnel-view/device-gateway', description: 'dsh-tunnel-view/device-gateway', source: 'src/device-gateway-plugin.ts#apply' }] },
     { title: '领域', idPrefix: '领域', nodes: [{ id: '领域', name: '处理', subtitle: '网关事件流与重连', description: '网关事件流与重连', source: 'src/device-gateway-plugin.ts#consumeEvents' }] },

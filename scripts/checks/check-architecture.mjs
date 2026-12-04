@@ -20,24 +20,25 @@ const storageProfilesPrivate = [storageProfiles, 'src/storage-profiles-store.ts'
 const dictionaries = 'src/dictionaries-plugin.ts'
 const vegetationPrivate = [vegetation, 'src/vegetation-store.ts', 'src/vegetation-tables.ts', 'src/vegetation-management.ts', 'src/vegetation-admin-pages.ts']
 const viewportInteractionPrivate = [viewportInteraction, 'src/viewport-interaction-store.ts', 'src/viewport-interaction-detail-diagrams.ts']
-const lineRules = ['device-state-rules', 'chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
+const lineRules = ['physical-points','device-binding-rules','device-state-rules', 'chainage', 'linear-span', 'linear-span-input', 'mileage', 'reference-point'].map(name => 'src/' + name + '.ts')
 
 // 五层单向依赖白名单（L0 纯领域 -> L1 契约 -> L2 壳层/基础设施 -> L3 各独立插件 -> L4 组合入口）。
 // 新增 src/ 模块必须在下表登记所属层级，未登记即报错（默认拒绝）。
 const srcLayers = new Map([
   ...lineRules.map(m => [m, 'L0']),
-  ...['business-detail-contract', 'device-runtime-contract', 'domain-error', 'scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
+  ...['business-detail-contract', 'device-runtime-contract', 'data-sources-contract','domain-error','scene-types', 'line-snapshots-contract', 'scene-assets-contract', 'engineering-objects-contract', 'dsh-dialogue-contract',
     'scene-environment-contract', 'formal-scene-contract', 'container-config-contract', 'slot-contributor-contract', 'image-adjustments-contract', 'vegetation-contract', 'workspace-shell-contract',
     'dialogue-workbench-contract', 'dialogue-workbench-rules', 'dictionaries-contract', 'plugin-detail-contract',
     'viewport-interaction-contract', 'viewport-interaction-rules', 'terrain-contract', 'terrain-rules', 'storage-profiles-contract', 'storage-profiles-rules', 'plugin-detail-diagram', 'plugin-detail-diagram-specs']
     .map(name => ['src/' + name + '.ts', 'L1']),
-  ...['revision-table', 'device-plugin-support', 'business-detail-registry', 'web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
+  ...['device-table-schema', 'revision-table', 'device-plugin-support', 'business-detail-registry', 'web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
     'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query', 'mileage-config-store', 'mileage-config-http'].map(name => ['src/' + name + '.ts', 'L3:line']),
   ...['device-linkage-plugin','device-linkage/store','device-linkage/runtime','device-linkage/commands','device-linkage/scene/plan','device-linkage/stream'].map(name => ['src/' + name + '.ts', 'L3:deviceLinkage']),
-  ...['device-simulator-plugin','device-simulator-engine'].map(name => ['src/' + name + '.ts', 'L3:deviceSimulator']),
+  ...['device-simulator-plugin','device-simulator-engine','device-simulator-definitions'].map(name => ['src/' + name + '.ts', 'L3:deviceSimulator']),
+  ...['data-sources-plugin','data-sources/store'].map(name => ['src/' + name + '.ts', 'L3:dataSources']),
   ['src/device-gateway-plugin.ts', 'L3:deviceGateway'],
   [assets, 'L3:assets'],
   ...[environment, 'src/environment-store.ts', 'src/environment-preset-admin.ts'].map(m => [m, 'L3:environment']),
@@ -89,7 +90,7 @@ const sourceDirs = ['src', 'web', 'frontend', 'test', 'scripts', renderer + '/sr
 // e2e 是黑盒回归：只经 Node 内置模块、Playwright、e2e 内模块与两个包的公开导出协作，读取 tarball 与公开资源靠路径字符串，不靠导入。
 const e2eRule = 'e2e 只导入 Node 内置模块、playwright、e2e 内模块与两个包的公开导出，不穿透到主包或渲染包的源码。'
 const publicExports = ['playwright', 'playwright/test', 'dsh-tunnel-view', 'dsh-seedthree-renderer', 'dsh-seedthree-renderer/contract',
-  ...['device-linkage', 'device-gateway', 'device-simulator', 'business-detail-contract', 'device-runtime-contract', 'legacy-bundle', 'formal-scene', 'formal-scene-contract', 'container-config-contract', 'slot-contributor-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
+  ...['data-sources','data-sources-contract','device-linkage', 'device-gateway', 'device-simulator', 'business-detail-contract', 'device-runtime-contract', 'legacy-bundle', 'formal-scene', 'formal-scene-contract', 'container-config-contract', 'slot-contributor-contract', 'workspace-shell-contract', 'assets', 'scene-assets-contract',
     'engineering-objects-contract', 'scene-verification', 'environment', 'environment-contract', 'image-adjustments', 'image-adjustments-contract',
     'vegetation', 'vegetation-contract', 'dialogue-workbench', 'dialogue-workbench-contract', 'plugin-manager',
     'dictionaries', 'dictionaries-contract', 'plugin-detail-contract', 'viewport-interaction', 'viewport-interaction-contract', 'terrain', 'terrain-contract', 'storage-profiles', 'storage-profiles-contract']
@@ -167,6 +168,9 @@ function boundaries(modules) {
     { from: [main, formal, assets, verification, environment, imageAdjustments],
       rule: '植被实现只由植被入口装配，其它插件经植被契约与渲染描述协作。',
       rejects: target => vegetationPrivate.includes(target) },
+    { from: modules.filter(module => /^frontend\/src\/admin\/domains\/(data-sources|device-simulator)\//.test(module)),
+      rule: '物理设备工作台只经数据源和模拟器接口工作，不引用业务绑定、实例或动画实现。',
+      rejects: target => /^src\/(device-linkage|device-runtime|engineering-objects|formal-scene)/.test(target) },
     { from: modules.filter(module => module.startsWith('frontend/src/admin/domains/assembly-management/')),
       rule: '装配详情只消费中性业务贡献契约，不得引用设备实现或设备契约。',
       rejects: target => /^src\/device-/.test(target) || target.startsWith('web/device-') },
@@ -202,6 +206,8 @@ function moduleId(root, from, specifier) {
   if (specifier === 'dsh-tunnel-view/workspace-shell-contract') return 'src/workspace-shell-contract.ts'
   if (specifier === 'dsh-tunnel-view/assets') return assets
   if (specifier === 'dsh-tunnel-view/scene-assets-contract') return 'src/scene-assets-contract.ts'
+  if (specifier === 'dsh-tunnel-view/data-sources') return 'src/data-sources-plugin.ts'
+  if (specifier === 'dsh-tunnel-view/data-sources-contract') return 'src/data-sources-contract.ts'
   if (specifier === 'dsh-tunnel-view/device-linkage') return 'src/device-linkage-plugin.ts'
   if (specifier === 'dsh-tunnel-view/device-simulator') return 'src/device-simulator-plugin.ts'
   if (specifier === 'dsh-tunnel-view/device-gateway') return 'src/device-gateway-plugin.ts'

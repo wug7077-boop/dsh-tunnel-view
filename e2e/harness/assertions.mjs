@@ -104,26 +104,29 @@ export async function settle(page) {
 /** 两张 PNG 截图的逐像素差异；解码交给浏览器，不引入图像库。尺寸不同时直接报错，不能记成没有差异。 */
 export async function pixelDiff(browser, pngA, pngB) {
   const page = await browser.newPage()
-  try {
-    return await page.evaluate(async ([a, b]) => {
-      const decode = async base64 => {
-        const blob = new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'image/png' })
-        const bitmap = await createImageBitmap(blob)
-        const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
-        context.drawImage(bitmap, 0, 0)
-        return context.getImageData(0, 0, bitmap.width, bitmap.height)
+  try { return await pixelDiffOnPage(page, pngA, pngB) }
+  finally { await page.close() }
+}
+
+export function pixelDiffOnPage(page, pngA, pngB) {
+  return page.evaluate(async ([a, b]) => {
+    const decode = async base64 => {
+      const blob = new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: 'image/png' })
+      const bitmap = await createImageBitmap(blob)
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')
+      context.drawImage(bitmap, 0, 0)
+      return context.getImageData(0, 0, bitmap.width, bitmap.height)
+    }
+    const [x, y] = [await decode(a), await decode(b)]
+    if (x.width !== y.width || x.height !== y.height) {
+      throw new Error(`两张截图尺寸不同（${x.width}×${x.height} 与 ${y.width}×${y.height}），不能逐像素比较`)
+    }
+    let count = 0
+    for (let i = 0; i < x.data.length; i += 4) {
+      if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) {
+        count++
       }
-      const [x, y] = [await decode(a), await decode(b)]
-      if (x.width !== y.width || x.height !== y.height) {
-        throw new Error(`两张截图尺寸不同（${x.width}×${x.height} 与 ${y.width}×${y.height}），不能逐像素比较`)
-      }
-      let count = 0
-      for (let i = 0; i < x.data.length; i += 4) {
-        if (x.data[i] !== y.data[i] || x.data[i + 1] !== y.data[i + 1] || x.data[i + 2] !== y.data[i + 2]) {
-          count++
-        }
-      }
-      return { width: x.width, height: x.height, count }
-    }, [pngA.toString('base64'), pngB.toString('base64')])
-  } finally { await page.close() }
+    }
+    return { width: x.width, height: x.height, count }
+  }, [pngA.toString('base64'), pngB.toString('base64')])
 }
