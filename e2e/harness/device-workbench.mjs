@@ -3,7 +3,7 @@
 import { expect, recordShot, record } from './assertions.mjs'
 
 import { call, minimalGlb, must, readBindings, segments } from './seed-minimal.mjs'
-export async function placeDevice(base, tagName) {
+export async function placeDevice(base, tagName, spaceId = segments[0].tagId) {
   const request = async (path, method = 'GET', body) =>
     must(await call(base, path, { method, body }), 200, path).body
   const meta = (await request('/twin/api/meta-models', 'POST', { name: tagName })).data
@@ -24,7 +24,6 @@ export async function placeDevice(base, tagName) {
   await request(path + '/versions/' + version.versionId + '/publish', 'POST')
   const { instanceId } = (await request(path + '/instances', 'POST', { tagName: tagName })).data
   await request('/twin/api/spaces/import', 'POST')
-  const spaceId = segments[0].tagId
   const detail = (await request('/twin/api/engineering-objects/placement/' + instanceId)).data
   await request('/twin/api/spaces/placements/' + instanceId, 'PUT', {
     spaceId,
@@ -96,9 +95,11 @@ export async function commandFrom(page, action, rpm) {
     (r) => r.url().endsWith('/api/device-runtime/commands') && r.request().method() === 'POST',
   )
   await page.getByRole('button', { name: action, exact: true }).click()
-  expect((await accepted).status()).toBe(202)
+  const response = await accepted
+  expect(response.status()).toBe(202)
   await expect(page.locator('.receipt')).toContainText('等待设备执行回执')
   await expect(page.locator('.receipt')).toContainText('执行成功 (executed)')
+  return (await response.json()).data.commandId
 }
 async function dimensions(page) {
   return page.evaluate(() => ({

@@ -1,9 +1,11 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { expect, test, record, recordShot, pixelDiff } from '../harness/assertions.mjs'
-import { call, must } from '../harness/seed-minimal.mjs'
+import { call, must, segments } from '../harness/seed-minimal.mjs'
 import { placeDevice } from '../harness/device-workbench.mjs'
 import { openBoard, markCanvases } from '../harness/boards.mjs'
+
+test.use({ actionTimeout: 15000 })
 
 async function compare(browser, page, slug, info) {
   const proto = await browser.newPage(),
@@ -77,6 +79,7 @@ async function addPoint(page, key, name, type, value, unit = '') {
   await d.getByLabel('点位名称').fill(name)
   await d.getByLabel('点位类型').selectOption(type)
   await d.getByLabel('单位', { exact: true }).fill(unit)
+  if (type === 'enum') await d.getByLabel('枚举集（逗号分隔）').fill('idle,active')
   if (type === 'boolean') await d.getByLabel('初始值').selectOption(value)
   else await d.getByLabel('初始值').fill(value)
   await d.getByRole('button', { name: '保存' }).click()
@@ -96,7 +99,7 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
   for (const plugin of ['data-sources', 'device-gateway', 'device-simulator', 'device-linkage'])
     if (installed.find((p) => p.id === plugin)?.status !== 'running')
       await req('/twin/api/plugins/' + plugin + '/enable', 'POST')
-  const { instanceId, metaId } = await placeDevice(baseURL, 'E2E 自定义监测')
+  const { instanceId, metaId } = await placeDevice(baseURL, 'E2E 自定义监测', segments[1].tagId)
   const gateway = createServer((request, res) => {
     const url = new URL(request.url, 'http://localhost')
     if (url.pathname !== '/events' || request.headers.authorization !== 'Bearer local-e2e') {
@@ -178,6 +181,42 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await addPoint(page, 'co', '一氧化碳', 'number', '0', 'ppm')
     await addPoint(page, 'enabled', '灯面', 'boolean', 'true')
     await addPoint(page, 'alarm', '告警', 'boolean', 'false')
+    await addPoint(page, 'mode', '运行模式', 'enum', 'idle')
+    await addPoint(page, 'note', '备注', 'string', '正常')
+    await page.getByRole('button', { name: 'active', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'active', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await page.getByLabel('备注输出').fill('现场检查')
+    await page.getByLabel('备注输出').press('Enter')
+    await expect
+      .poll(
+        async () => (await req('/twin/api/device-simulator/devices?sourceId=console'))[0].points.note.value,
+      )
+      .toBe('现场检查')
+    page.once('dialog', (d) => d.accept())
+    await page.getByRole('row').filter({ hasText: '备注' }).getByRole('button', { name: '删除点位' }).click()
+    await expect(page.getByLabel('备注输出')).toHaveCount(0)
+    await page.getByLabel('温度自动波动').click()
+    await expect(page.getByLabel('温度自动波动')).toBeChecked()
+    await expect.poll(async () => Number(await page.getByLabel('温度输出').inputValue())).toBeGreaterThan(20)
+    await page.getByLabel('温度自动波动').click()
+    await expect(page.getByLabel('温度自动波动')).not.toBeChecked()
+    await page.getByRole('button', { name: '批量故障' }).click()
+    await expect(page.getByLabel('温度质量')).toHaveValue('bad')
+    await page.getByRole('button', { name: '批量离线' }).click()
+    await expect(page.getByLabel('整机在线')).not.toBeChecked()
+    await page.getByRole('button', { name: '恢复正常' }).click()
+    await expect(page.getByLabel('整机在线')).toBeChecked()
+    for (const value of ['failure', 'delayed', 'late', 'drop', 'success']) {
+      const applied = page.waitForResponse(
+        (r) => r.url().endsWith('/device-simulator/sources') && r.request().method() === 'PUT',
+      )
+      await page.getByLabel('回执策略').selectOption(value)
+      expect((await applied).status()).toBe(200)
+      await expect(page.getByLabel('回执策略')).toBeEnabled()
+    }
     await page.getByLabel('温度输出').fill('24')
     await page.getByLabel('温度输出').press('Enter')
     await page.getByRole('button', { name: '应急排烟' }).click()
@@ -242,7 +281,7 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       const group = editor.getByRole('group', { name: name + ' · ' + action, exact: true })
       await group.getByRole('button', { name: '绑定' + name + '槽' }).click()
       await group.getByLabel('模型角色').fill(role)
-      await group.getByLabel(slot, { exact: true }).selectOption(key)
+      await group.getByLabel(slot).selectOption(key)
     }
     await editor
       .getByRole('group', { name: '灯面开启', exact: true })
@@ -279,7 +318,8 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await sim.getByLabel('温度输出').fill('0')
     await sim.getByLabel('温度输出').press('Enter')
     const before = await canvas.screenshot()
-    await sim.getByLabel('灯面输出').uncheck()
+    await sim.getByLabel('灯面输出').click()
+    await expect(sim.getByLabel('灯面输出')).not.toBeChecked()
     await expect
       .poll(async () => (await pixelDiff(browser, before, await canvas.screenshot())).count, {
         timeout: 15000,

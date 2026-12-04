@@ -36,11 +36,12 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   await expect(page.locator('.formal-part')).toHaveAttribute('data-phase', 'settled')
   await markCanvases(page)
   await makeEndpoint(work, 'lane', 'lane_indicator')
+  let lastCommandId
   for (const [action, channel] of [
     ['green_arrow', 1],
     ['red_cross', 0],
   ]) {
-    await commandFrom(work, action === 'green_arrow' ? '正向' : '禁行')
+    lastCommandId = await commandFrom(work, action === 'green_arrow' ? '正向' : '禁行')
     await expect
       .poll(
         async () => {
@@ -74,7 +75,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   const consolePage = await context.newPage()
   await consolePage.goto(base + '/twin/device-simulator?sourceId=sim')
   await consolePage.getByRole('button', { name: /lane.*个活跃订阅/ }).click()
-  const log = consolePage.locator('.entry').filter({ hasText: 'red_cross' })
+  const log = consolePage.locator('.entry').filter({ hasText: lastCommandId })
   await expect(log.filter({ hasText: '收到请求' })).toHaveCount(1)
   await expect(log.filter({ hasText: '已受理' })).toHaveCount(1)
   await expect(log.filter({ hasText: '执行成功' })).toHaveCount(1)

@@ -268,6 +268,16 @@ function Simulator({ live }: { live: Live }) {
   )
 }
 export default function Telemetry({ entry, live, error }: { entry: Entry; live?: Live; error: string }) {
+  const fields =
+    live?.fields ??
+    Object.entries(live?.logicalPoints ?? {}).map(([key, point]) => ({
+      key,
+      label: key,
+      physicalKey: live?.pointMap?.[key] ?? key,
+      value: point?.value,
+      unit: '',
+      quality: point?.quality,
+    }))
   const placement = live?.placementId
   const focus = useQuery({
     queryKey: ['linkage-focus', placement],
@@ -346,18 +356,19 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(live.logicalPoints ?? {}).map(([k, p]) => (
-                  <tr key={k}>
+                {fields.map((p) => (
+                  <tr key={p.key}>
                     <td>
-                      {live.fields?.find((f) => f.key === k)?.label ?? k} <small>{k}</small>
+                      {p.label}
+                      {p.label !== p.key && <small> {p.key}</small>}
                     </td>
-                    <td>{live.fields?.find((f) => f.key === k)?.physicalKey ?? live.pointMap?.[k] ?? k}</td>
+                    <td>{p.physicalKey}</td>
                     <td>
-                      {String(p?.value ?? '—')} {live.fields?.find((f) => f.key === k)?.unit}
+                      {String(p.value ?? '—')} {p.unit}
                     </td>
                     <td>
-                      <span className={'tag ' + (p?.quality === 'stale' ? 'warn' : (p?.quality ?? 'dim'))}>
-                        {p?.quality ?? '—'}
+                      <span className={'tag ' + (p.quality === 'stale' ? 'warn' : (p.quality ?? 'dim'))}>
+                        {p.quality ?? '—'}
                       </span>
                     </td>
                   </tr>
