@@ -370,11 +370,8 @@ function Console({
       report(message(e))
     }
   }
-  const io = (body: object) =>
-    run(async () => {
-      const s: DeviceSample = await act('points', 'post', body, false)
-      setSamples((prev) => ({ ...prev, [s.deviceId]: s }))
-    })
+  // POST acknowledges the sample sequence; the console stream carries the complete device values.
+  const io = (body: object) => run(() => act('points', 'post', body, false))
   const remove = (title: string, fn: () => Promise<unknown>) => {
     if (window.confirm('确认删除「' + title + '」？')) void run(fn)
   }
