@@ -220,13 +220,13 @@ export default function ModelDetailCard({
           <>
             <div style={{ display: 'grid', gap: 4 }}>
               {containerRefs.map(ref => (
-                <Link
+                <a
                   key={ref.id}
-                  to={`/scene-containers?id=${ref.id}`}
+                  href={`/twin/scene-containers?id=${ref.id}`}
                   className="page-shell-text-link"
                 >
                   容器 {ref.id} <IconArrow />
-                </Link>
+                </a>
               ))}
             </div>
             <div style={{ marginTop: 6 }}>
@@ -273,37 +273,44 @@ export default function ModelDetailCard({
         }}
       >
         {instanceManaged ? (
-          <span role="note">实例标签由元模型实例关系维护</span>
+          <>
+            <span role="note">元模型共享资产的标签、启停与删除由元模型管理维护</span>
+            <Link to="/meta-models" className="page-shell-text-link">
+              前往元模型管理 <IconArrow />
+            </Link>
+          </>
         ) : (
-          <button type="button" className="page-shell-text-link" onClick={() => onEditTags(model)}>
-            编辑标签
-          </button>
+          <>
+            <button type="button" className="page-shell-text-link" onClick={() => onEditTags(model)}>
+              编辑标签
+            </button>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Switch
+                size="small"
+                checked={model.enabled !== false}
+                checkedChildren="启用"
+                unCheckedChildren="停用"
+                onChange={() => onToggleEnabled(model)}
+              />
+              启用状态
+            </span>
+            <Popconfirm
+              title={`删除「${model.name}」`}
+              description="将同时删除所有版本及关联数据（若仍被摆放引用将被拒绝），此操作不可撤销"
+              okText="确认删除"
+              cancelText="取消"
+              onConfirm={() => onDelete(model)}
+            >
+              <button
+                type="button"
+                className="page-shell-text-link"
+                style={{ color: 'var(--color-danger)' }}
+              >
+                删除
+              </button>
+            </Popconfirm>
+          </>
         )}
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <Switch
-            size="small"
-            checked={model.enabled !== false}
-            checkedChildren="启用"
-            unCheckedChildren="停用"
-            onChange={() => onToggleEnabled(model)}
-          />
-          启用状态
-        </span>
-        <Popconfirm
-          title={`删除「${model.name}」`}
-          description="将同时删除所有版本及关联数据，此操作不可撤销"
-          okText="确认删除"
-          cancelText="取消"
-          onConfirm={() => onDelete(model)}
-        >
-          <button
-            type="button"
-            className="page-shell-text-link"
-            style={{ color: 'var(--color-danger)' }}
-          >
-            删除
-          </button>
-        </Popconfirm>
       </div>
     </DetailCard>
   )

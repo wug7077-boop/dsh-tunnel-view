@@ -38,6 +38,12 @@ export function BindingEditor({
   const selected = endpoints.find((e) => e.id === endpoint)
   async function save(remove = false) {
     if (pending) return
+    if (remove) {
+      const ok = window.confirm(
+        `确认解除「${entry.instance.name}」与逻辑设备「${initial?.deviceId ?? device}」的实时联动绑定吗？解除后将停止该设备的实时遥测与 3D 联动驱动。`,
+      )
+      if (!ok) return
+    }
     setPending(true)
     try {
       if (remove)

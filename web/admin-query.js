@@ -18,10 +18,12 @@ export async function query(route, params = {}, signal) {
 
 export function station(value) {
   const normalized = Math.round(value * 1000) / 1000
-  const km = Math.floor(normalized / 1000)
-  const [meters, fraction] = (normalized - km * 1000).toFixed(3).split('.')
+  const sign = normalized < 0 ? '-' : ''
+  const abs = Math.abs(normalized)
+  const km = Math.floor(abs / 1000)
+  const [meters, fraction] = (abs - km * 1000).toFixed(3).split('.')
   const decimal = fraction.replace(/0+$/, '')
-  return `K${km}+${meters.padStart(3, '0')}${decimal ? `.${decimal}` : ''}`
+  return `${sign}K${km}+${meters.padStart(3, '0')}${decimal ? `.${decimal}` : ''}`
 }
 
 export function interval(range) {
@@ -53,10 +55,12 @@ export async function loadLineSelect(select, onChange, { preferReady = false } =
   select.value = String(selected.lineTagId)
   select.disabled = false
 
+  const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
   const syncLine = () => {
     history.replaceState(history.state, '', lineHref(location.href, select.value))
     for (const link of document.querySelectorAll('.admin-menu-link')) {
-      link.href = lineHref(link.href, select.value)
+      const target = new URL(link.href, location.origin)
+      if (linePages.has(target.pathname)) link.href = lineHref(link.href, select.value)
     }
     return onChange()
   }

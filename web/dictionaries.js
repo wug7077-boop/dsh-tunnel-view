@@ -252,6 +252,10 @@ categoryForm.addEventListener('submit', async event => {
     announce(editingCategory ? '字典类别已保存。' : '字典类别已新增。', 'success')
   } catch (error) {
     categoryError.textContent = message(error)
+    if (error.status === 409) {
+      void refresh(editingCategory?.code)
+      categoryError.textContent = `${message(error)}（已自动刷新列表，请关闭弹窗后以最新修订重试）`
+    }
   } finally {
     busy = false
     categorySubmit.disabled = false
@@ -282,6 +286,10 @@ itemForm.addEventListener('submit', async event => {
     announce(editingItem ? '字典条目已保存。' : '字典条目已新增。', 'success')
   } catch (error) {
     itemError.textContent = message(error)
+    if (error.status === 409) {
+      void refresh(code)
+      itemError.textContent = `${message(error)}（已自动刷新列表，请关闭弹窗后以最新修订重试）`
+    }
   } finally {
     busy = false
     itemSubmit.disabled = false
@@ -309,6 +317,10 @@ confirmForm.addEventListener('submit', async event => {
     announce(kind === 'category' ? '字典类别已删除。' : '字典条目已删除。', 'success')
   } catch (error) {
     confirmError.textContent = message(error)
+    if (error.status === 409) {
+      void refresh(current?.code)
+      confirmError.textContent = `${message(error)}（已自动刷新列表，请关闭弹窗后以最新修订重试）`
+    }
   } finally {
     busy = false
     confirmSubmit.disabled = false
@@ -318,6 +330,9 @@ confirmForm.addEventListener('submit', async event => {
 for (const button of document.querySelectorAll('dialog [data-close]')) {
   button.addEventListener('click', () => button.closest('dialog').close())
 }
+document.getElementById('refresh-dictionaries')?.addEventListener('click', () => {
+  void refresh(current?.code).then(() => announce('已刷新数据字典。', 'success'))
+})
 document.getElementById('add-category').addEventListener('click', () => openCategoryDialog())
 editCategoryButton.addEventListener('click', () => current && openCategoryDialog(current))
 deleteCategoryButton.addEventListener('click', () => current && openConfirm('category', current))

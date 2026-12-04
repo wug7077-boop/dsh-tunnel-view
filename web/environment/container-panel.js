@@ -1,16 +1,22 @@
 import { notifyEnvironment } from './notify.js'
 
-export async function mountContainerConfigPanel(host, { containerId, editable, signal }) {
+export async function mountContainerConfigPanel(host, { containerId, editable, signal, notifyChanged }) {
   const api = '/twin/api/environment-presets'
   host.innerHTML = `<label><input type="checkbox"> 启用环境</label>
     <label>环境实例 <select class="select"></select></label>
-    <button type="button" class="btn">保存绑定</button>
+    <button type="button" class="btn" data-save>保存绑定</button>
+    <button type="button" class="btn" data-reload hidden>重新加载绑定</button>
     <p role="status"></p><p aria-label="环境参数"></p><a>编辑环境实例</a>`
-  const [toggle, select, save, status, detail, link] = host.querySelectorAll('input,select,button,p,a')
+  const toggle = host.querySelector('input')
+  const select = host.querySelector('select')
+  const save = host.querySelector('[data-save]')
+  const reload = host.querySelector('[data-reload]')
+  const [status, detail] = host.querySelectorAll('p')
+  const link = host.querySelector('a')
   async function request(path, options = {}) {
     const response = await fetch(path, { cache: 'no-store', ...options })
     const data = await response.json()
-    if (!response.ok) throw Error(data.error)
+    if (!response.ok) throw Object.assign(Error(data.error || data.message || `HTTP ${response.status}`), { status: response.status })
     return data
   }
   const read = path => request(path, { signal })
@@ -48,10 +54,22 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
     const preset = presets.find(p => p.id === row?.presetId)
     status.textContent = preset ? preset.name + ' · r' + preset.revision + (row.enabled ? ' · 已启用' : ' · 已停用') : '未绑定环境实例'
     select.disabled = toggle.disabled = save.disabled = !editable || !row
+    reload.hidden = true
     void showParameters()
   }
   render()
   select.onchange = () => { toggle.checked = Boolean(select.value); void showParameters() }
+  reload.onclick = async () => {
+    reload.disabled = true
+    try {
+      row = (await read(api + '?bindings=1')).containers.find(row => row.kind === 'formal' && row.id === containerId)
+      if (!signal.aborted) render()
+    } catch (error) {
+      if (!signal.aborted) status.textContent = error.message
+    } finally {
+      reload.disabled = false
+    }
+  }
   save.onclick = async () => {
     save.disabled = true
     try {
@@ -59,9 +77,16 @@ export async function mountContainerConfigPanel(host, { containerId, editable, s
         body: JSON.stringify({ action: 'bind', kind: 'formal', containerId, presetId: select.value || null,
           enabled: toggle.checked, expectRevision: row.revision }) })
       notifyEnvironment({ containerId })
+      notifyChanged?.()
       if (signal.aborted) return
       row = (await read(api + '?bindings=1')).containers.find(row => row.kind === 'formal' && row.id === containerId)
       if (!signal.aborted) render()
-    } catch (error) { if (!signal.aborted) { status.textContent = error.message; save.disabled = false } }
+    } catch (error) {
+      if (!signal.aborted) {
+        status.textContent = error.message
+        save.disabled = false
+        if (error.status === 409) reload.hidden = false
+      }
+    }
   }
 }

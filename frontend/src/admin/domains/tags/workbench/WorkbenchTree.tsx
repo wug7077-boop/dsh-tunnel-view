@@ -63,6 +63,8 @@ export interface WorkbenchTreeProps {
    * （**不冒充段**，全按 `space` 档 + `nodeKind` 加注）。
    */
   layoutLineTagIds?: ReadonlySet<number>
+  /** 空间管理页隐藏旧版标签工作台退役控件（全库范围、全部/空间冗余过滤与 3 个占位待整理队列） */
+  hideLegacyControls?: boolean
 }
 
 export default function WorkbenchTree({
@@ -79,6 +81,7 @@ export default function WorkbenchTree({
   onOpenPending,
   onFocusInScreen,
   layoutLineTagIds,
+  hideLegacyControls = false,
 }: WorkbenchTreeProps) {
   const [expandedKeys, setExpandedKeys] = useState<Record<TagTreeView, string[]>>({
     space: [],
@@ -320,27 +323,31 @@ export default function WorkbenchTree({
             icon={<IconClose style={{ width: 13, height: 13 }} />}
             onClick={() => setBrowse({ keyword: '' })}
           />
-          <Button
-            size="small"
-            data-testid="scope-reset"
-            data-active={scopeId === null ? 'true' : 'false'}
-            type={scopeId === null ? 'primary' : 'default'}
-            onClick={() => onScopeChange(null)}
-          >
-            全库范围
-          </Button>
-          {WORKBENCH_TREE_FILTERS[view].map(option => (
-            <Button
-              key={option}
-              size="small"
-              data-testid={`kind-filter-${option}`}
-              data-active={kindFilter === option ? 'true' : 'false'}
-              type={kindFilter === option ? 'primary' : 'default'}
-              onClick={() => setBrowse({ kindFilter: option })}
-            >
-              {option === 'all' ? '全部' : TAG_KIND_LABEL[option]}
-            </Button>
-          ))}
+          {!hideLegacyControls && (
+            <>
+              <Button
+                size="small"
+                data-testid="scope-reset"
+                data-active={scopeId === null ? 'true' : 'false'}
+                type={scopeId === null ? 'primary' : 'default'}
+                onClick={() => onScopeChange(null)}
+              >
+                全库范围
+              </Button>
+              {WORKBENCH_TREE_FILTERS[view].map(option => (
+                <Button
+                  key={option}
+                  size="small"
+                  data-testid={`kind-filter-${option}`}
+                  data-active={kindFilter === option ? 'true' : 'false'}
+                  type={kindFilter === option ? 'primary' : 'default'}
+                  onClick={() => setBrowse({ kindFilter: option })}
+                >
+                  {option === 'all' ? '全部' : TAG_KIND_LABEL[option]}
+                </Button>
+              ))}
+            </>
+          )}
         </Space>
       </div>
 
@@ -487,7 +494,7 @@ export default function WorkbenchTree({
           待整理
         </span>
         <Space wrap size={4}>
-          {PENDING_KINDS.map(kind => (
+          {(hideLegacyControls ? (['no-space'] as const) : PENDING_KINDS).map(kind => (
             <Button
               key={kind}
               size="small"

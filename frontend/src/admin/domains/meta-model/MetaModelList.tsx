@@ -147,15 +147,27 @@ export default function MetaModelList() {
       render: (_: any, record: MetaModelItem) => (
         <Space>
           <Link to={`/meta-models/${record.id}`}>管理</Link>
-          <Popconfirm
-            title={`删除「${record.name}」`}
-            description={`将同时删除 ${record.instanceCount} 个实例及其标签与内部模型，此操作不可撤销`}
-            onConfirm={() => deleteMutation.mutate(record.id)}
-          >
-            <Button type="link" size="small" danger>
+          {record.instanceCount > 0 ? (
+            <Button
+              type="link"
+              size="small"
+              danger
+              disabled
+              title={`存在 ${record.instanceCount} 个摆放实例，请进入详情清理实例后再删除`}
+            >
               <DeleteOutlined /> 删除
             </Button>
-          </Popconfirm>
+          ) : (
+            <Popconfirm
+              title={`删除「${record.name}」`}
+              description="将删除该元模型及其所有版本与模块定义，此操作不可撤销"
+              onConfirm={() => deleteMutation.mutate(record.id)}
+            >
+              <Button type="link" size="small" danger>
+                <DeleteOutlined /> 删除
+              </Button>
+            </Popconfirm>
+          )}
         </Space>
       ),
     },

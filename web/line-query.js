@@ -138,6 +138,12 @@ function showHits(lineTagId, hits) {
 byId('search-form').addEventListener('submit', async event => {
   event.preventDefault()
   if (searchButton.disabled) return
+  const rawChainage = chainageInput.value.trim()
+  if (!rawChainage) {
+    feedback('请输入有效桩号，例如 K8+005 或 8005。', 'warning')
+    chainageInput.focus()
+    return
+  }
   const lineTagId = lineSelect.value
   searchRequest?.abort()
   clearResults()
@@ -147,12 +153,18 @@ byId('search-form').addEventListener('submit', async event => {
   searchButton.setAttribute('data-pending', '')
   feedback('正在查询桩号…')
   try {
-    const result = await query('chainage', { lineTagId, chainage: chainageInput.value.trim() }, controller.signal)
+    const result = await query('chainage', { lineTagId, chainage: rawChainage }, controller.signal)
     if (controller.signal.aborted) return
     const hits = result.data?.hits
     if (result.code === 0 || (result.status === 409 && hits?.length > 0)) {
       showHits(lineTagId, hits)
-      feedback(hits.length > 1 ? `桩号命中 ${hits.length} 个段，请选择。` : '命中 1 个段，请选择查看详情。', hits.length > 1 ? 'warning' : '')
+      const resolved = Number.isFinite(result.data?.chainage)
+        ? `已按 ${station(result.data.chainage)}（${result.data.chainage} m）查询：`
+        : ''
+      feedback(
+        hits.length > 1 ? `${resolved}桩号命中 ${hits.length} 个段，请选择。` : `${resolved}命中 1 个段，请选择查看详情。`,
+        hits.length > 1 ? 'warning' : '',
+      )
     } else {
       feedback(result.message || '查询失败。', result.status === 404 ? 'warning' : 'danger')
     }

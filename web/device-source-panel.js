@@ -43,8 +43,8 @@ export function mountSourcePanel(container, { signal }, kind) {
   if (!sim) {
     url.required = true
     url.type = 'url'
-    secret.type = 'password'
-    secret.autocomplete = 'new-password'
+    secret.type = 'text'
+    secret.autocomplete = 'off'
   }
   const accept =
     sim &&
@@ -79,6 +79,11 @@ export function mountSourcePanel(container, { signal }, kind) {
     return b
   }
   const del = button(form, '删除数据源', async () => {
+    if (!source) return
+    const ok = confirm(
+      `确认删除${sim ? '模拟' : '生产网关'}数据源「${source.name} (${source.id})」吗？\n删除后所有引用此数据源的隧道设备端点将立即断开采集与控制连接。`,
+    )
+    if (!ok) return
     await request('/sources', 'DELETE', { id: source.id, expectRevision: version })
     await load()
     select('')
@@ -133,6 +138,12 @@ export function mountSourcePanel(container, { signal }, kind) {
     const ul = el('ul', '', physical)
     for (const row of result)
       el('li', row.deviceId + ' · ' + row.profileKey + ' · ' + (row.online ? '在线' : '离线'), ul)
+    const hint = el(
+      'p',
+      '说明：此处注册仅在当前运行内存中临时生效；保存上方数据源配置或重启服务后将按「设备种子 JSON」恢复。',
+      physical,
+    )
+    hint.className = 'muted'
     const device = field(physical, '注册物理设备 ID'),
       profile = field(physical, '模拟设备档案', 'select', [
         ['jet_fan', '射流风机'],
@@ -170,7 +181,9 @@ export function mountSourcePanel(container, { signal }, kind) {
     } else {
       url.value = source?.baseUrl ?? ''
       secret.value = ''
-      secret.placeholder = source ? '同源留空保留；更换来源须重填已授权的凭据引用' : ''
+      secret.placeholder = source
+        ? '同源留空保留；更换来源须重填凭据引用名（环境变量后缀，勿填明文密钥）'
+        : '填写凭据引用名（环境变量后缀，勿填明文密钥）'
       secret.required = !source
     }
     void devices().catch((e) => {
@@ -191,10 +204,19 @@ export function mountSourcePanel(container, { signal }, kind) {
   form.onsubmit = (e) => {
     e.preventDefault()
     void run(async () => {
+      let parsedDevices
+      if (sim) {
+        try {
+          parsedDevices = JSON.parse(seeds.value)
+          if (!Array.isArray(parsedDevices)) throw new Error('设备种子须为 JSON 数组。')
+        } catch (err) {
+          throw new Error('设备种子 JSON 格式无效：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }
       const config = sim
         ? {
             scenario: {
-              devices: JSON.parse(seeds.value),
+              devices: parsedDevices,
               gatewayAcceptance: accept.value === 'yes',
               acceptanceDelayMs: Number(acceptance.value),
               receipt: receipt.value,

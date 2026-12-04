@@ -334,8 +334,11 @@ export async function mountPluginConfigPanel(host, { signal }) {
     status(listStatus, error.message, true)
     status(detailStatus, '')
   }
-  return () => {
-    detailRequest?.abort()
-    settingsEditor?.dispose()
+  return {
+    dispose() {
+      detailRequest?.abort()
+      settingsEditor?.dispose()
+    },
+    hasUnsavedChanges: () => Boolean(draft),
   }
 }

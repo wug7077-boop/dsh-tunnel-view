@@ -98,8 +98,17 @@ export default function ModelDetail() {
     [containersRes, modelId, model, parentById],
   )
 
-  const currentVersion = model?.versions?.find(v => v.isCurrent) || model?.versions?.[0]
+  const publishedVersion = model?.versions?.find(v => v.isCurrent) ?? null
   const siblingVersions = model?.versions ?? []
+  const [selectedVersionId, setSelectedVersionId] = useState<number | null>(null)
+  const inspectedVersion =
+    (selectedVersionId != null
+      ? siblingVersions.find(v => v.id === selectedVersionId)
+      : null) ??
+    publishedVersion ??
+    siblingVersions[0] ??
+    null
+  const currentVersion = inspectedVersion
   // Phase 4：当前标签读模型级（唯一真相源）——Model 类型已含 tags（shared/types/model.ts），无需断言
   const tagsOfCurrent = model?.tags ?? []
 
@@ -174,12 +183,13 @@ export default function ModelDetail() {
         width: 200,
         render: (_: unknown, v: ModelVersion) => (
           <Space>
-            {v.id !== currentVersion?.id && (
+            {v.id !== inspectedVersion?.id && (
               <Button
                 size="small"
                 type="link"
                 onClick={e => {
                   e.stopPropagation()
+                  setSelectedVersionId(v.id)
                 }}
               >
                 查看
@@ -283,8 +293,8 @@ export default function ModelDetail() {
               </Space>
             </Descriptions.Item>
             <Descriptions.Item label="元模型版本">{metaInfo.version}</Descriptions.Item>
-            <Descriptions.Item label="关联标签">
-              <Link to={`/tags/${metaInfo.tagId}`}>{metaInfo.instanceTagName}</Link>
+            <Descriptions.Item label="共享资产归属">
+              <Link to={`/meta-models/${metaInfo.metaModelId}`}>前往元模型维护实例与版本</Link>
             </Descriptions.Item>
           </Descriptions>
         </Card>
@@ -295,11 +305,13 @@ export default function ModelDetail() {
         <Descriptions column={2} bordered size="small">
           <Descriptions.Item label="模型名称">{model.name}</Descriptions.Item>
           <Descriptions.Item label="版本数">{siblingVersions.length}</Descriptions.Item>
-          <Descriptions.Item label="当前版本">
-            {currentVersion ? (
+          <Descriptions.Item label="当前发布版本">
+            {publishedVersion ? (
               <Tag color="green" icon={<CheckCircleOutlined />}>
-                {currentVersion.version}
+                {publishedVersion.version}
               </Tag>
+            ) : siblingVersions.length > 0 ? (
+              <Tag color="default">未发布（草稿）</Tag>
             ) : (
               <Tag>暂无版本</Tag>
             )}
@@ -430,9 +442,10 @@ export default function ModelDetail() {
                 size: 'small',
               }}
               onRow={v => ({
+                onClick: () => setSelectedVersionId(v.id),
                 style: {
                   cursor: 'pointer',
-                  background: v.id === currentVersion?.id ? 'var(--color-info-soft)' : undefined,
+                  background: v.id === inspectedVersion?.id ? 'var(--color-info-soft)' : undefined,
                 },
               })}
               columns={versionColumns}

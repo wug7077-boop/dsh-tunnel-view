@@ -605,7 +605,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
         <div className="st3-env-card-body">
           <p className="st3-hint st3-env-hint is-tight">
             环境总开关（关闭 = 清理本环境灯光、天空、雾、风和背景贡献，不复活任何旧来源）。
-            参数随当前环境预设保存；在预设详情可为场景容器绑定保存后的预设。
+            参数随当前环境预设保存；在「场景容器」管理页可为容器绑定保存后的预设。
           </p>
           <div className="st3-env-row" data-st3-field="env.atmosphere.enabled" tabIndex={-1}>
             <span className="st3-field-label">氛围（雾/风/云/音效/效果）</span>
@@ -1218,7 +1218,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
         {/* 远卡山体遮挡（山影）：树卡太阳直射项的独立视觉管线 */}
         <EnvCard
           title="远卡山体遮挡（山影）"
-          hint="山影只作用于树卡太阳直射项，与阴影卡的影图是两条独立管线"
+          hint="山影只作用于树卡太阳直射项，与阴影卡的影图是两条独立管线（当前视口仅保存参数，暂未接入实时渲染）"
           enabled={zoneLighting.terrainSunOcclusion.enabled}
           toggleLabel="山影启用"
           onToggle={v => patchTerrainSunOcclusion({ enabled: v })}
@@ -1300,7 +1300,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
           </div>
           <EnvNumberRow
             name="距离（m）"
-            min={0}
+            min={1}
             max={20000}
             step={10}
             value={fog.distance}
@@ -1501,7 +1501,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
 
         <EnvCard
           title="云"
-          hint="类体积云（数量 × 高度，非贴图云层；当前 WebGL2 未实际交付渲染能力——保持数据与保存）"
+          hint="类体积云（数量 × 高度，已在当前 WebGL 视口按配置渲染）"
           enabled={env.atmosphere.cloud.enabled}
           toggleLabel="启用云"
           onToggle={v => patchAtmosphere({ cloud: { ...env.atmosphere.cloud, enabled: v } })}
@@ -1535,7 +1535,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
 
         <EnvCard
           title="全局风"
-          hint="词表范围：强度 0-1 / 速度 0.2-2.5；当前生产渲染栈（标准 PBR）无风 uniform 消费者——可见摆动未实现（TD-067），数据保存与迁移不受影响"
+          hint="词表范围：强度 0-1 / 速度 0.2-2.5；正式大屏植被消费当前视口风场配置，参数随预设保存"
           enabled={env.atmosphere.wind.enabled}
           toggleLabel="启用风"
           onToggle={v => patchAtmosphere({ wind: { ...env.atmosphere.wind, enabled: v } })}

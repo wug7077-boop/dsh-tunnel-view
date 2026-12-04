@@ -16,9 +16,12 @@
       <div class="dictionary-page-head">
         <div class="dictionary-page-title">
           <h1>{{admin-title}}</h1>
-          <p>维护装配与业务对象使用的字典类别和条目。启用的条目会出现在业务对象类型候选中。</p>
+          <p>维护装配与业务对象使用的字典类别和条目。其中「设备类型」与「设施与构件类型」启用的条目会同步出现在装配管理的业务对象类型候选中。</p>
         </div>
-        <button class="btn" type="button" data-variant="primary" data-control-kind="button" id="add-category">＋ 新增字典类别</button>
+        <div class="head-actions">
+          <button class="btn" type="button" data-control-kind="button" id="refresh-dictionaries">刷新</button>
+          <button class="btn" type="button" data-variant="primary" data-control-kind="button" id="add-category">＋ 新增字典类别</button>
+        </div>
       </div>
     </header>
 

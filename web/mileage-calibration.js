@@ -72,7 +72,7 @@ function tableRow(label, ...values) {
   return row
 }
 
-function renderPreview({ currentSummary, draftSummary, sampleSpans }) {
+function renderPreview({ currentSummary, draftSummary, sampleSpans, diagnosticChanges }) {
   const option = select.selectedOptions[0]
   option.dataset.status = currentSummary.status
   option.textContent = `${option.dataset.name} · ${statusNames[currentSummary.status]}`
@@ -92,15 +92,26 @@ function renderPreview({ currentSummary, draftSummary, sampleSpans }) {
   byId('sample-spans').replaceChildren(...(sampleRows.length ? sampleRows : [tableRow('无可对比样本', '—', '—', '—')]))
 
   const changes = []
-  function addDifferences(label, issues, compared) {
-    const existing = new Set(compared.map(item => JSON.stringify(item)))
-    for (const issue of issues) {
-      if (!existing.has(JSON.stringify(issue))) changes.push(`${label} · ${issue.code} · ${issue.message}`)
+  if (diagnosticChanges) {
+    for (const issue of diagnosticChanges.added) changes.push(`新增 · ${issue.code} · ${issue.message}`)
+    if (diagnosticChanges.addedTotal > diagnosticChanges.added.length) {
+      changes.push(`新增告警共 ${diagnosticChanges.addedTotal} 项（已展示前 ${diagnosticChanges.added.length} 项）。`)
     }
+    for (const issue of diagnosticChanges.removed) changes.push(`移除 · ${issue.code} · ${issue.message}`)
+    if (diagnosticChanges.removedTotal > diagnosticChanges.removed.length) {
+      changes.push(`移除告警共 ${diagnosticChanges.removedTotal} 项（已展示前 ${diagnosticChanges.removed.length} 项）。`)
+    }
+  } else {
+    function addDifferences(label, issues, compared) {
+      const existing = new Set(compared.map(item => JSON.stringify(item)))
+      for (const issue of issues) {
+        if (!existing.has(JSON.stringify(issue))) changes.push(`${label} · ${issue.code} · ${issue.message}`)
+      }
+    }
+    addDifferences('新增', draftSummary.diagnostics, currentSummary.diagnostics)
+    addDifferences('移除', currentSummary.diagnostics, draftSummary.diagnostics)
   }
-  addDifferences('新增', draftSummary.diagnostics, currentSummary.diagnostics)
-  addDifferences('移除', currentSummary.diagnostics, draftSummary.diagnostics)
-  if (!changes.length) changes.push('样本诊断无变化。')
+  if (!changes.length) changes.push(currentSummary.status === 'layout-conflict' ? '当前线路存在布局冲突，逐段诊断暂未执行。' : '样本诊断无变化。')
   byId('diagnostic-changes').replaceChildren(...changes.map(text => {
     const item = document.createElement('li')
     item.textContent = text
@@ -213,8 +224,21 @@ form.addEventListener('input', () => {
   previewRequest?.abort()
   byId('preview-details').hidden = true
   previewStatus.textContent = '草稿已更改，点击「试算预览」更新对比。'
-  if (!conflict) feedback('草稿尚未保存。')
+  if (!conflict) {
+    if (!config?.editable) {
+      feedback('只读模式：写仓储未启用，当前草稿仅支持试算预览，无法保存。', 'warning')
+    } else if (noCalibration.checked) {
+      feedback('已勾选「显式设为无标定」：保存后将清除该线路桩号能力（尚未保存）。', 'warning')
+    } else {
+      feedback('草稿尚未保存。')
+    }
+  }
   updateControls()
+})
+window.addEventListener('beforeunload', event => {
+  if (!dirty) return
+  event.preventDefault()
+  event.returnValue = ''
 })
 byId('preview-calibration').addEventListener('click', showPreview)
 form.addEventListener('submit', event => {

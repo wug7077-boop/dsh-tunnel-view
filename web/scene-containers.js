@@ -270,7 +270,21 @@ async function mountSlot(slot, row) {
     if (controller.signal.aborted) return
     const cleanup = await (module.mountContainerConfigPanel ?? module.mount)(host, {
       containerId: row.id, containerName: row.name, containerEnabled: row.enabled, editable: formal.editable,
-      signal: controller.signal, notifyChanged: () => { if (!controller.signal.aborted) feedback('插件绑定已更新。') },
+      signal: controller.signal, notifyChanged: async () => {
+        if (controller.signal.aborted) return
+        feedback('插件绑定已更新。')
+        try {
+          const [presetResult] = await Promise.all([
+            request('formal-scene/environment-presets').catch(() => null),
+            loadCatalog('plugin'),
+          ])
+          if (presetResult?.data) {
+            presets = new Map(presetResult.data.map(item => [item.id, item]))
+            const current = selected()
+            if (current) renderHeader(current)
+          }
+        } catch { /* 保持当前插槽视图 */ }
+      },
     })
     panel.dispose = typeof cleanup === 'function' ? cleanup : cleanup?.dispose?.bind(cleanup)
     if (controller.signal.aborted) dispose(panel)

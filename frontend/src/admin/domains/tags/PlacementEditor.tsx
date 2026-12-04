@@ -6,7 +6,7 @@ import { modelApi } from '@shared/api/models'
 import { parseVector, spaceApi, type Anchor, type Placement, type Space } from '@shared/api/spaceApi'
 
 type FormValues = {
-  name: string; modelId: number; spaceId: number; versionId?: number; anchorKind: 'none' | Anchor['kind']
+  name: string; modelId: number; spaceId?: number | null; versionId?: number | null; anchorKind: 'none' | Anchor['kind']
   frameId?: number; position?: string; rotation?: string; metres?: string; lateral?: number; vertical?: number; heading?: number
 }
 export default function PlacementEditor({ placement, target: initialTarget, tags, close, onSaved }: {
@@ -17,7 +17,11 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
   const [{ row, target }] = useState(() => ({ row: placement, target: initialTarget }))
   const [form] = Form.useForm<FormValues>()
   const anchorKind = Form.useWatch('anchorKind', form)
-  const spaceId = Form.useWatch('spaceId', form) ?? target
+  const watchedSpaceId = Form.useWatch('spaceId', form)
+  const spaceId = watchedSpaceId === undefined ? target : (watchedSpaceId ?? undefined)
+  const watchedModelId = Form.useWatch('modelId', form)
+  const activeModelId = row?.modelId ?? watchedModelId
+  const isMetaModelPlacement = row?.metaModelId != null
   const tagsById = useMemo(() => new Map(tags.map(item => [item.id, item])), [tags])
   const segments = useMemo(() => tags.filter(item => item.kind === 'segment').map(item => ({
     value: item.id, label: [item.parentId === null ? undefined : tagsById.get(item.parentId)?.name, item.name].filter(Boolean).join(' / '),
@@ -30,22 +34,45 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
   }
   const frames = framesFor(spaceId)
   const models = useQuery({ queryKey: ['placement-models'], queryFn: modelApi.list, enabled: !row })
+  const modelDetail = useQuery({
+    queryKey: ['placement-model-versions', activeModelId],
+    queryFn: () => modelApi.get(activeModelId!),
+    enabled: Boolean(activeModelId),
+  })
+  const versionOptions = useMemo(() => {
+    const versions = (modelDetail.data?.data?.versions ?? []).filter(v => (v as { available?: boolean }).available !== false)
+    const opts = versions.map(v => ({
+      value: v.id,
+      label: `${v.version}${v.isCurrent ? '（当前发布）' : ''} · #${v.id}`,
+    }))
+    if (row?.assetVersionId && !opts.some(item => item.value === row.assetVersionId)) {
+      opts.unshift({ value: row.assetVersionId, label: `已固定版本 #${row.assetVersionId}` })
+    }
+    return opts
+  }, [modelDetail.data, row?.assetVersionId])
   const saved = useMutation({ mutationFn: async (values: FormValues) => {
+    const resolvedSpaceId = values.spaceId ?? null
     let anchor: Anchor | null = null
-    if (values.anchorKind === 'world') {
+    if (resolvedSpaceId === null) {
+      if (values.anchorKind !== 'none') throw new Error('移回待归属时请将定位方式设为「待定位」。')
+    } else if (values.anchorKind === 'world') {
       anchor = { kind: 'world', position: parseVector(values.position), rotation: parseVector(values.rotation) }
     } else if (values.anchorKind === 'space') {
-      anchor = { kind: 'space', spaceId: values.frameId ?? values.spaceId,
+      anchor = { kind: 'space', spaceId: values.frameId ?? resolvedSpaceId,
         offset: parseVector(values.position), rotation: parseVector(values.rotation) }
     } else if (values.anchorKind === 'chainage') {
-      const line = parentOf(tagsById.get(values.spaceId))
+      const line = parentOf(tagsById.get(resolvedSpaceId))
       if (line?.kind !== 'line') throw new Error('桩号定位须选择有归属线路的工程段。')
       anchor = { kind: 'chainage', lineId: line.id, metres: values.metres ?? '', lateral: values.lateral ?? 0,
         vertical: values.vertical ?? 0, heading: values.heading ?? 0 }
     }
     return (await spaceApi.savePlacement({
-      name: values.name?.trim() || undefined, modelId: values.modelId, spaceId: values.spaceId,
-      expectRevision: row?.revision, assetVersionId: values.versionId ?? null, anchor,
+      name: isMetaModelPlacement ? row?.name : (values.name?.trim() || undefined),
+      modelId: values.modelId,
+      spaceId: resolvedSpaceId,
+      expectRevision: row?.revision,
+      assetVersionId: values.versionId ?? null,
+      anchor,
     }, row?.id)).data
   }, onSuccess: onSaved })
   const failure = saved.isError && (isAxiosError(saved.error)
@@ -68,23 +95,50 @@ export default function PlacementEditor({ placement, target: initialTarget, tags
         vertical: anchor?.kind === 'chainage' ? anchor.vertical : 0,
         heading: anchor?.kind === 'chainage' ? anchor.heading : 0,
       }} onValuesChange={changed => {
-        if (changed.spaceId === undefined) return
+        if ('modelId' in changed) {
+          form.setFieldValue('versionId', undefined)
+        }
+        if (!('spaceId' in changed)) return
+        if (!changed.spaceId) {
+          form.setFieldsValue({ anchorKind: 'none', frameId: undefined })
+          return
+        }
         const frameId = form.getFieldValue('frameId')
         if (frameId !== undefined && !framesFor(changed.spaceId).some(item => item.id === frameId)) {
           form.setFieldValue('frameId', undefined)
         }
       }} onFinish={values => saved.mutate(values)}>
-        <Form.Item name="name" label="摆放实例名称"><Input placeholder="留空时使用模型名称" /></Form.Item>
+        <Form.Item
+          name="name"
+          label="摆放实例名称"
+          extra={isMetaModelPlacement ? '元模型实例编号由元模型管理统一维护，此处禁止改名。' : undefined}
+        >
+          <Input placeholder="留空时使用模型名称" disabled={isMetaModelPlacement} />
+        </Form.Item>
         {!row && <Form.Item name="modelId" label="模型" rules={[{ required: true }]}>
           <Select aria-label="模型" showSearch optionFilterProp="label" options={(models.data?.data ?? []).filter(model =>
             !model.isInstance).map(model => ({ value: model.id, label: model.name }))} />
         </Form.Item>}
-        <Form.Item name="spaceId" label="归属空间" rules={[{ required: true }]}>
-          <Select aria-label="归属空间" showSearch optionFilterProp="label" options={segments} />
+        <Form.Item
+          name="spaceId"
+          label="归属空间"
+          rules={row ? undefined : [{ required: true, message: '请选择归属工程段' }]}
+          extra={row ? '清空归属空间可将此摆放移回「待归属摆放」（定位方式将同步重置为待定位）。' : undefined}
+        >
+          <Select aria-label="归属空间" allowClear={Boolean(row)} showSearch optionFilterProp="label" placeholder="留空移回待归属" options={segments} />
         </Form.Item>
-        <Form.Item name="versionId" label="固定资源版本 ID"><InputNumber placeholder="留空使用当前发布版本" min={1} /></Form.Item>
+        <Form.Item name="versionId" label="固定资源版本">
+          <Select
+            aria-label="固定资源版本"
+            allowClear
+            loading={modelDetail.isLoading}
+            placeholder="留空使用当前发布版本"
+            options={versionOptions}
+            notFoundContent={activeModelId ? '暂无可选已确认版本' : '请先选择模型'}
+          />
+        </Form.Item>
         <Form.Item name="anchorKind" label="定位方式">
-          <Select aria-label="定位方式" options={[{ value: 'none', label: '待定位' }, { value: 'world', label: '隧道坐标' },
+          <Select aria-label="定位方式" disabled={spaceId === undefined} options={[{ value: 'none', label: '待定位' }, { value: 'world', label: '隧道坐标' },
             { value: 'space', label: '空间参考点' }, { value: 'chainage', label: '线路桩号' }]} />
         </Form.Item>
         {anchorKind === 'space' && <Form.Item name="frameId" label="参考空间">
