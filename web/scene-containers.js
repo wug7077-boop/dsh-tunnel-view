@@ -120,13 +120,25 @@ function slotDirty() {
   try { return Boolean(mounted?.isDirty?.()) } catch { return false }
 }
 
+// 切容器会重填空间与镜头并重挂插槽，但布局表单与当前 Tab 表单保持不动。
+function containerDraft() {
+  return spaceDraftState() !== spaceSnapshot || cameraDraftState() !== cameraSnapshot || slotDirty()
+}
+function layoutDraft() {
+  return layoutDraftState() !== layoutSnapshot
+}
 function hasUnsavedChanges() {
-  return spaceDraftState() !== spaceSnapshot || cameraDraftState() !== cameraSnapshot ||
-    layoutDraftState() !== layoutSnapshot || slotDirty()
+  return containerDraft() || layoutDraft()
 }
 
 function confirmDiscard(what) {
-  return !hasUnsavedChanges() || confirm(`当前有未保存的修改，${what}将放弃这些修改。确认继续吗？`)
+  return !slotDirty() || confirm(`当前插槽有未保存的修改，${what}将放弃这些修改。确认继续吗？`)
+}
+function confirmContainerDiscard() {
+  return !containerDraft() || confirm('当前有未保存的修改，切换容器将放弃这些修改。确认继续吗？')
+}
+function confirmLayoutDiscard(what) {
+  return !layoutDraft() || confirm(`当前有未保存的布局修改，${what}将放弃这些修改。确认继续吗？`)
 }
 
 // 没有任何摆放的模型只能经原场景的历史资产进入场景，所以只在已被规则引用或出现在命中清单里时列出。
@@ -272,13 +284,17 @@ function updateLocation() {
   const url = new URL(location.href)
   if (id) url.searchParams.set('container', id)
   else url.searchParams.delete('container')
+  const activeTab = requestedTab ?? tab
+  if (activeTab && activeTab !== 'spaces') url.searchParams.set('tab', activeTab)
+  else url.searchParams.delete('tab')
   history.replaceState(null, '', url)
 }
 
 function selectContainer(id) {
   if (id === selectedId) return
-  if (!confirmDiscard('切换容器')) return
+  if (!confirmContainerDiscard()) return
   selectedId = id
+  requestedTab = undefined
   tab = 'spaces'
   updateLocation()
   render()
@@ -356,8 +372,10 @@ function renderTabs() {
     const node = button(title, () => {
       if (tab === key) return
       if (!confirmDiscard('切换配置页')) return
+      requestedTab = undefined
       tab = key
       showTab()
+      updateLocation()
     })
     node.setAttribute('aria-pressed', String(tab === key))
     return node
@@ -370,7 +388,10 @@ function applyRequestedTab() {
   const known = requestedTab === 'spaces' || requestedTab === 'base' ||
     (requestedTab.startsWith('plugin/') && slots.some(slot => 'plugin/' + slot.id === requestedTab))
   if (!known) {
-    if (slots.length) requestedTab = undefined
+    if (slots.length) {
+      requestedTab = undefined
+      updateLocation()
+    }
     return
   }
   const next = requestedTab
@@ -379,12 +400,16 @@ function applyRequestedTab() {
     tab = next
     showTab()
   }
+  updateLocation()
 }
 
 function showTab() {
   unmount()
   const slot = slots.find(item => 'plugin/' + item.id === tab)
-  if (!slot && tab.startsWith('plugin/')) tab = 'spaces'
+  if (!slot && tab.startsWith('plugin/')) {
+    tab = 'spaces'
+    updateLocation()
+  }
   renderTabs()
   formalForm.hidden = hit.hidden = tab !== 'spaces' || !selected()
   get('base-panel').hidden = tab !== 'base'
@@ -398,7 +423,10 @@ async function refreshSlots() {
     const result = await request('formal-scene/container-slots')
     if (read !== slotRead) return
     const prior = slots.find(item => 'plugin/' + item.id === tab)
-    if (JSON.stringify(slots) === JSON.stringify(result.slots)) return
+    if (JSON.stringify(slots) === JSON.stringify(result.slots)) {
+      applyRequestedTab()
+      return
+    }
     slots = result.slots
     if (prior && !slots.some(item => item.id === prior.id && item.panelModuleUrl === prior.panelModuleUrl)) showTab()
     else renderTabs()
@@ -522,6 +550,7 @@ function renderHeader(row) {
     holders.forEach((layout, index) => {
       if (index) layoutList.append('、')
       const link = button(layout.name, () => {
+        if (!confirmLayoutDiscard('切换引用布局')) return
         layoutChoice.value = layout.id
         renderLayout()
       })
@@ -569,12 +598,13 @@ async function loadCatalog(section, savedId) {
     const enabled = formal.containers.filter(item => item.enabled)
     for (const select of get('layout-slots').querySelectorAll('select')) fillOptions(select, enabled, select.value)
   } else renderLayout()
-  updateLocation()
   if (!previous || !row || previous.id !== row.id || previous.generation !== row.generation) {
     tab = 'spaces'
+    updateLocation()
     render()
     return
   }
+  updateLocation()
   renderHeader(row)
   renderList()
   if (section === 'camera') renderCameras(row)
@@ -661,7 +691,7 @@ get('toggle').onclick = () => {
   if (row.enabled) {
     const holders = layouts.filter(layout => layout.slots.some(slot => slot.containerId === row.id)).map(layout => layout.name)
     const message = holders.length
-      ? `停用容器「${row.name}」？布局「${holders.join('、')}」正在引用它，停用后这些槽位将不可用。`
+      ? `停用容器「${row.name}」？布局「${holders.join('、')}」正在引用它；请先在布局中更换这些槽位，否则服务端会拒绝本次停用。`
       : `停用容器「${row.name}」？停用后其页面与大屏能力立即下线。`
     if (!confirm(message)) return
   }
@@ -684,7 +714,13 @@ get('remove').onclick = async () => {
   }, '已删除容器。')
 }
 get('container-filter').oninput = renderList
-layoutChoice.onchange = renderLayout
+layoutChoice.onchange = () => {
+  if (!confirmLayoutDiscard('切换布局')) {
+    layoutChoice.value = layoutBase?.id ?? ''
+    return
+  }
+  renderLayout()
+}
 get('grid').onchange = layoutSlots
 get('container-hit-retry').onclick = () => { void refreshPreview() }
 submit('layout-editor', async () => {

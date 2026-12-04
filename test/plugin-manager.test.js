@@ -135,8 +135,8 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
   const { data: disabled } = await detail('environment')
   assert.equal(disabled.status, 'disabled')
   assert.equal(disabled.diagnostics.fiber, null)
-  // 启动时未装配的插件热启用后再停用，仍偏离启动态（保留停用前的 Profile 配置）。
-  assert.equal(disabled.ephemeralChange, true)
+  // 启动时未装配的插件热启用后再停用，运行态回到启动态，不再标临时生效。
+  assert.equal(disabled.ephemeralChange, false)
   const enabledList = (await change('environment', 'enable')).data
   assert.equal(row(enabledList, 'environment').status, 'running')
   // 启动时未装配、运行时启用的插件标记为临时生效。

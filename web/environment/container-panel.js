@@ -25,6 +25,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
   const [{ presets }, { containers }] = await Promise.all([read(api), read(api + '?bindings=1')])
   let row = containers.find(row => row.kind === 'formal' && row.id === containerId)
   let pending
+  let saving = false
   select.add(new Option('未绑定', ''))
   for (const p of presets) select.add(new Option(p.name, p.id))
   async function showParameters() {
@@ -74,6 +75,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
     }
   }
   save.onclick = async () => {
+    saving = true
     save.disabled = true
     try {
       await request(api + '/save', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -90,10 +92,12 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
         save.disabled = false
         if (error.status === 409) reload.hidden = false
       }
+    } finally {
+      saving = false
     }
   }
   return {
-    // 草稿与服务器绑定不一致即视为未保存。
-    isDirty: () => select.value !== (row?.presetId ?? '') || toggle.checked !== Boolean(row?.enabled && row?.presetId),
+    // 草稿与服务器绑定不一致即视为未保存；保存在途时不算草稿。
+    isDirty: () => !saving && (select.value !== (row?.presetId ?? '') || toggle.checked !== Boolean(row?.enabled && row?.presetId)),
   }
 }

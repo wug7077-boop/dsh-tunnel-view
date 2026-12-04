@@ -363,9 +363,9 @@ function mountEditor(container, instance, active, updated) {
   void loadCandidates()
   return {
     setRevision,
-    // 表单草稿与最近一次载入/保存的配置不一致即视为未保存；无法解析的草稿同样算脏。
+    // 表单草稿与最近一次载入/保存的配置不一致即视为未保存；保存请求在途时不算草稿。
     isDirty: () => {
-      if (revision === undefined) return false
+      if (busy || revision === undefined) return false
       try { return signature(readDraft()) !== savedSignature }
       catch { return true }
     },

@@ -40,6 +40,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
   let binding
   let conflict = false
   let previous = ''
+  let saving = false
   function summarize(autoEnable = false) {
     const item = snapshot.instances.find(row => row.id === instanceId.value)
     const model = item && snapshot.models.find(row => row.id === item.modelId)
@@ -88,6 +89,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
   form.addEventListener('submit', async event => {
     event.preventDefault()
     if (fieldset.disabled || conflict) return
+    saving = true
     fieldset.disabled = true
     try {
       if (instanceId.value || binding) {
@@ -113,10 +115,10 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
           await refresh().catch(() => {})
         }
       }
-    } finally { fieldset.disabled = !editable }
+    } finally { saving = false; fieldset.disabled = !editable }
   }, { signal })
   return {
-    // 草稿与服务器绑定不一致即视为未保存。
-    isDirty: () => instanceId.value !== (binding?.instanceId || '') || enabled.checked !== Boolean(binding?.enabled),
+    // 草稿与服务器绑定不一致即视为未保存；保存在途时不算草稿。
+    isDirty: () => !saving && (instanceId.value !== (binding?.instanceId || '') || enabled.checked !== Boolean(binding?.enabled)),
   }
 }

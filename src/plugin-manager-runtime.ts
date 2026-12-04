@@ -275,8 +275,10 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
     }
   }))
   const suspended = new Map<string, Resume>()
-  // 运行时启用、启动时未装配的插件；停用它们即回到进程启动时的装配态。
+  // 运行时启用、启动时未装配的插件；停用它们即回到进程启动时的未运行态。
   const enabledAtRuntime = new Set<string>()
+  // 运行时启用后又停用的插件：保留恢复数据与 disabled 状态，但不再标记 ephemeralChange。
+  const runtimeSuspended = new Set<string>()
   let operation: { id: string; action: Action } | null = null
 
   function inspect(plugin: PluginDefinition, snapshot: RegistrySnapshot) {
@@ -317,7 +319,7 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
     return {
       id, entry, ...metadata, required, package: entry.split('/')[0], status, missing, action, blockedBy,
       // 当前运行态偏离进程启动时的 Profile 初始装配态：热停用或热启用后只在本次实例内有效。
-      ephemeralChange: suspended.has(id) || enabledAtRuntime.has(id),
+      ephemeralChange: enabledAtRuntime.has(id) || (suspended.has(id) && !runtimeSuspended.has(id)),
       pages: metadata.pages.map(page => ({ ...page, online: status === 'running' && shell.hasPage(page.path) })),
       api: renderer ? [renderer.moduleUrl, renderer.textureRoot] : metadata.api,
       impacts: fiber && !blockedBy ? downstream(fiber, snapshot) : [],
@@ -471,6 +473,8 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
         const fiber = snapshot.plugins.get(id)![0]
         const runtime = fiber.runtime!
         const entry = profileEntry(fiber)
+        // 运行时启用的插件停用后回到未运行态，不再标临时生效，仍保留恢复数据以便再次启用。
+        if (enabledAtRuntime.delete(id)) runtimeSuspended.add(id)
         // Keep raw config, schema and inject metadata so Cordis can resolve the
         // original plugin again, including dependencies that are now missing.
         suspended.set(id, { parent: fiber.parent, entry,
@@ -496,7 +500,7 @@ export async function createPluginManager(ctx: Context, shell: WorkspaceShellSer
           throw new HttpDomainError(500, '插件启动失败，请查看 DSH 日志并核对 Profile 配置。')
         }
         if (resume) suspended.delete(id)
-        else enabledAtRuntime.add(id)
+        if (!resume || runtimeSuspended.delete(id)) enabledAtRuntime.add(id)
         // A restored provider can cause Cordis to reload a pending consumer.
         // Settle that consumer so its routes and menu agree with the response.
         const consumers = registrySnapshot(ctx).fibers.filter(fiber => fiber !== next.ctx.fiber &&

@@ -58,7 +58,7 @@ export function mountPluginConfigPanel(host, options) {
     return {
       // 编辑器没有单独的 setRevision；修订由 mountInstances 的 updated 回调同步。
       setRevision() {},
-      isDirty: () => smaa.checked !== Boolean(row.smaa) || bloom.checked !== Boolean(row.bloom),
+      isDirty: () => !saving && (smaa.checked !== Boolean(row.smaa) || bloom.checked !== Boolean(row.bloom)),
     }
   })
 }

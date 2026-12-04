@@ -636,12 +636,9 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   const spaces = page.locator('#container-space')
   const draftSpace = await spaces.locator('option').first().getAttribute('value')
   await spaces.selectOption(draftSpace)
-  const spaceTabMessage = new Promise(resolve => page.once('dialog', dialog => {
-    resolve(dialog.message())
-    void dialog.accept()
-  }))
+  // 空间草稿在切 Tab 后仍保留，切换配置页不再误报未保存。
   await page.getByRole('button', { name: '基础与镜头' }).click()
-  expect(await spaceTabMessage).toContain('未保存')
+  await expect(page.locator('#add-camera')).toBeVisible()
   await page.locator('#add-camera').click()
   await page.getByLabel('镜头名称').fill('工区入口')
   await page.locator('#formal-layout').selectOption('')
@@ -803,13 +800,9 @@ test('两个会话交错保存布局、镜头和空间时保留原表单修订 @
     await open()
     await page.locator('#layout-name').fill('A 的布局草稿')
     const rebound = await json(peer.put(layoutPath, { data: { slots: [{ containerId: 'scene-s1' }], expectRevision: layout.revision } }))
-    // 布局名称尚未保存，切 Tab 前先确认放弃提示；确认后草稿仍保留在表单里。
-    const tabMessage = new Promise(resolve => page.once('dialog', dialog => {
-      resolve(dialog.message())
-      void dialog.accept()
-    }))
+    // 布局名称尚未保存，但切 Tab 不会丢弃布局表单，因此不再弹放弃确认。
     await page.getByRole('button', { name: '基础与镜头' }).click()
-    expect(await tabMessage).toContain('未保存')
+    await expect(page.locator('#add-camera')).toBeVisible()
     await page.locator('#save-cameras').click()
     await expect(status).toHaveText('已保存镜头预设。')
     await submitExpectConflict('#save-layout', 'PUT', layoutPath, layout.revision)

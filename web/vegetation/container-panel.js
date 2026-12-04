@@ -32,6 +32,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
   const reload = bar.querySelector('[data-reload]')
   let currentBinding
   let conflict = false
+  let saving = false
   async function refresh() {
     const state = await request('/overview')
     signal.throwIfAborted()
@@ -72,6 +73,7 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
   if (reload) reload.addEventListener('click', reloadHandler, { signal })
   const saveHandler = async () => {
     if (conflict) return
+    saving = true
     bar.disabled = true
     try {
       const saved = await write(path, select.value ? 'PUT' : 'DELETE', { expectRevision: revision,
@@ -112,14 +114,14 @@ export async function mountContainerConfigPanel(host, { containerId, containerEn
           status.textContent = error.message + ' 刷新失败：' + recoveryError.message
         }
       }
-    } finally { if (!signal.aborted) bar.disabled = editable === false }
+    } finally { saving = false; if (!signal.aborted) bar.disabled = editable === false }
   }
   if (save) save.addEventListener('click', saveHandler, { signal })
   else bar.addEventListener('click', saveHandler, { signal })
   return {
     dispose: () => controller.abort(),
-    // 草稿与服务器绑定不一致即视为未保存。
-    isDirty: () => select.value !== (currentBinding?.instanceId ?? '') || enabled.checked !== (currentBinding?.enabled ?? true),
+    // 草稿与服务器绑定不一致即视为未保存；保存在途时不算草稿。
+    isDirty: () => !saving && (select.value !== (currentBinding?.instanceId ?? '') || enabled.checked !== (currentBinding?.enabled ?? true)),
   }
 }
 
