@@ -61,7 +61,7 @@ interface SimulatorSource extends RevisionRow {
 export async function apply(ctx: Context, config: Config = {}) {
   const tickMs = config.tickMs ?? 1000
   if (!Number.isSafeInteger(tickMs) || tickMs < 0) invalid('采样周期无效。')
-  const db = await openRevisionTables<{ sources: SimulatorSource }>(storageFor('device-simulator', config), {
+  const db = await openRevisionTables<{ sources: SimulatorSource }>(storageFor('device-simulator', config, ctx.root), {
     sources: {
       table: 'ds_sources',
       fields: {

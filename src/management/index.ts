@@ -5,7 +5,7 @@ import { HttpDomainError } from '../domain-error.js'
 import { dictionariesService } from '../dictionaries-contract.js'
 import { engineeringBusinessPath, type EngineeringAssemblyChange } from '../engineering-objects-contract.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
-import { openRemoteStorage, readStorageSettings } from './storage.js'
+import { openRemoteStorage, readStorageSettings, resolveEffectiveStorageConfigFile } from './storage.js'
 import { acceptAsset, sendAsset } from './assets.js'
 import { openBusinessStore } from './business-store.js'
 import { openAssemblyGroupingStore, assemblyGroupingPrefix } from './assembly-groupings.js'
@@ -65,7 +65,12 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
   if (config && (typeof config.dataDir !== 'string' || !isAbsolute(config.dataDir))) {
     throw new Error('management.dataDir 必须是独立数据目录的绝对路径。')
   }
-  const settings = config?.storageConfigFile ? await readStorageSettings(config.storageConfigFile) : undefined
+  const storageFile = await resolveEffectiveStorageConfigFile({
+    root: ctx.root,
+    explicitFile: config?.storageConfigFile,
+    fallbackToEnvAndHome: false,
+  })
+  const settings = storageFile ? await readStorageSettings(storageFile) : undefined
   const remote = settings ? openRemoteStorage(settings) : undefined
   if (remote) {
     ctx.effect(() => () => { void remote.close() })

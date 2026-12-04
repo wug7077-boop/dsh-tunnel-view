@@ -521,6 +521,43 @@ const architectures: Record<string, () => string> = {
     ['apply', 'origin'], ['apply', 'page'], ['runtime', 'api'],
     ['api', 'detail'], ['detail', 'change'], ['detail', 'clear'],
   ]),
+
+  'storage-profiles': () => layout([
+    {
+      title: '装配与目录',
+      idPrefix: 'entry',
+      nodes: [
+        { id: 'apply', name: '装配入口', subtitle: 'dsh-tunnel-view/storage-profiles', description: '声明 webServer 依赖，提供数据源服务、顶栏徽章与配置面板。', source: 'src/storage-profiles-plugin.ts#apply', status: 'online' },
+        { id: 'store', name: '数据源清单', subtitle: 'openStorageProfilesStore', description: '维护命名数据源元数据与激活指针，凭据保留在仓库外配置文件。', source: 'src/storage-profiles-store.ts#openStorageProfilesStore' },
+        { id: 'override', name: '统一存储覆盖', subtitle: 'setActiveStorageOverride', description: '通过 L2 根作用域覆盖与持久化指针统一驱动所有业务插件。', source: 'src/storage-settings.ts#setActiveStorageOverride' },
+        { id: 'shell', name: '顶栏环境徽章', subtitle: 'ensureWorkspaceShell', description: '在管理台顶栏展示本地库/远程库标识并支持跨标签页实时刷新。', source: 'src/workspace-shell.ts#ensureWorkspaceShell' },
+      ],
+    },
+    {
+      title: '校验、同步与热切',
+      idPrefix: 'engine',
+      nodes: [
+        { id: 'verify', name: '单库校验', subtitle: 'verifyProfileHealth', description: '探测 PostgreSQL、tunnel_view 表清单与对象存储桶健康度。', source: 'src/storage-profiles-engine.ts#verifyProfileHealth' },
+        { id: 'compare', name: '双库对账', subtitle: 'compareProfiles', description: '逐表对比行数/修订/内容摘要及对象清单（可选 SHA-256）。', source: 'src/storage-profiles-engine.ts#compareProfiles' },
+        { id: 'sync', name: '双向同步引擎', subtitle: 'executeProfileSync', description: '支持远程→本地拉取与本地→远程上传，事务同步表数据并增量复制对象。', source: 'src/storage-profiles-engine.ts#executeProfileSync' },
+        { id: 'topo', name: '外键拓扑排序', subtitle: 'topologicalSortTables', description: '按外键依赖确定父子表删写顺序并同步序列。', source: 'src/storage-profiles-rules.ts#topologicalSortTables' },
+        { id: 'reloader', name: '业务插件热重载', subtitle: 'reloadStatefulPlugins', description: '切库或同步至当前库后热重载依赖存储的业务 Fiber，失败自动回滚。', source: 'src/storage-profiles-reloader.ts#reloadStatefulPlugins' },
+      ],
+    },
+    {
+      title: '接口与面板',
+      idPrefix: 'api',
+      nodes: [
+        { id: 'api', name: '数据源接口', subtitle: '/twin/api/storage-profiles', description: '提供 CRUD、校验、切库、双库对账与双向同步受保护接口。', source: 'src/storage-profiles-contract.ts#storageProfilesApiPrefix' },
+        { id: 'panel', name: '插件配置面板', subtitle: 'config-panel.js', description: '挂在插件管理配置页，提供脱敏管理、对账预览与双向同步操作。', source: 'src/storage-profiles-contract.ts#storageProfilesConfigModuleUrl' },
+      ],
+    },
+  ], [
+    ['apply', 'store'], ['store', 'override'], ['apply', 'shell'],
+    ['apply', 'verify'], ['verify', 'compare'], ['compare', 'sync'],
+    ['sync', 'topo'], ['override', 'reloader'], ['sync', 'reloader'],
+    ['apply', 'api'], ['api', 'panel'],
+  ]),
 }
 
 /** 按插件 ID 取专属功能架构图；未登记的插件沿用通用兜底图。 */

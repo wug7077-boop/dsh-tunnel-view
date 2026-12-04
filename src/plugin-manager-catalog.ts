@@ -173,6 +173,15 @@ export const pluginDirectory: readonly PluginDefinition[] = [
     bootstrap: '请在 Profile 中装配插件管理。',
   },
   {
+    id: 'storage-profiles', name: '数据源管理', entry: 'dsh-tunnel-view/storage-profiles',
+    runtimeName: 'dsh-tunnel-storage-profiles', layer: '可选',
+    summary: '管理本地与远程 PostgreSQL/MinIO 数据源，支持预检热切、顶栏环境徽章、双库对账与本地↔远程双向同步。',
+    services: ['tunnelStorageProfiles'], required: ['webServer'], optional: [], pages: [],
+    api: ['/twin/api/storage-profiles', '/twin/storage-profiles/assets/config-panel.js'],
+    configuration: 'stateFile 指定数据源清单 JSON，pointerFile 指定激活指针文件；每个数据源仅引用仓库外 storage-config.*.json 绝对路径，凭据不经前端。',
+    bootstrap: true,
+  },
+  {
     id: 'seedthree-renderer', name: 'SeedThree 森林渲染', entry: 'dsh-seedthree-renderer',
     runtimeName: 'dsh-seedthree-renderer', layer: '独立渲染',
     summary: '提供独立的森林渲染模块、树卡流送、材质与贴图，发布按版本定位的浏览器资源。',

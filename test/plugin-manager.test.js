@@ -482,7 +482,7 @@ test('默认配置插件可首次启用，页面、资源和启停接口的请�
 
 test('专属功能架构图的结构与代码锚点可核对，停用后恢复通用图', async t => {
   const ids = ['core', 'legacy-bundle', 'assets', 'formal-scene', 'scene-verification', 'environment',
-    'image-adjustments', 'terrain', 'vegetation', 'dialogue-workbench', 'dictionaries', 'plugin-manager']
+    'image-adjustments', 'terrain', 'vegetation', 'dialogue-workbench', 'dictionaries', 'plugin-manager', 'storage-profiles']
   for (const id of ids) {
     const markup = architectureOf(id)
     assert.ok(markup, `${id} 缺少专属功能架构图`)

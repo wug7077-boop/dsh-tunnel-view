@@ -46,6 +46,11 @@ await build({
 })
 
 await build({
+  entryPoints: ['web/storage-profiles/config-panel.js'],
+  outdir: 'dist/web/storage-profiles', bundle: true, minify: true, format: 'esm', target: 'es2022',
+})
+
+await build({
   entryPoints: ['web/environment/config-panel.js', 'web/environment/container-panel.js'],
   outdir: 'dist/web/environment', bundle: true, minify: true, format: 'esm', target: 'es2022',
   loader: { '.html': 'text', '.css': 'text' }, external: ['/twin/environment/assets/environment-editor.js'],

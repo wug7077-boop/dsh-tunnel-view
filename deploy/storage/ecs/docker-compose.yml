@@ -1,0 +1,60 @@
+name: dsh-tunnel-view-ecs-storage
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    container_name: ${POSTGRES_CONTAINER_NAME:-dsh-tunnel-view-ecs-postgres}
+    restart: unless-stopped
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - max_connections=50
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dsh_tunnel_view}
+      POSTGRES_USER: ${POSTGRES_USER:-dtv_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_RUNTIME_USER: ${POSTGRES_RUNTIME_USER:-dtv_runtime}
+      POSTGRES_RUNTIME_PASSWORD: ${POSTGRES_RUNTIME_PASSWORD:?请在 .env 中设置 POSTGRES_RUNTIME_PASSWORD}
+    ports:
+      # 严禁暴露公网：仅监听 ECS 本机回环，开发机经 SSH 加密隧道访问
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - dsh_ecs_pg_data:/var/lib/postgresql/data
+      - ./01-init-roles.sh:/docker-entrypoint-initdb.d/01-init-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:latest}
+    container_name: ${MINIO_CONTAINER_NAME:-dsh-tunnel-view-ecs-minio}
+    restart: unless-stopped
+    mem_limit: ${MINIO_MEM_LIMIT:-512m}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?请在 .env 中设置 MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?请在 .env 中设置 MINIO_ROOT_PASSWORD}
+    ports:
+      # 严禁暴露公网：仅监听 ECS 本机回环，开发机经 SSH 加密隧道访问
+      - "127.0.0.1:${MINIO_API_PORT:-59000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-59001}:9001"
+    volumes:
+      - dsh_ecs_minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  dsh_ecs_pg_data:
+  dsh_ecs_minio_data:

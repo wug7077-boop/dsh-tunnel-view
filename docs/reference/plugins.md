@@ -20,6 +20,7 @@
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dictionaries` | 维护字典类别与条目，内置顶层类型、设备类型和设施与构件类型的种子。依赖 `webServer`，提供 `tunnelDictionaries` 与受保护的 `/twin/api/dictionaries`。按 profile 显式装配，可独立启停。[字典入口](../../src/dictionaries-plugin.ts) |
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
+| 可选系统插件 | `dsh-tunnel-view/storage-profiles` | 依赖 `webServer`，在「插件管理 → 数据源管理 → 配置」维护本地与远程 PostgreSQL/MinIO 命名数据源，支持预检热切、顶栏环境徽章、双库对账与本地↔远程双向同步。[入口](../../src/storage-profiles-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
 | 普通包导出 | `dsh-tunnel-view/engineering-objects-contract` | 提供工程对象引用、Assembly 成员查询、摆放归属、业务类型和绑定摘要及提交后通知契约。[契约源码](../../src/engineering-objects-contract.ts) |
 | 普通包导出 | `dsh-tunnel-view/slot-contributor-contract` | 正式大屏槽位贡献者、根作用域登记服务 `tunnelSceneSlotContributors` 和解析上下文。 |
@@ -33,6 +34,7 @@
 | 普通包导出 | `dsh-tunnel-view/dialogue-workbench-contract` | 提供能力登记表 `tunnelDialogueCapabilities`、工作台服务名和运行任务与结果类型。 |
 | 普通包导出 | `dsh-tunnel-view/dictionaries-contract` | 提供字典服务名 `tunnelDictionaries`、接口与页面路径，以及类别、条目和摆放对象类型。 |
 | 普通包导出 | `dsh-tunnel-view/plugin-detail-contract` | 提供详情登记服务名 `tunnelPluginDetails`、提供方扩展点与四 Tab 数据类型。[契约源码](../../src/plugin-detail-contract.ts) |
+| 普通包导出 | `dsh-tunnel-view/storage-profiles-contract` | 提供数据源管理服务名 `tunnelStorageProfiles`、接口与配置面板地址，以及校验、对账、切换和同步契约。[契约源码](../../src/storage-profiles-contract.ts) |
 
 ## 职责与维护时机
 
@@ -392,3 +394,19 @@ RETURNING revision, body
 核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
 模拟源和平台网关分别在自己的插件配置项管理来源与修订。网关仅接受凭据引用，读取时遮罩。模拟种子随源持久化，手动注册的调试设备存在于当前模拟会话。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
+
+## 数据源管理与双向同步插件
+
+`dsh-tunnel-view/storage-profiles` 依赖 `webServer`，主包 `cordis.patch.yml` 默认装配（条目 ID `tunnel-storage-profiles`），也可在自定义 Profile 独立装配或在插件管理页启停。管理界面位于「插件管理 → 数据源管理 → 配置」（`/twin/plugins?plugin=storage-profiles&tab=config`），不新增侧栏菜单。
+
+每个命名数据源仅保存角色（`local` / `remote`）、模式（`postgres-minio` / `local-fallback`）与仓库外 `storage-config.*.json` 的绝对路径，数据库密码与对象库密钥不经由前端或接口传输，接口仅返回脱敏后的主机、库名和桶摘要。清单持久化在 `stateFile`（默认 `${DSH_HOME}/storage-profiles.json`），激活指针写入 `pointerFile`（默认 `${DSH_HOME}/active-storage-profile.json`）。所有依赖存储的有状态插件（线路里程、资产与空间、正式场景、环境、地形、画质、视口交互、植被、数据字典与设备联动三插件）均通过 L2 [storage-settings.ts](../../src/storage-settings.ts) 统一识别当前激活数据源。双端 Docker Compose 编排、ECS 部署脚本与 SSH 加密隧道归档见 [双端存储部署说明](../../deploy/storage/README.md)。
+
+| 受保护接口（相对 `/twin/api/storage-profiles`） | 用途 |
+| --- | --- |
+| `GET /`、`GET /active` | 读取数据源清单、当前激活源与顶栏环境徽章摘要。 |
+| `POST /profiles`、`PUT /profiles/:id`、`DELETE /profiles/:id` | 新增、按 `expectRevision` 修改或删除非激活数据源。 |
+| `POST /profiles/:id/verify` | 探测目标数据源的 PostgreSQL 连通性、`tunnel_view` 表清单/行数/修订摘要与对象库桶状态。 |
+| `POST /switch` | 预检通过后切换当前激活源并热重载全部有状态业务插件，同步刷新管理台顶栏环境徽章（热重载失败自动回滚）；切至 `remote` 角色源须提交 `confirmRemote: true`。 |
+| `POST /reset-active` | 解除切库覆盖、恢复 Profile / 环境变量默认存储配置并热重载业务插件。 |
+| `POST /compare` | 对任意两个 `postgres-minio` 数据源执行 `tunnel_view` 逐表对账与对象清单差异对比（可选 `verifySha256: true`）。 |
+| `POST /sync` | 支持**远程 → 本地（拉取同步）**与**本地 → 远程（上传同步）**：数据库在单事务内按外键拓扑顺序新建缺失表、清空并写入数据及同步序列；对象库增量复制缺失/变更对象（默认保留多余对象，勾选 `deleteExtraObjects` 时清理）。写入 `remote` 目标须提交与 `targetId` 一致的 `confirmTargetId`；若目标为当前激活库，同步完成后自动热重载业务插件。 |

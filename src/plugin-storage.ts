@@ -1,18 +1,19 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { access, mkdir, realpath } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { mkdir, realpath } from 'node:fs/promises'
+import { dirname, isAbsolute } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import pg from 'pg'
 import { serializeFileWrite } from './scene-config-write.js'
-import { readStorageSettings } from './storage-settings.js'
+import { readStorageSettings, resolveEffectiveStorageConfigFile } from './storage-settings.js'
 
 export interface PluginStorageConfig {
   /** PostgreSQL 独立表所在库的配置文件，须为绝对路径；未指定时依次找 DSH_TUNNEL_STORAGE_CONFIG 与 ${DSH_HOME}/storage-config.json。 */
   storageConfigFile?: string
   /** 本地 SQLite 回退文件，须为绝对路径或 :memory:；文件名由各插件自己指定。 */
   stateFile: string
+  /** 可选 Cordis 根作用域，用于响应数据源管理插件的运行时切库覆盖。 */
+  root?: object
 }
 
 type Param = string | number | boolean | null
@@ -57,20 +58,11 @@ export async function initializePluginTables(db: PluginStorage, lockName: string
 export type StorageTarget = { databaseUrl: string } | { stateFile: string }
 
 export async function resolvePluginStorage(config: PluginStorageConfig): Promise<StorageTarget> {
-  const candidates = [config.storageConfigFile, process.env.DSH_TUNNEL_STORAGE_CONFIG,
-    join(process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view'), 'storage-config.json')]
-  let file: string | undefined
-  for (const candidate of candidates) {
-    if (candidate === undefined) continue
-    if (!isAbsolute(candidate)) throw new Error('存储配置须使用绝对路径。')
-    try {
-      await access(candidate)
-      file = candidate
-      break
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
-  }
+  const file = await resolveEffectiveStorageConfigFile({
+    root: config.root,
+    explicitFile: config.storageConfigFile,
+    ephemeral: config.stateFile === ':memory:',
+  })
   if (file !== undefined) {
     const { databaseUrl } = await readStorageSettings(file)
     return { databaseUrl }

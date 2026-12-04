@@ -55,7 +55,7 @@ export async function mountLegacyBundle(ctx: Context, config?: LegacyConfig): Pr
   await ctx.inject([environmentService], async scope => {
     if (stage) await scope.tunnelSceneEnvironment.registerStageSource(stage, true)
     if (config?.modules?.formal === false && (formal.environmentBindingsFile || formal.catalogFile || config.formalScene?.stateFile)) {
-      const store = await openFormalSceneStore(formal, () => undefined)
+      const store = await openFormalSceneStore({ ...formal, root: ctx.root }, () => undefined)
       try {
         await transferEnvironmentBindings(store, scope.tunnelSceneEnvironment, formal.environmentBindingsFile)
       } finally { await store.close() }

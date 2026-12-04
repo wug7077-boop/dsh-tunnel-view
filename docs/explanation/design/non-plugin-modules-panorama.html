@@ -494,6 +494,8 @@
         { "path": "src/image-adjustments-contract.ts", "note": "公开包导出 ./image-adjustments-contract：图像调整只读快照服务契约" },
         { "path": "src/terrain-contract.ts", "note": "公开包导出 ./terrain-contract，提供已发布地形、容器解析与引用守卫" },
         { "path": "src/terrain-rules.ts", "note": "校验位姿、网格前缀与弯曲参数，计算以世界原点为中心的 Y 位移" },
+        { "path": "src/storage-profiles-contract.ts", "note": "公开包导出 ./storage-profiles-contract：数据源切换、校验、双库对账与双向同步契约" },
+        { "path": "src/storage-profiles-rules.ts", "note": "数据源 ID/路径校验、凭据脱敏、外键拓扑排序与双库对账纯规则" },
         { "path": "src/viewport-interaction-contract.ts", "note": "公开包导出 ./viewport-interaction-contract：视口交互配置快照、候选与调试事件契约" },
         { "path": "src/viewport-interaction-rules.ts", "note": "视口交互配置校验、容器覆盖、拾取与聚焦纯规则" },
         { "path": "src/dictionaries-contract.ts", "note": "公开包导出 ./dictionaries-contract：数据字典只读服务 tunnelDictionaries 与类别、条目、摆放对象类型契约" },
@@ -507,7 +509,7 @@
       ],
       "L2": [
         { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒" },
-        { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，连接由每个领域自行建立" },
+        { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，并提供根作用域与磁盘指针级激活数据源统一解析" },
         { "path": "src/revision-table.ts", "note": "独立行修订表与引用完整性" },
         { "path": "src/device-plugin-support.ts", "note": "设备插件诊断与受保护路由" },
         { "path": "src/business-detail-registry.ts", "note": "业务详情发现与快照" },

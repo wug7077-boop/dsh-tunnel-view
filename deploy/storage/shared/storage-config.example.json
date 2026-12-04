@@ -1,0 +1,11 @@
+{
+  "databaseUrl": "postgresql://dtv_owner:CHANGE_ME_OWNER_PASSWORD@127.0.0.1:55432/dsh_tunnel_view",
+  "objectStore": {
+    "endPoint": "127.0.0.1",
+    "port": 59000,
+    "useSSL": false,
+    "accessKey": "CHANGE_ME_MINIO_ACCESS_KEY",
+    "secretKey": "CHANGE_ME_MINIO_SECRET_KEY",
+    "bucket": "tunnel-models"
+  }
+}

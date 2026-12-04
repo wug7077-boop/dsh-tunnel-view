@@ -9,6 +9,7 @@ import {
   dictionariesPath, dictionariesService, type DictionaryCategory, type DictionaryItem, type DictionariesService,
 } from './dictionaries-contract.js'
 import { openDictionaryStore, type DictionaryStore } from './dictionaries-store.js'
+import { resolveEffectiveStorageConfigFile } from './storage-settings.js'
 import { readInput, registerProtectedHandler } from './web-resource.js'
 
 export const name = 'dsh-tunnel-dictionaries'
@@ -141,7 +142,14 @@ async function databaseUrlOf(file: string): Promise<string> {
 
 export async function registerDictionaries(ctx: Context, config: { stateFile: string; storageConfigFile?: string }):
 Promise<DictionariesService> {
-  const connectionString = config.storageConfigFile ? await databaseUrlOf(config.storageConfigFile) : undefined
+  const storageFile = await resolveEffectiveStorageConfigFile({
+    root: ctx.root,
+    explicitFile: config.storageConfigFile,
+    ephemeral: config.stateFile === ':memory:',
+    fallbackToEnvAndHome: false,
+    pathErrorMessage: '数据字典的存储配置须使用绝对路径。',
+  })
+  const connectionString = storageFile ? await databaseUrlOf(storageFile) : undefined
   const store = openDictionaryStore(config.stateFile, connectionString)
   ctx.effect(() => () => { void store.close() })
   await store.init()

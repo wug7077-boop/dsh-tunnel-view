@@ -498,7 +498,7 @@ export async function apply(ctx: Context, config: EnvironmentConfig = {}) {
   const seed = config.catalogFile ?? fileURLToPath(new URL('../fixtures/scene-verification/environment-presets.json', import.meta.url))
   const stateFile = config.stateFile ?? (config.editableCatalogFile ? config.editableCatalogFile + '.sqlite'
     : join(process.env.DSH_HOME ?? join(homedir(), '.local/state/dsh-tunnel-view'), 'environment.sqlite'))
-  const store = await openEnvironmentStore({ ...config, stateFile }, () => loadCatalog(seed, config.editableCatalogFile))
+  const store = await openEnvironmentStore({ ...config, stateFile, root: ctx.root }, () => loadCatalog(seed, config.editableCatalogFile))
   try {
     ctx.effect(() => store.close)
   } catch (error) {

@@ -36,6 +36,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       const store = await openMileageConfigStore({
         stateFile: config?.mileageStateFile ?? join(home, 'data', 'mileage-calibration.sqlite'),
         storageConfigFile: config?.mileageStorageConfigFile,
+        root: ctx.root,
       })
       ctx.effect(() => () => { void store.close() })
       mileageStore = store

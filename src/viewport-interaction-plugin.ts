@@ -132,7 +132,7 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
   checkDuplicate()
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
   const stateFile = config?.stateFile ?? join(home, 'data', 'viewport-interaction.sqlite')
-  const store = await openViewportInteractionStore({ ...config, stateFile })
+  const store = await openViewportInteractionStore({ ...config, stateFile, root: ctx.root })
   ctx.effect(() => () => store.close())
   checkDuplicate()
   const telemetry = createTelemetryBuffer()

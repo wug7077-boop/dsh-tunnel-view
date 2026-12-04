@@ -75,5 +75,42 @@ if (typeof BroadcastChannel !== 'undefined') {
       markCurrent()
     } catch { /* Keep the current navigation during reconnection. */ }
   }
-  addEventListener('pagehide', event => { if (!event.persisted) channel.close() }, { once: true })
+  const storageChannel = new BroadcastChannel('tunnel-storage-profile')
+  let badgeGeneration = 0
+  storageChannel.onmessage = async () => {
+    const request = ++badgeGeneration
+    const topbar = document.querySelector('.admin-topbar')
+    if (!topbar) return
+    try {
+      const response = await fetch('/twin/api/storage-profiles/active', { cache: 'no-store' })
+      if (request !== badgeGeneration) return
+      if (response.status === 404) {
+        topbar.querySelector('#admin-storage-badge')?.remove()
+        return
+      }
+      if (!response.ok) return
+      const { data } = await response.json()
+      const existing = topbar.querySelector('#admin-storage-badge')
+      if (!data) {
+        existing?.remove()
+        return
+      }
+      const badge = existing ?? document.createElement('a')
+      badge.id = 'admin-storage-badge'
+      const role = data.role === 'remote' ? 'remote' : 'local'
+      badge.className = 'admin-storage-badge badge ' + (role === 'remote' ? 'warn' : 'ok')
+      badge.dataset.storageRole = role
+      badge.href = '/twin/plugins?plugin=storage-profiles&tab=config'
+      const prefix = role === 'remote' ? '远程库' : '本地库'
+      badge.textContent = `${prefix} · ${data.name}`
+      badge.title = [data.databaseSummary, data.objectStoreSummary].filter(Boolean).join(' | ') || '本地文件/SQLite 回退模式'
+      if (!existing) topbar.insertBefore(badge, toggle)
+    } catch { /* Keep the current storage badge during reconnection. */ }
+  }
+  addEventListener('pagehide', event => {
+    if (!event.persisted) {
+      channel.close()
+      storageChannel.close()
+    }
+  }, { once: true })
 }
