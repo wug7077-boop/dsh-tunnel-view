@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
-import { spaceManagementHref } from '@shared/navigation/engineeringObjects'
+import { currentTwinPath, spaceManagementHref } from '@shared/navigation/engineeringObjects'
 import type {
-  AssemblyGroupingDetail, EngineeringObject, EngineeringObjectRef, EngineeringSpaceObject,
+  AssemblyGroupingDetail, EngineeringAssemblyChange, EngineeringBusinessSummary, EngineeringObject, EngineeringObjectRef,
+  EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
 import {
   assemblyKey, assemblyQueries, assemblyTypeName, businessKey, businessQueries, businessTypeName,
@@ -16,6 +17,7 @@ import BusinessDetails from './BusinessDetails'
 import { BusinessDirectory, ObjectBusiness } from './ObjectBusiness'
 import PlacementBusiness from './PlacementBusiness'
 import PlacementDetails from './PlacementDetails'
+import { TablePager, TableSearch, denseRows, pageSize } from './TableTools'
 import './assembly-management.css'
 
 type SelectObject = (ref: EngineeringObjectRef, focusDetails?: boolean) => void
@@ -157,18 +159,42 @@ function ObjectPath({ ancestors, select }: { ancestors: EngineeringSpaceObject[]
   </nav>
 }
 
+const bindingState = (summary: EngineeringBusinessSummary | undefined) =>
+  summary?.binding ? (summary.binding.status === 'bound' ? 'bound' : 'invalid') : summary ? 'unbound' : ''
+
+/** 成员表；行数多时才出现检索、筛选与分页，小数据量下与原先一样只有表格。 */
 function MemberTable({ rows, select, label, pending = false }: {
   rows: EngineeringObject[]; select: SelectObject; label: string; pending?: boolean
 }) {
   const summaries = useQuery(businessQueries.summaries(rows.map(row => row.ref)))
+  const [keyword, setKeyword] = useState('')
+  const [kind, setKind] = useState('')
+  const [binding, setBinding] = useState('')
+  const [page, setPage] = useState(1)
   if (!rows.length) return <p className="assembly-message">{pending ? '没有待归属摆放。' : '当前范围没有成员。'}</p>
   const byRef = new Map(summaries.data?.map(summary => [objectId(summary.object), summary]))
+  const needle = keyword.trim().toLowerCase()
+  const matched = rows.filter(row => (!needle || (row.name + ' ' + objectId(row.ref)).toLowerCase().includes(needle))
+    && (!kind || row.ref.kind === kind) && (!binding || bindingState(byRef.get(objectId(row.ref))) === binding))
+  const pages = Math.max(1, Math.ceil(matched.length / pageSize))
+  const current = Math.min(page, pages)
+  const dense = rows.length > denseRows
   return <>
     {summaries.isError && <Failure error={summaries.error} retry={summaries.refetch} />}
+    {dense && <TableSearch label={label} keyword={keyword} change={value => { setKeyword(value); setPage(1) }}>
+      <label>装配对象类型<select data-control-kind="input" value={kind} onChange={event => { setKind(event.target.value); setPage(1) }}>
+        <option value="">全部类型</option>
+        {[...new Set(rows.map(row => row.ref.kind))].map(value => <option key={value} value={value}>{assemblyTypeName[value]}</option>)}
+      </select></label>
+      <label>业务绑定<select data-control-kind="input" value={binding} onChange={event => { setBinding(event.target.value); setPage(1) }}>
+        <option value="">全部状态</option>
+        <option value="bound">已绑定</option><option value="unbound">未绑定</option><option value="invalid">引用失效</option>
+      </select></label>
+    </TableSearch>}
     <table className="table assembly-table assembly-members" aria-label={label}>
       <thead><tr><th scope="col">对象</th><th scope="col">装配对象类型</th>
         <th scope="col">业务对象类型</th><th scope="col">业务绑定</th><th scope="col">对象 ID</th></tr></thead>
-      <tbody>{rows.map(row => {
+      <tbody>{matched.slice((current - 1) * pageSize, current * pageSize).map(row => {
         const ref = objectId(row.ref)
         const summary = byRef.get(ref)
         const placement = 'businessType' in row
@@ -187,6 +213,8 @@ function MemberTable({ rows, select, label, pending = false }: {
         </tr>
       })}</tbody>
     </table>
+    {dense && !matched.length && <p className="assembly-message" role="status">没有符合条件的成员。</p>}
+    <TablePager label={label} page={current} pages={pages} total={matched.length} turn={setPage} />
   </>
 }
 
@@ -203,7 +231,8 @@ function Members({ row, expanded, select, switchView }: {
     </div>
     {query.isError ? <Failure error={query.error} retry={query.refetch} />
       : query.isPending ? <p className="assembly-message" role="status">正在读取成员…</p>
-      : <MemberTable rows={query.data} select={select} label={expanded ? '递归摆放' : '直属成员'} />}
+      : <MemberTable key={objectId(row.ref) + (expanded ? ':expanded' : '')} rows={query.data} select={select}
+        label={expanded ? '递归摆放' : '直属成员'} />}
   </>
 }
 
@@ -230,16 +259,22 @@ export default function AssemblyManagement() {
   const selected = ref && objectId(ref)
   const revealPath = detail.data?.ancestors.filter(row => row.ref.kind !== 'segment').map(row => objectId(row.ref)).join('/') ?? ''
   const surface = useRef<HTMLElement | null>(null)
+  const [live, setLive] = useState<'connected' | 'disconnected'>('connected')
   useEffect(() => {
-    const refresh = (spaces: boolean) => {
-      if (spaces) {
+    // 只失效受这类变更影响的查询；重连后不知道断了哪些事件，全量补读。
+    const refresh = (kind: EngineeringAssemblyChange['kind'] | 'reconnect') => {
+      if (kind !== 'grouping') {
         void refreshQueries(client, { queryKey: assemblyKey })
-        void refreshQueries(client, { queryKey: ['assembly-positioning'] })
+        void refreshQueries(client, { queryKey: businessKey })
+        if (kind !== 'business') void refreshQueries(client, { queryKey: ['assembly-positioning'] })
       }
-      void refreshQueries(client, { queryKey: businessKey })
-      void refreshGroupings(client)
+      if (kind === 'grouping' || kind === 'reconnect') void refreshGroupings(client)
     }
-    return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
+    return subscribeEngineeringAssembly({
+      onChange: change => refresh(change.kind),
+      onReconnect: () => refresh('reconnect'),
+      onStatus: setLive,
+    })
   }, [client])
 
   const focusSurface = () => surface.current?.focus({ preventScroll: !matchMedia('(max-width: 1050px)').matches })
@@ -270,7 +305,8 @@ export default function AssemblyManagement() {
   let content: ReactNode
   const item = detail.data?.object
   if (businessId) {
-    content = <BusinessDetails key={businessId} id={businessId} standalone selectObject={select} />
+    content = <BusinessDetails key={businessId} id={businessId} standalone selectObject={select}
+      onDeleted={() => openBusiness()} />
   } else if (showBusiness) {
     content = <BusinessDirectory openInstance={openBusiness} />
   } else if (showPending) {
@@ -291,7 +327,7 @@ export default function AssemblyManagement() {
       {'businessType' in item
         ? <PlacementDetails key={objectId(item.ref)} row={item} ancestors={ancestors} />
         : <>
-          <a className="assembly-link assembly-space-link" href={spaceManagementHref(item.ref)}>
+          <a className="assembly-link assembly-space-link" href={spaceManagementHref(item.ref, currentTwinPath())}>
             去空间管理
           </a>
           <Members row={item} expanded={params.get('view') === 'expanded'} select={select} switchView={switchView} />
@@ -321,6 +357,10 @@ export default function AssemblyManagement() {
         openManager={() => setManagerOpen(true)} />
       <section className="panel assembly-surface" aria-label="装配明细" ref={surface} tabIndex={-1}>{content}</section>
     </div>
+    {/* 放在版面之后：断线提示出现时树与明细都不位移。 */}
+    {live === 'disconnected' && <p className="assembly-message" data-tone="warning" role="status">
+      实时更新已中断，正在重新连接；恢复后会自动刷新。
+    </p>}
     {managerOpen && <GroupingDialog close={() => setManagerOpen(false)} />}
   </div>
 }

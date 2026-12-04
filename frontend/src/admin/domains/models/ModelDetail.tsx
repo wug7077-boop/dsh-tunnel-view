@@ -51,6 +51,24 @@ export const upLabel = (v: string) =>
 export const forwardLabel = (v: string) =>
   ({ z: '前进+Z', nz: '前进-Z', x: '前进+X', nx: '前进-X', y: '前进+Y', ny: '前进-Y' })[v] ?? v
 
+const UP_OPTIONS = [
+  { value: 'y', label: '朝上+Y' },
+  { value: 'ny', label: '朝上-Y' },
+  { value: 'z', label: '朝上+Z' },
+  { value: 'nz', label: '朝上-Z' },
+]
+const FORWARD_OPTIONS = [
+  { value: 'z', label: '前进+Z' },
+  { value: 'nz', label: '前进-Z' },
+  { value: 'x', label: '前进+X' },
+  { value: 'nx', label: '前进-X' },
+  { value: 'y', label: '前进+Y' },
+  { value: 'ny', label: '前进-Y' },
+]
+/** 同一根轴的正负方向互为平行，不能一个朝上、一个前进。 */
+const parallelAxes = (upAxis: string, forwardAxis: string) =>
+  upAxis.replace(/^n/, '') === forwardAxis.replace(/^n/, '')
+
 export default function ModelDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -118,11 +136,12 @@ export default function ModelDetail() {
       message.success('已发布')
       queryClient.invalidateQueries({ queryKey: ['model', modelId] })
     },
-    onError: () => message.error('发布失败'),
+    onError: (err: any) => message.error(err?.response?.data?.message || '发布失败'),
   })
 
+  // 实例模型的坐标系同样读出来展示，只是不可编辑（版本由元模型维护）。
   useEffect(() => {
-    if (!currentVersion || isInstanceModel) return
+    if (!currentVersion) return
     setTransformLoading(true)
     import('@shared/api/model-transform')
       .then(({ modelTransformApi }) =>
@@ -130,17 +149,21 @@ export default function ModelDetail() {
       )
       .catch(() => {})
       .finally(() => setTransformLoading(false))
-  }, [currentVersion, isInstanceModel])
+  }, [currentVersion])
 
   async function saveTransform() {
     if (!transform || !currentVersion) return
+    if (parallelAxes(transform.upAxis, transform.forwardAxis)) {
+      message.error('朝上方向与前进方向不能平行，请重新选择')
+      return
+    }
     setTransformSaving(true)
     try {
       const { modelTransformApi } = await import('@shared/api/model-transform')
       await modelTransformApi.update(currentVersion.id, transform)
       message.success('坐标系已保存')
-    } catch {
-      message.error('保存失败')
+    } catch (err: any) {
+      message.error(err?.response?.data?.message || err?.message || '保存失败')
     } finally {
       setTransformSaving(false)
     }
@@ -256,7 +279,7 @@ export default function ModelDetail() {
               onClick={() => {
                 modelsApi.getDownloadUrl(currentVersion.id).then(res => {
                   window.open(res.data.downloadUrl, '_blank')
-                })
+                }).catch((err: any) => message.error(err?.response?.data?.message || '下载失败'))
               }}
             >
               下载
@@ -319,6 +342,10 @@ export default function ModelDetail() {
           <Descriptions.Item label="创建时间">
             {new Date(model.createdAt).toLocaleString('zh-CN')}
           </Descriptions.Item>
+          <Descriptions.Item label="启用状态">
+            {model.enabled === undefined ? '-' : model.enabled
+              ? <Tag color="green">已启用</Tag> : <Tag color="default">已停用</Tag>}
+          </Descriptions.Item>
           <Descriptions.Item label="坐标系">
             {transformLoading ? (
               <Spin size="small" />
@@ -332,29 +359,21 @@ export default function ModelDetail() {
               <Space wrap>
                 <Select
                   size="small"
+                  aria-label="朝上方向"
                   value={transform.upAxis}
                   style={{ width: 90 }}
                   onChange={v => setTransform({ ...transform, upAxis: v })}
-                  options={[
-                    { value: 'y', label: '朝上+Y' },
-                    { value: 'ny', label: '朝上-Y' },
-                    { value: 'z', label: '朝上+Z' },
-                    { value: 'nz', label: '朝上-Z' },
-                  ]}
+                  options={UP_OPTIONS.map(option => ({ ...option,
+                    disabled: parallelAxes(option.value, transform.forwardAxis) }))}
                 />
                 <Select
                   size="small"
+                  aria-label="前进方向"
                   value={transform.forwardAxis}
                   style={{ width: 90 }}
                   onChange={v => setTransform({ ...transform, forwardAxis: v })}
-                  options={[
-                    { value: 'z', label: '前进+Z' },
-                    { value: 'nz', label: '前进-Z' },
-                    { value: 'x', label: '前进+X' },
-                    { value: 'nx', label: '前进-X' },
-                    { value: 'y', label: '前进+Y' },
-                    { value: 'ny', label: '前进-Y' },
-                  ]}
+                  options={FORWARD_OPTIONS.map(option => ({ ...option,
+                    disabled: parallelAxes(transform.upAxis, option.value) }))}
                 />
                 <span style={{ fontSize: 12, color: 'var(--muted)' }}>缩放</span>
                 <InputNumber
@@ -396,11 +415,17 @@ export default function ModelDetail() {
         {/* D6-F1/F4（t149）：资产范围预览 + 内容转 Assembly 旧范围预览。
           口径 = G4 `resolveSceneContentScope`（**容器/挂载作用域**）。
           I-08（t19）：本处不再是**无源占位** —— 模型详情页按模型维度展示、无容器作用域来源 ⇒
-          显式给出原因与去处（**不显示 0**，避免被误读为「范围正确」）。 */}
+          显式给出原因与去处（**不显示 0**，避免被误读为「范围正确」）。*/}
+        {/* 本页只有不可用的占位说明：默认折叠，不占版面。 */}
+        <details style={{ marginBottom: 12 }}>
+          <summary style={{ cursor: 'pointer', color: 'var(--muted)' }}>资源范围预览说明</summary>
+          <div style={{ marginTop: 8 }}>
         <AssetRangePreviewPanel
           scope={null}
-          unavailableReason="模型详情页按**模型**维度展示；容器范围（G4 resolveSceneContentScope）是**容器/挂载作用域**的解析结果，本页无该作用域来源 ⇒ 范围预览不可用（不显示 0，避免被误读为「范围正确」）。请在「场景容器」编辑器的「资源范围」节查看对应容器的范围预览。"
+          unavailableReason="本页按单个模型展示；资源范围按场景容器统计，请到「场景容器」编辑器的「资源范围」中查看。"
         />
+          </div>
+        </details>
 
         <Descriptions column={2} bordered size="small">
           <Descriptions.Item label="容器引用">
@@ -421,7 +446,7 @@ export default function ModelDetail() {
               '-'
             )}
             <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-              容器为唯一写入口；模型页仅展示引用（跳转工作台资产页）
+              此处只展示引用关系；新增或修改引用请到场景容器页
             </Typography.Text>
           </Descriptions.Item>
         </Descriptions>
@@ -475,17 +500,19 @@ export default function ModelDetail() {
           size="large"
           open={uploadOpen}
           onClose={() => setUploadOpen(false)}
-          destroyOnClose
+          destroyOnHidden
         >
-          <ModelUpload
-            modelId={modelId}
-            initialName={model.name}
-            onSuccess={() => {
-              setUploadOpen(false)
-              queryClient.invalidateQueries({ queryKey: ['model', modelId] })
-            }}
-            onCancel={() => setUploadOpen(false)}
-          />
+          {uploadOpen && (
+            <ModelUpload
+              modelId={modelId}
+              initialName={model.name}
+              onSuccess={() => {
+                setUploadOpen(false)
+                queryClient.invalidateQueries({ queryKey: ['model', modelId] })
+              }}
+              onCancel={() => setUploadOpen(false)}
+            />
+          )}
         </Drawer>
       )}
     </div>

@@ -219,6 +219,45 @@
   color: var(--color-success);
 }
 
+:is(.assembly-management, .assembly-management-dialog) .assembly-message[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+/* 千级成员表的检索工具与分页：行数多时才出现，单行排布、窄屏自动换行。 */
+.assembly-table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin-block-start: 16px;
+}
+
+.assembly-table-tools label {
+  display: grid;
+  gap: 4px;
+  flex: 0 1 220px;
+  color: var(--assembly-muted);
+  font-size: 13px;
+}
+
+.assembly-table-tools :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  color: inherit;
+  font-size: 14px;
+}
+
+.assembly-table-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-block-start: 8px;
+  color: var(--assembly-muted);
+  font-size: 13px;
+}
+
 .assembly-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);

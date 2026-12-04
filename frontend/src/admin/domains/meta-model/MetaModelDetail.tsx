@@ -25,7 +25,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { metaModelsApi } from '@shared/api/meta-models'
 import { spaceApi, type Anchor } from '@shared/api/spaceApi'
 import { tagsApi } from '@shared/api/tags'
-import { modelsApi } from '@shared/api/models'
+import { modelApi } from '@shared/api/models'
 import { uploadFileWithProgress } from '@shared/utils/upload'
 import { formatFileSize } from '@shared/utils/format'
 import type { TagWithCount } from '@shared/types'
@@ -424,33 +424,8 @@ function VersionTab({
 
 // ========== 实例管理 Tab ==========
 
-/**
- * 实例标签绑定的模型（与标签页「关联模型」同款查询：/models/versions?tagId&isCurrent，
- * 数据来自 ModelTag 唯一真相源，不依赖详情接口字段）。
- */
-function InstanceBoundModels({ tagId }: { tagId: number }) {
-  const { data: res, isLoading } = useQuery({
-    queryKey: ['models-by-tag', tagId, 'isCurrent'],
-    queryFn: () => modelsApi.listAll({ tagId, isCurrent: true }),
-  })
-  const models = res?.data ?? []
-  if (isLoading) return <span style={{ color: 'var(--faint)' }}>…</span>
-  if (!models.length) return '-'
-  return (
-    <span>
-      {models.map((m, i) => {
-        const rawName = m.model?.name ?? `模型 #${m.modelId}`
-        const displayName = rawName.startsWith('__meta_') ? rawName.replace('__meta_', '') : rawName
-        return (
-          <span key={m.id}>
-            {i > 0 && <span style={{ margin: '0 4px', color: 'var(--faint)' }}>/</span>}
-            <Link to={`/models/${m.modelId}`}>{displayName}</Link>
-          </span>
-        )
-      })}
-    </span>
-  )
-}
+/** 实例表行数超过它才显示搜索框；更少的实例直接翻看。 */
+const denseInstances = 12
 
 function InstanceTab({
   metaModelId,
@@ -482,6 +457,21 @@ function InstanceTab({
   const allTags: TagWithCount[] = useMemo(() => tagsRes?.data ?? [], [tagsRes?.data])
 
   const instances = detail?.instances ?? []
+  // 实例已带共享模板模型摘要；缺省时再按模板当前版本查一次，消除逐行 N+1 请求。
+  const templateModelId = detail?.currentVersion?.modelId ?? null
+  const needTemplateModel = templateModelId !== null && instances.some(record => !record.tag?.models?.length)
+  const { data: templateModelRes, isError: templateModelMissing } = useQuery({
+    queryKey: ['model', templateModelId],
+    queryFn: () => modelApi.get(templateModelId!),
+    enabled: needTemplateModel,
+  })
+  const templateModelName = templateModelRes?.data.name ?? ''
+  const [instanceKeyword, setInstanceKeyword] = useState('')
+  const needle = instanceKeyword.trim().toLowerCase()
+  // 按编号或归属空间筛实例；实例少时不显示搜索框，也就不筛。
+  const matchedInstances = instances.length <= denseInstances || !needle ? instances : instances.filter(record =>
+    [record.tag?.name, String(record.id), ...(record.tag?.tagAncestors ?? []).map(item => item.name)]
+      .join(' ').toLowerCase().includes(needle))
 
   const singleMutation = useMutation({
     mutationFn: (tagName: string) => metaModelsApi.createInstance(metaModelId, { tagName }),
@@ -603,7 +593,17 @@ function InstanceTab({
     {
       title: '绑定模型',
       key: 'models',
-      render: (_: any, record: MetaModelInstance) => <InstanceBoundModels tagId={record.tagId} />,
+      render: (_: unknown, record: MetaModelInstance) => {
+        const direct = record.tag?.models?.[0]
+        const boundId = direct?.id ?? (templateModelMissing ? null : templateModelId)
+        if (boundId == null) return '-'
+        const rawName = direct?.name ?? templateModelName
+        return (
+          <Link to={`/models/${boundId}`}>
+            {rawName.startsWith('__meta_') ? rawName.replace('__meta_', '') : rawName || `模型 #${boundId}`}
+          </Link>
+        )
+      },
     },
     {
       title: '归属空间',
@@ -719,7 +719,7 @@ function InstanceTab({
       }
     >
       <Table
-        dataSource={instances}
+        dataSource={matchedInstances}
         columns={instanceColumns}
         rowKey="id"
         rowClassName={row =>
@@ -727,6 +727,10 @@ function InstanceTab({
             ? 'cp-deeplink-highlight'
             : ''
         }
+        title={instances.length > denseInstances ? () => (
+          <Input.Search allowClear aria-label="搜索实例" placeholder="按编号或归属空间搜索实例" style={{ maxWidth: 320 }}
+            onChange={event => setInstanceKeyword(event.target.value)} />
+        ) : undefined}
         pagination={{
           defaultPageSize: 20,
           pageSizeOptions: [10, 20, 50, 100],

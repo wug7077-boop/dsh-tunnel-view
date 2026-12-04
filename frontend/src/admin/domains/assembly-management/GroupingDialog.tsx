@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Modal } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import type {
   AssemblyGrouping, AssemblyGroupingNodeInput, EngineeringObjectDetail,
 } from '../../../../../src/engineering-objects-contract'
@@ -51,18 +52,32 @@ function GroupingManager({ close, edit, remove }: {
   </Modal>
 }
 
-/** 删除确认。删除只移除分组定义，不动设备和业务资料。 */
+/** 删除确认。删除只移除分组定义，不动设备和业务资料。修订以最近一次载入的最新值为准。 */
 function RemoveGrouping({ row, close, done }: { row: AssemblyGrouping; close: () => void; done: () => void }) {
   const client = useQueryClient()
+  const [latest, setLatest] = useState(row)
   const remove = useMutation({
-    mutationFn: () => groupingApi.remove(row.id, row.revision),
+    mutationFn: () => groupingApi.remove(latest.id, latest.revision),
     onSuccess: async () => { await refreshGroupings(client); done() },
     onError: () => { void refreshGroupings(client) },
   })
+  const reloading = useMutation({
+    mutationFn: () => groupingApi.detail(row.id),
+    onSuccess: remote => { setLatest(remote); remove.reset() },
+  })
+  const conflict = isAxiosError(remove.error) && remove.error.response?.status === 409
   return <Modal open title={'删除分组「' + row.name + '」'} className="assembly-management-dialog"
-    onCancel={close} okText="删除" okButtonProps={{ danger: true, loading: remove.isPending }} onOk={() => remove.mutate()}>
+    onCancel={close} okText="删除" okButtonProps={{ danger: true, loading: remove.isPending }}
+    onOk={() => { reloading.reset(); remove.mutate() }}>
     <p>删除只移除分组定义，不会删除设备或业务资料。</p>
     {remove.isError && <p className="assembly-message" data-tone="danger" role="alert">{requestMessage(remove.error)}</p>}
+    {conflict && <div className="assembly-form-actions">
+      <button type="button" className="assembly-link" disabled={reloading.isPending}
+        onClick={() => reloading.mutate()}>{reloading.isPending ? '正在载入最新修订…' : '载入最新修订'}</button>
+    </div>}
+    {reloading.isSuccess && <p className="assembly-message" role="status">
+      已载入最新修订 #{reloading.data.revision}（「{reloading.data.name}」），请确认后重新删除。</p>}
+    {reloading.isError && <p className="assembly-message" data-tone="danger" role="alert">{requestMessage(reloading.error)}</p>}
   </Modal>
 }
 
@@ -209,7 +224,7 @@ function DevicePicker({ objects, selected, pick }: {
   const pendingOpen = Boolean(needle) || Boolean(open.pending)
   return <>
     <label>添加设备
-      <input data-control-kind="input" type="search" placeholder="搜索设备名称，或按单体、线路、段展开勾选"
+      <input data-control-kind="input" type="search" placeholder="搜索设备名称，或按隧道单体、线路、工程段展开勾选"
         value={query} onChange={event => setQuery(event.target.value)} />
     </label>
     <ul className="assembly-list assembly-picker" aria-label="可选设备">
@@ -241,14 +256,21 @@ function GroupingEditor({ row, close, remove }: {
   const [nodes, setNodes] = useState<EditorNode[]>(row.nodes.map(node => ({ ...node, devices: [...node.devices] })))
   const [selectedNode, setSelectedNode] = useState(row.nodes.find(node => node.devices.length)?.id ?? row.nodes.at(-1)?.id ?? -1)
   const [dropping, setDropping] = useState(false)
+  /** 提交用的修订基线；遇 409 载入最新修订后更新，草稿（名称、层级、节点）保持不动。 */
+  const [baseline, setBaseline] = useState(row)
   const objects = useQuery(assemblyQueries.objectsForGrouping)
   const save = useMutation({
-    mutationFn: () => row.id
-      ? groupingApi.update(row.id, { name, levels, nodes, expectRevision: row.revision })
+    mutationFn: () => baseline.id
+      ? groupingApi.update(baseline.id, { name, levels, nodes, expectRevision: baseline.revision })
       : groupingApi.create({ name, levels, nodes }),
     onSuccess: async () => { await refreshGroupings(client); close() },
     onError: () => { void refreshGroupings(client) },
   })
+  const reloading = useMutation({
+    mutationFn: () => groupingApi.detail(row.id),
+    onSuccess: remote => { setBaseline(remote); save.reset() },
+  })
+  const conflict = isAxiosError(save.error) && save.error.response?.status === 409
   const active = nodes.find(node => node.id === selectedNode)
   // 设备只能挂在节点层的最后一级下：节点占满层定义里除设备层以外的各层。
   const holder = levels.length - 1
@@ -302,7 +324,7 @@ function GroupingEditor({ row, close, remove }: {
       <span className="assembly-dialog-foot-spacer" />
       <button type="button" className="btn assembly-mode" onClick={close}>取消</button>
       <button type="button" className="btn assembly-mode" data-variant="primary" disabled={save.isPending}
-        onClick={() => save.mutate()}>保存</button>
+        onClick={() => { reloading.reset(); save.mutate() }}>保存</button>
     </div>}>
     <div className="assembly-editor">
       <div className="assembly-editor-column">
@@ -356,6 +378,14 @@ function GroupingEditor({ row, close, remove }: {
       </div>
     </div>
     {save.isError && <p className="assembly-message" data-tone="danger" role="alert">{requestMessage(save.error)}</p>}
+    {conflict && row.id > 0 && <div className="assembly-form-actions">
+      <button type="button" className="assembly-link" disabled={reloading.isPending}
+        onClick={() => reloading.mutate()}>{reloading.isPending ? '正在载入最新修订…' : '载入最新修订'}</button>
+    </div>}
+    {reloading.isSuccess && <p className="assembly-message" role="status">
+      已载入最新修订 #{reloading.data.revision}（远端「{reloading.data.name}」，{reloading.data.nodes.length} 个节点）；
+      当前草稿已保留，保存会覆盖远端内容，请核对后重新保存。</p>}
+    {reloading.isError && <p className="assembly-message" data-tone="danger" role="alert">{requestMessage(reloading.error)}</p>}
     {dropping && <Modal open title={'删除节点「' + active?.name + '」'} className="assembly-management-dialog"
       onCancel={() => setDropping(false)} okText="删除" okButtonProps={{ danger: true }} onOk={dropNode}>
       <p>这个节点还有下级节点，会一并删除。保存后才生效。</p>

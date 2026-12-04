@@ -19,7 +19,7 @@ async function chooseSegment(page, tunnel, line, segment) {
   }
   await reveal(tunnel.name)
   await reveal(line.name)
-  await tree.getByRole('button', { name: segment.name + ' 段', exact: true }).click()
+  await tree.getByRole('button', { name: segment.name + ' 工程段', exact: true }).click()
   await expect(page.getByRole('heading', { name: segment.name, exact: true })).toBeVisible()
 }
 
@@ -223,6 +223,9 @@ test('AC3：同模型摆放分别定型，旧风机沿原实例号读取资料 @
   monitor.expectStatus('PUT', business + '/placements/' + evacuation.id + '/type', 409)
   await typeEditor(competing).getByRole('button', { name: '保存类型' }).click()
   await expect(typeEditor(competing).getByRole('alert')).toContainText('资料已更新，请刷新后重新编辑')
+  await typeEditor(competing).getByRole('button', { name: '载入最新修订', exact: true }).click()
+  await expect(typeEditor(competing).getByRole('status')).toContainText('已载入最新修订')
+  await expect(typeEditor(competing).getByRole('status')).toContainText('轮廓标')
   await typeEditor(competing).getByRole('button', { name: /^取\s*消$/ }).click()
   await expect(binding(competing).getByText('轮廓标', { exact: true })).toBeVisible()
   await openTypeEditor(page)
@@ -292,4 +295,109 @@ test('AC3：同模型摆放分别定型，旧风机沿原实例号读取资料 @
   const fans = await data(baseURL, business + '?type=meta-model:' + template.id)
   expect(fans.map(row => [row.id, row.binding?.object.id ?? null])).toEqual([[fanId, null], [String(fan2.instanceId), fan2.instanceId]])
   await record(testInfo, '元模型原实例号与解绑回读', fans)
+})
+
+test('AC2：摆放类业务实例重绑、删除、资料删除、状态清除与 409 弹窗刷新 @packed @smoke', async ({ page, context, baseURL, monitor }, testInfo) => {
+  const tunnel = await data(baseURL, spaces, 'POST', { kind: 'tunnel', parentId: null, name: 'AC2 闭环单体' })
+  const line = await data(baseURL, spaces, 'POST', { kind: 'line', parentId: tunnel.id, name: 'AC2 闭环线路' })
+  const segment = await data(baseURL, spaces, 'POST', { kind: 'segment', parentId: line.id, name: 'AC2 闭环工程段' })
+  const placementPath = spaces + '/placements'
+  const model = await data(baseURL, '/twin/api/models', 'POST', { name: 'AC2 闭环标牌模型' })
+  const signA = await data(baseURL, placementPath, 'POST', { modelId: model.id, name: 'AC2 闭环标牌 A', spaceId: segment.id, anchor: null })
+  const signB = await data(baseURL, placementPath, 'POST', { modelId: model.id, name: 'AC2 闭环标牌 B', spaceId: segment.id, anchor: null })
+  const types = await data(baseURL, business + '/types')
+  const signType = types.find(row => row.name === '疏散指示牌') ?? await data(baseURL, business + '/types', 'POST', { name: 'AC2 闭环标牌类型' })
+  await data(baseURL, business + '/placements/' + signA.id + '/type', 'PUT', { typeId: signType.id, expectRevision: 0 })
+  await data(baseURL, business + '/placements/' + signB.id + '/type', 'PUT', { typeId: signType.id, expectRevision: 0 })
+  const created = await data(baseURL, business, 'POST', { name: 'AC2 闭环标牌实例', object: { kind: 'placement', id: signA.id } })
+  const id = created.id
+  await data(baseURL, business + '/' + id, 'PATCH', {
+    expectRevision: created.revision,
+    status: '初始状态',
+    documents: [
+      { title: '旧资料', reference: 'https://example.invalid/old-doc' },
+      { title: '保留资料', reference: 'https://example.invalid/keep-doc' },
+    ],
+  })
+
+  await page.goto(assembly + '#/assembly-management?business=' + encodeURIComponent(id))
+  const details = businessDetail(page)
+  await expect(details.getByText('初始状态', { exact: true })).toBeVisible()
+  await expect(details.getByText('旧资料', { exact: true })).toBeVisible()
+  await expect(details.getByText('保留资料', { exact: true })).toBeVisible()
+
+  // 1. 删除单条资料（二次确认），其余资料不受影响。
+  await details.getByRole('button', { name: '删除资料 旧资料', exact: true }).click()
+  const dropDoc = dialog(page, '删除资料')
+  await expect(dropDoc).toContainText('旧资料')
+  await dropDoc.getByRole('button', { name: /^删\s*除$/ }).click()
+  await expect(dropDoc).toBeHidden()
+  await expect(details.getByText('旧资料', { exact: true })).toHaveCount(0)
+  await expect(details.getByText('保留资料', { exact: true })).toBeVisible()
+
+  // 2. 清除业务状态。
+  await details.getByRole('button', { name: '登记状态', exact: true }).click()
+  const clearDialog = dialog(page, '登记业务状态')
+  await clearDialog.getByRole('button', { name: '清除状态', exact: true }).click()
+  await expect(clearDialog).toBeHidden()
+  await expect(details.getByText('等待状态登记。', { exact: true })).toBeVisible()
+
+  // 3. 弹窗内 409 载入最新修订：保留草稿并重提成功。
+  await details.getByRole('button', { name: '登记状态', exact: true }).click()
+  const statusDialog = dialog(page, '登记业务状态')
+  const statusInput = statusDialog.getByRole('textbox', { name: '当前状态' })
+  await statusInput.fill('草稿保留状态')
+  const latestBeforePatch = await data(baseURL, business + '/' + id)
+  await data(baseURL, business + '/' + id, 'PATCH', { expectRevision: latestBeforePatch.revision, status: '远端并发状态' })
+  monitor.expectStatus('PATCH', business + '/' + id, 409)
+  await statusDialog.getByRole('button', { name: '保存状态', exact: true }).click()
+  await expect(statusDialog.getByRole('alert')).toContainText('请刷新后重新编辑')
+  await statusDialog.getByRole('button', { name: '载入最新修订', exact: true }).click()
+  await expect(statusDialog.getByRole('status')).toContainText('已载入最新修订')
+  await expect(statusInput).toHaveValue('草稿保留状态')
+  await statusDialog.getByRole('button', { name: '保存状态', exact: true }).click()
+  await expect(statusDialog).toBeHidden()
+  await expect(details.getByText('草稿保留状态', { exact: true })).toBeVisible()
+
+  // 4. 在空间管理删除已绑定摆放时预警业务引用失效，确认删除后实例进入「摆放引用已失效」并重绑到同类型未绑定摆放 B。
+  const space = await context.newPage()
+  await space.goto('/twin/tags#/tags?space=' + segment.id + '&view=placements')
+  const rowA = space.getByRole('region', { name: '空间详情' }).getByRole('row')
+    .filter({ has: space.getByText('placement:' + signA.id, { exact: true }) })
+  await expect(rowA).toContainText('已绑定')
+  await rowA.getByRole('button', { name: /^删\s*除$/ }).click()
+  const pop = space.locator('.ant-popover:visible')
+  await expect(pop).toContainText('已绑定业务实例「AC2 闭环标牌实例」')
+  await expect(pop).toContainText('引用失效')
+  await pop.getByRole('button', { name: /^确\s*定$/ }).click()
+  await expect(rowA).toHaveCount(0)
+  await space.close()
+
+  await expect(details.getByText('摆放引用已失效', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: '重新绑定', exact: true }).click()
+  const rebind = dialog(page, '重新绑定')
+  await rebind.getByRole('combobox', { name: '目标摆放' }).click()
+  await page.locator('.ant-select-dropdown:visible').getByText(new RegExp(signB.name)).click()
+  await rebind.getByRole('button', { name: '确认绑定', exact: true }).click()
+  await expect(rebind).toBeHidden()
+  await expect(details.getByText('已绑定', { exact: true })).toBeVisible()
+  await expect(details.getByText('placement:' + signB.id, { exact: true })).toBeVisible()
+  await expect(details.getByRole('button', { name: '删除业务实例', exact: true })).toHaveCount(0)
+
+  // 5. 解绑后删除业务实例，返回目录且后端返回 404。
+  await details.getByRole('button', { name: '解除绑定', exact: true }).click()
+  await dialog(page, '解除业务绑定').getByRole('button', { name: '解除绑定', exact: true }).click()
+  await expect(details.getByText('未绑定', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: '删除业务实例', exact: true }).click()
+  const removeDialog = dialog(page, '删除业务实例')
+  await removeDialog.getByRole('button', { name: '删除业务实例', exact: true }).click()
+  await expect(removeDialog).toBeHidden()
+  // 删除后返回业务目录；详情查询会收到 404，随后前端失效查询再读一次。
+  monitor.expectStatus('GET', business + '/' + id, 404)
+  monitor.expectStatus('GET', business + '/' + id, 404)
+  await expect(page.getByRole('heading', { level: 2, name: '业务实例', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'AC2 闭环标牌实例', exact: true })).toHaveCount(0)
+  const gone = await call(baseURL, business + '/' + id)
+  expect(gone.status).toBe(404)
+  await record(testInfo, '摆放类业务实例完整闭环', { id, reboundTo: signB.id, deletedStatus: gone.status })
 })
