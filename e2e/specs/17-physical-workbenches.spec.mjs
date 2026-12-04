@@ -1,0 +1,271 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { expect, test, record, recordShot, pixelDiff } from '../harness/assertions.mjs'
+import { call, must } from '../harness/seed-minimal.mjs'
+import { placeDevice } from '../harness/device-workbench.mjs'
+import { openBoard, markCanvases } from '../harness/boards.mjs'
+
+async function compare(browser, page, slug, info) {
+  const proto = await browser.newPage(),
+    errors = []
+  proto.on('pageerror', (e) => errors.push(e.message))
+  try {
+    await proto.goto(
+      new URL('../../docs/explanation/design/' + slug + '-prototype/' + slug + '.html', import.meta.url).href,
+    )
+    for (const [width, height] of [
+      [1440, 1000],
+      [390, 844],
+      [320, 844],
+    ]) {
+      const metrics = []
+      for (const [name, p] of [
+        ['prototype', proto],
+        ['packed', page],
+      ]) {
+        await p.setViewportSize({ width, height })
+        await p.locator('.cols').waitFor()
+        await p.evaluate(async () => {
+          await document.fonts.ready
+          scrollTo({ top: 0, behavior: 'instant' })
+        })
+        const data = await p.evaluate(() => {
+          const cols = document.querySelector('.cols'),
+            left = cols.children[0].getBoundingClientRect(),
+            right = cols.children[1].getBoundingClientRect()
+          return {
+            overflow: document.documentElement.scrollWidth - innerWidth,
+            columns: getComputedStyle(cols).gridTemplateColumns.split(' ').length,
+            split: left.right <= right.left,
+            card: getComputedStyle(cols.children[0]).backgroundColor,
+            ink: getComputedStyle(cols.querySelector('h2')).color,
+            heading: document.querySelector('main h1').textContent,
+            margin: left.x,
+            gap: right.left - left.right,
+          }
+        })
+        expect(data.overflow).toBe(0)
+        expect(data.columns).toBe(width === 1440 ? 2 : 1)
+        metrics.push(data)
+        await recordShot(info, slug + '-' + name + '-' + width, await p.screenshot())
+      }
+      const [a, b] = metrics
+      for (const k of ['split', 'heading', 'card', 'ink']) expect(a[k], k).toEqual(b[k])
+      if (width === 1440) expect(b.gap).toBe(a.gap)
+      await record(info, slug + '-geometry-' + width, { prototype: a, packed: b, width, height })
+    }
+    expect(errors).toEqual([])
+  } finally {
+    await proto.close()
+    await page.setViewportSize({ width: 1440, height: 1000 })
+  }
+}
+async function addPoint(page, key, name, type, value, unit = '') {
+  await page.getByRole('button', { name: '＋ 新增点位' }).click()
+  const d = page.getByRole('dialog')
+  await d.getByLabel('点位键名').fill(key)
+  await d.getByLabel('点位名称').fill(name)
+  await d.getByLabel('点位类型').selectOption(type)
+  await d.getByLabel('单位', { exact: true }).fill(unit)
+  if (type === 'boolean') await d.getByLabel('初始值').selectOption(value)
+  else await d.getByLabel('初始值').fill(value)
+  await d.getByRole('button', { name: '保存' }).click()
+  await expect(d).toHaveCount(0)
+}
+test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产装卸 @smoke @packed @webgl', async ({
+  page,
+  browser,
+  context,
+  baseURL,
+}, info) => {
+  test.setTimeout(240000)
+  const req = async (path, method = 'GET', body) =>
+    must(await call(baseURL, path, { method, body }), 200, path).body.data
+  for (const plugin of ['data-sources', 'device-gateway', 'device-simulator', 'device-linkage'])
+    await req('/twin/api/plugins/' + plugin + '/enable', 'POST')
+  const { instanceId, metaId } = await placeDevice(baseURL, 'E2E 自定义监测')
+  const gateway = createServer((request, res) => {
+    const url = new URL(request.url, 'http://localhost')
+    if (url.pathname !== '/events' || request.headers.authorization !== 'Bearer local-e2e') {
+      res.writeHead(403).end()
+      return
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    const ts = Date.now()
+    res.write(
+      'data: ' +
+        JSON.stringify({
+          type: 'points',
+          ...Object.fromEntries(url.searchParams),
+          online: true,
+          seq: 1,
+          ts,
+          points: { ppm: { value: 21, quality: 'good', ts } },
+        }) +
+        '\n\n',
+    )
+  })
+  gateway.listen(0, '127.0.0.1')
+  await once(gateway, 'listening')
+  try {
+    await req('/twin/api/data-sources/sources', 'PUT', {
+      driverKind: 'gateway',
+      id: 'packed-gateway',
+      name: '生产网关',
+      enabled: true,
+      expectRevision: 0,
+      secretRef: 'PACKED_FIXTURE',
+      driverConfig: {
+        baseUrl: 'http://127.0.0.1:' + gateway.address().port,
+        devices: [
+          {
+            name: '实体探头',
+            externalDeviceKey: 'probe',
+            points: [{ pointKey: 'ppm', name: 'CO', unit: 'ppm', type: 'number', access: 'ro' }],
+          },
+        ],
+      },
+    })
+    await page.goto('/twin/data-sources')
+    await expect(page.locator('#admin-menu [href="/twin/data-sources"]')).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    await page.getByRole('button', { name: '＋ 新增数据源' }).click()
+    const d = page.getByRole('dialog')
+    await d.getByLabel('驱动种类').selectOption('simulator')
+    await d.getByLabel('源 ID').fill('console')
+    await d.getByLabel('源名称').fill('模拟 I/O 验收')
+    await d.getByRole('button', { name: '保存' }).click()
+    await page.getByRole('link', { name: '前往设备模拟台 ↗' }).click()
+    await page.getByRole('button', { name: '＋ 新建虚拟设备' }).click()
+    await d.getByLabel('设备键').fill('probe')
+    await d.getByLabel('设备名称').fill('通风监测探头')
+    await d.getByRole('button', { name: '保存' }).click()
+    await addPoint(page, 'temp', '温度', 'number', '20', '°C')
+    await addPoint(page, 'co', '一氧化碳', 'number', '0', 'ppm')
+    await addPoint(page, 'enabled', '灯面', 'boolean', 'true')
+    await addPoint(page, 'alarm', '告警', 'boolean', 'false')
+    await page.getByLabel('温度输出').fill('24')
+    await page.getByLabel('温度输出').press('Enter')
+    await page.getByRole('button', { name: '应急排烟' }).click()
+    await expect(page.getByLabel('一氧化碳输出')).toHaveValue('150')
+    await compare(browser, page, 'device-simulator', info)
+    await page.goto('/twin/data-sources')
+    await page.getByRole('button', { name: /模拟 I\/O 验收/ }).click()
+    await page.getByText('通风监测探头', { exact: false }).last().click()
+    await expect(page.getByRole('row').filter({ hasText: '一氧化碳' })).toContainText('150')
+    await compare(browser, page, 'data-sources', info)
+    const legacy = await call(baseURL, '/twin/device-runtime', { redirect: 'manual' })
+    expect(legacy.status).toBe(302)
+    await page.goto('/twin/device-linkage?businessId=' + instanceId)
+    await page.getByRole('button', { name: '新建设备', exact: true }).click()
+    const device = page.getByRole('form', { name: '新建设备' })
+    await device.getByLabel('逻辑设备 ID').fill('watch')
+    await device.getByLabel('设备名称').fill('监测探头')
+    await device.getByLabel('设备档案').selectOption('')
+    await device.getByRole('button', { name: '保存设备' }).click()
+    await page.getByRole('button', { name: '新建端点', exact: true }).click()
+    const endpoint = page.getByRole('form', { name: '新建端点' })
+    await endpoint.getByLabel('端点 ID').fill('watch-sim')
+    await endpoint.getByLabel('数据源实例').selectOption('console')
+    await endpoint.getByLabel('物理设备 ID').fill('probe')
+    await endpoint.getByRole('button', { name: '保存端点' }).click()
+    await page.getByText('自由业务点位配对与 3D 动作').click()
+    await page.getByRole('button', { name: '空白自定义监测初始化' }).click()
+    for (const [key, label, physical, type, unit] of [
+      ['tempC', '温度换算', 'temp', 'number', '°C'],
+      ['coPpm', 'CO 监测', 'co', 'number', 'ppm'],
+      ['visible', '灯面开启', 'enabled', 'boolean', ''],
+      ['fault', '设备告警', 'alarm', 'boolean', ''],
+    ]) {
+      await page.getByRole('button', { name: '＋ 新增业务点位' }).click()
+      const row = page
+        .locator('.pairing-editor fieldset')
+        .filter({ has: page.getByLabel('业务键', { exact: true }) })
+        .last()
+      await row.getByLabel('业务键').fill(key)
+      await row.getByLabel('显示名').fill(label)
+      await row.getByLabel('物理点位').selectOption(physical)
+      await row.getByLabel('业务类型').selectOption(type)
+      await row.getByLabel('单位', { exact: true }).fill(unit)
+      if (key === 'tempC') {
+        await row.getByLabel('转换方式').selectOption('scale')
+        await row.getByLabel('factor').fill('2')
+      }
+    }
+    await page.getByRole('button', { name: '保存绑定', exact: true }).click()
+    await expect(page.locator('.points tbody')).toContainText('48 °C')
+    await expect(page.locator('.points tbody')).toContainText('150 ppm')
+    const model = await req('/twin/api/device-runtime/module-snapshot?metaModelId=' + metaId)
+    const role = model.published.primitives[0].meshPath
+    // All three actions target the same published physical mesh. CO remains unbound.
+    const editor = page.locator('.pairing-editor')
+    if ((await editor.getAttribute('open')) === null) await editor.locator('summary').click()
+    for (const [name, action, slot, key] of [
+      ['旋转', 'rotate', 'radPerSec', 'tempC'],
+      ['可见性', 'visibility', 'visible', 'visible'],
+      ['故障高亮', 'fault_highlight', 'active', 'fault'],
+    ]) {
+      const group = editor.getByRole('group', { name: name + ' · ' + action, exact: true })
+      await group.getByRole('button', { name: '绑定' + name + '槽' }).click()
+      await group.getByLabel('模型角色').fill(role)
+      await group.getByLabel(slot, { exact: true }).selectOption(key)
+    }
+    await editor
+      .getByRole('group', { name: '灯面开启', exact: true })
+      .getByRole('button', { name: '删除业务点位' })
+      .click()
+    await expect(editor.getByRole('alert')).toContainText('请先解除')
+    await page.getByRole('button', { name: '保存绑定', exact: true }).click()
+    await expect
+      .poll(
+        async () =>
+          (await req('/twin/api/device-runtime/snapshot?view=scene&layoutId=layout-overview')).states.find(
+            (s) => s.placementId === instanceId,
+          )?.actions?.length,
+      )
+      .toBe(3)
+    await page.getByRole('link', { name: '装配管理 ↗' }).click()
+    const card = page.getByRole('region', { name: '物理实时状态' })
+    await expect(card).toContainText('CO 监测')
+    const sim = await context.newPage()
+    await sim.goto(baseURL + '/twin/device-simulator?sourceId=console')
+    await sim.getByLabel('一氧化碳输出').fill('61')
+    await sim.getByLabel('一氧化碳输出').press('Enter')
+    await expect(card).toContainText('61 ppm', { timeout: 12000 })
+    await page.goto('/twin/data-sources')
+    await page.getByRole('button', { name: /模拟 I\/O 验收/ }).click()
+    await page.locator('.physical details summary').click()
+    await expect(page.getByRole('row').filter({ hasText: '一氧化碳' }).getByRole('link')).toHaveAttribute(
+      'href',
+      '/twin/device-linkage?businessId=' + instanceId,
+    )
+    await openBoard(page, '/twin/scene-overview?focusPlacement=' + instanceId)
+    await markCanvases(page)
+    const canvas = page.locator('.formal-part canvas').first()
+    await sim.getByLabel('温度输出').fill('0')
+    await sim.getByLabel('温度输出').press('Enter')
+    const before = await canvas.screenshot()
+    await sim.getByLabel('灯面输出').uncheck()
+    await expect
+      .poll(async () => (await pixelDiff(browser, before, await canvas.screenshot())).count, {
+        timeout: 15000,
+      })
+      .toBeGreaterThan(100)
+    await expect(canvas).toHaveAttribute('data-e2e-kept', 'yes')
+    await sim.close()
+    await page.goto('/twin/data-sources')
+    await req('/twin/api/plugins/device-simulator/disable', 'POST')
+    await page.reload()
+    await expect(page.locator('#admin-menu a[href="/twin/device-simulator"]')).toHaveCount(0)
+    expect((await call(baseURL, '/twin/device-simulator')).status).toBe(404)
+    await page.getByRole('button', { name: /生产网关/ }).click()
+    await page.locator('.physical details summary').click()
+    await expect(page.getByRole('row').filter({ hasText: 'ppm' })).toContainText('21')
+    await expect(page.getByLabel('凭据引用 secretRef')).toHaveValue('••••')
+  } finally {
+    gateway.closeAllConnections()
+    gateway.close()
+  }
+})

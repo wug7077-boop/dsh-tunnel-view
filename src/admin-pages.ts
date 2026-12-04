@@ -26,7 +26,7 @@ interface ScopePages {
   shortcuts?: WorkspaceMenuEntry[]
 }
 
-type Scope = 'line' | 'verification' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries' | 'deviceLinkage'
+type Scope = 'line' | 'verification' | 'formal' | 'assets' | 'dialogueWorkbench' | 'pluginManager' | 'dictionaries' | 'dataSources' | 'deviceSimulator' | 'deviceLinkage'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
@@ -54,6 +54,14 @@ const scopes: Record<Scope, ScopePages> = {
       { path: '/twin/scene-overview', file: 'formal-scene.html', title: '全线大屏', group: 'stage-screen', order: 20 },
       { path: '/twin/scene-triple', file: 'formal-scene.html', title: '作业三屏', group: 'stage-screen', order: 30 },
     ],
+  },
+  dataSources: {
+    home: '/twin/data-sources', shared: '/twin/data-sources/assets/',
+    pages: [{ path: '/twin/data-sources', file: 'data-sources.html', title: '数据源管理', group: 'asset-mgmt', order: 50 }],
+  },
+  deviceSimulator: {
+    home: '/twin/device-simulator', shared: '/twin/device-simulator/assets/',
+    pages: [{ path: '/twin/device-simulator', file: 'device-simulator.html', title: '设备模拟台', group: 'scene-ops', order: 70 }],
   },
   deviceLinkage: {
     home: '/twin/device-linkage', shared: '/twin/device-linkage/assets/',
@@ -115,6 +123,14 @@ const assets = {
     ['/twin/formal-scene/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/formal-scene/assets/three.core.min.js', 'three.core.min.js'],
   ],
+  dataSources: [
+    ['/twin/data-sources/assets/data-sources.js', 'data-sources.js'],
+    ['/twin/data-sources/assets/data-sources.css', 'data-sources.css'],
+  ],
+  deviceSimulator: [
+    ['/twin/device-simulator/assets/device-simulator.js', 'device-simulator.js'],
+    ['/twin/device-simulator/assets/device-simulator.css', 'device-simulator.css'],
+  ],
   deviceLinkage: [
     ['/twin/device-linkage/assets/device-linkage.js', 'device-linkage.js'],
     ['/twin/device-linkage/assets/device-linkage.css', 'device-linkage.css'],
@@ -153,7 +169,7 @@ function sharedRoute(scope: Scope, file: string): string {
 }
 
 // 这些是构建产物，其余静态资源取自 web/ 目录。
-const built = new Set(['device-linkage.js', 'device-linkage.css', 'management.js', 'management.css', 'scene-viewport.js',
+const built = new Set(['device-simulator.js', 'device-simulator.css', 'data-sources.js', 'data-sources.css', 'device-linkage.js', 'device-linkage.css', 'management.js', 'management.css', 'scene-viewport.js',
   'verification-viewport.js', 'three.module.min.js', 'three.core.min.js'])
 const read = (file: string) => readFile(built.has(file) ? new URL('./web/' + file, import.meta.url)
   : new URL(`../web/${file}`, import.meta.url), 'utf8')

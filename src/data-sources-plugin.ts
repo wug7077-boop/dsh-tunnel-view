@@ -1,3 +1,4 @@
+import { registerAdminPages } from './admin-pages.js'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -336,6 +337,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     contributors.clear()
     for (const client of clients) client.end()
   })
+  await registerAdminPages(ctx, 'dataSources')
   deviceRoutes(ctx, '/twin/api/data-sources', async (method, path, p, req, res) => {
     if (method === 'GET') {
       if (path === '/drivers') return service.listDrivers()

@@ -311,7 +311,7 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               : (live?.externalDeviceKey ?? '—')}
           </span>
         </div>
-        {live && <Instrument live={live} />}
+        {live && ['jet_fan','lane_indicator'].includes(live.profileKey) && <Instrument live={live} />}
       </div>
       {error && <p className="notice">{error}</p>}
       {live && live.diagnostic !== 'bound' && (
@@ -350,9 +350,9 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               <tbody>
                 {Object.entries(live.logicalPoints ?? {}).map(([k, p]) => (
                   <tr key={k}>
-                    <td>{k}</td>
-                    <td>{live.pointMap?.[k] ?? k}</td>
-                    <td>{String(p?.value ?? '—')}</td>
+                    <td>{live.fields?.find(f=>f.key===k)?.label ?? k} <small>{k}</small></td>
+                    <td>{live.fields?.find(f=>f.key===k)?.physicalKey ?? live.pointMap?.[k] ?? k}</td>
+                    <td>{String(p?.value ?? '—')} {live.fields?.find(f=>f.key===k)?.unit}</td>
                     <td>
                       <span className={'tag ' + (p?.quality === 'stale' ? 'warn' : (p?.quality ?? 'dim'))}>
                         {p?.quality ?? '—'}
@@ -363,8 +363,8 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
               </tbody>
             </table>
           </div>
-          <Controls key={live.id + '-' + live.activeEndpointId} live={live} entry={entry} connected={!error} />
-          {live.sourceMode === 'simulator' && live.diagnostic === 'bound' && (
+          {['jet_fan','lane_indicator'].includes(live.profileKey) && <Controls key={live.id + '-' + live.activeEndpointId} live={live} entry={entry} connected={!error} />}
+          {['jet_fan','lane_indicator'].includes(live.profileKey) && live.sourceMode === 'simulator' && live.diagnostic === 'bound' && (
             <Simulator key={live.activeEndpointId} live={live} />
           )}
         </>

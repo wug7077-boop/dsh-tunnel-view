@@ -107,14 +107,14 @@ export async function sourceStore(config: PluginStorageConfig) {
         async (q) =>
           (
             await q(
-              'SELECT * FROM ' +
-                sources +
+              `SELECT s.*, (SELECT COUNT(*) FROM ${devices} d WHERE d.driver_kind=s.driver_kind AND d.source_id=s.source_id AND d.retired=0) AS device_count,
+                 (SELECT COUNT(*) FROM ${points} p WHERE p.driver_kind=s.driver_kind AND p.source_id=s.source_id AND p.retired=0) AS point_count FROM ${sources} s` +
                 ' WHERE removed=0' +
                 (kind ? ' AND driver_kind=?' : '') +
                 ' ORDER BY driver_kind,source_id',
               kind ? [kind] : [],
             )
-          ).map(decode),
+          ).map(row => ({ ...decode(row), deviceCount: Number(row.device_count), pointCount: Number(row.point_count) })),
         true,
       ),
     async save(kind: string, input: Record<string, unknown>, adapter: SourceAdapter, remove = false, migrate = false) {

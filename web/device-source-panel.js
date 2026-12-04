@@ -28,6 +28,9 @@ export function mountSourcePanel(container, { signal }, kind) {
   }
   const title = sim ? '模拟源配置' : '网关源配置'
   el('h3', title)
+  const nav = el('p', '')
+  el('a', '数据源管理 ↗', nav).href = '/twin/data-sources'
+  if (sim) el('a', '　设备模拟台 ↗', nav).href = '/twin/device-simulator'
   const list = field(root, '选择数据源', 'select')
   const form = el('form', ''),
     grid = el('div', '', form)

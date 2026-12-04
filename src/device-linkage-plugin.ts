@@ -106,7 +106,7 @@ export async function apply(ctx: Context, config: Config = {}) {
             { label: '来源', value: row.sourceMode === 'simulator' ? '模拟端点' : '平台网关端点' },
             { label: '采样时间', value: row.sampleAt ? new Date(row.sampleAt).toISOString() : '尚无采样' },
             { label: '质量', value: row.quality },
-            ...row.fields.map((p) => ({ label: p.label, value: [p.value ?? '—', p.unit].filter(Boolean).join(' ') })),
+            ...row.fields.map((p) => ({ label: p.label, value: String(p.value ?? '—') + (p.unit ? ' ' + p.unit : '') })),
           ],
           href: '/twin/device-linkage?businessId=' + encodeURIComponent(id),
         }
@@ -134,6 +134,7 @@ export async function apply(ctx: Context, config: Config = {}) {
                 placementId: row.placementId,
                 profileKey: row.profileKey,
                 ...row.plan,
+                ...(!row.legacy ? { actionRoles: [...new Set(row.actions.map(a => a.role))] } : {}),
               }))
             const params = context?.layoutId
               ? { view: 'scene', layoutId: context.layoutId }

@@ -13,6 +13,20 @@ const visibleParts = {
 }
 
 function bind(root, binding) {
+  if (binding.actionRoles) {
+    const parts = binding.actionRoles.filter(role => binding.roles[role]?.length).map(role => bind(root, {
+      ...binding, actionRoles: undefined, explicitRole: role, profileKey: '',
+      frozen: Boolean(binding.diagnostics?.model || binding.diagnostics?.[role] || binding.assetMismatch),
+      rule: { ...binding.rule, meshPaths: binding.roles[role] },
+    }))
+    return {
+      get active() { return parts.some(p => p.active) },
+      apply(state) { for (const p of parts) p.apply(state) },
+      step(phase) { for (const p of parts) p.step(phase) },
+      freeze() { for (const p of parts) p.freeze() },
+      dispose() { for (const p of parts) p.dispose() },
+    }
+  }
   const { meshPaths, axis = [0, 0, 1], pivot } = binding.rule
   const rotor = binding.profileKey === 'jet_fan'
   const paths = new Set(meshPaths)
@@ -71,7 +85,7 @@ function bind(root, binding) {
     airflow.mesh.scale.setScalar(radius)
     airflow.mesh.updateMatrix()
   }
-  let state
+  let state, speed = 0, highlight = false
   const paint = (target, color) => {
     const originals = [].concat(target.original)
     target.materials.forEach((material, i) => {
@@ -83,6 +97,7 @@ function bind(root, binding) {
   }
   return {
     get active() {
+      if (binding.explicitRole) return !binding.frozen && Boolean(speed || highlight)
       return (
         !binding.frozen &&
         (!hasParts || rotor || complete) &&
@@ -96,6 +111,18 @@ function bind(root, binding) {
     },
     apply(next) {
       state = next
+      if (binding.explicitRole) {
+        const actions = next?.actions?.filter(a => a.role === binding.explicitRole && !a.frozen && !binding.frozen) ?? []
+        speed = actions.find(a => a.action === 'rotate')?.value ?? 0
+        const visible = actions.find(a => a.action === 'visibility')
+        const fault = actions.find(a => a.action === 'fault_highlight')
+        highlight = fault?.value === true
+        for (const target of targets) {
+          if (visible) target.mesh.visible = Boolean(visible.value)
+          if (fault) paint(target, highlight ? 0xff4215 : null)
+        }
+        return
+      }
       airflow?.setSpeed(binding.frozen ? 0 : (next?.visual.radPerSec ?? 0))
       for (const target of targets) {
         const visible = visibleParts[next?.state]
@@ -115,13 +142,16 @@ function bind(root, binding) {
         )
       }
     },
-    step({ angle, flash, flow }) {
+    step({ angle, flash, flow, roleAngles }) {
       if (!state || binding.frozen) return
-      if (state.visual.blink) {
+      if (binding.explicitRole) {
+        angle = roleAngles?.[binding.explicitRole] ?? 0
+        if (highlight) for (const target of targets) paint(target, flash < 0.5 ? 0xff4215 : 0x441100)
+      } else if (state.visual.blink) {
         for (const target of targets)
           if (!hasParts || target.part) paint(target, flash < 0.5 ? state.visual.color : 0x441100)
       }
-      if (rotor) {
+      if (rotor || (binding.explicitRole && speed)) {
         motion.copy(pos).multiply(rotation.makeRotationAxis(direction, angle)).multiply(neg)
         for (const { mesh, parent, inverse, base } of rotating) {
           mesh.matrixAutoUpdate = false
@@ -234,7 +264,7 @@ export function createModelExtension(config, refreshLayout) {
         if (roots.has(b.placementId) && !targets.has(b.placementId)) {
           const root = roots.get(b.placementId)
           const assetKey = root.parent?.userData.assetKey
-          const target = bind(root, b.sha256 && assetKey && b.sha256 !== assetKey ? { ...b, frozen: true } : b)
+          const target = bind(root, b.sha256 && assetKey && b.sha256 !== assetKey ? { ...b, frozen: true, assetMismatch: true } : b)
           targets.set(b.placementId, target)
           target.apply(page?.states.get(b.placementId))
         }

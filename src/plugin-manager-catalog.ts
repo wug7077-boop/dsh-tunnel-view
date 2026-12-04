@@ -114,7 +114,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   {
     id: 'data-sources', name: '设备数据源', entry: 'dsh-tunnel-view/data-sources', runtimeName: 'dsh-tunnel-data-sources', layer: '可选',
     summary: '统一设备源、采集会话与物理点位目录。', services: ['tunnelDataSources','tunnelDeviceDrivers'], required: ['webServer'], optional: [],
-    pages: [], api: ['/twin/api/data-sources'], configuration: '独立源台账与目录仓储。', bootstrap: true,
+    pages: [{ title: '数据源管理', path: '/twin/data-sources' }], api: ['/twin/api/data-sources'], configuration: '独立源台账与目录仓储。', bootstrap: true,
   },
   {
     id: 'device-linkage', name: '设备联动', entry: 'dsh-tunnel-view/device-linkage', runtimeName: 'dsh-tunnel-device-linkage', layer: '可选',
@@ -125,7 +125,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   {
     id: 'device-simulator', name: '设备模拟源', entry: 'dsh-tunnel-view/device-simulator', runtimeName: 'dsh-tunnel-device-simulator', layer: '可选',
     summary: '模拟测点、网关受理与延迟设备执行回执。', services: [], required: ['webServer'], optional: ['tunnelDataSources'],
-    pages: [], api: ['/twin/api/device-simulator'], configuration: '模拟场景、设备种子与采样周期。', bootstrap: true,
+    pages: [{ title: '设备模拟台', path: '/twin/device-simulator' }], api: ['/twin/api/device-simulator'], configuration: '模拟场景、设备种子与采样周期。', bootstrap: true,
   },
   {
     id: 'device-gateway', name: '平台网关', entry: 'dsh-tunnel-view/device-gateway', runtimeName: 'dsh-tunnel-device-gateway', layer: '可选',

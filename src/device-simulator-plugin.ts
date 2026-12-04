@@ -1,3 +1,4 @@
+import { registerAdminPages } from './admin-pages.js'
 import { setTimeout as wait } from 'node:timers/promises'
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
@@ -100,6 +101,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     phase: string
     ts: number
   }[] = []
+  const active = new Map<string, { sourceId: string; deviceId: string }>()
   const receiptHooks = new Map<string, (commandId: string, success: boolean) => void>()
   function observe(
     sourceId: string,
@@ -107,7 +109,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     commandId: string,
     phase: string,
   ) {
-    history.push({ sourceId, ...tag, commandId, phase, ts: Date.now() })
+    const entry = { sourceId, ...tag, commandId, phase, ts: Date.now() }
+    history.push(entry)
+    for (const client of streams.values()) if (client.id === sourceId) client.send('command', entry)
     if (history.length > 200) history.shift()
   }
   await registerInstanceAssets(ctx, 'device-simulator', ['config-panel.js'])
@@ -134,9 +138,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     for (const d of source.engine.list()) if (!keys.has(d.deviceId)) source.engine.remove(d.deviceId)
     for (const d of source.directory) source.engine.configure(d, d.enabled)
   }
-  const streams = new Map<import('node:http').ServerResponse, string>()
+  const streams = new Map<import('node:http').ServerResponse, { id: string; send: ReturnType<typeof rawStream> }>()
   const closeStreams = (id?: string) => {
-    for (const [res, sourceId] of streams) if (!id || id === sourceId) res.end()
+    for (const [res, sourceId] of streams) if (!id || id === sourceId.id) res.end()
   }
   ctx.effect(() => () => closeStreams())
   async function load(row: SimulatorSource) {
@@ -148,7 +152,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     }
     sources.set(row.id, {
       revision: row.revision,
-      engine: new SimulatedDeviceAdapter(),
+      engine: sources.get(row.id)?.engine ?? new SimulatedDeviceAdapter(),
       scenario: row.scenario,
       directory: [],
     })
@@ -196,6 +200,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         )
         emit({ ...tag, type: 'points', points, online: row.online, ts: row.ts, seq: row.seq })
       }
+      active.set(sessionEpoch, { sourceId: address.sourceInstanceId, deviceId: id })
       receiptHooks.set(sessionEpoch, (commandId, success) => emit({ ...tag, type: 'receipt', commandId, success }))
       const off = source.engine.subscribe(sample)
       for (const row of source.engine.list()) sample(row, true)
@@ -204,8 +209,10 @@ export async function apply(ctx: Context, config: Config = {}) {
           const def = source.directory.find((d) => d.externalDeviceKey === id)?.points.find((p) => p.pointKey === key)
           if (def?.access !== 'rw') throw new HttpDomainError(403, '该点位只读。')
           source.engine.update(id, { [key]: value })
+          observe(address.sourceInstanceId, tag, key, 'writePoint')
         },
         close() {
+          active.delete(sessionEpoch)
           receiptHooks.delete(sessionEpoch)
           session.abort()
           off()
@@ -262,6 +269,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       timer.unref()
       return () => clearInterval(timer)
     })
+  await registerAdminPages(ctx, 'deviceSimulator')
   deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req, res) => {
     if (path === '/sources') {
       const service = ctx.get(dataSourcesService, false)
@@ -285,7 +293,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (path === '/stream' && method === 'GET') {
       const send = rawStream(res)
       const off = source.engine.subscribe((s) => send('sample', s))
-      streams.set(res, id)
+      streams.set(res, { id, send })
       res.once('close', () => {
         off()
         streams.delete(res)
@@ -329,6 +337,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         return devices
           ? source.directory.map((d) => ({
               ...d,
+              subscriptions: [...active.values()].filter(a => a.sourceId === id && a.deviceId === d.externalDeviceKey).length,
               ...source.engine.list().find((s) => s.deviceId === d.externalDeviceKey),
             }))
           : (source.directory.find((d) => d.externalDeviceKey === device)?.points ?? [])

@@ -408,3 +408,27 @@ test('后台换批准备可取消，取消与提交之前拾取身份保持完�
   replacement.commit()
   assert.deepEqual(asset.children.find(node => node.isInstancedMesh).userData.placements.map(p => p.placementId), [1,3,4])
 })
+
+test('自由动作按角色应用，单槽过期保留上一帧，其他槽与旋转继续更新', async t => {
+  const roles = { wheel: ['Scene/wheel'], lamp: ['Scene/lamp'], body: ['Scene/body'] }
+  const v = await viewport(t, [{...binding(1,''),roles,actionRoles:Object.keys(roles)}],Object.keys(roles))
+  const wheel = v.target(1,'wheel'), lamp = v.target(1,'lamp'), body = v.target(1,'body')
+  const send = (visible, fault, frozen) => v.source.dispatchEvent(new MessageEvent('patch', {data:JSON.stringify({states:[{
+    placementId:1,state:'online',visual:{radPerSec:2,blink:false,color:null},actions:[
+      {action:'rotate',role:'wheel',value:2,frozen:false},
+      {action:'visibility',role:'lamp',value:visible,frozen},
+      {action:'fault_highlight',role:'body',value:fault,frozen:false},
+    ],
+  }]})}))
+  send(false,false,false)
+  assert.equal(lamp.visible,false)
+  const first=wheel.matrix.clone()
+  v.advance(50)
+  assert.ok(!first.equals(wheel.matrix))
+  send(true,true,true)
+  assert.equal(lamp.visible,false)
+  assert.notEqual(body.material.color.getHex(),0xffffff)
+  send(true,false,false)
+  assert.equal(lamp.visible,true)
+  assert.equal(body.material.color.getHex(),0xffffff)
+})

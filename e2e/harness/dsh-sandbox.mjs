@@ -305,7 +305,7 @@ async function startOnce(run, scenario) {
   const args = ['--profile', host.profile, '--no-open']
   if (chat) args.push('--host', '127.0.0.1', '--port', String(port))
   const child = spawn('dsh', args, { cwd, detached: true,
-    stdio: ['ignore', output, output], env: { ...childEnv(run, scenario), DSH_TELEMETRY_DISABLED: '1' } })
+    stdio: ['ignore', output, output], env: { ...childEnv(run, scenario), DSH_TELEMETRY_DISABLED: '1', DSH_GATEWAY_SECRET_PACKED_FIXTURE: 'local-e2e' } })
   closeSync(output)
   let spawnError
   const state = { child, exited: false }

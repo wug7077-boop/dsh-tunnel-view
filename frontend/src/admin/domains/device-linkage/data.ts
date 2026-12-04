@@ -63,6 +63,7 @@ export interface Live {
     sha256: string | null
     diagnostics: Record<string, string>
   }
+  fields?: Array<import('../../../../../src/device-binding-rules').BusinessPoint & {value: string|number|boolean|null;quality:string}>
   logicalPoints?: Record<string, Point | null>
   pointMap?: Record<string, string>
 }

@@ -3,6 +3,7 @@
 import { expect, test, recordShot, pixelDiff } from '../harness/assertions.mjs'
 import {
   configureSources,
+  placeDevice,
   makeEndpoint,
   commandFrom,
   compareScreens,
@@ -10,7 +11,7 @@ import {
 } from '../harness/device-workbench.mjs'
 import { openBoard, markCanvases } from '../harness/boards.mjs'
 import { runContext } from '../harness/run-context.mjs'
-import { call, minimalGlb, must, readBindings, segments } from '../harness/seed-minimal.mjs'
+import { call, must } from '../harness/seed-minimal.mjs'
 
 test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed @smoke @webgl', async ({
   page,
@@ -25,34 +26,7 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
     must(await call(base, path, { method, body }), path === api + '/commands' ? 202 : 200, path).body
   for (const plugin of ['data-sources', 'device-linkage', 'device-gateway', 'device-simulator'])
     await request('/twin/api/plugins/' + plugin + '/enable', 'POST')
-  const meta = (await request('/twin/api/meta-models', 'POST', { name: 'E2E 实时车道指示器' })).data
-  const path = '/twin/api/meta-models/' + meta.id
-  const bytes = minimalGlb()
-  const version = (
-    await request(path + '/versions/presign-upload', 'POST', { fileName: 'lane.glb', fileSize: bytes.length })
-  ).data
-  must(
-    await call(base, version.uploadUrl, { method: 'PUT', type: 'model/gltf-binary', body: bytes }),
-    204,
-    '上传模型',
-  )
-  await request('/twin/api/meta-models/versions/' + version.versionId + '/confirm', 'POST')
-  await request(path + '/versions/' + version.versionId + '/publish', 'POST')
-  const { instanceId } = (await request(path + '/instances', 'POST', { tagName: 'E2E Lane' })).data
-  await request('/twin/api/spaces/import', 'POST')
-  const spaceId = segments[0].tagId
-  const detail = (await request('/twin/api/engineering-objects/placement/' + instanceId)).data
-  await request('/twin/api/spaces/placements/' + instanceId, 'PUT', {
-    spaceId,
-    expectRevision: detail.object.revision,
-    anchor: { kind: 'world', position: [0, 0, 0], rotation: [0, 0, 0] },
-  })
-  const selection = await readBindings(base)
-  await request('/twin/api/formal-scene/containers', 'POST', {
-    id: 'scene-s0',
-    spaceIds: [spaceId],
-    expectRevision: selection.revision,
-  })
+  const {instanceId} = await placeDevice(base,'E2E Lane')
   const work = await context.newPage()
   await configureSources(work, base)
   await work.goto(base + '/twin/device-linkage?businessId=' + instanceId)

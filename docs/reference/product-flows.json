@@ -236,5 +236,17 @@
       "e2e/specs/16-device-runtime.spec.mjs"
     ],
     "L3": []
+  },
+  {
+    "id": "FLOW-DEVICE-02",
+    "title": "数据源目录、模拟台自由 I/O、业务点位配对与动作投影",
+    "L1": [
+      "test/data-sources.test.js",
+      "test/device-viewport.test.js"
+    ],
+    "L2": [
+      "e2e/specs/17-physical-workbenches.spec.mjs"
+    ],
+    "L3": []
   }
 ]

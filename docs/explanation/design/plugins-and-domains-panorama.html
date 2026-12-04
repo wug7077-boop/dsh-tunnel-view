@@ -757,7 +757,7 @@
       {
         "id":"data-sources", "name":"设备数据源", "entry":"dsh-tunnel-view/data-sources", "runtimeName":"dsh-tunnel-data-sources", "layer":"可选", "multiInstance":false,
         "required":["webServer"], "optional":[], "services":["tunnelDataSources","tunnelDeviceDrivers"], "registries":["tunnelPluginDetails"], "guards":["引用贡献与在途命令"],
-        "pages":[], "api":["/twin/api/data-sources"], "storage":"src_instances / src_devices / src_points", "channels":["SSE"], "l3Domains":["L3:dataSources"],
+        "pages":["/twin/data-sources"], "api":["/twin/api/data-sources"], "storage":"src_instances / src_devices / src_points", "channels":["SSE"], "l3Domains":["L3:dataSources"],
         "summary":"统一台账、目录投影与物理采集会话。"
       },
       {
@@ -779,7 +779,7 @@
         "required": ["webServer"], "optional": ["tunnelDataSources"],
         "services": [],
         "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDeviceDrivers 注册 simulator 驱动工厂"],
-        "pages": [], "api": ["/twin/api/device-simulator"],
+        "pages": ["/twin/device-simulator"], "api": ["/twin/api/device-simulator"],
         "storage": "SQLite / PG tunnel_view.ds_sources (经 L2 revision-table)",
         "channels": [],
         "l3Domains": ["L3:deviceSimulator"],
@@ -963,6 +963,8 @@
       { "from": "device-linkage", "to": "assets", "kind": "optional", "service": "tunnelEngineeringBusiness / Objects / SceneAssets", "contract": "src/engineering-objects-contract.ts", "detail": "读取业务实例、摆放与元模型模块快照，用于校验设备绑定、确认动作角色与生成 3D 动作计划。" },
       { "from": "device-linkage", "to": "assets", "kind": "guard", "service": "tunnelEngineeringBusiness.subscribe", "contract": "src/engineering-objects-contract.ts", "detail": "订阅业务实例与摆放变更，自动重算设备绑定有效性并推送 SSE 刷新。" },
       { "from": "device-linkage", "to": "formal-scene", "kind": "optional", "service": "tunnelFormalContainerDirectory", "contract": "src/formal-scene-contract.ts", "detail": "按布局/容器与代次解析场景成员摆放 ID（readMembers），限定 scene 视图 SSE 推送范围。" },
+      { "from": "data-sources", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "在资源管理登记源台账与物理目录浏览器。" },
+      { "from": "device-simulator", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "在场景运维登记物理 I/O 模拟台。" },
       { "from": "device-linkage", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「设备联动」工作台页面（/twin/device-linkage）。" },
       { "from": "device-linkage", "to": "reg:detail", "kind": "registry", "service": "tunnelPluginDetails", "contract": "src/plugin-detail-contract.ts", "detail": "经 device-plugin-support 登记运行诊断（超时、活跃流数与事件日志）。" },
       { "from": "device-linkage", "to": "reg:slot", "kind": "registry", "service": "tunnelSceneSlotContributors", "contract": "src/slot-contributor-contract.ts", "detail": "登记设备联动槽位贡献者（hot-update，频道 tunnel-device-linkage，附 modelExtension 视口动作扩展与 SSE 地址）。" },

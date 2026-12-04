@@ -30,11 +30,15 @@ export function joinProjection(url, doc, listener) {
     }
     function phase(id) {
       let clock = clocks.get(id)
-      if (!clock) clocks.set(id, (clock = { angle: 0, flash: 0, flow: 0 }))
+      if (!clock) clocks.set(id, (clock = { angle: 0, flash: 0, flow: 0, roleAngles: Object.create(null) }))
       const now = frameTime ?? performance.now(),
         visual = states.get(id)?.visual
       const dt = Math.max(0, Math.min(100, now - (clock.last ?? now))) / 1000
       clock.last = now
+      for (const a of states.get(id)?.actions ?? []) {
+        if (a.action === 'rotate' && !a.frozen && Number.isFinite(a.value))
+          clock.roleAngles[a.role] = ((clock.roleAngles[a.role] ?? 0) + a.value * dt) % tau
+      }
       clock.angle = (((clock.angle + (visual?.radPerSec ?? 0) * dt) % tau) + tau) % tau
       const speed = visual?.radPerSec ?? 0
       const rate = Math.min(1.5, 0.3 + Math.log1p(Math.abs(speed)) * 0.16)
@@ -54,6 +58,7 @@ export function joinProjection(url, doc, listener) {
         } else states.set(id, row)
         if (
           old?.state !== row.state ||
+          JSON.stringify(old?.actions) !== JSON.stringify(row.actions) ||
           JSON.stringify(old?.visual) !== JSON.stringify(row.visual) ||
           type === 'removed'
         )

@@ -2,6 +2,39 @@
 // prototypes are opened in an isolated browser context, separate from DSH.
 import { expect, recordShot, record } from './assertions.mjs'
 
+import { call, minimalGlb, must, readBindings, segments } from './seed-minimal.mjs'
+export async function placeDevice(base, tagName) {
+  const request = async (path, method = 'GET', body) => must(await call(base,path,{method,body}),200,path).body
+  const meta = (await request('/twin/api/meta-models', 'POST', { name: tagName })).data
+  const path = '/twin/api/meta-models/' + meta.id
+  const bytes = minimalGlb()
+  const version = (
+    await request(path + '/versions/presign-upload', 'POST', { fileName: 'device.glb', fileSize: bytes.length })
+  ).data
+  must(
+    await call(base, version.uploadUrl, { method: 'PUT', type: 'model/gltf-binary', body: bytes }),
+    204,
+    '上传模型',
+  )
+  await request('/twin/api/meta-models/versions/' + version.versionId + '/confirm', 'POST')
+  await request(path + '/versions/' + version.versionId + '/publish', 'POST')
+  const { instanceId } = (await request(path + '/instances', 'POST', { tagName: tagName })).data
+  await request('/twin/api/spaces/import', 'POST')
+  const spaceId = segments[0].tagId
+  const detail = (await request('/twin/api/engineering-objects/placement/' + instanceId)).data
+  await request('/twin/api/spaces/placements/' + instanceId, 'PUT', {
+    spaceId,
+    expectRevision: detail.object.revision,
+    anchor: { kind: 'world', position: [0, 0, 0], rotation: [0, 0, 0] },
+  })
+  const selection = await readBindings(base)
+  await request('/twin/api/formal-scene/containers', 'POST', {
+    id: 'scene-s0',
+    spaceIds: [spaceId],
+    expectRevision: selection.revision,
+  })
+  return {instanceId,metaId:meta.id}
+}
 export async function configureSources(page, base) {
   for (const [kind, id] of [
     ['simulator', 'sim'],
