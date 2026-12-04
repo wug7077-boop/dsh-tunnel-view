@@ -104,6 +104,7 @@ test.describe('仅数据字典装配', () => {
       await expect(createCategory.locator('.dialog-error')).toContainText(reason)
       await createCategory.getByRole('button', { name: '取消' }).click()
       await expect(createCategory).toBeHidden()
+      await expect(category(page, '巡检结果')).toHaveAttribute('aria-selected', 'true')
     }
     await expect(page.locator('#category-summary')).toHaveText('4 个类别 · 15 个条目')
 
@@ -128,7 +129,7 @@ test.describe('仅数据字典装配', () => {
     // 自定义条目与类别可以删除，删除前给出确认。
     await itemRow(page, 'pass').getByRole('button', { name: '删除', exact: true }).click()
     const confirmItem = dialog(page, '删除字典条目')
-    await expect(confirmItem).toContainText('删除条目「通过」后不可恢复')
+    await expect(confirmItem).toContainText('删除条目「通过」（pass）后不可恢复')
     await confirmItem.getByRole('button', { name: '删除', exact: true }).click()
     await expect(confirmItem).toBeHidden()
     await expect(itemRow(page, 'pass')).toHaveCount(0)

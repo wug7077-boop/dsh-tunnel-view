@@ -301,7 +301,7 @@ categoryForm.addEventListener('submit', async event => {
   } catch (error) {
     categoryError.textContent = message(error)
     if (error.status === 409) {
-      void refresh(editingCategory?.code)
+      void refresh(editingCategory?.code ?? current?.code)
       categoryError.textContent = `${message(error)}（已自动刷新列表，请关闭弹窗后以最新修订重试）`
     }
   } finally {
