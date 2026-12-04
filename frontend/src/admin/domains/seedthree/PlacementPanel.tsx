@@ -1619,7 +1619,12 @@ export const PlacementPanel = forwardRef<SeedthreePanelFocusHandle, PlacementPan
                       <>
                         运行状态：
                         {runtime.slice(0, 4).map(st => (
-                          <span key={`${st.mesh}\u0000${st.species}`} className="st3-warn">
+                          <span
+                            key={`${st.mesh}\u0000${st.species}`}
+                            className={
+                              st.state === 'failed' || st.state === 'fallback' ? 'st3-warn' : undefined
+                            }
+                          >
                             {st.mesh}/{st.species}：{STATE_TEXT[st.state]}
                             {st.effective && st.effective !== st.requested
                               ? `（请求 ${st.requested}，实际 ${st.effective}）`

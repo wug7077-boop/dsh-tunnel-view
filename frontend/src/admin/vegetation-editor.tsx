@@ -105,7 +105,7 @@ function Editor({record,onChange}){
       onScaleChange={p=>patchConfig({[element]:{scale:resolveElementScalePatch(cfg[element].scale,p)}})}/>;
   return <div className="complete-config">
     <div className="pair"><label className="field">预设名称<input autoComplete="off" placeholder="输入预设名称" value={record.name} onChange={e=>onChange({...record,name:e.target.value})}/></label>
-      <label className="field">表面着色器预设（旧版叠加）<select value={cfg.surface.presetId||''} onChange={e=>patchConfig({surface:{presetId:e.target.value||null}})}><option value="">无</option>{shaders.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label></div>
+      <label className="field">表面着色器预设（旧版叠加）<select value={cfg.surface.presetId||''} onChange={e=>patchConfig({surface:{presetId:e.target.value||null}})}><option value="">无</option>{shaders.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select><small>旧版独立材质替换；若已在下方「地表协调」启用新版地表，建议此处保持「无」以避免叠加冲突。</small></label></div>
     <div className="row"><label className="check"><input type="checkbox" checked={cfg.enabled} onChange={e=>patchConfig({enabled:e.target.checked})}/>启用植被预设</label><button type="button" onClick={mixed?exit:enter}>{mixed?'恢复单物种':'添加混交物种'}</button></div>
     <label className="field">搜索完整参数<input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="例如：树冠、淡出、尺寸"/></label>
     {search&&<div className="parameter-hits">{targets.filter(x=>(x.label+' '+x.fieldPath).toLowerCase().includes(search)).map(x=><button key={x.id} onClick={()=>jump(x)}>{x.label}<small>{x.fieldPath}{x.unavailableReason?' · '+x.unavailableReason:''}</small></button>)}{!targets.some(x=>(x.label+' '+x.fieldPath).toLowerCase().includes(search))&&<small>无匹配参数</small>}</div>}

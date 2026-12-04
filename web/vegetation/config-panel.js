@@ -30,6 +30,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   const clone = structuredClone
   let catalog, vocabulary, active, blank, targets = [], previews = [], previewGeneration = 0, probeAbort, writing = false
   let targetFilter = () => true, showAssetCandidates = false, restrictBindingActions = false
+  const selectedBatchKeys = new Set()
   const storage = key => { try { return window[key] } catch { return null } }
   const store = editor.createDraftStore(storage('localStorage'), storage('sessionStorage'))
   const equal = editor.equalValues
@@ -173,29 +174,65 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       target: target(row.item), presetId: unbind ? null : row.preset.value
     }))
     const update = () => {
+      selectedBatchKeys.clear()
       const selected = choices.filter(row => row.check.checked)
+      for (const row of selected) selectedBatchKeys.add(row.key)
       $('batchBind').disabled = !selected.length || selected.some(row => cannotBind(row.item) || !row.preset.value)
       $('batchUnbind').disabled = !selected.length || selected.some(row => cannotUnbind(row.item) || !row.item.mesh.presetId)
+      const applyBtn = $('batchApplyRecipe')
+      if (applyBtn) applyBtn.disabled = !selected.length || !$('recipe').value || selected.every(row => cannotBind(row.item))
+      const countEl = $('batchCount')
+      if (countEl) countEl.textContent = selected.length ? `已选 ${selected.length} / ${choices.length} 个面` : ''
     }
     $('meshRows').replaceChildren()
     for (const item of visibleTargets()) {
+      const key = targetKey(item)
       const box = element('div', null, 'veg-mesh')
       box.dataset.source = source(item)
       box.dataset.model = String(item.model.modelId)
       const field = element('label')
       const check = element('input')
       check.type = 'checkbox'
+      check.checked = selectedBatchKeys.has(key)
       field.append(check, ' ' + label(item))
       const preset = element('select')
       preset.setAttribute('aria-label', label(item) + ' 预设')
       preset.replaceChildren(...rows().map(row => new Option(row.name, row.id)))
       preset.value = item.mesh.presetId ?? $('recipe').value
       preset.disabled = cannotBind(item)
-      choices.push({ check, preset, item })
+      choices.push({ key, check, preset, item })
       check.onchange = update
       box.append(field, preset)
       if (cannotBind(item)) box.append(element('small', unavailableMessage(item)))
       $('meshRows').append(box)
+    }
+    if ($('batchSelectBindable')) {
+      $('batchSelectBindable').onclick = () => {
+        for (const row of choices) row.check.checked = !cannotBind(row.item)
+        update()
+      }
+    }
+    if ($('batchSelectBound')) {
+      $('batchSelectBound').onclick = () => {
+        for (const row of choices) row.check.checked = !cannotUnbind(row.item) && row.item.mesh.presetId != null
+        update()
+      }
+    }
+    if ($('batchClear')) {
+      $('batchClear').onclick = () => {
+        for (const row of choices) row.check.checked = false
+        update()
+      }
+    }
+    if ($('batchApplyRecipe')) {
+      $('batchApplyRecipe').onclick = () => {
+        const chosen = $('recipe').value
+        if (!chosen) return
+        for (const row of choices) {
+          if (row.check.checked && !cannotBind(row.item)) row.preset.value = chosen
+        }
+        update()
+      }
     }
     $('batchBind').onclick = () => transact(instancePath(snapshot.instanceId) + '/bindings/batch', 'POST', { bindings: batch(false) }, false, snapshot)
     $('batchUnbind').onclick = () => transact(instancePath(snapshot.instanceId) + '/bindings/batch', 'POST', { bindings: batch(true) }, false, snapshot)
@@ -323,9 +360,12 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
   }
   function updatePreviewControls() {
     const x = $('targets').selectedIndex < 0 ? undefined : targets[Number($('targets').value)]
-    const blocked = !x || unavailable(x) || !savedRecord(active)
+    const unsaved = !savedRecord(active)
+    const blocked = !x || unavailable(x) || unsaved
     $('openPreview').disabled = blocked
-    $('previewAvailability').textContent = x ? unavailableMessage(x) : ''
+    $('previewAvailability').textContent = unsaved
+      ? '新建或未保存的预设需先点击「保存预设」后，才能开启 3D 对比预览。'
+      : x ? unavailableMessage(x) : '当前没有可预览的模型面。'
   }
   function notice(title, lines, action, actionLabel = '确认') {
     $('noticeTitle').textContent = title
@@ -352,6 +392,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     if (scoped.revision !== overview.revision) throw Error('植被目录已更新，请重试。')
     displayed = { instanceId, containerId, revision: scoped.revision }
     if (catalog && (instance !== instanceId || container !== containerId)) {
+      selectedBatchKeys.clear()
       const url = new URL(location.href)
       for (const key of ['assetSource', 'modelId', 'versionId', 'assetMeshId', 'sha256', 'gltfNodeIndex', 'gltfMeshIndex', 'primitiveIndex']) url.searchParams.delete(key)
       history.replaceState(history.state, '', url)
@@ -612,5 +653,7 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     }
   }
   await start()
-  return () => controller.abort()
+  const dispose = () => controller.abort()
+  dispose.hasUnsavedChanges = () => store.pending.size > 0
+  return dispose
 }

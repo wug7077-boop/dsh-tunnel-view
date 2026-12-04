@@ -45,6 +45,7 @@
           <div class="item-head-text">
             <h2 id="item-title">条目</h2>
             <p class="muted" id="item-meta">请选择一个字典类别。</p>
+            <p class="muted" id="item-linkage" hidden></p>
             <p class="muted" id="item-remark"></p>
           </div>
           <div class="head-actions">
@@ -53,6 +54,16 @@
             <button class="btn" type="button" data-variant="primary" data-control-kind="button" id="add-item" hidden>＋ 新增条目</button>
           </div>
         </header>
+        <div class="item-toolbar" id="item-toolbar" hidden>
+          <input id="item-search" type="search" data-control-kind="input" placeholder="按条目标识或名称筛选…" aria-label="筛选字典条目">
+          <div class="item-filter-pills" role="group" aria-label="按启用状态筛选">
+            <button class="btn item-pill" type="button" data-item-state="all" aria-pressed="true">全部</button>
+            <button class="btn item-pill" type="button" data-item-state="enabled" aria-pressed="false">已启用</button>
+            <button class="btn item-pill" type="button" data-item-state="disabled" aria-pressed="false">已停用</button>
+          </div>
+          <button class="btn item-pill" type="button" id="item-sort-toggle" aria-pressed="false">按排序号</button>
+          <span class="muted item-filter-count" id="item-filter-count"></span>
+        </div>
         <div class="table-wrap">
           <table class="table item-table">
             <thead>
@@ -125,7 +136,7 @@
   <template id="item-row">
     <tr>
       <td data-label="键"><code></code></td>
-      <td data-label="名称" class="item-label"></td>
+      <td data-label="名称"><span class="item-label"></span><span class="builtin-mark" hidden>内置</span></td>
       <td data-label="排序" class="item-sort"></td>
       <td data-label="状态"><span class="state"></span></td>
       <td data-label="操作"><div class="row-actions">
