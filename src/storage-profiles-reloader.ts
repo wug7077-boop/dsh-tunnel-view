@@ -124,13 +124,16 @@ export async function reloadStatefulPlugins(ctx: Context, snapshot = captureRelo
 
   const mounted: { candidate: ReloadCandidate; fiber: Fiber }[] = []
   try {
+    // 按优先级顺序同步注册全部 Fiber，由 Cordis 并发初始化无直接依赖的业务插件并自动协调 inject 依赖，避免远端高延迟下串行阻塞。
     for (const candidate of snapshot) {
       if (candidate.parent.fiber.state !== FiberState.ACTIVE) continue
       const next = candidate.parent.plugin(candidate.callback, candidate.config)
       if (candidate.entry) candidate.entry.fiber = next
       mounted.push({ candidate, fiber: next })
-      await next.await()
     }
+    const results = await Promise.allSettled(mounted.map(item => item.fiber.await()))
+    const firstRejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (firstRejected) throw firstRejected.reason
   } catch (error) {
     // 清理本轮已创建（含刚失败）的 Fiber，防止残留路由或半残状态阻塞后续回滚恢复。
     for (const item of [...mounted].reverse()) {
@@ -139,8 +142,6 @@ export async function reloadStatefulPlugins(ctx: Context, snapshot = captureRelo
     throw error
   }
 
-  // 等待全部被依赖唤醒的消费方完成挂载。
-  await Promise.allSettled(mounted.map(item => item.fiber.await()))
   return mounted.map(item => item.candidate.runtimeName)
 }
 
@@ -152,7 +153,6 @@ export async function restoreReloadCandidates(snapshot: readonly ReloadCandidate
     const next = candidate.parent.plugin(candidate.callback, candidate.config)
     if (candidate.entry) candidate.entry.fiber = next
     mounted.push({ candidate, fiber: next })
-    await next.await().catch(() => {})
   }
   await Promise.allSettled(mounted.map(item => item.fiber.await()))
   return mounted.map(item => item.candidate.runtimeName)
