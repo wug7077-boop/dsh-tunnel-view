@@ -1,9 +1,9 @@
 .terrain-config {
   font: 14px/1.5 system-ui,sans-serif;
-  color: #243248;
-  background: #fff;
-  border: 1px solid #dce3eb;
-  border-radius: 8px;
+  color: var(--color-text, #243248);
+  background: var(--color-surface-raised, #fff);
+  border: 1px solid var(--color-border, #dce3eb);
+  border-radius: var(--radius-lg, 8px);
   min-width: 0;
 }
 
@@ -99,22 +99,63 @@
 .terrain-config button {
   min-height: 34px;
   padding: 6px 13px;
-  border: 1px solid #245eae;
-  border-radius: 4px;
-  background: #245eae;
+  border: 1px solid var(--color-primary, #245eae);
+  border-radius: var(--radius-md, 6px);
+  background: var(--color-primary, #245eae);
   color: white;
   font: inherit;
   cursor: pointer;
 }
 
 .terrain-config button.terrain-danger,.terrain-config button.terrain-secondary {
-  background: white;
-  color: #34445c;
-  border-color: #cbd5e1;
+  background: var(--color-surface-raised, #fff);
+  color: var(--color-text, #34445c);
+  border-color: var(--color-border, #cbd5e1);
 }
 
 .terrain-config button.terrain-danger {
-  color: #b33335;
+  color: var(--color-danger, #b33335);
+}
+
+.terrain-meshes-hint {
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.terrain-refs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+}
+
+.terrain-ref-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border, #dce3eb);
+  border-radius: 999px;
+  background: var(--color-surface-subtle, #f8fafc);
+  color: var(--color-primary, #245eae);
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.terrain-ref-link:hover {
+  text-decoration: underline;
+}
+
+.terrain-bend-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.terrain-bend.is-inactive {
+  opacity: 0.6;
 }
 
 .terrain-grid {

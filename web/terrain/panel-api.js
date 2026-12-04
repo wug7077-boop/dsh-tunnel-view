@@ -2,6 +2,7 @@ export const terrainApi = '/twin/api/terrain'
 
 export async function requestTerrain(path, signal, options = {}) {
   const response = await fetch(path, {
+    cache: 'no-store',
     ...options, signal,
     headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
   })

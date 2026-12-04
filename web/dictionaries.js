@@ -4,7 +4,13 @@ const categorySummary = document.getElementById('category-summary')
 const categoryEmpty = document.getElementById('category-empty')
 const itemTitle = document.getElementById('item-title')
 const itemMeta = document.getElementById('item-meta')
+const itemLinkage = document.getElementById('item-linkage')
 const itemRemark = document.getElementById('item-remark')
+const itemToolbar = document.getElementById('item-toolbar')
+const itemSearch = document.getElementById('item-search')
+const itemSortToggle = document.getElementById('item-sort-toggle')
+const itemFilterCount = document.getElementById('item-filter-count')
+const itemStateButtons = [...document.querySelectorAll('[data-item-state]')]
 const itemRows = document.getElementById('item-rows')
 const itemEmpty = document.getElementById('item-empty')
 const itemFoot = document.getElementById('item-foot')
@@ -36,6 +42,9 @@ let editingCategory = null
 let editingItem = null
 let confirming = null
 let busy = false
+let itemStateFilter = 'all'
+let itemSortMode = 'order'
+const linkedCategories = new Set(['device_type', 'structure_type'])
 
 const headers = { 'content-type': 'application/json' }
 const itemPath = code => '/' + encodeURIComponent(code) + '/items'
@@ -53,7 +62,9 @@ function field(form, name) {
 async function request(path, options) {
   const response = await fetch(api + path, { ...options, cache: 'no-store' })
   const payload = await response.json().catch(() => null)
-  if (!response.ok || payload?.code !== 0) throw new Error(payload?.message ?? `数据字典接口请求失败（HTTP ${response.status}）。`)
+  if (!response.ok || payload?.code !== 0) {
+    throw Object.assign(new Error(payload?.message ?? `数据字典接口请求失败（HTTP ${response.status}）。`), { status: response.status })
+  }
   return payload.data
 }
 
@@ -89,7 +100,15 @@ function renderCategoryHeader() {
   itemMeta.textContent = category
     ? `${category.code} · 共 ${category.itemCount} 个条目，启用 ${category.enabledItemCount} 个 · 修订 ${category.revision}`
     : '请选择一个字典类别。'
+  if (itemLinkage) {
+    const linked = Boolean(category && linkedCategories.has(category.code))
+    itemLinkage.hidden = !category
+    itemLinkage.textContent = linked
+      ? '联动范围：启用条目同步进入装配管理的业务对象类型候选。'
+      : '联动范围：仅字典台账维护，不直接进入业务对象类型候选。'
+  }
   itemRemark.textContent = category?.remark ?? ''
+  if (itemToolbar) itemToolbar.hidden = !category
   editCategoryButton.hidden = !category
   deleteCategoryButton.hidden = !category
   addItemButton.hidden = !category
@@ -109,12 +128,29 @@ function withActions(row, item) {
   remove.addEventListener('click', () => openConfirm('item', item))
 }
 
+function filteredItems() {
+  const keyword = (itemSearch?.value ?? '').trim().toLowerCase()
+  const matched = items.filter(item => {
+    if (itemStateFilter === 'enabled' && !item.enabled) return false
+    if (itemStateFilter === 'disabled' && item.enabled) return false
+    if (keyword && !item.key.toLowerCase().includes(keyword) && !item.label.toLowerCase().includes(keyword)) return false
+    return true
+  })
+  if (itemSortMode === 'label') {
+    return [...matched].sort((a, b) => a.label.localeCompare(b.label, 'zh-CN') || a.sortOrder - b.sortOrder)
+  }
+  return matched
+}
+
 function renderItems() {
-  itemRows.replaceChildren(...items.map(item => {
+  const visible = filteredItems()
+  itemRows.replaceChildren(...visible.map(item => {
     const row = itemTemplate.content.firstElementChild.cloneNode(true)
     row.dataset.id = String(item.id)
     row.querySelector('code').textContent = item.key
     row.querySelector('.item-label').textContent = item.label
+    const builtin = row.querySelector('.builtin-mark')
+    if (builtin) builtin.hidden = !item.isBuiltin
     row.querySelector('.item-sort').textContent = String(item.sortOrder)
     const state = row.querySelector('.state')
     state.dataset.enabled = String(item.enabled)
@@ -122,8 +158,16 @@ function renderItems() {
     withActions(row, item)
     return row
   }))
-  itemEmpty.hidden = items.length > 0 || !current
-  itemEmpty.textContent = current ? '该类别还没有条目。' : '请选择一个字典类别。'
+  const filtering = Boolean((itemSearch?.value ?? '').trim()) || itemStateFilter !== 'all'
+  if (itemFilterCount) {
+    itemFilterCount.textContent = current && filtering ? `匹配 ${visible.length} / ${items.length} 条` : ''
+  }
+  itemEmpty.hidden = visible.length > 0 || !current
+  itemEmpty.textContent = !current
+    ? '请选择一个字典类别。'
+    : items.length > 0
+      ? '没有符合筛选条件的条目。'
+      : '该类别还没有条目。'
 }
 
 async function loadItems() {
@@ -144,6 +188,9 @@ async function loadItems() {
 
 async function selectCategory(code) {
   current = categories.find(row => row.code === code) ?? null
+  if (itemSearch) itemSearch.value = ''
+  itemStateFilter = 'all'
+  for (const button of itemStateButtons) button.setAttribute('aria-pressed', String(button.dataset.itemState === 'all'))
   renderCategories()
   renderCategoryHeader()
   await loadItems()
@@ -202,9 +249,10 @@ function openConfirm(kind, target) {
   confirming = { kind, target }
   confirmError.textContent = ''
   confirmTitle.textContent = kind === 'category' ? '删除字典类别' : '删除字典条目'
+  const linked = Boolean(current && linkedCategories.has(current.code))
   confirmMessage.textContent = kind === 'category'
     ? `删除类别「${target.name}」会一并移除它的 ${target.itemCount} 个条目，且不可恢复。`
-    : `删除条目「${target.label}」后不可恢复；如只是暂时不用，建议改为停用。`
+    : `删除条目「${target.label}」（${target.key}）后不可恢复；如只是暂时不用，建议改为停用。${linked ? '该类别同步至装配业务对象类型候选，删除后新选候选不再列出此条目，历史已定型数据不受影响。' : ''}`
   confirmSubmit.textContent = '删除'
   confirmDialog.showModal()
 }
@@ -337,6 +385,22 @@ document.getElementById('add-category').addEventListener('click', () => openCate
 editCategoryButton.addEventListener('click', () => current && openCategoryDialog(current))
 deleteCategoryButton.addEventListener('click', () => current && openConfirm('category', current))
 addItemButton.addEventListener('click', () => openItemDialog())
+itemSearch?.addEventListener('input', () => renderItems())
+for (const button of itemStateButtons) {
+  button.addEventListener('click', () => {
+    itemStateFilter = button.dataset.itemState || 'all'
+    for (const candidate of itemStateButtons) {
+      candidate.setAttribute('aria-pressed', String(candidate === button))
+    }
+    renderItems()
+  })
+}
+itemSortToggle?.addEventListener('click', () => {
+  itemSortMode = itemSortMode === 'order' ? 'label' : 'order'
+  itemSortToggle.textContent = itemSortMode === 'order' ? '按排序号' : '按名称排序'
+  itemSortToggle.setAttribute('aria-pressed', String(itemSortMode === 'label'))
+  renderItems()
+})
 
 void refresh().catch(error => {
   categorySummary.textContent = '无法读取字典类别。'
