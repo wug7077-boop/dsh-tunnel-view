@@ -402,12 +402,14 @@ test('AC4：经插件管理停用数据字典后页面与接口下线、候选�
   // 启用后变更联动恢复：停用的条目仍即时退出已打开的候选，再启用又回到候选。
   await page.goto(placementURL(sign.id))
   await openEditor(page)
+  const trafficOption = editor(page).getByRole('option', { name: optionName('交通信号灯') })
+  await expect(trafficOption).toHaveCount(1)
   try {
     await setItem(base, 'device_type', await traffic(), { enabled: false })
-    await expect(editor(page).getByRole('option', { name: optionName('交通信号灯') })).toHaveCount(0)
+    await expect(trafficOption).toHaveCount(0)
   } finally {
     await setItem(base, 'device_type', await traffic(), { enabled: true })
   }
-  await expect(editor(page).getByRole('option', { name: optionName('交通信号灯') })).toHaveCount(1)
+  await expect(trafficOption).toHaveCount(1)
   await editor(page).getByRole('button', { name: /^取\s*消$/ }).click()
 })

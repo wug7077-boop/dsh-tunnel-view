@@ -23,8 +23,8 @@ export const engineeringBusinessApi = {
     const params = typeof filter === 'string' ? { spaceKind: filter } : filter ? { type: businessTypeKey(filter) } : undefined
     return (await apiClient.get<{ data: BusinessInstanceSummary[] }>(prefix, { params })).data
   },
-  async types() {
-    return (await apiClient.get<{ data: BusinessCatalogType[] }>(prefix + '/types')).data
+  async types(signal?: AbortSignal) {
+    return (await apiClient.get<{ data: BusinessCatalogType[] }>(prefix + '/types', { signal })).data
   },
   async addType(name: string) {
     return (await apiClient.post<{ data: BusinessCatalogType }>(prefix + '/types', { name })).data

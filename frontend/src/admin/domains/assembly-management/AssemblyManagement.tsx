@@ -10,6 +10,7 @@ import {
   assemblyKey, assemblyQueries, assemblyTypeName, businessKey, businessQueries, businessTypeName,
   groupingQueries, objectId, ownershipProblem, placementType, refreshGroupings, requestMessage,
 } from './assembly-api'
+import { refreshQueries } from './refresh-queries'
 import GroupingDialog from './GroupingDialog'
 import BusinessDetails from './BusinessDetails'
 import { BusinessDirectory, ObjectBusiness } from './ObjectBusiness'
@@ -232,10 +233,10 @@ export default function AssemblyManagement() {
   useEffect(() => {
     const refresh = (spaces: boolean) => {
       if (spaces) {
-        void client.invalidateQueries({ queryKey: assemblyKey })
-        void client.invalidateQueries({ queryKey: ['assembly-positioning'] })
+        void refreshQueries(client, { queryKey: assemblyKey })
+        void refreshQueries(client, { queryKey: ['assembly-positioning'] })
       }
-      void client.invalidateQueries({ queryKey: businessKey })
+      void refreshQueries(client, { queryKey: businessKey })
       void refreshGroupings(client)
     }
     return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
