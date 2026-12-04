@@ -1,6 +1,6 @@
 import {
-  businessTypeKey, type BusinessBindingInput, type BusinessCatalogType, type BusinessCreateInput, type BusinessInstance,
-  type BusinessInstanceSummary, type BusinessInstanceUpdate, type BusinessTypeRef, type BusinessWriteReceipt,
+  businessTypeKey, type BusinessBindingInput, type BusinessCatalogType, type BusinessCreateInput, type BusinessDeleteReceipt,
+  type BusinessInstance, type BusinessInstanceSummary, type BusinessInstanceUpdate, type BusinessTypeRef, type BusinessWriteReceipt,
   type EngineeringAssemblyChange, type EngineeringBusinessSummary, type EngineeringObjectRef, type EngineeringSpaceKind,
   type PlacementBusinessTypeInput,
 } from '../../../../src/engineering-objects-contract'
@@ -44,16 +44,34 @@ export const engineeringBusinessApi = {
   async update(id: string, input: BusinessInstanceUpdate) {
     return (await apiClient.patch<{ data: BusinessWriteReceipt }>(instance(id), input)).data
   },
+  async remove(id: string, expectRevision: number) {
+    return (await apiClient.delete<{ data: BusinessDeleteReceipt }>(instance(id), { data: { expectRevision } })).data
+  },
 }
 
-export function subscribeEngineeringAssembly(
-  onChange: (change: EngineeringAssemblyChange) => void, onConnect: () => void,
-) {
+export interface EngineeringAssemblySubscription {
+  onChange: (change: EngineeringAssemblyChange) => void
+  /** 断线重连成功：需要全量补读；首次连接不触发，避免重复全量刷新。 */
+  onReconnect?: () => void
+  /** 实时连接状态；error 时给出连接中断弱提示，重连成功后恢复。 */
+  onStatus?: (status: 'connected' | 'disconnected') => void
+}
+
+export function subscribeEngineeringAssembly(handlers: EngineeringAssemblySubscription) {
   const stream = new EventSource(resolveApiUrl('/api' + prefix + '/events'))
-  stream.addEventListener('open', onConnect)
+  let seen = false
+  stream.addEventListener('open', () => {
+    if (seen) handlers.onReconnect?.()
+    seen = true
+    handlers.onStatus?.('connected')
+  })
+  stream.addEventListener('error', () => {
+    seen = true
+    handlers.onStatus?.('disconnected')
+  })
   stream.addEventListener('change', event => {
     const { data } = JSON.parse(event.data) as { data: EngineeringAssemblyChange }
-    onChange(data)
+    handlers.onChange(data)
   })
   return () => stream.close()
 }

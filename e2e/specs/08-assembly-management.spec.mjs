@@ -122,6 +122,28 @@ test('AC2：动态分组经接口创建后按自定义层级展示，不与空�
       await page.goto(assemblyHrefWith('group=' + grouping.id))
       await expect(page.getByRole('region', { name: 'AC2 动态分组' })
         .getByRole('button', { name: /AC2-左风机/ })).toBeVisible()
+      // 带动态分组上下文去空间管理，再按 returnTo 一键回跳，分组与选中摆放都不丢。
+      await page.getByRole('region', { name: 'AC2 动态分组' }).getByRole('button', { name: /AC2-左风机/ }).click()
+      await expect(page).toHaveURL(/[?&]object=/)
+      const groupedPlacementUrl = page.url()
+      await view(page).getByRole('link', { name: '调整归属与定位', exact: true }).click()
+      const placementEditor = page.getByRole('dialog', { name: '调整归属与定位' })
+      await expect(placementEditor).toBeVisible()
+      await expect(page.getByRole('link', { name: '← 返回装配管理' }).first()).toBeVisible()
+      await placementEditor.getByRole('button', { name: '取消', exact: true }).click()
+      await expect(placementEditor).toBeHidden()
+      await page.getByRole('link', { name: '← 返回装配管理' }).first().click()
+      await expect(page).toHaveURL(groupedPlacementUrl)
+      await expect(page.getByRole('region', { name: 'AC2 动态分组' })).toBeVisible()
+      await expect(view(page).getByRole('heading', { level: 2, name: /AC2-左风机/ })).toBeVisible()
+      // 分组详情里的设备名由服务端按摆放现算：空间管理改名后应随 space 事件重读，不用刷新页面。
+      const beforeRename = await data(baseURL, placements + '/' + created[0].id)
+      await data(baseURL, placements + '/' + created[0].id, 'PUT', {
+        name: 'AC2-改名风机', spaceId: beforeRename.spaceId, anchor: beforeRename.anchor, expectRevision: beforeRename.revision,
+      })
+      const renamedTree = page.getByRole('region', { name: 'AC2 动态分组' })
+      await expect(renamedTree.getByRole('button', { name: /AC2-改名风机/ })).toBeVisible()
+      await expect(renamedTree.getByRole('button', { name: /AC2-左风机/ })).toHaveCount(0)
     } finally {
       await page.goto(pagePath + '#/assembly-management?view=pending')
       if (grouping) await data(baseURL, '/twin/api/assembly-groupings/' + grouping.id, 'DELETE', { expectRevision: grouping.revision })
@@ -250,7 +272,7 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
       await pickTree(branch.name)
       await expect(lists().getByRole('row').nth(1)).toContainText(ordered[0].name)
       await expect(lists().getByRole('row').nth(2)).toContainText(ordered[1].name)
-      await expect(tree.getByRole('button', { name: ordered[1].name + ' 段' })).toBeVisible()
+      await expect(tree.getByRole('button', { name: ordered[1].name + ' 工程段' })).toBeVisible()
     }
 
     await pickTree(tunnel.name)
@@ -263,12 +285,19 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await assertPath([tunnel.name, line.name, segments[0].name])
     await expect(objectHead(page).getByText(ordinaryRef, { exact: true })).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 84, 70, 300 米', { exact: true })).toBeVisible()
+    await expect(detail.getByRole('link', { name: ordinary.model.name, exact: true }))
+      .toHaveAttribute('href', '/twin/models#/models/' + ordinary.model.id)
+    await expect(detail.getByRole('link', { name: '查看网格目录', exact: true }))
+      .toHaveAttribute('href', new RegExp('/twin/models#/mesh-manager\\?modelId=' + ordinary.model.id + '&placementId=' + ordinary.placement.id + '&versionId='))
 
     await page.getByRole('button', { name: /^待归属摆放/ }).click()
     const pending = detail.getByRole('table', { name: '待归属摆放' })
     await expect(member(pending, instanceRef)).toContainText('元模型 · ' + template.name)
     await expect(member(pending, instanceRef)).toContainText('尚未分配工程段')
     await member(pending, instanceRef).getByRole('button', { name: tagName }).click()
+    // 实例的模型与元模型同名，明细里有两个同名链接；按目标地址锁定元模型链接。
+    await expect(detail.locator('a[href="/twin/meta-models#/meta-models/' + template.id + '"]'))
+      .toHaveAccessibleName(template.name)
     await expect(pathBar).toHaveCount(0)
     const space = await context.newPage()
     const sourceAssembly = await context.newPage()
@@ -297,10 +326,12 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     const selectedPlacement = () => spaceView(space).getByRole('row').filter({ has: space.getByText(instanceRef, { exact: true }) })
 
     await edit()
-    await expect(space).toHaveURL(new RegExp('/twin/tags#/tags\\?placement=' + instanceId + '&edit=1$'))
+    await expect(space).toHaveURL(new RegExp('/twin/tags#/tags\\?placement=' + instanceId + '&edit=1&returnTo='))
     await expect(editor.getByText(instanceRef, { exact: true })).toBeVisible()
+    await expect(space.getByRole('link', { name: '← 返回装配管理' }).first()).toBeVisible()
     await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
     await expect(selectedPlacement()).toContainText(template.name)
+    await expect(selectedPlacement().locator('td[data-label="待归属原因"]')).toContainText('尚未分配工程段')
     const summaries = await data(baseURL, business + '/bindings?' + new URLSearchParams({ ref: instanceRef }))
     expect(summaries).toHaveLength(1)
     const binding = summaries[0].binding
@@ -363,11 +394,12 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await save()
     await expect(editor.getByRole('alert')).toContainText('资料已更新')
     await expect(metres).toHaveValue('K8+015')
-    await editor.getByRole('button', { name: '取消', exact: true }).click()
-    await selectedPlacement().getByRole('button', { name: '调整归属与定位' }).click()
-    await metres.fill('K8+015')
+    await editor.getByRole('button', { name: '载入最新修订', exact: true }).click()
+    await expect(editor.getByRole('status')).toContainText('已载入最新修订')
+    await expect(metres).toHaveValue('K8+015')
     await save()
     await expect(editor).toBeHidden()
+    await expect(space.locator('.space-management-saved').getByRole('link', { name: '← 返回装配管理' })).toBeVisible()
     await expect(detail.getByText('已校验 · XYZ 84, 70, 310 米', { exact: true })).toBeVisible()
     await page.reload()
     await assertPath([tunnel.name, line.name, destination.name])
@@ -413,6 +445,39 @@ test('AC2：空间管理保存待归属和跨线改段，装配成员与定位�
     await expect(child).toContainText(businessName)
     await child.getByRole('button', { name: line.name, exact: true }).click()
     await expect(spaceView(space).locator('dl').getByText(businessName, { exact: true })).toBeVisible()
+    await space.setViewportSize({ width: 1440, height: 1000 })
+    // 已绑定空间的删除确认必须预警业务引用失效。
+    await spaceView(space).getByRole('button', { name: '删除空间', exact: true }).click()
+    const spaceDeleteTip = space.locator('.ant-popover:visible')
+    await expect(spaceDeleteTip).toContainText('已绑定业务实例「' + businessName + '」')
+    await expect(spaceDeleteTip).toContainText('引用失效')
+    await spaceDeleteTip.getByRole('button', { name: /^取\s*消$/ }).click()
+
+    // 工程段不在生效段序中时，空间管理应提示并给出待归属实例快捷跳转。
+    const outsideRoute = '**' + placements + '?pending=true'
+    await space.route(outsideRoute, async route => {
+      const response = await route.fetch()
+      const payload = await response.json()
+      payload.data = [...(payload.data ?? []), {
+        id: 999901, name: '模拟段序外摆放', modelId: ordinary.model.id, spaceId: segments[0].tagId, revision: 1,
+        ownership: { status: 'pending', storedSpaceId: segments[0].tagId, reason: 'segment-outside-layout' },
+        anchor: null, path: [], positioning: { status: 'unplaced' }, resource: null,
+        model: { id: ordinary.model.id, name: ordinary.model.name },
+      }]
+      await route.fulfill({ response, json: payload })
+    })
+    try {
+      // 只改 hash 不会重新读待归属表；整页重载后模拟数据才生效。
+      await space.goto(spaceHref(segments[0].tagId, 'placements'))
+      await space.reload()
+      const banner = spaceView(space).getByRole('alert').filter({ hasText: '当前工程段未纳入线路生效段序' })
+      await expect(banner).toBeVisible()
+      await banner.getByRole('button', { name: '待归属实例', exact: true }).click()
+      await expect(spaceView(space).getByRole('tab', { name: '待归属实例' })).toHaveAttribute('aria-selected', 'true')
+      await expect(spaceView(space)).toContainText('原归属段不在生效段序中')
+    } finally {
+      await space.unroute(outsideRoute)
+    }
     await record(testInfo, 'AC2 归属和定位回读', { initial, ...result, positioning: located.positioning })
   })
 
@@ -445,12 +510,16 @@ test('AC2：空间与装配页面从断开的事件流重连后补读当前归�
       await expect(assemblyRow).toBeVisible()
       await expect(spaceRow).toContainText(segment.name)
       await expect.poll(() => connections).toEqual({ assembly: 2, space: 2 })
+      await expect(page.getByText('实时更新已中断，正在重新连接；恢复后会自动刷新。')).toBeVisible()
+      await expect(space.getByText('实时更新已中断，正在重新连接；恢复后会自动刷新。')).toBeVisible()
       await data(baseURL, placements + '/' + row.id, 'PUT', { spaceId: null, anchor: null, expectRevision: row.revision })
       await expect(assemblyRow).toBeVisible()
       await expect(spaceView(space).getByRole('tab', { name: '摆放实例' })).toHaveAttribute('aria-selected', 'true')
     } finally {
       reconnect.resolve()
     }
+    await expect(page.getByText('实时更新已中断，正在重新连接；恢复后会自动刷新。')).toBeHidden()
+    await expect(space.getByText('实时更新已中断，正在重新连接；恢复后会自动刷新。')).toBeHidden()
     await expect(assemblyRow).toHaveCount(0)
     await page.getByRole('button', { name: /^待归属摆放/ }).click()
     await expect(member(view(page).getByRole('table', { name: '待归属摆放' }), ref)).toBeVisible()

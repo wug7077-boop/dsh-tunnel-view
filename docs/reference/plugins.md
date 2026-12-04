@@ -103,7 +103,7 @@
 
 工程对象由资产目录的空间和摆放派生，成员查询与归属写入使用同一段校验。资产插件经可选的 `tunnelLineSnapshots` 服务取得生效段序，通过 `tunnelEngineeringObjects` 和受保护的 HTTP 路由发布读取结果。服务的 `listObjects()` 从一次目录读取中取得生效工程层级和全部摆放，供 DSH 按名称查找。受保护的装配管理页 `/twin/assembly-management` 和菜单随资产插件装卸。页面读取工程对象接口，归属与定位写入复用空间摆放入口。 [查询和写入接口](../../README.md#工程对象与-assembly-成员) · [装配管理](../../README.md#装配管理)
 
-业务实例、类型目录和定型记录保存在 `management.dataDir` 下的 `business-objects.json`。本地定型和绑定在同一目录串行完成校验和原子替换。使用 `storageConfigFile` 时，业务仓储连接配置数据库的 `tunnel_view.business_instances`、`tunnel_view.business_types` 和 `tunnel_view.business_placement_types`。定型记录使用独立修订，定型和绑定事务锁定对应类型行并校验当前空间目录快照。业务实例按实例修订和目标唯一约束写入。数据库目录为空时可读取本地种子。启用 PostgreSQL 业务仓储需要创建业务表的权限，或由部署先建表。
+业务实例、类型目录和定型记录保存在 `management.dataDir` 下的 `business-objects.json`。本地定型和绑定在同一目录串行完成校验和原子替换。使用 `storageConfigFile` 时，业务仓储连接配置数据库的 `tunnel_view.business_instances`、`tunnel_view.business_types`、`tunnel_view.business_placement_types` 和 `tunnel_view.business_retired_instances`（显式删除的业务实例墓碑，防止元模型实例随自动登记复活）。定型记录使用独立修订，定型和绑定事务锁定对应类型行并校验当前空间目录快照。业务实例按实例修订和目标唯一约束写入。数据库目录为空时可读取本地种子。启用 PostgreSQL 业务仓储需要创建上述四张业务表的权限，或由部署先建表。
 
 业务查询在有效元模型源记录尚无业务实例时，按原摆放实例号登记业务实例和绑定。后续读取已保存的业务记录，保留其状态、资料和显式解绑结果。空间或业务提交后，`tunnelEngineeringBusiness` 和受保护事件流通知本宿主的订阅者刷新读取。 [业务实例接口](../../README.md#空间节点与业务实例)
 

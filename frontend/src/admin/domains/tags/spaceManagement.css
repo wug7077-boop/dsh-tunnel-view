@@ -20,6 +20,11 @@
 .space-object-table .space-object-focused .ant-table-cell { background: var(--color-primary-soft); }
 .space-object-table .ant-btn-link { height: auto; padding: 0; white-space: normal; text-align: start; }
 .space-object-table .ant-space-item { min-width: 0; }
+/* 摆放表行数多时才出现的检索工具；窄屏随表格一起换行。 */
+.space-object-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.space-object-tools .ant-input-affix-wrapper { flex: 1 1 200px; }
+.space-object-tools .space-object-filter { flex: 0 1 148px; min-width: 0; }
+.space-management-saved { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
 .space-object-tree-viewport { max-height: 60dvh; overflow: auto; }
 .space-object-tree-toolbar, .space-object-tree-toolbar-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .space-object-tree-pending { display: flex; flex-wrap: wrap; gap: var(--space-2); }

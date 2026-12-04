@@ -180,6 +180,13 @@ export interface BusinessInstanceUpdate {
 
 export type BusinessWriteReceipt = Pick<BusinessInstance, 'id' | 'revision'>
 
+/** DELETE /twin/api/business-objects/:id 的请求体；修订必须与当前值一致。 */
+export interface BusinessDeleteInput {
+  expectRevision: number
+}
+
+export type BusinessDeleteReceipt = Pick<BusinessInstance, 'id'>
+
 export interface EngineeringBusiness {
   listSummaries(refs: EngineeringObjectRef[]): Promise<EngineeringBusinessSummary[]>
   listInstances(type?: EngineeringSpaceKind | BusinessTypeRef): Promise<BusinessInstanceSummary[]>

@@ -1,13 +1,15 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Form, Input, Button, Upload, message, Alert, Space, Steps, Progress } from 'antd'
+import { Form, Input, Button, Checkbox, Upload, message, Alert, Space, Steps, Progress } from 'antd'
 import { InboxOutlined } from '@ant-design/icons'
 import type { UploadFile } from 'antd'
 import { modelsApi } from '@shared/api/models'
 import { uploadFileWithProgress } from '@shared/utils/upload'
 
 const { Dragger } = Upload
-const MAX_SIZE = 500 * 1024 * 1024
+/** GLB 文件头与数据块头共 20 字节，比它小的不是有效模型。 */
+const MIN_SIZE = 20
+const MAX_SIZE = 512 * 1024 * 1024
 const ALLOWED_EXTS = ['.glb']
 
 interface ModelUploadProps {
@@ -38,6 +40,9 @@ export default function ModelUpload({
     }
   }, [initialName, form])
 
+  // 关闭弹窗或离开页面即中止传输，不让上传在后台继续。
+  useEffect(() => () => abortRef.current?.abort(), [])
+
   const checkModelWarnings = (fileName: string): string[] => {
     const warnings: string[] = []
     const lower = fileName.toLowerCase()
@@ -57,11 +62,11 @@ export default function ModelUpload({
       return false
     }
     if (file.size > MAX_SIZE) {
-      message.error('文件大小不能超过 500MB')
+      message.error('文件大小不能超过 512MB')
       return false
     }
-    if (file.size === 0) {
-      message.error('文件不能为空')
+    if (file.size < MIN_SIZE) {
+      message.error('文件不是有效的 GLB 模型（至少 20 字节）')
       return false
     }
     return true
@@ -103,8 +108,18 @@ export default function ModelUpload({
 
       setCurrentStep(2)
       await modelsApi.confirmUpload(versionId)
-
-      message.success(initialName ? '新版本上传成功' : '模型上传成功')
+      if (abort.signal.aborted) return
+      if (values.publish) {
+        try {
+          await modelsApi.publish(versionId)
+          message.success(initialName ? '新版本上传成功并已发布' : '模型上传成功并已发布')
+        } catch (err: any) {
+          message.warning(`文件已上传为草稿，但自动发布失败：${err?.response?.data?.message || err?.message || '请稍后手动发布'}`)
+        }
+      } else {
+        message.success(initialName ? '新版本上传成功' : '模型上传成功')
+      }
+      if (abort.signal.aborted) return
       if (onSuccess) onSuccess()
       else navigate('/models')
     } catch (err: any) {
@@ -152,6 +167,9 @@ export default function ModelUpload({
         <Form.Item name="notes" label="备注">
           <Input.TextArea rows={3} placeholder="此版本的变更说明" />
         </Form.Item>
+        <Form.Item name="publish" valuePropName="checked">
+          <Checkbox>上传完成后立即发布</Checkbox>
+        </Form.Item>
       </Form>
 
       <Dragger
@@ -176,7 +194,7 @@ export default function ModelUpload({
           <InboxOutlined />
         </p>
         <p className="ant-upload-text">点击或拖拽文件到此区域</p>
-        <p className="ant-upload-hint">支持内嵌资源的 GLB，最大 500 MB</p>
+        <p className="ant-upload-hint">支持内嵌资源的 GLB，20B ～ 512 MB</p>
       </Dragger>
 
       {uploading && (

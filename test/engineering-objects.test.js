@@ -417,6 +417,70 @@ test('旧元模型实例按原实例号登记一次，移段和重启后可按�
   assert.deepEqual((await restarted.request(business + '/18')).documents, otherDocuments)
 })
 
+test('业务实例删除只允许未绑定或引用失效，显式删除的元模型实例不会自动重建', async t => {
+  const seed = legacyFans(seedCatalog())
+  const first = await fixture(t, seed)
+  const path = id => business + '/' + id
+  const service = first.ctx.get(engineeringBusinessService)
+  // 先读一次目录，让旧元模型实例完成登记；后续删除事件才对应真实操作。
+  await first.request(business)
+  const changes = []
+  t.after(service.subscribe(change => changes.push(change.kind)))
+
+  const bound = await first.exchange(path(17), 'DELETE', { expectRevision: 1 })
+  assert.equal(bound.status, 409)
+  assert.match(bound.envelope.message, /请先解除有效绑定后再删除业务实例/)
+  await first.request(path(17), 'DELETE', {}, 400)
+  await first.request(path(17), 'DELETE', { expectRevision: -1 }, 400)
+  await first.request(path(17), 'DELETE', { expectRevision: '1' }, 400)
+  await first.request(path(17), 'DELETE', { expectRevision: 2 }, 409)
+  await first.request(business + '/missing', 'DELETE', { expectRevision: 1 }, 404)
+  assert.equal((await first.request(path(17))).name, 'FAN-017')
+
+  await first.request(path(17) + '/binding', 'PUT', { object: null, expectRevision: 1 })
+  const removed = await first.request(path(17), 'DELETE', { expectRevision: 2 })
+  assert.deepEqual(removed, { id: '17' })
+  await first.request(path(17), 'GET', undefined, 404)
+  assert.deepEqual(changes, ['business', 'business'])
+  assert.deepEqual((await first.request(business + '?type=meta-model:61')).map(row => row.id), ['18'])
+
+  // 重启后摆放 17 仍在且已解绑，但显式删除的业务记录不会随自动登记复活。
+  const restarted = await fixture(t, undefined, { directory: first.dataDir })
+  await restarted.request(path(17), 'GET', undefined, 404)
+  assert.deepEqual((await restarted.request(business)).map(row => row.id), ['18'])
+  assert.deepEqual(refs(await restarted.request(objects + '/segment/3/members')), [ref('placement', 17), ref('placement', 18)])
+  assert.equal((await restarted.request(business + '/bindings?ref=placement:17'))[0].binding, null)
+
+  // 引用失效（原空间已删）也可删除；有效绑定的空间实例仍被拒绝。
+  const spare = await restarted.request('/spaces', 'POST', { kind: 'segment', parentId: 2, name: '待删业务段' })
+  const doomed = await restarted.request(business, 'POST', { object: segment(spare.id), name: '待删空间业务' })
+  await restarted.request('/spaces/' + spare.id, 'DELETE', { expectRevision: spare.revision })
+  assert.equal((await restarted.request(path(doomed.id))).binding.status, 'invalid')
+  await restarted.request(path(doomed.id), 'DELETE', { expectRevision: doomed.revision })
+  await restarted.request(path(doomed.id), 'GET', undefined, 404)
+  const keeper = await restarted.request(business, 'POST', { object: segment(4), name: '有效绑定空间业务' })
+  const blocked = await restarted.exchange(path(keeper.id), 'DELETE', { expectRevision: keeper.revision })
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.envelope.message, /请先解除有效绑定/)
+  assert.equal((await restarted.request(path(keeper.id))).binding.status, 'bound')
+})
+
+test('空间业务实例的类型名按现名读取，旧数据里的「工程单体」不会回显', async t => {
+  const first = await fixture(t, seedCatalog())
+  const created = await first.request(business, 'POST', { object: { kind: 'tunnel', id: 1 }, name: '旧名空间实例' })
+  const file = join(first.dataDir, 'business-objects.json')
+  const saved = JSON.parse(await readFile(file, 'utf8'))
+  saved.instances = saved.instances.map(row => row.id === created.id
+    ? { ...row, businessType: { ...row.businessType, name: '工程单体' } }
+    : row)
+  await writeFile(file, JSON.stringify(saved))
+
+  const restarted = await fixture(t, undefined, { directory: first.dataDir })
+  assert.deepEqual((await restarted.request(business + '/' + created.id)).businessType,
+    { kind: 'space', spaceKind: 'tunnel', name: '隧道单体' })
+  assert.deepEqual((await restarted.request(business + '?spaceKind=tunnel')).map(row => row.businessType.name), ['隧道单体'])
+})
+
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
 test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除使用提交时的空间引用', { skip: !databaseUrl }, async t => {
   const admin = new pg.Pool({ connectionString: databaseUrl })
@@ -511,6 +575,27 @@ test('PostgreSQL 旧目录与本地回退可读，跨宿主重复绑定与删除
   assert.equal((await second.request(objectPath(ref('placement', place.id)))).object.revision, place.revision)
   assert.equal(summary.binding.business.id, created.id)
   assert.deepEqual(summary.businessType, (await second.request(business + '/' + created.id)).businessType)
+
+  // DELETE：有效绑定 409；空间删除后的引用失效记录可删；未知 404；删除写入墓碑，跨宿主与重启均不复活。
+  const legacyRow = (await first.request(business + '?spaceKind=segment')).find(row => row.name === '本地旧目录回退')
+  assert.ok(legacyRow)
+  await first.request(business + '/' + legacyRow.id, 'DELETE', { expectRevision: legacyRow.revision }, 409)
+  const spare = await first.request('/spaces', 'POST', { kind: 'segment', parentId: 2, name: 'PG 待删业务段' })
+  const doomed = await first.request(business, 'POST', { object: segment(spare.id), name: 'PG 待删空间业务' })
+  await second.request('/spaces/' + spare.id, 'DELETE', { expectRevision: spare.revision })
+  assert.equal((await first.request(business + '/' + doomed.id)).binding.status, 'invalid')
+  await first.request(business + '/' + doomed.id, 'DELETE', { expectRevision: doomed.revision + 1 }, 409)
+  await first.request(business + '/' + doomed.id, 'DELETE', { expectRevision: doomed.revision })
+  await second.request(business + '/' + doomed.id, 'GET', undefined, 404)
+  await second.request(business + '/404-not-found', 'DELETE', { expectRevision: 1 }, 404)
+
+  await second.request(fan, 'DELETE', { expectRevision: detached.revision })
+  await first.request(fan, 'GET', undefined, 404)
+  const afterDelete = await fixture(t, undefined, { databaseUrl: url.href })
+  plugins.push(afterDelete.plugin)
+  assert.deepEqual((await afterDelete.request(fanType)).map(row => row.id), ['18'])
+  const { rows: retiredRows } = await database.query('SELECT id FROM tunnel_view.business_retired_instances')
+  assert.deepEqual(retiredRows.map(row => row.id), ['17'])
 })
 
 const groupings = '/assembly-groupings'

@@ -702,16 +702,18 @@ export default function ModelList() {
         open={uploadOpen}
         footer={null}
         width={640}
-        destroyOnClose
+        destroyOnHidden
         onCancel={() => setUploadOpen(false)}
       >
-        <ModelUpload
-          onSuccess={() => {
-            setUploadOpen(false)
-            queryClient.invalidateQueries({ queryKey: ['models-list'] })
-          }}
-          onCancel={() => setUploadOpen(false)}
-        />
+        {uploadOpen && (
+          <ModelUpload
+            onSuccess={() => {
+              setUploadOpen(false)
+              queryClient.invalidateQueries({ queryKey: ['models-list'] })
+            }}
+            onCancel={() => setUploadOpen(false)}
+          />
+        )}
       </Modal>
     </AdminPageShell>
   )

@@ -2,19 +2,23 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Form, Input, Modal, Popconfirm, Select, Space as Actions, Tabs } from 'antd'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
+import { isAxiosError } from 'axios'
 import { engineeringBusinessApi, subscribeEngineeringAssembly } from '@shared/api/engineeringBusiness'
 import { parseVector, spaceApi, type Kind, type Placement, type Space } from '@shared/api/spaceApi'
-import { assemblyObjectHref, engineeringObjectKey } from '@shared/navigation/engineeringObjects'
+import { assemblyObjectHref, engineeringObjectKey, safeReturnTo } from '@shared/navigation/engineeringObjects'
 import PlacementEditor from './PlacementEditor'
-import { BindingSummary, BusinessType, ChildSpaces, PlacementRows, objectType, placementRef, showVector, spaceRef } from './SpaceObjectRows'
+import {
+  BindingSummary, BusinessType, ChildSpaces, PlacementRows, bindingWarning, objectType, placementRef, showVector, spaceRef,
+} from './SpaceObjectRows'
 import WorkbenchTree from './workbench/WorkbenchTree'
 import './spaceManagement.css'
 
-const kindName = { tunnel: '单体隧道', line: '线路', segment: '线段' }
+const kindName = { tunnel: '隧道单体', line: '线路', segment: '工程段' }
 const pending = { unclassified: 0, 'unassigned-assembly': 0, 'no-space': 0, 'broken-reference': 0 }
 const childKind = { tunnel: 'line', line: 'segment', segment: null } as const
 const spaceKey = ['space-management'] as const
 const businessKey = ['space-management-business'] as const
+const conflict = (error: unknown) => isAxiosError(error) && error.response?.status === 409
 type SpaceDraft = { id?: number; revision?: number; name: string; parentId: number | null; kind: Kind; reference?: Space['reference'] }
 
 function errorMessage(error: unknown) {
@@ -31,6 +35,9 @@ export default function SpaceManagement() {
   const [params, select] = useSearchParams()
   const query = useQueryClient()
   const { message } = App.useApp()
+  // 页内切换空间会改写查询串，回跳目标只在进入页面时读一次。
+  const [returnTo] = useState(() => safeReturnTo(params.get('returnTo')))
+  const [live, setLive] = useState<'connected' | 'disconnected'>('connected')
   const entries = useQuery({ queryKey: [...spaceKey, 'tree'], queryFn: spaceApi.list })
   const tags = useMemo(() => entries.data?.data ?? [], [entries.data])
   const focusedId = paramId(params.get('placement'))
@@ -67,11 +74,16 @@ export default function SpaceManagement() {
   const refreshSpaces = useCallback(() => query.invalidateQueries({ queryKey: spaceKey }), [query])
   const refreshBusiness = useCallback(() => query.invalidateQueries({ queryKey: businessKey }), [query])
   useEffect(() => {
+    // 空间变更会连带改变绑定是否有效；分组变更与本页无关。重连后全量补读。
     const refresh = (spaces: boolean) => {
       if (spaces) void refreshSpaces()
       void refreshBusiness()
     }
-    return subscribeEngineeringAssembly(change => refresh(change.kind === 'space'), () => refresh(true))
+    return subscribeEngineeringAssembly({
+      onChange: change => refresh(change.kind === 'space'),
+      onReconnect: () => refresh(true),
+      onStatus: setLive,
+    })
   }, [refreshSpaces, refreshBusiness])
   const refresh = () => Promise.all([
     refreshSpaces(), refreshBusiness(), ...['meta-models', 'meta-model'].map(key => query.invalidateQueries({ queryKey: [key] })),
@@ -96,9 +108,20 @@ export default function SpaceManagement() {
   }, onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
   const openSpace = (draft: SpaceDraft) => {
     const current = draft.reference
+    save.reset()
+    reference.reset()
+    reloading.reset()
+    setReloadNote(undefined)
     spaceForm.setFieldsValue({ ...draft, referencePosition: current?.position.join(', ') ?? '',
       referenceRotation: current?.rotation.join(', ') ?? '0, 0, 0' })
     editSpace(draft)
+  }
+  const closeSpace = () => {
+    save.reset()
+    reference.reset()
+    reloading.reset()
+    setReloadNote(undefined)
+    editSpace(null)
   }
   const imported = useMutation({ mutationFn: spaceApi.seed, onSuccess: async response => {
     await refresh()
@@ -123,6 +146,15 @@ export default function SpaceManagement() {
       ...(referencePayload !== undefined ? { reference: referencePayload } : {}),
     }, spaceDraft!.id)
   }, onSuccess: async () => { editSpace(null); await refresh() }, onError: error => message.error(errorMessage(error)) })
+  // 遇 409 时在弹窗内载入最新修订：只更新提交基线，已填内容不动。
+  const [reloadNote, setReloadNote] = useState<string>()
+  const reloading = useMutation({ mutationFn: () => spaceApi.detail(spaceDraft!.id!), onSuccess: response => {
+    const remote = response.data.space
+    editSpace(draft => draft && { ...draft, revision: remote.revision })
+    save.reset()
+    reference.reset()
+    setReloadNote('已载入最新修订 #' + remote.revision + '（远端名称「' + remote.name + '」）；已填内容已保留，保存会覆盖远端修改，请核对后重新保存。')
+  } })
   const remove = useMutation({ mutationFn: spaceApi.remove, onSuccess: async () => { select({}); await refresh() },
     onError: error => message.error(errorMessage(error)) })
   const removePlacement = useMutation({ mutationFn: spaceApi.removePlacement, onSuccess: async (_, row) => {
@@ -146,22 +178,33 @@ export default function SpaceManagement() {
     closeEditor()
     if (addingPlacement) select({ placement: String(row.id) })
     await refresh()
-    if (row.positioning.status === 'resolved') message.success('归属已保存，定位已校验。')
-    else if (row.positioning.status === 'unplaced') message.success('归属已保存，定位锚点尚未设置。')
-    else message.warning('归属已保存，定位待处理。请核对所选工程段和定位锚点后重新保存。')
+    const resolved = row.positioning.status === 'resolved'
+    const text = resolved ? '归属已保存，定位已校验。' : row.positioning.status === 'unplaced' ? '归属已保存，定位锚点尚未设置。'
+      : '归属已保存，定位待处理。请核对所选工程段和定位锚点后重新保存。'
+    message.open({ type: resolved || row.positioning.status === 'unplaced' ? 'success' : 'warning',
+      content: <span className="space-management-saved">{text}{returnTo &&
+        <Button type="link" size="small" href={returnTo}>← 返回装配管理</Button>}</span> })
   }
   const placementRows = { summaries: business.data, focusedId, edit: editPlacement, remove: removePlacement.mutate }
+  // 不在生效段序里的工程段不再出现在线路下，其摆放转入待归属；选中它时给出提示和去向。
+  const outside = selectedSpace?.space.kind === 'segment' && (
+    selectedSpace.placements.some(row => row.ownership.status === 'pending' && row.ownership.reason === 'segment-outside-layout')
+    || waiting.some(row => row.ownership.status === 'pending' && row.ownership.reason === 'segment-outside-layout'
+      && row.ownership.storedSpaceId === selectedSpace.space.id)
+  )
 
   return (
     <div className="space-management">
       <div className="space-management-heading">
         <h1>空间管理</h1>
         <Actions wrap>
+          {returnTo && <Button href={returnTo}>← 返回装配管理</Button>}
           <Button aria-pressed={tab === 'unassigned'} onClick={() => setTab('unassigned')}>待归属摆放（{waiting.length}）</Button>
           <Button onClick={() => imported.mutate()} loading={imported.isPending}>导入已有隧道与线路</Button>
-          <Button type="primary" onClick={() => openSpace({ kind: 'tunnel', parentId: null, name: '' })}>新建单体隧道</Button>
+          <Button type="primary" onClick={() => openSpace({ kind: 'tunnel', parentId: null, name: '' })}>新建隧道单体</Button>
         </Actions>
       </div>
+      {live === 'disconnected' && <Alert type="warning" showIcon message="实时更新已中断，正在重新连接；恢复后会自动刷新。" />}
       {entries.isError && <Alert type="error" message={errorMessage(entries.error)} />}
       <div className="space-management-grid">
         <aside className="space-management-tree" data-expanded={treeExpanded} data-surface="group" aria-label="空间树">
@@ -204,7 +247,10 @@ export default function SpaceManagement() {
                     kind: childKind[selectedSpace.space.kind]!, parentId: selectedSpace.space.id, name: '',
                   })}>新建{kindName[childKind[selectedSpace.space.kind]!]}</Button>}
                   <Button onClick={() => openSpace(selectedSpace.space)}>编辑空间</Button>
-                  <Popconfirm title="删除该空间？" onConfirm={() => remove.mutate(selectedSpace.space)}>
+                  <Popconfirm title="删除该空间？"
+                    description={bindingWarning(business.data?.get(engineeringObjectKey(spaceRef(selectedSpace.space)))?.binding,
+                      selectedSpace.space.name)}
+                    onConfirm={() => remove.mutate(selectedSpace.space)}>
                     <Button danger>删除空间</Button>
                   </Popconfirm>
                 </Actions>
@@ -229,6 +275,8 @@ export default function SpaceManagement() {
               </dl>
             </>
           )}
+          {outside && tab !== 'unassigned' && <Alert type="warning" showIcon message="当前工程段未纳入线路生效段序，其摆放已转入待归属摆放"
+            action={<Button size="small" onClick={() => setTab('unassigned')}>待归属实例</Button>} />}
           <Tabs activeKey={tab} onChange={setTab} items={[
             { key: 'children', label: '空间节点', children: <ChildSpaces rows={children} summaries={business.data} select={scope} /> },
             { key: 'placements', label: '摆放实例', children: (
@@ -239,14 +287,14 @@ export default function SpaceManagement() {
             ) },
             { key: 'unassigned', label: '待归属实例', children: <>
               {unassigned.isError && <Alert type="error" message={errorMessage(unassigned.error)} />}
-              <PlacementRows rows={waiting} {...placementRows} />
+              <PlacementRows rows={waiting} {...placementRows} pending />
             </> },
           ]} />
         </section>
       </div>
-      <Modal title={spaceDraft?.id ? '编辑空间' : '新建空间'} open={Boolean(spaceDraft)} onCancel={() => editSpace(null)}
+      <Modal title={spaceDraft?.id ? '编辑空间' : '新建空间'} open={Boolean(spaceDraft)} onCancel={closeSpace}
         onOk={() => spaceForm.submit()} confirmLoading={save.isPending}>
-        <Form form={spaceForm} layout="vertical" onFinish={values => save.mutate(values)}>
+        <Form form={spaceForm} layout="vertical" onFinish={values => { setReloadNote(undefined); reloading.reset(); save.mutate(values) }}>
           <Form.Item name="name" label="空间名称" rules={[{ required: true }]}><Input /></Form.Item>
           {spaceDraft?.kind !== 'tunnel' && <Form.Item name="parentId" label="上级空间" rules={[{ required: true }]}>
             <Select showSearch optionFilterProp="label" options={tags.filter(row =>
@@ -257,10 +305,15 @@ export default function SpaceManagement() {
             <Form.Item name="referencePosition" label="参考点 XYZ（米）"><Input placeholder="例如 0, 0, 0" /></Form.Item>
             <Form.Item name="referenceRotation" label="参考点旋转 XYZ（弧度）"><Input /></Form.Item>
             <Actions>
-              <Button onClick={() => reference.mutate(false)} loading={reference.isPending}>保存参考点</Button>
-              <Button disabled={!spaceDraft.reference} onClick={() => reference.mutate(true)}>清除自定义参考点</Button>
+              <Button onClick={() => { setReloadNote(undefined); reloading.reset(); reference.mutate(false) }} loading={reference.isPending}>保存参考点</Button>
+              <Button disabled={!spaceDraft.reference} onClick={() => { setReloadNote(undefined); reloading.reset(); reference.mutate(true) }}>清除自定义参考点</Button>
             </Actions>
           </fieldset>}
+          {(conflict(save.error) || conflict(reference.error)) && <Alert type="warning" showIcon
+            message={errorMessage(save.error ?? reference.error)}
+            action={<Button size="small" loading={reloading.isPending} onClick={() => reloading.mutate()}>载入最新修订</Button>} />}
+          {reloading.isError && <Alert type="error" message={errorMessage(reloading.error)} />}
+          {reloadNote && <p role="status">{reloadNote}</p>}
         </Form>
       </Modal>
       {addingPlacement && <PlacementEditor target={selected?.kind === 'segment' ? selected.id : undefined} tags={tags}

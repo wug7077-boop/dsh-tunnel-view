@@ -2,13 +2,17 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { engineeringBusinessApi } from '@shared/api/engineeringBusiness'
 import type { EngineeringObjectRef, EngineeringPlacementObject } from '../../../../../src/engineering-objects-contract'
-import { businessQueries, requestMessage } from './assembly-api'
+import { businessQueries, businessTypeName, requestMessage } from './assembly-api'
 import BusinessForm, { formText } from './BusinessForm'
 import { ObjectBusiness } from './ObjectBusiness'
 
-type TypeSelection = { revision: number; typeId?: number }
-
-function PlacementTypeEditor({ id, initial, close }: { id: number; initial: TypeSelection; close: () => void }) {
+function PlacementTypeEditor({ id, initial, reload, close }: {
+  id: number
+  /** 打开时冻结的类型选择与修订基线；载入最新修订后只更新基线。 */
+  initial: { revision: number; typeId?: number }
+  reload: () => Promise<string>
+  close: () => void
+}) {
   const types = useQuery(businessQueries.types)
   const [selected, setSelected] = useState(initial.typeId ? String(initial.typeId) : '')
   const [adding, setAdding] = useState(false)
@@ -24,7 +28,7 @@ function PlacementTypeEditor({ id, initial, close }: { id: number; initial: Type
   </BusinessForm>
 
   return <BusinessForm key="select" title="设置业务对象类型" action="保存类型" close={close}
-    disabled={!types.data?.some(type => String(type.id) === selected)}
+    disabled={!types.data?.some(type => String(type.id) === selected)} reload={reload}
     submit={() => engineeringBusinessApi.setPlacementType(id, { typeId: Number(selected), expectRevision: initial.revision })}>
     <label>对象类型
       <select data-control-kind="input" required value={selected} onChange={event => setSelected(event.target.value)}>
@@ -51,16 +55,29 @@ export default function PlacementBusiness({ row, openInstance, selectObject }: {
   openInstance: (id: string) => void
   selectObject: (ref: EngineeringObjectRef) => void
 }) {
-  const [editing, setEditing] = useState<TypeSelection>()
+  const summary = useQuery(businessQueries.summary(row.ref))
+  const [editing, setEditing] = useState<{ revision: number; typeId?: number }>()
   return <>
     <ObjectBusiness object={row.ref} openInstance={openInstance} selectObject={selectObject}
-      typeActions={summary => {
+      typeActions={latest => {
         if (row.businessType.kind === 'meta-model') return null
-        if (summary.binding) return <p className="assembly-message">更换类型前请先解除当前业务绑定。</p>
-        return <button className="btn" type="button" onClick={() => setEditing({
-          revision: summary.typeRevision ?? 0, typeId: summary.businessType?.kind === 'catalog' ? summary.businessType.id : undefined,
-        })}>设置业务对象类型</button>
+        if (latest.binding) return <p className="assembly-message">更换类型前请先解除当前业务绑定。</p>
+        return <button className="btn" type="button" onClick={async () => {
+          // 打开前重读摘要作为修订基线：上一次保存成功后弹窗即关，缓存此刻可能尚未刷新。
+          const remote = (await summary.refetch()).data
+          if (remote) setEditing({
+            revision: remote.typeRevision ?? 0, typeId: remote.businessType?.kind === 'catalog' ? remote.businessType.id : undefined,
+          })
+        }}>设置业务对象类型</button>
       }} />
-    {editing && <PlacementTypeEditor id={row.ref.id} initial={editing} close={() => setEditing(undefined)} />}
+    {editing && <PlacementTypeEditor id={row.ref.id} initial={editing} close={() => setEditing(undefined)}
+      reload={async () => {
+        const result = await summary.refetch()
+        const remote = result.data
+        // 重取失败时 refetch() 不抛错，只带 isError 返回旧 data；不能把旧修订当成最新修订。
+        if (result.isError || !remote) return '未能读取远端最新修订，请稍后重试。'
+        setEditing(current => current && { ...current, revision: remote.typeRevision ?? 0 })
+        return '已载入最新修订 #' + (remote.typeRevision ?? 0) + '；远端业务对象类型：' + businessTypeName(remote.businessType)
+      }} />}
   </>
 }

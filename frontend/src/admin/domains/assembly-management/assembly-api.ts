@@ -6,7 +6,7 @@ import { spaceApi } from '@shared/api/spaceApi'
 import type {
   AssemblyGrouping, AssemblyGroupingDetail, AssemblyGroupingInput,
   BusinessTypeRef, BusinessTypeSummary, EngineeringObject, EngineeringObjectDetail, EngineeringObjectRef,
-  EngineeringPlacementObject, EngineeringSpaceKind, EngineeringSpaceObject, PlacementOwnership,
+  EngineeringPlacementObject, EngineeringSpaceKind, EngineeringSpaceObject,
 } from '../../../../../src/engineering-objects-contract'
 import { refreshQueries } from './refresh-queries'
 
@@ -97,7 +97,9 @@ export async function refreshGroupings(client: QueryClient) {
     predicate: query => rows.some(row => row.id === query.queryKey[2]) })
 }
 
-export const assemblyTypeName = { tunnel: '单体', line: '线路', segment: '段', placement: '摆放实例' }
+export { ownershipProblem } from '@shared/navigation/engineeringObjects'
+
+export const assemblyTypeName = { tunnel: '隧道单体', line: '线路', segment: '工程段', placement: '摆放实例' }
 
 export function businessTypeName(type: BusinessTypeSummary | null) {
   return type ? type.name ?? '名称缺失' : '待定型'
@@ -106,20 +108,6 @@ export function businessTypeName(type: BusinessTypeSummary | null) {
 export function requestMessage(error: unknown) {
   if (isAxiosError(error)) return error.response?.data?.message || '无法访问装配接口，请检查连接后重试。'
   return error instanceof Error ? error.message : '无法完成装配操作，请重试。'
-}
-
-const pendingReason = {
-  unassigned: '尚未分配工程段',
-  'missing-space': '原归属空间不存在',
-  'not-segment': '原归属空间不是工程段',
-  'invalid-hierarchy': '原归属缺少有效的单体和线路',
-  'segment-outside-layout': '原归属段不在生效段序中',
-}
-
-export function ownershipProblem(ownership: PlacementOwnership) {
-  if (ownership.status === 'assigned') return ''
-  const source = ownership.storedSpaceId === null ? '' : '（原空间 #' + ownership.storedSpaceId + '）'
-  return pendingReason[ownership.reason] + source
 }
 
 export function placementType(row: EngineeringPlacementObject) {

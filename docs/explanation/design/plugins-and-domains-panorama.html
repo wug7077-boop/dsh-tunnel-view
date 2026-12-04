@@ -679,7 +679,7 @@
         "registries": ["tunnelWorkspaceShell", "tunnelBusinessDetailContributions (托管业务详情卡片路由)"], "guards": ["dictionaries.subscribe (字典变更触发业务事件流)"],
         "pages": ["/twin/meta-models", "/twin/models", "/twin/tags", "/twin/assembly-management", "/twin/models#/mesh-manager"],
         "api": ["/twin/api/meta-models", "/twin/api/models", "/twin/api/model-versions", "/twin/api/tags", "/twin/api/spaces", "/twin/api/engineering-objects", "/twin/api/business-objects", "/twin/api/assembly-groupings"],
-        "storage": "PG tunnel_view.catalog (单行JSONB+咨询锁) / business_instances / business_types / business_placement_types / assembly_groupings + MinIO",
+        "storage": "PG tunnel_view.catalog (单行JSONB+咨询锁) / business_instances / business_types / business_placement_types / business_retired_instances / assembly_groupings + MinIO",
         "channels": ["SSE /twin/api/business-objects/events"],
         "l3Domains": ["L3:assets"],
         "summary": "管理元模型、模型版本、Mesh、空间树、摆放、工程对象、装配分组与业务实例，并托管业务详情扩展卡片聚合。"
@@ -1125,7 +1125,7 @@
     "storageTables": [
       { "domain": "core (里程标定)", "driver": "SQLite / PostgreSQL", "tables": ["mileage_calibrations"], "note": "按线路 ID 覆写快照标定，带修订乐观锁" },
       { "domain": "assets (资产目录)", "driver": "JSON / PostgreSQL + MinIO", "tables": ["catalog"], "note": "id=1 单行 JSONB + 咨询锁 (20261123, 4178)，顶级字段冻结" },
-      { "domain": "assets (业务与装配分组)", "driver": "JSON / PostgreSQL", "tables": ["business_instances", "business_types", "business_placement_types", "assembly_groupings"], "note": "独立行级修订乐观锁，与 catalog 写锁解耦" },
+      { "domain": "assets (业务与装配分组)", "driver": "JSON / PostgreSQL", "tables": ["business_instances", "business_types", "business_placement_types", "business_retired_instances", "assembly_groupings"], "note": "独立行级修订乐观锁，与 catalog 写锁解耦；retired 记显式删除的业务实例墓碑" },
       { "domain": "formal-scene", "driver": "SQLite / PostgreSQL", "tables": ["scene_containers", "scene_layouts", "scene_directory_state"], "note": "容器代次与墓碑清理状态" },
       { "domain": "environment", "driver": "SQLite / PostgreSQL", "tables": ["environment_instances", "environment_container_bindings", "environment_binding_versions", "environment_binding_directory", "environment_migrations", "environment_stage_sources", "environment_pending_formal"], "note": "PG 咨询锁 (20261202, 88) + 离线舞台来源登记" },
       { "domain": "terrain", "driver": "SQLite+本地 / PG+MinIO", "tables": ["terrain_models", "terrain_versions", "terrain_instances", "terrain_container_bindings"], "note": "对象键 terrain/<uuid>.glb" },
