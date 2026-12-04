@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
 import { projectLinearSpans } from '../dist/linear-span.js'
+import { registerLinearSpanQuery } from '../dist/linear-span-query.js'
 
 function position(tagId, offsetZ) {
   return {
@@ -154,4 +156,54 @@ test('区分未接入里程与已接入但无标定两种状态', () => {
   assert.ok(uncalibrated.spans.every(span => span.mileage === null))
   assert.deepEqual(absent.diagnostics, [])
   assert.deepEqual(uncalibrated.diagnostics.map(entry => entry.code), ['mileage-source-absent'])
+})
+
+// 直接调用登记的路由，核对 HTTP 层为段记录补充的工程段名。
+async function queryApi(input) {
+  const routes = new Map()
+  const ctx = new Context()
+  ctx.provide('webServer', { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } })
+  ctx.provide('tunnelLineSnapshots', { read: async id => (id === input.lineTagId ? input : null) })
+  registerLinearSpanQuery(ctx, 'spans')
+  registerLinearSpanQuery(ctx, 'chainage')
+  const read = async (name, query) => {
+    const response = await routes.get('/twin/api/' + name).resource(new Request('http://localhost/twin/api/' + name + '?' + query))
+    const body = await response.json()
+    return { status: response.status, code: body.code, data: body.data }
+  }
+  return { spans: () => read('linear-spans', 'lineTagId=9'), chainage: metres => read('chainage', 'lineTagId=9&chainage=' + metres) }
+}
+
+test('线性段与桩号命中在 HTTP 层补充工程段名，其余字段与状态码不变', async () => {
+  const input = snapshot()
+  const api = await queryApi(input)
+  const projected = projectLinearSpans(input)
+  const names = new Map([[2, 'ZK6_690-700'], [1, 'ZK6_680-690']])
+  const withNames = spans => spans.map(span => ({ ...span, name: names.get(span.tagId) }))
+
+  const line = await api.spans()
+  assert.deepEqual(line, { status: 200, code: 0, data: { ...projected, spans: withNames(projected.spans) } })
+  const single = await api.chainage(6695)
+  assert.deepEqual(single, { status: 200, code: 0,
+    data: { lineTagId: 9, chainage: 6695, revision: 'snapshot-1', hits: withNames([projected.spans[0]]) } })
+  // 共享边界仍按多命中返回 409，未命中仍为 404。
+  const shared = await api.chainage(6690)
+  assert.deepEqual([shared.status, shared.code, shared.data.hits], [409, 409, withNames(projected.spans)])
+  const missed = await api.chainage(6000)
+  assert.deepEqual([missed.status, missed.data.hits], [404, []])
+})
+
+test('段名优先取布局域段名，缺省回退段编号', async () => {
+  const named = await queryApi(snapshot({ segmentNames: new Map([[2, '  进口加强段  ']]) }))
+  // 布局域段名优先并去除首尾空白；布局域没有记录的段回退到里程标定段名。
+  assert.deepEqual((await named.spans()).data.spans.map(span => span.name), ['进口加强段', 'ZK6_680-690'])
+
+  const unnamed = await queryApi(snapshot({ segmentNames: new Map(), mileage: null }))
+  const line = (await unnamed.spans()).data
+  assert.deepEqual(line.spans.map(span => span.name), ['段 #2', '段 #1'])
+  assert.ok(line.spans.every(span => span.mileage === null))
+  assert.equal((await unnamed.chainage(6695)).status, 422)
 })

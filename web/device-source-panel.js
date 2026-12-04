@@ -81,7 +81,7 @@ export function mountSourcePanel(container, { signal }, kind) {
   const del = button(form, '删除数据源', async () => {
     if (!source) return
     const ok = confirm(
-      `确认删除${sim ? '模拟' : '生产网关'}数据源「${source.name} (${source.id})」吗？\n删除后所有引用此数据源的隧道设备端点将立即断开采集与控制连接。`,
+      `确认删除${sim ? '模拟' : '生产网关'}数据源「${source.name} (${source.id})」吗？\n仍被设备端点引用的数据源不能删除，需先在设备联动中解绑或更换端点数据源。`,
     )
     if (!ok) return
     await request('/sources', 'DELETE', { id: source.id, expectRevision: version })
@@ -236,10 +236,9 @@ export function mountSourcePanel(container, { signal }, kind) {
       message.textContent = '已保存数据源 · r' + row.revision
     })
   }
-  void run(async () => {
-    await load()
-    select('')
-  })
+  // 先进入新增态再读取清单：读取期间已输入的源 ID 等内容不被重置。
+  select('')
+  void run(() => load())
   return () => {
     selection++
     loading++

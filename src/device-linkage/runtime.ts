@@ -10,6 +10,7 @@ import {
   reduceDevice,
   deviceProfiles,
   type DeviceDriverFactory,
+  type DeviceEndpoint,
   type DeviceSample,
   type DeviceDrivers,
   type DriverKind,
@@ -181,6 +182,11 @@ export function createRuntime(
         derive(binding, true, true)
       }
   }
+  async function referencingEndpoints(kind: DriverKind, id: string): Promise<DeviceEndpoint[]> {
+    return (await db.list('endpoints')).filter(
+      (endpoint) => endpoint.driverKind === kind && endpoint.sourceInstanceId === id,
+    )
+  }
   const drivers: DeviceDrivers = {
     register(kind, factory) {
       if (factories.has(kind)) throw new Error('重复驱动')
@@ -191,11 +197,20 @@ export function createRuntime(
         if (!stopped) reconnect(kind)
       }
     },
-    changeSource(kind, id, change) {
+    changeSource(kind, id, change, remove = false) {
       writing++
       return serial(async () => {
         try {
           if (commands.sourceBusy(kind, id)) throw new HttpDomainError(409, '存在在途指令。')
+          // 在同一串行区核对端点引用，避免删除数据源与新建端点互相穿插。
+          if (remove) {
+            const refs = await referencingEndpoints(kind, id)
+            if (refs.length)
+              throw new HttpDomainError(
+                409,
+                `该数据源仍被端点引用：${refs.map((endpoint) => endpoint.id).join('、')}，请先解绑或更换端点数据源。`,
+              )
+          }
           const result = await change()
           reconnect(kind, id)
           return result
@@ -204,6 +219,7 @@ export function createRuntime(
         }
       })
     },
+    referencingEndpoints,
   }
   async function reload() {
     const all = await db.snapshot(),

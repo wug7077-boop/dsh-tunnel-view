@@ -168,7 +168,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         return row
       }
       const drivers = ctx.get(deviceDriverService, false)
-      return drivers ? drivers.changeSource('simulator', id, change) : change()
+      return drivers ? drivers.changeSource('simulator', id, change, method === 'DELETE') : change()
     }
     const input = method === 'POST' ? await readInput(req) : {}
     const source = sources.get(identifier(input.sourceInstanceId ?? params.get('sourceInstanceId')))

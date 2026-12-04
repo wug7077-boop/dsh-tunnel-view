@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { createRun, install, start, stop, reclaim } from '../harness/dsh-sandbox.mjs'
 import { expect, record, recordShot, settle, test } from '../harness/assertions.mjs'
 import { runContext } from '../harness/run-context.mjs'
@@ -48,6 +49,11 @@ async function layout(page, width) {
 
 test('标定试算与双尺寸原型对照、保存与联查、并发冲突保留草稿、无标定与恢复默认 @packed', async ({ page, browser, monitor }, info) => {
   await page.goto(editor)
+  await expect(page.locator('h1')).toHaveText('里程标定管理')
+  await expect(page.locator('#config-source')).toContainText('里程标定管理（可编辑）')
+  await expect(page.locator('#config-meta')).toContainText('只读快照基线')
+  await expect(page.locator('#config-meta')).toContainText('更新于')
+  await expect(page.locator('#baseline-compare summary')).toHaveText('快照基线参数对照（snapshotBaseline）')
   const chainage = page.locator('[name="originChainage"]')
   await expect(chainage).toHaveValue('8005')
   const baseline = await current(page)
@@ -58,6 +64,11 @@ test('标定试算与双尺寸原型对照、保存与联查、并发冲突保�
   expect(preview.sampleSpans[0].deltaMidMeters).toBe(100)
   await expect(page.locator('#sample-spans')).toContainText('100')
   await expect(page.locator('#diagnostic-changes')).toContainText('mileage-mismatch')
+  await expect(page.locator('#reset-draft')).toBeEnabled()
+  await action(page, '#reset-draft', 'POST', configPath + '/preview' + query)
+  await expect(chainage).toHaveValue('8005')
+  await expect(page.locator('#reset-draft')).toBeDisabled()
+  await chainage.fill('8105')
   expect(await current(page)).toEqual(baseline)
 
   const reference = await browser.newPage()
@@ -83,6 +94,8 @@ test('标定试算与双尺寸原型对照、保存与联查、并发冲突保�
   expect(saved).toMatchObject({ revision: 1, source: 'store', calibration: { originChainage: 8105 } })
   await page.reload()
   await expect(chainage).toHaveValue('8105')
+  // 段布局页常驻读取弯曲配置；最小种子未采集，返回 503 后在摘要条说明尚未采集。
+  monitor.expectStatus('GET', '/twin/api/linear-bend-config?lineTagId=' + line.tagId, 503)
   for (const [path, selector, output, expected] of [
     ['/twin/segment-layout', '#layout-line', '#layout-segments', 'K8+100 至 K8+110'],
     ['/twin/line-diagnostics', '#diagnostic-line', '#diagnostic-warnings', '派生里程中点 8105'],
@@ -91,6 +104,42 @@ test('标定试算与双尺寸原型对照、保存与联查、并发冲突保�
     await expect(page).toHaveURL(new RegExp(path + '\\?lineTagId=' + line.tagId))
     await expect(page.locator(selector)).toHaveValue(String(line.tagId))
     await expect(page.locator(output)).toContainText(expected)
+    if (path === '/twin/segment-layout') {
+      await expect(page.locator('#layout-summary')).toContainText('段序来源')
+      await expect(page.locator('#layout-summary')).toContainText('尚未采集')
+      await expect(page.locator('#layout-segments')).toContainText('YK8_000-010')
+      await expect(page.locator('#layout-segments')).toContainText('#86001')
+      await page.locator('#segment-id-filter').fill('#86002')
+      await expect(page.locator('#segment-filter-summary')).toHaveText('显示 1 / 2 个段。')
+      await expect(page.locator('#export-layout')).toHaveText('导出当前筛选（1 条）')
+      await expect(page.locator('#export-all')).toBeVisible()
+      // 筛选导出只含命中的段，文件名带线路名。
+      const downloading = page.waitForEvent('download')
+      await page.locator('#export-layout').click()
+      const exported = await downloading
+      expect(exported.suggestedFilename()).toMatch(/-layout\.csv$/)
+      const csv = await readFile((await exported.path()), 'utf8')
+      expect(csv).toContain('YK8_010-020')
+      expect(csv).not.toContain('YK8_000-010')
+    } else {
+      await expect(page.locator('#line-overview-text')).toContainText('全线健康概览：已接入 2 条线路')
+      await expect(page.locator('#diagnostic-warnings')).toContainText('段名桩号与派生里程有偏差')
+      const detail = page
+        .locator('#diagnostic-warnings details[data-code="mileage-mismatch"]')
+        .getByRole('link', { name: '查看段详情（YK8_000-010 · #86001）' })
+      await expect(detail).toHaveAttribute(
+        'href',
+        '/twin/line-query?tagId=86001&lineTagId=' + line.tagId,
+      )
+      await expect(page.locator('main')).not.toContainText('tw_segment_layout')
+      await expect(page.locator('main')).not.toContainText('Config.mileage.calibration')
+      monitor.expectStatus('GET', '/twin/api/reference-point?lineTagId=' + line.tagId + '&tagId=86001', 503)
+      await detail.click()
+      await expect(page).toHaveURL(new RegExp('/twin/line-query\\?tagId=86001&lineTagId=' + line.tagId))
+      await expect(page.locator('#detail')).toBeVisible()
+      await expect(page.locator('#segment-name')).toHaveText('YK8_000-010')
+      await expect(page.locator('#reference-status')).toContainText('尚未采集')
+    }
     await page.goto(editor)
     await expect(chainage).toHaveValue('8105')
   }
@@ -103,6 +152,9 @@ test('标定试算与双尺寸原型对照、保存与联查、并发冲突保�
   await action(page, '#save-calibration', 'PUT', api, 409)
   await expect(page.locator('#reload-calibration')).toBeVisible()
   await expect(chainage).toHaveValue('8205')
+  await expect(page.locator('#conflict-compare')).toBeVisible()
+  await expect(page.locator('#conflict-compare tr[data-changed]')).toContainText('起算桩号')
+  await expect(page.locator('#conflict-compare')).toContainText('K8+305')
   await page.locator('#reload-calibration').click()
   await expect(chainage).toHaveValue('8305')
 

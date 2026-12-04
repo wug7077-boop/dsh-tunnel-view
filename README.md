@@ -36,11 +36,11 @@ npm test
 
 ## Admin 段布局查看
 
-从独立 Admin 的「段布局查看」菜单进入，或打开 `/twin/segment-layout`。选线后按生效顺序列出段 ID、工程桩号区间、段长与来源。布局冲突时显示具体冲突，缺少生效段序时提示当前状态。 点击段号可直接打开详情，例如 `/twin/line-query?lineTagId=6035&tagId=6830`。刷新可恢复详情，换线会清除原段选择。 点击「导出 CSV」可下载当前线路完整的生效段序、段长、来源和起点、中点、终点桩号。桩号单位为米，缺失值留空。布局冲突或暂无生效段序时，导出按钮不可用。 可以按段 ID 的部分数字筛选，或只看缺段长、缺桩号的记录。筛选保留原段序，切换线路会清空筛选条件。CSV 始终导出所选线路的完整布局。
+从独立 Admin 的「段布局查看」菜单进入，或打开 `/twin/segment-layout`。选线后按生效顺序列出段名、段 ID、工程桩号区间、段长与中文来源，同时展示线路弯曲配置摘要。布局冲突时显示具体冲突，缺少生效段序时提示当前状态。点击段名可直接打开详情，例如 `/twin/line-query?lineTagId=6035&tagId=6830`。刷新可恢复详情，换线会清除原段选择。点击「导出 CSV」可下载生效段序、段名、段长、来源和起点、中点、终点桩号（桩号单位为米，缺失值留空）。布局冲突或暂无生效段序时，导出按钮不可用。可以按段名/段 ID/桩号、段长来源或缺失状态筛选；筛选保留原段序，切换线路会清空筛选条件。启用筛选时默认导出当前筛选结果，并同时提供「导出全量 CSV」按钮。
 
 ## Admin 里程标定查看
 
-从「里程标定查看」菜单进入，或打开 `/twin/mileage-calibration`。选择线路，修改标定轴、原点、起算桩号、方向、来源、版本或偏差容差。点击「试算预览」可在保存前比较样本段桩号和诊断变化。保存后，段布局、桩号查询、线路诊断与资产定位即时读取新标定。并发保存遇到版本冲突时页面保留草稿，可重新加载最新配置。
+从「里程标定查看」菜单进入，或打开 `/twin/mileage-calibration`。选择线路，查看生效来源、更新时间及快照基线对照，修改标定轴、原点、起算桩号、方向、来源、版本或偏差容差。编辑后可点「还原草稿」放弃未保存修改，点「试算预览」在保存前比较样本段桩号和诊断变化。保存后，段布局、桩号查询、线路诊断与资产定位即时读取新标定。并发保存遇到 409 版本冲突时页面保留草稿并展示服务端最新配置对比，可重新加载最新配置。
 
 `GET /twin/api/mileage-calibration?lineTagId=6035` 返回当前生效的标定和容差（数据库覆写优先于只读快照）。有效线路没有标定时返回 `calibration: null`。
 
@@ -48,7 +48,7 @@ npm test
 
 ## Admin 线路诊断
 
-从「线路诊断」菜单进入，或打开 `/twin/line-diagnostics`。选线后分区查看布局冲突和线路告警，详情保留服务端给出的原因及段 ID。页面读取既有线段投影接口。 布局冲突可跳转到段布局，里程告警可跳转到里程标定。Admin 菜单链接随选线保留 `lineTagId`，支持直接打开指定线路，例如 `/twin/line-diagnostics?lineTagId=6035`。线路 ID 不在目录时回退到当前页面可用的默认线路。
+从「线路诊断」菜单进入，或打开 `/twin/line-diagnostics`。页面顶部汇总全线健康概览，选线后分区查看布局冲突、分组折叠的线路告警与弯曲配置排查区，告警条目支持按段直接下钻到桩号查询，详情保留服务端给出的原因及段 ID。布局冲突可跳转到段布局，里程告警可跳转到里程标定。Admin 菜单链接随选线保留 `lineTagId`，支持直接打开指定线路，例如 `/twin/line-diagnostics?lineTagId=6035`。线路 ID 不在目录时回退到当前页面可用的默认线路。
 
 ## Admin 场景验证与复跑
 
@@ -591,9 +591,9 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | `/twin/api/device-runtime/{snapshot,stream}` | GET 接受 view=summary 与可选 type、view=detail 与 bindingId、view=scene 与 layoutId 或 containerId 和 generation。流首包 snapshot 包含 bootId、seq，后续 patch、removed、reset 和 heartbeat |
 | `/twin/api/device-runtime/commands` | POST 携带 bindingId、快照 fingerprint、clientRequestId、action 与可选 rpm，收到 202 后按 queryUrl 查询 |
 | `/twin/api/device-runtime/commands/{commandId}` | GET 返回设备执行进度，超时或断连为 outcome-unknown。晚到回执可更新为 late-executed 或 late-failed |
-| `/twin/api/device-simulator/sources` | GET、PUT、DELETE 管理独立修订模拟场景。scenario.devices 是种子列表，receipt 可取 success、failure、delayed、late、drop，gatewayAcceptance 与 delayMs 可单独配置 |
+| `/twin/api/device-simulator/sources` | GET、PUT、DELETE 管理独立修订模拟场景。scenario.devices 是种子列表，receipt 可取 success、failure、delayed、late、drop，gatewayAcceptance 与 delayMs 可单独配置；删除仍被端点引用的来源返回 409 并列出受影响端点 |
 | `/twin/api/device-simulator/{devices,points}` | GET devices 按 sourceInstanceId 查询，POST devices 注册设备，POST points 修改测点或 online |
-| `/twin/api/device-gateway/sources` | GET、PUT、DELETE 管理网关。baseUrl 使用 HTTPS，本机测试可用 HTTP。secretRef 对应部署环境变量 DSH_GATEWAY_SECRET_ 加引用名，响应仅显示遮罩 |
+| `/twin/api/device-gateway/sources` | GET、PUT、DELETE 管理网关。baseUrl 使用 HTTPS，本机测试可用 HTTP。secretRef 对应部署环境变量 DSH_GATEWAY_SECRET_ 加引用名，响应仅显示遮罩；删除仍被端点引用的网关返回 409 并列出受影响端点 |
 | `/twin/api/business-detail-contributions` | GET 发现只读详情提供方，传 businessId 读取声明式数据卡 |
 
 网关使用 Bearer 鉴权，GET `{baseUrl}/events?sessionEpoch=…&externalDeviceKey=…` 接收 SSE。点位事件携带 type=points、会话地址、seq、ts、online 和 points，独立设备执行事件携带 type=deviceExecutionReceipt、会话地址、commandId 和布尔 success。POST `{baseUrl}/commands` 返回 202 和 JSON 对象（commandId、gatewayAcceptance）。受理后按原 commandId 等待设备回执，超时与断连禁止自动重发。过期判定按必需测点的本地单调接收时间，SSE 心跳不刷新点位。

@@ -27,6 +27,7 @@ const receiptHeadings: Record<CommandStatus, string> = {
   'late-executed': '晚到回执 · 执行成功',
   'late-failed': '晚到回执 · 执行失败',
 }
+const boards: Record<string, string> = { 'layout-overview': 'scene-overview', 'layout-work': 'scene-triple' }
 const diagnosticReasons: Record<string, string> = {
   'placement-drift': '装配摆放已变更，请重新保存绑定以更新预期摆放。',
   'type-drift': '业务对象类型已变更，请核对逻辑设备档案后重新保存绑定。',
@@ -276,14 +277,22 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
     queryKey: ['linkage-focus', placement],
     enabled: !!placement && live?.formalScene === 'available',
     retry: false,
+    // 正式目录登记的全部布局都参与发现：内置两块沿用固定路由，其余布局经 /twin/scene?layout= 进入。
     queryFn: async ({ signal }) => {
-      for (const [layout, path] of [
-        ['layout-overview', 'scene-overview'],
-        ['layout-work', 'scene-triple'],
-      ]) {
-        const data = await get<{ states: Live[] }>(base + 'snapshot?view=scene&layoutId=' + layout, signal)
+      // 布局清单接口直接返回 { layouts }，没有联动接口那样的 data 包裹，不能走解 data 的 get()。
+      const { layouts } = await apiClient.get<{ layouts: { id: string; slots: unknown[] }[] }>(
+        '/formal-scene/layouts',
+        { signal },
+      )
+      for (const { id } of layouts.filter((layout) => layout.slots.length)) {
+        const data = await get<{ states: Live[] }>(
+          base + 'snapshot?view=scene&layoutId=' + encodeURIComponent(id),
+          signal,
+        )
         if (data.states.some((s) => s.placementId === placement))
-          return '/twin/' + path + '?focusPlacement=' + placement
+          return boards[id]
+            ? `/twin/${boards[id]}?focusPlacement=${placement}`
+            : `/twin/scene?layout=${encodeURIComponent(id)}&focusPlacement=${placement}`
       }
       return null
     },
