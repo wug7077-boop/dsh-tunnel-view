@@ -102,8 +102,10 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
   const wrongMethod = await request(`${api}/environment/detail`, { method: 'POST' })
   assert.equal(wrongMethod.status, 405)
   assert.equal(wrongMethod.headers.get('allow'), 'GET')
-  await change('environment', 'enable')
-  assert.equal(row(await list(), 'environment').status, 'running')
+  const firstEnabled = (await change('environment', 'enable')).data
+  assert.equal(row(firstEnabled, 'environment').status, 'running')
+  // 启动时未装配、运行时启用的插件标记为临时生效。
+  assert.equal(row(firstEnabled, 'environment').ephemeralChange, true)
   assert.match((await change('seedthree-renderer', 'enable', { status: 409 })).message, /安装 dsh-seedthree-renderer/)
 
   await ctx.plugin(formal, { stateFile: ':memory:' }).await()
@@ -133,8 +135,12 @@ test('目录与详情覆盖两个包的全部插件入口，识别运行、等�
   const { data: disabled } = await detail('environment')
   assert.equal(disabled.status, 'disabled')
   assert.equal(disabled.diagnostics.fiber, null)
-  await change('environment', 'enable')
-  assert.equal(row(await list(), 'environment').status, 'running')
+  // 启动时未装配的插件热启用后再停用，运行态回到启动态，不再标临时生效。
+  assert.equal(disabled.ephemeralChange, false)
+  const enabledList = (await change('environment', 'enable')).data
+  assert.equal(row(enabledList, 'environment').status, 'running')
+  // 启动时未装配、运行时启用的插件标记为临时生效。
+  assert.equal(row(enabledList, 'environment').ephemeralChange, true)
 })
 
 test('停用组合内的资产会卸载页面并让正式场景等待依赖，按原父作用域和配置恢复', async t => {
@@ -147,6 +153,7 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   const before = await list()
   const asset = row(before, 'assets')
   assert.equal(asset.status, 'running')
+  assert.equal(asset.ephemeralChange, false)
   assert.deepEqual(asset.impacts.find(impact => impact.id === 'formal-scene'), { id: 'formal-scene', name: '正式场景', kind: 'pending' })
   const { data: assetView } = await detail('assets')
   assert.deepEqual(assetView.diagnostics.impacts, asset.impacts)
@@ -163,14 +170,18 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   assert.equal(original.uid, null)
   assert.equal(row(stopped, 'assets').status, 'disabled')
   assert.equal(row(stopped, 'formal-scene').status, 'pending')
+  // 热停用偏离进程启动时的装配态，详情接口同样透出临时生效标记。
+  assert.equal(row(stopped, 'assets').ephemeralChange, true)
   const { data: stoppedView } = await detail('assets')
   assert.match(stoppedView.topology, /data-node-id="consumer:formal-scene" data-status="pending"/)
   assert.deepEqual(stoppedView.runtimeConfig, { profileSource: 'suspended', profileValues: config })
+  assert.equal(stoppedView.ephemeralChange, true)
   assert.doesNotMatch(stopped.menu, /href="\/twin\/(?:models|scene-containers)"/)
   assert.equal((await request('/twin/models')).status, 404)
   assert.equal((await request('/twin/scene-containers')).status, 404)
 
   const { data: restored } = await change('assets', 'enable')
+  assert.equal(row(restored, 'assets').ephemeralChange, false)
   const [next] = ctx.registry.get(assets).fibers
   assert.notEqual(next, original)
   assert.equal(next.parent, owner.ctx)

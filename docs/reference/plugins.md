@@ -343,8 +343,8 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 | 方法与路径 | 输入与结果 |
 | --- | --- |
 | `GET /` | 返回 `{ revision, config, containerConfigs, extensionModuleUrl, containers }`，`containers` 为 `{ id, name }` 摘要。`containerConfigs` 提供完整的容器策略；旧版大屏通过 `config.containerOverrides` 读取选择粒度、聚焦开关和最大聚焦距离，拾取模式从全局 `config.mode` 读取。 |
-| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
-| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用。 |
+| `GET /instances`、`POST /instances` | 列出实例或用名称和配置新建实例。每个实例附带 `containerIds`，列出引用它的正式容器代号。图像调整的同名子路由使用 smaa 与 bloom 布尔值。 |
+| `GET /instances/:id`、`PUT /instances/:id`、`DELETE /instances/:id` | 读取、按修订保存或删除实例。删除有绑定的实例返回 409 并列出引用；默认实例受保护，删除返回 409。 |
 | `POST /instances/:id/copy` | 提交源实例修订和新名称，产生独立实例。 |
 | `GET /bindings/:id`、`PUT /bindings/:id`、`DELETE /bindings/:id` | 读取、保存或解除容器绑定。保存提交 instanceId、enabled 和 expectRevision，首次绑定的修订为 0。 |
 | `GET /orphans`、`POST /orphans/cleanup` | 目录在线时列出或清理已失去容器的绑定。 |

@@ -22,10 +22,12 @@ const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)
 const leaf = path => path.split('/').pop()
 
-// 线路域页面把选中的线路透传进每个菜单链接，其它页面不带线路参数。
+// 线路域页面把选中的线路透传进线路域菜单链接，其它菜单保持无参数。
+const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
 const expectedHref = (base, path, href) => {
   if (path !== '/twin/line-query') return href
   const url = new URL(href, base)
+  if (!linePages.has(url.pathname)) return href
   url.searchParams.set('lineTagId', String(line.tagId))
   return url.pathname + url.search + url.hash
 }
@@ -66,9 +68,10 @@ for (const path of [...adminPages, ...boards]) {
       await expect(nav.getByRole('link', { name: '插件管理', exact: true })).not.toHaveAttribute('target', '_blank')
       expect(groups.flatMap(group => group.links.filter(link => link.current).map(link => link.href)))
         .toEqual([expectedHref(base, path, path)])
-      const params = await nav.locator('a.admin-menu-link').evaluateAll(links =>
-        links.map(link => new URL(link.href).searchParams.get('lineTagId')))
-      expect([...new Set(params)]).toEqual([path === '/twin/line-query' ? String(line.tagId) : null])
+      const params = await nav.locator('a.admin-menu-link').evaluateAll((links, pages) =>
+        links.map(link => pages.includes(new URL(link.href).pathname)
+          ? new URL(link.href).searchParams.get('lineTagId') : null), [...linePages])
+      expect([...new Set(params)]).toEqual(path === '/twin/line-query' ? [String(line.tagId), null] : [null])
     })
 }
 
@@ -142,7 +145,7 @@ test('插件管理与 Open Design 同尺寸对照，桌面三列、窄屏单列�
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await Promise.all([page.setViewportSize(viewport), draft.setViewportSize(viewport)])
     await Promise.all([page.goto('/twin/plugins'), draft.goto(draftPath + 'plugin-manager.html')])
-    await expect(page.locator('.plugin-card')).toHaveCount(17)
+    await expect(page.locator('.plugin-card')).toHaveCount(18)
     await expect(draft.locator('.card').first()).toBeVisible()
     await Promise.all([settle(page), settle(draft)])
     const [actual, prototype] = await Promise.all([measure(page, '.plugin-grid'), measure(draft, '.cards')])
@@ -488,7 +491,7 @@ test('插件详情通过具名导出挂载配置，过滤、刷新及清空诊�
   const level = detail.getByRole('combobox', { name: '级别' })
   const messages = detail.locator('#plugin-events li p')
   await expect(messages).toHaveText(['调试样本', '信息样本', '告警样本', '故障样本'])
-  for (const [name, message] of [['调试', '调试样本'], ['告警', '告警样本'], ['故障', '故障样本']]) {
+  for (const [name, message] of [['调试', '调试样本'], ['信息', '信息样本'], ['告警', '告警样本'], ['故障', '故障样本']]) {
     await level.selectOption({ label: name })
     await expect(messages).toHaveText([message])
   }
@@ -504,6 +507,21 @@ test('插件详情通过具名导出挂载配置，过滤、刷新及清空诊�
   failed = true
   await detail.getByRole('link', { name: '返回插件列表' }).click()
   const card = page.locator('.plugin-card[data-plugin="dictionaries"]')
+  await expect(card.locator('.plugin-badge')).toHaveText('启动失败')
+  // 启动失败时补第 5 格异常 KPI；点击在失败与等待依赖两个筛选间切换。
+  const abnormal = page.locator('.plugin-stat-abnormal')
+  const statusFilter = page.getByLabel('筛选插件状态')
+  await expect(abnormal).toBeVisible()
+  await expect(abnormal.locator('[data-stat="abnormal"]')).toHaveText('1')
+  await abnormal.click()
+  await expect(statusFilter).toHaveValue('failed')
+  await expect(page.locator('.plugin-card')).toHaveCount(1)
+  await expect(card).toBeVisible()
+  await abnormal.click()
+  await expect(statusFilter).toHaveValue('pending')
+  await expect(page.locator('.plugin-card')).toHaveCount(0)
+  await expect(page.locator('#plugin-empty')).toBeVisible()
+  await statusFilter.selectOption('')
   await expect(card.locator('.plugin-badge')).toHaveText('启动失败')
   await card.getByRole('link', { name: '数据字典', exact: true }).click()
   await expect(detail.locator('#plugin-detail-state')).toHaveText('启动失败')

@@ -66,6 +66,7 @@ function cardFor(plugin) {
   const badge = find('.plugin-badge')
   badge.dataset.state = plugin.status
   badge.textContent = labels[plugin.status]
+  find('.plugin-ephemeral').hidden = !plugin.ephemeralChange
 
   const details = find('.plugin-details')
   addDetail(details, '提供服务', plugin.services)
@@ -111,6 +112,42 @@ function updateButtons() {
   }
 }
 
+const abnormalCount = () => snapshot.plugins.filter(plugin => plugin.status === 'failed' || plugin.status === 'pending').length
+let abnormalCell
+
+// 仅当存在启动失败或等待依赖的插件时补第 5 格；正常态保持原 4 格原型基线。
+function renderAbnormal() {
+  if (!abnormalCount()) {
+    abnormalCell?.remove()
+    abnormalCell = undefined
+    return
+  }
+  if (!abnormalCell) {
+    abnormalCell = document.createElement('div')
+    abnormalCell.className = 'plugin-stat-abnormal'
+    abnormalCell.tabIndex = 0
+    abnormalCell.setAttribute('role', 'button')
+    abnormalCell.setAttribute('aria-label', '筛选异常或阻塞的插件')
+    const label = element('dt', '异常/阻塞')
+    const value = document.createElement('dd')
+    value.dataset.stat = 'abnormal'
+    abnormalCell.append(label, value)
+    const activate = () => {
+      filter.value = filter.value === 'failed' ? 'pending' : 'failed'
+      render()
+    }
+    abnormalCell.addEventListener('click', activate)
+    abnormalCell.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        activate()
+      }
+    })
+    document.querySelector('.plugin-stats').append(abnormalCell)
+  }
+  abnormalCell.setAttribute('aria-pressed', String(filter.value === 'failed' || filter.value === 'pending'))
+}
+
 function render() {
   if (!snapshot) return
   const query = search.value.trim().toLowerCase()
@@ -125,8 +162,10 @@ function render() {
     return card
   }))
   empty.hidden = visible.length !== 0
+  renderAbnormal()
   for (const stat of document.querySelectorAll('[data-stat]')) {
     stat.textContent = stat.dataset.stat === 'total' ? snapshot.plugins.length :
+      stat.dataset.stat === 'abnormal' ? abnormalCount() :
       snapshot.plugins.filter(plugin => plugin.status === stat.dataset.stat).length
   }
   updateButtons()
@@ -182,8 +221,12 @@ async function refresh(manual = false) {
 
 async function change(plugin, button) {
   if (actionBusy() || plugin.blockedBy) return
-  if (plugin.action === 'disable' && plugin.impacts.length &&
-      !confirm(`停用「${plugin.name}」将使${impactText(plugin.impacts)}。继续停用？`)) return
+  if (plugin.action === 'disable') {
+    const message = plugin.impacts.length
+      ? `停用「${plugin.name}」将使${impactText(plugin.impacts)}。继续停用？`
+      : `停用「${plugin.name}」将立即下线其页面与大屏能力。继续停用？`
+    if (!confirm(message)) return
+  }
   const focusOnReturn = document.activeElement === button
   const announceChange = (message, tone) => {
     if (route?.id === plugin.id) detailView.announceAction(message, tone)
@@ -214,7 +257,8 @@ async function change(plugin, button) {
         channel.close()
       }
     }
-    announceChange(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。`)
+    const ephemeral = next?.ephemeralChange ? '（临时生效 · 重启按 Profile 还原）' : ''
+    announceChange(`「${plugin.name}」${next.status === 'running' ? '已启用' : labels[next.status]}。${ephemeral}`)
   } catch (error) {
     cardError = { id: plugin.id, message: error.message }
     try { accept(await request(api)) } catch { /* 保留操作错误，仍可手动刷新。 */ }

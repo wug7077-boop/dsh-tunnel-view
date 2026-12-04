@@ -241,8 +241,18 @@ async function startBoard() {
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
   const membership = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-scene-contributors') : null
   membership?.addEventListener('message', refreshContributors)
-  channel?.addEventListener('message', ({ data: containerId }) => {
-    if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === containerId)) requestScene()
+  channel?.addEventListener('message', ({ data }) => {
+    if (data && typeof data === 'object') {
+      // 新对象载荷标明变更对象；只有当前布局或其中容器受影响时才热刷新。
+      const current = board.dataset.layout ?? layout
+      if (data.type === 'layout') {
+        if (data.layoutId === current) requestScene()
+      } else if (data.containerId && [...board.children].some(part => part.dataset.container === data.containerId)) {
+        requestScene()
+      }
+      return
+    }
+    if (!board.dataset.layout || [...board.children].some(part => part.dataset.container === data)) requestScene()
   })
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden && sceneLoad) refreshContributors() }, { signal: pageLifetime.signal })
