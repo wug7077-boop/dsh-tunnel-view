@@ -188,6 +188,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 | `POST /` | 提交 `{ object: { kind, id }, name }`，按目标业务类型创建并绑定实例。待定型摆放须先设类型。 |
 | `PUT /:id/binding` | 用 `{ object, expectRevision }` 绑定现有实例。传 `object: null` 解除绑定，原实例、状态和资料可继续读取。已有有效绑定时先解除，失效时可直接重绑。 |
 | `PATCH /:id` | 用 `{ expectRevision, status?, documents? }` 保存。状态提交文本或 `null`，资料提交 `{ title, reference }[]` 并替换当前列表。 |
+| `DELETE /:id` | 用 `{ expectRevision }` 删除业务实例。仍存在有效绑定时返回 409，请先解除绑定；未知 ID 返回 404。删除后不会在读取时自动重建。 |
 | `GET /events` | 同源事件流。提交后的 `change` 事件携带 `kind`（`space` 或 `business`），摆放定型时额外返回 `placementId`。连接和重连时重新读取。 |
 
 接口用 `{ code, data, message }` 信封。目标不存在或已失效时拒绝绑定，类型不匹配、主绑定被占用或提交修订落后时返回 409。其他插件用 `dsh-tunnel-view/engineering-objects-contract` 读取 `tunnelEngineeringBusiness` 的同一份摘要、详情及宿主内提交通知。
@@ -200,7 +201,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从「待归属摆放」或成员清单打开实例，点击「调整归属与定位」进入空间管理中的对应摆放表单。表单支持隧道坐标、空间参考点、线路桩号和暂不定位。保存后，已打开的空间管理与装配管理自动重读受影响的列表、详情和路径，事件流重连后补读当前值。若定位待处理，可按诊断核对目标段与锚点后重新保存。
 
-选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面。空间管理的详情和列表显示装配对象类型、业务对象类型及只读绑定摘要，也可前往对应的装配详情。
+选择单体、线路或段后，在「业务绑定」新建或选择同类实例，在「业务状态」和「资料」分别保存内容。「业务实例」入口可查回解除绑定后的记录，也可展开原空间已失效的业务详情并重新选空间。「去空间管理」进入所选空间的维护页面，跳转带 `returnTo` 可一键回跳并保留原分组上下文。摆放类实例在引用失效后可重新绑定；未绑定或引用失效的实例可删除，业务资料可逐条删除（二次确认），业务状态可清除。各编辑弹窗遇修订冲突时可在弹窗内「载入最新修订」后重试，已填草稿保留。空间管理的详情和列表显示装配对象类型、业务对象类型及只读绑定摘要，也可前往对应的装配详情。
 
 用 `npm run test:e2e:smoke -- 08-assembly-management` 复跑双线归属、定位、接口创建动态分组、弹窗新建与删除全流程，以及同尺寸对照。装配管理页与动态分组弹窗各有一份带合成数据的底稿，由 Open Design 的 `frontend-design` 生成，保留 HTML、CSS 及生成清单。 [装配管理底稿](docs/explanation/design/assembly-management-prototype/assembly-management.html) · [动态分组与弹窗底稿](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html) · [生成清单](docs/explanation/design/assembly-grouping-prototype/assembly-grouping.html.artifact.json)
 
