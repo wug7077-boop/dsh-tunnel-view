@@ -170,6 +170,15 @@ export async function apply(ctx: Context, config: Config = {}) {
     },
   }))
   const guards = new Map<string, TerrainReferenceGuard>()
+  // 带版本号时按版本核对，只有模型级能力的守卫沿用其模型级结论。
+  async function checkReferences(id: number, versionId?: number) {
+    const reasons = await Promise.all([...guards.values()].map(guard => {
+      if (versionId === undefined || !guard.hasVersionReferences) return guard.hasReferences(id)
+      return guard.hasVersionReferences(id, versionId)
+    }))
+    const blocked = reasons.filter(reason => reason !== null)
+    if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
+  }
   const service: SceneTerrainService = {
     resolveForContainer: id => store.resolveForContainer(id),
     listPublishedModels: () => store.listPublishedModels(),
@@ -200,15 +209,20 @@ export async function apply(ctx: Context, config: Config = {}) {
     [/^\/models\/([^/]+)$/, { DELETE: async (req, param) => {
       const id = positiveId(param)
       const { expectRevision } = await readInput(req)
-      await store.deleteModel(id, expectRevision, async () => {
-        const reasons = await Promise.all([...guards.values()].map(guard => guard.hasReferences(id)))
-        const blocked = reasons.filter(reason => reason !== null)
-        if (blocked.length) throw new HttpDomainError(409, blocked.join('；'))
-      })
+      await store.deleteModel(id, expectRevision, () => checkReferences(id))
       telemetry.append({ level: 'info', event: 'delete', message: '已删除地形模型 ' + id })
       return { id }
     } }],
     [/^\/models\/([^/]+)\/versions$/, { POST: async (req, param) => store.reserve(positiveId(param), await readInput(req)) }],
+    [/^\/models\/([^/]+)\/versions\/[^/]+$/, { DELETE: async (req, param, url) => {
+      // 分发器只传首个分组；版本号取自路径末段，其形态已由上面的正则限定。
+      const id = positiveId(param), versionId = positiveId(url.pathname.split('/').pop())
+      const { expectRevision } = await readInput(req)
+      const { objectKey, objectRemoved } = await store.deleteVersion(id, versionId, expectRevision, () => checkReferences(id, versionId))
+      telemetry.append({ level: objectRemoved ? 'info' : 'warn', event: 'version.delete',
+        message: objectRemoved ? `已删除地形 ${id} 的版本 ${versionId}` : `地形 ${id} 的版本 ${versionId} 已删除，存储对象 ${objectKey} 清理失败` })
+      return { id, versionId }
+    } }],
     [/^\/models\/([^/]+)\/current-version$/, { PUT: async (req, param) => {
       const { versionId, expectRevision } = await readInput(req)
       const row = await store.switchVersion(positiveId(param), positiveId(versionId), expectRevision)

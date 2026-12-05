@@ -29,6 +29,7 @@ import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
 const bend = { enabled: true, bendStart: 10, radius: 20, fadeStart: 40, fadeEnd: 80 }
 const pose = { enabled: true, position: [1, 2, 3], rotation: [0, 0.5, 0], meshPattern: ' Ground ', bend }
 const failStatus = status => error => error.status === status
+const failure = (status, text) => error => error.status === status && error.message.includes(text)
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 
 async function isolateHome(t) {
@@ -249,13 +250,25 @@ async function exerciseRepository(store) {
   const latest = await store.snapshot()
   assert.deepEqual(latest.versions.filter(v => v.modelId === modelId).map(v => v.id), [first.versionId, second.versionId])
   assert.equal(JSON.stringify(latest).includes(first.uploadToken), false)
+  // 历史版本删除：当前版本、过期修订、未知版本与被守卫拦截的删除都不动记录；通过后记录与对象一并移除。
+  await assert.rejects(store.deleteVersion(modelId, first.versionId, switched.revision), failure(409, '当前发布版本'))
+  await assert.rejects(store.deleteVersion(modelId, second.versionId, expected), failure(409, '已变更'))
+  await assert.rejects(store.deleteVersion(modelId, 9757, switched.revision), failStatus(404))
+  await assert.rejects(store.deleteVersion(modelId, second.versionId, switched.revision, async () => {
+    throw new Error('仍有引用')
+  }), /仍有引用/)
+  const removed = await store.deleteVersion(modelId, second.versionId, switched.revision)
+  assert.equal(removed.objectRemoved, true)
+  assert.deepEqual((await store.snapshot()).versions.map(v => v.id), [first.versionId])
+  await assert.rejects(store.download(second.versionId), failStatus(404))
+  assert.equal((await model()).revision, switched.revision + 1)
   const disabled = await store.bind(id, { ...selection, enabled: false, expectRevision: rebound.revision })
   await assert.rejects(store.deleteInstance(selected.id, selected.revision), failStatus(409))
   await store.unbind(id, disabled.revision)
   await store.deleteInstance(replacement.id, replacement.revision)
   await store.deleteInstance(selected.id, selected.revision)
   assert.equal(await store.resolveForContainer(id), null)
-  await store.deleteModel(modelId, switched.revision)
+  await store.deleteModel(modelId, (await model()).revision)
   assert.equal(await model(), undefined)
   await assert.rejects(store.download(first.versionId), failStatus(404))
 }
@@ -331,6 +344,42 @@ test('PG/MinIO repository uses only the four terrain tables and terrain/<uuid>.g
     const tables = mock.queries.flatMap(sql => [...sql.matchAll(/tunnel_view\.(\w+)/g)].map(m => m[1]))
     assert.deepEqual([...new Set(tables)].sort(), ['terrain_container_bindings', 'terrain_instances', 'terrain_models', 'terrain_versions'])
   }
+})
+
+test('删除版本在提交后清理 MinIO 对象：键已不存在视为清理完成，对象库故障不回滚删除', async t => {
+  const home = await isolateHome(t)
+  mockRemoteTransports(t)
+  const storageConfigFile = join(home, 'storage-config.json')
+  await writeFile(storageConfigFile, JSON.stringify({
+    databaseUrl: 'postgresql://localhost/mock', objectStore: {
+      endPoint: 'localhost', port: 9000, useSSL: false, accessKey: 'mock', secretKey: 'mock', bucket: 'test-terrain',
+    },
+  }))
+  const storage = await connectTerrainStorage({ storageConfigFile })
+  const store = new TerrainStore(storage, defaultMaxUploadBytes)
+  await store.init()
+  const source = glb()
+  const publish = async (model, name) => {
+    const slot = await store.reserve(model.id, versionInput(source, name, model.revision))
+    return (await store.upload(slot.versionId, slot.uploadToken, [source])).model
+  }
+  const remove = storage.objects.remove
+  let failure = null
+  storage.objects.remove = async key => { if (failure) throw failure; return remove(key) }
+  try {
+    for (const [code, objectRemoved] of [['NoSuchKey', true], ['ECONNREFUSED', false]]) {
+      const one = await publish(await store.createModel(code), 'v1')
+      const key = (await store.listPublishedModels()).find(row => row.modelId === one.id).filePath
+      const two = await publish(one, 'v2')
+      failure = Object.assign(new Error(code), { code })
+      // 删除先于对象清理提交：版本消失、模型修订递增，对象库的回答只影响返回的清理结果。
+      assert.deepEqual(await store.deleteVersion(one.id, one.currentVersionId, two.revision), { objectKey: key, objectRemoved })
+      const after = await store.snapshot()
+      assert.deepEqual(after.versions.filter(v => v.modelId === one.id).map(v => v.version), ['v2'])
+      assert.equal(after.models.find(m => m.id === one.id).revision, two.revision + 1)
+      failure = null
+    }
+  } finally { await store.close() }
 })
 
 test('reservations enforce 1 GiB or configured maximum, burn consumed tokens, and clean temporary files on failed uploads', async t => {
@@ -640,6 +689,83 @@ test('地形在线时可解绑已切换版本或植被离线期间被删地形�
   await post({ operation: 'delete', presetId: created.presetId }, 409)
   await post({ operation: 'bind', target, presetId: null })
   await post({ operation: 'delete', presetId: created.presetId })
+})
+
+test('历史版本删除接口校验修订、当前版本与版本级引用守卫，成功后移除记录与对象文件', async t => {
+  const { home, ctx, api, origin } = await terrainHttpHost(t)
+  await ctx.plugin(vegetation).await()
+  await ctx.plugin(terrain).await()
+  let model = (await api('/models', 'POST', { name: '可删历史版本' })).data
+  const path = '/models/' + model.id
+  const bytes = minimalGlb()
+  async function upload(version) {
+    const slot = (await api(path + '/versions', 'POST', versionInput(bytes, version, model.revision))).data
+    model = (await api(slot.uploadUrl.slice(terrainApiPath.length), 'PUT', bytes)).data.model
+    return slot.versionId
+  }
+  const v1 = await upload('v1')
+  const [published] = await ctx.get(terrainService).listPublishedModels()
+  const { gltfNodeIndex, gltfMeshIndex, primitiveIndex } = published.meshes[0]
+  const url = origin + '/twin/api/vegetation/admin'
+  let { revision, presets } = await (await fetch(url)).json()
+  const bind = async (versionId, presetId) => {
+    const target = { assetSource: 'terrain', modelId: model.id, versionId, sha256: published.sha256, gltfNodeIndex, gltfMeshIndex, primitiveIndex }
+    const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ operation: 'bind', target, presetId, expectRevision: revision }) })
+    const body = await res.json()
+    assert.equal(res.status, 200, JSON.stringify(body))
+    revision = body.revision
+  }
+  const remove = (versionId, expectRevision = model.revision, status = 200) =>
+    api(`${path}/versions/${versionId}`, 'DELETE', { expectRevision }, status)
+  await bind(v1, presets[0].id)
+  const v2 = await upload('v2')
+  await bind(v2, presets[0].id)
+  await api(`${path}/versions/${v2}`, 'GET', undefined, 405)
+  await api(`${path}/versions/abc`, 'DELETE', { expectRevision: model.revision }, 400)
+  await api(`${path}/versions/${v2}`, 'DELETE', { expectRevision: model.revision }, 403, { origin: 'https://example.invalid' })
+  await api(`/models/9757/versions/${v1}`, 'DELETE', { expectRevision: 1 }, 404)
+  assert.match((await remove(v2, undefined, 409)).message, /当前发布版本/)
+  assert.match((await remove(v1, model.revision - 1, 409)).message, /已变更/)
+  assert.match((await remove(9757, undefined, 404)).message, /版本不存在/)
+  assert.match((await remove(v1, undefined, 409)).message, /植被绑定/)
+  await bind(v1, null)
+  // v2 仍持有植被绑定：按版本而非按模型核对，未被引用的历史版本可以删除。
+  const before = model.revision
+  assert.deepEqual((await remove(v1)).data, { id: model.id, versionId: v1 })
+  await api('/assets/' + v1, 'GET', undefined, 404)
+  assert.deepEqual((await api()).data.versions.map(row => row.id), [v2])
+  model = (await api()).data.models[0]
+  assert.equal(model.revision, before + 1)
+
+  await bind(v2, null)
+  const v3 = await upload('v3')
+  // 引用方占用模型期间不进入守卫与删除。
+  const service = ctx.get(terrainService)
+  const held = Promise.withResolvers(), entered = Promise.withResolvers()
+  const holding = service.withModelReferenceFence(model.id, async () => { entered.resolve(); await held.promise })
+  await entered.promise
+  const busy = await remove(v2, undefined, 409)
+  held.resolve()
+  await holding
+  assert.match(busy.message, /正在处理/)
+  // 未提供版本级能力的守卫沿用模型级结论；提供时只按版本核对。
+  const calls = []
+  const stopModel = service.registerReferenceGuard({ id: '仅模型级', async hasReferences(id) {
+    calls.push(['模型', id])
+    return '仅模型级引用中'
+  } })
+  assert.match((await remove(v2, undefined, 409)).message, /仅模型级引用中/)
+  stopModel()
+  const stopVersion = service.registerReferenceGuard({ id: '版本级', async hasReferences() { return '不应按模型级拦截' },
+    async hasVersionReferences(id, versionId) { calls.push(['版本', id, versionId]); return null } })
+  assert.deepEqual((await remove(v2)).data, { id: model.id, versionId: v2 })
+  stopVersion()
+  assert.deepEqual(calls, [['模型', model.id], ['版本', model.id, v2]])
+  assert.deepEqual((await api()).data.versions.map(row => row.id), [v3])
+  assert.equal((await readdir(join(home, 'data/terrain-assets'))).length, 1)
+  assert.deepEqual((await api('/telemetry')).data.filter(row => row.event === 'version.delete').map(row => row.level),
+    ['info', 'info'])
 })
 
 test('protected terrain HTTP endpoints enforce origin, row revisions, online guards, live directories and a 200-entry ring', async t => {
@@ -1313,4 +1439,137 @@ test('手动刷新领先首次 GET 返回时，旧响应不替换新表单或清
   await new Promise(resolve => setImmediate(resolve))
   assert.match(content.innerHTML, /用户编辑/)
   assert.doesNotMatch(content.innerHTML, /旧目录/)
+})
+
+// 草稿用例用的极简 DOM：只从 innerHTML 解析实例表单、字段和提示节点，覆盖面板用到的查询与赋值。
+function draftDom() {
+  const node = tag => {
+    const attrs = Object.fromEntries([...tag.matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map(([, key, value]) => [key, value ?? '']))
+    const classes = new Set((attrs.class ?? '').split(' ').filter(Boolean))
+    return { tag, ...attrs, value: attrs.value ?? '', hidden: 'hidden' in attrs, classes,
+      classList: { toggle(name, force = !classes.has(name)) { force ? classes.add(name) : classes.delete(name) } } }
+  }
+  const forms = []
+  const content = { forms, querySelectorAll: () => forms }
+  let html = ''
+  Object.defineProperty(content, 'innerHTML', {
+    get: () => html,
+    set(value) {
+      html = value
+      forms.splice(0, forms.length, ...[...value.matchAll(/<form class="terrain-card" data-instance="([^"]+)">([\s\S]*?)<\/form>/g)].map(([, id, body]) => {
+        const fields = [...body.matchAll(/<(?:input|select)\b[^>]*\sname="[^"]+"[^>]*>/g)].map(([tag]) => node(tag))
+        for (const field of fields) {
+          field.type ??= field.tag.startsWith('<select') ? 'select-one' : 'text'
+          field.checked = 'checked' in field
+          if (field.type === 'select-one') field.value = body.slice(body.indexOf(field.tag)).match(/<option value="([^"]*)"\s+selected/)?.[1] ?? ''
+        }
+        const nodes = new Map()
+        return { dataset: { instance: id }, innerHTML: body, fields, querySelectorAll: () => fields,
+          querySelector(selector) {
+            if (selector === 'datalist') return { innerHTML: '' }
+            const named = selector.match(/^\[name="([^"]+)"\]$/)
+            if (named) return fields.find(field => field.name === named[1])
+            if (!nodes.has(selector)) {
+              const [, className, attribute] = selector.match(/^(?:\.([\w-]+)|\[data-([\w-]+)\])$/)
+              const pattern = className ? `class="[^"]*\\b${className}(?=[\\s"])` : `data-${attribute}(?=[\\s>])`
+              nodes.set(selector, node(body.match(new RegExp(`<[^>]*(?:${pattern})[^>]*>`))?.[0] ?? '<x>'))
+            }
+            return nodes.get(selector)
+          } }
+      }))
+    },
+  })
+  return content
+}
+
+test('刷新保留脏实例草稿：修订未变的回填输入，已变更的显示冲突并可放弃，保存按入稿修订提交', async t => {
+  const { mountPluginConfigPanel } = await import('../dist/web/terrain/config-panel.js')
+  const reads = [], writes = [], listeners = {}, content = draftDom(), status = { classList: { toggle() {} } }
+  const instances = ['甲', '乙', '丙'].map((name, index) => ({ id: 'abc'[index], name, modelId: 1, meshPattern: '',
+    position: [0, 0, 0], rotation: [0, 0, 0], bend: { enabled: false }, revision: 1 }))
+  const server = { models: [{ id: 1, name: '山地', revision: 1, currentVersionId: 1 }],
+    versions: [{ id: 1, modelId: 1, version: 'v1', meshes: [{ name: 'Ground' }] }],
+    bindings: [], containers: [], directoryOnline: true, orphans: [], instances }
+  const settle = () => new Promise(resolve => setImmediate(resolve))
+  t.mock.method(globalThis, 'fetch', (path, options = {}) => {
+    if (options.method === 'PUT') {
+      writes.push({ path, body: JSON.parse(options.body) })
+      const conflict = /\/instances\/a$/.test(path)
+      return Promise.resolve(Response.json(conflict ? { code: 409, message: '地形记录已变更，请刷新后重试。' } : { code: 0, data: {} },
+        { status: conflict ? 409 : 200 }))
+    }
+    const read = Promise.withResolvers()
+    reads.push(read)
+    return read.promise
+  })
+  const realFormData = globalThis.FormData
+  globalThis.FormData = class {
+    constructor(form) { this.fields = form.fields }
+    get(name) {
+      const field = this.fields.find(row => row.name === name)
+      return field.type === 'checkbox' ? (field.checked ? 'on' : null) : field.value
+    }
+    has(name) { return this.get(name) !== null }
+  }
+  globalThis.document = { createElement: () => ({ remove() {} }) }
+  t.after(() => { globalThis.FormData = realFormData; delete globalThis.document })
+  const dispose = mountPluginConfigPanel({
+    replaceChildren() {},
+    querySelector: selector => selector === '[data-content]' ? content : status,
+    addEventListener: (event, callback) => { listeners[event] = callback },
+  })
+  t.after(dispose)
+  const respond = (index, data) => reads[index].resolve(Response.json({ code: 0, data }))
+  respond(0, server)
+  for (let i = 0; i < 20 && content.forms.length !== 3; i++) await settle()
+  const field = (form, name) => form.fields.find(row => row.name === name)
+  const edit = (form, name, value) => {
+    if (field(form, name).type === 'checkbox') field(form, name).checked = value
+    else field(form, name).value = value
+    listeners.input({ target: { closest: () => form, name } })
+  }
+  edit(content.forms[0], 'name', '甲草稿')
+  edit(content.forms[1], 'bendEnabled', true)
+  edit(content.forms[1], 'modelId', '')
+  edit(content.forms[2], 'name', '丙草稿')
+  assert.equal(dispose.hasUnsavedChanges(), true)
+  // 刷新不弹丢弃确认；服务器上甲已被他人改过、乙未变、丙已删除。
+  const refreshed = listeners.click({ target: { closest: () => ({ hasAttribute: key => key === 'data-refresh' }) } })
+  respond(1, { ...server, instances: [{ ...instances[0], name: '服务器新名', revision: 2 }, instances[1]] })
+  await refreshed
+  const [a, b] = content.forms
+  assert.equal(content.forms.length, 2)
+  assert.equal(field(a, 'name').value, '甲草稿')
+  assert.equal(a.querySelector('[data-draft-note]').hidden, false)
+  assert.match(a.innerHTML, /服务器上的此实例已更新[\s\S]*放弃草稿载入服务端最新/)
+  assert.equal(field(b, 'bendEnabled').checked, true)
+  assert.equal(field(b, 'modelId').value, '')
+  assert.equal(b.querySelector('datalist').innerHTML, '')
+  assert.equal(b.querySelector('.terrain-bend').classes.has('is-inactive'), false)
+  assert.equal(b.querySelector('[data-bend-note]').hidden, true)
+  assert.equal(b.querySelector('[data-draft-note]').hidden, false)
+  assert.match(status.textContent, /丙草稿.*已丢弃/)
+  // 保存沿用入稿时的修订，被服务器拒绝后草稿仍在。
+  const save = form => listeners.submit({ target: { ...form, hasAttribute: key => key === 'data-instance' }, preventDefault() {} })
+  await save(a)
+  assert.match(writes[0].path, /\/instances\/a$/)
+  assert.equal(writes[0].body.expectRevision, 1)
+  assert.equal(writes[0].body.name, '甲草稿')
+  assert.equal(dispose.hasUnsavedChanges(), true)
+  await listeners.click({ target: { closest: () => ({ hasAttribute: key => key === 'data-discard-draft', dataset: { discardDraft: 'a' } }) } })
+  const [discarded, kept] = content.forms
+  assert.equal(field(discarded, 'name').value, '服务器新名')
+  assert.equal(discarded.querySelector('[data-draft-note]').hidden, true)
+  assert.doesNotMatch(discarded.innerHTML, /terrain-conflict/)
+  assert.equal(field(kept, 'bendEnabled').checked, true)
+  const saving = save(kept)
+  await settle()
+  // 乙保存成功后草稿清除，表单显示服务器上的新值；随后草稿数为零。
+  respond(2, { ...server, instances: [instances[0], { ...instances[1], modelId: null, bend: { enabled: true }, revision: 2 }] })
+  await saving
+  assert.equal(writes[1].body.expectRevision, 1)
+  assert.equal(writes[1].body.bend.enabled, true)
+  assert.equal(field(content.forms[1], 'bendEnabled').checked, true)
+  assert.equal(content.forms[1].querySelector('[data-draft-note]').hidden, true)
+  assert.equal(dispose.hasUnsavedChanges(), false)
 })

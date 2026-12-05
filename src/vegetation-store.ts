@@ -649,6 +649,17 @@ export async function openVegetationStore(
           )[0]
         )
       ),
+    hasTerrainVersionBindings: (modelId: number, versionId: number) =>
+      readOnly(async (q) =>
+        Boolean(
+          (
+            await q(
+              `SELECT 1 FROM ${t.meshes} WHERE asset_source='terrain' AND model_id=? AND version_id=? AND preset_id IS NOT NULL LIMIT 1`,
+              [modelId, versionId]
+            )
+          )[0]
+        )
+      ),
     hasBindingsForContainer: (
       container: string,
       modelId: number,

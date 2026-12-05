@@ -174,7 +174,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
   ALTER COLUMN triangle_count TYPE BIGINT;
 ```
 
-地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
+地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；删除历史版本时按版本核对，只有仍有绑定面的版本返回 409。可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
 
 ## 正式场景装配
 
@@ -326,12 +326,13 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 | 预留上传位 | `POST /models/:id/versions`，提交 `fileName`、`fileSize`、`version` 和模型的 `expectRevision` |
 | 上传或下载 GLB | 对返回的 `uploadUrl` 使用一次 `PUT`，发布成功后从 `GET /assets/:versionId` 流式下载 |
 | 切换已上传的历史版本 | `PUT /models/:id/current-version` |
+| 删除已上传的历史版本 | `DELETE /models/:id/versions/:versionId`，提交模型的 `expectRevision`，返回 `{ id, versionId }` |
 | 新建、复制、修改或删除实例 | `POST /instances`、`POST /instances/:id/copy`、`PUT /instances/:id`、`DELETE /instances/:id`；实例保存模型、网格前缀、位姿和弯曲参数 |
 | 查询、保存或解除容器绑定 | `GET /containers/:containerId`、`PUT /containers/:containerId`（提交 `instanceId`、`enabled` 和 `expectRevision`）、`DELETE /containers/:containerId`（提交 `expectRevision`） |
 | 清理孤儿绑定 | `POST /orphans/cleanup` |
 | 读取、追加、清空诊断 | `GET /telemetry`、`POST /telemetry`、`DELETE /telemetry` |
 
-表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
+表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据，可凭模型修订删除：目标不是该模型的已上传版本返回 404，是当前发布版本返回 409 并提示先切换当前版本或删除整个模型，引用守卫按版本核对，例如植被守卫只拦仍有绑定的版本。版本记录提交后才清理对象文件，文件已缺失不阻塞删除，清理失败记入诊断。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。浏览器端刷新配置会保留未保存的实例草稿：服务器修订未变的草稿回填输入并标注「有未保存修改」，已变的保留草稿并提示冲突，保存一律沿用入稿时的修订。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
 
 地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形四表（`terrain_models`、`terrain_versions`、`terrain_instances`、`terrain_container_bindings`）的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
 
