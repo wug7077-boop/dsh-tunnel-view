@@ -693,7 +693,23 @@ export async function openVegetationStore(
           assetSource: m.asset_source as VegetationAssetSource, modelId: safeInt(m.model_id, 'model_id'),
           versionId: safeInt(m.version_id, 'version_id'),
         }), String(m.sha256))
-        return { ...state, activeDigests }
+        // 每个模型版本上仍有绑定面的实例及条数，供管理页定位旧摘要绑定的持有者。
+        const holders = await q(`SELECT b.asset_source,b.model_id,b.version_id,b.instance_id,i.name,COUNT(*) AS n
+          FROM ${t.meshes} b JOIN ${t.instances} i ON i.id=b.instance_id
+          WHERE b.preset_id IS NOT NULL
+          GROUP BY b.asset_source,b.model_id,b.version_id,b.instance_id,i.name
+          ORDER BY i.name,b.instance_id,b.asset_source,b.model_id,b.version_id`)
+        const bindingHolders = new Map<string, { id: string; name: string; staleCount: number }[]>()
+        for (const m of holders) {
+          const key = vegetationModelKey({
+            assetSource: m.asset_source as VegetationAssetSource, modelId: safeInt(m.model_id, 'model_id'),
+            versionId: safeInt(m.version_id, 'version_id'),
+          })
+          const list = bindingHolders.get(key) ?? []
+          list.push({ id: String(m.instance_id), name: String(m.name), staleCount: Number(m.n) })
+          bindingHolders.set(key, list)
+        }
+        return { ...state, activeDigests, bindingHolders }
       }),
     edit: (expected: unknown, mutate: (catalog: VegetationCatalog) => string | undefined) =>
       change(async (q, revision) => {

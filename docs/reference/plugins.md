@@ -154,9 +154,10 @@
 | `GET /twin/api/vegetation/admin` | 已保存的预设、修订、模型版本及各个 primitive 的绑定、可用渲染描述。 |
 | `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定目标含可选的 assetSource，以及 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
+| `POST /twin/api/vegetation/admin/import` | 导入「导出已保存配置」生成的 JSON，提交当前目录的 `expectRevision`。逐条复用编辑校验，任一预设非法整批返回 400；与现有预设重名的追加「（导入）」后缀，仍重名跳过，不覆写已有预设；返回 `{ revision, imported, skipped }`。 |
 | `GET /twin/api/vegetation/overview` | 目录修订、预设及其引用、实例、容器与孤儿绑定。以下写接口均传此目录的 `expectRevision`，冲突返回 409。 |
 | `/twin/api/vegetation/presets`、`/twin/api/vegetation/instances` | GET 列表、POST 创建、PUT 或 DELETE 指定 ID。创建实例可传 `copyFromInstanceId` 同时复制逐面绑定。 |
-| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/batch`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型。PUT 单条绑定，批量面映射通过 POST bindings/batch 原子提交，POST bindings/fork 派生预设并绑定。 |
+| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/batch`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型；模型 `bindingConflict` 时随响应给出 `conflictInstances`，即持有该模型旧摘要绑定的实例与各自条数；管理页据此列出其他持有实例并支持一键切换过去清理。PUT 单条绑定，批量面映射通过 POST bindings/batch 原子提交，POST bindings/fork 派生预设并绑定。 |
 | `/twin/api/vegetation/containers/:id`、`/twin/api/vegetation/orphans/cleanup` | GET、PUT、DELETE 容器绑定。POST 清理已消失或代次失效的绑定。首次装配时，已有正式容器绑定默认实例，新容器手动绑定。 |
 | `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 

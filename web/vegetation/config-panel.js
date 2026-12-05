@@ -115,6 +115,20 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
     for (const model of catalog.staleBindings) {
       $('meshNotices').append(element('p', model.modelName + ' · SHA-256 已变化，历史绑定未应用。'))
     }
+    // 后端在 bindingConflict 时给出持有旧摘要绑定的实例清单：本实例的在下方列表里直接解绑，其他实例可一键切换过去清理。
+    for (const model of catalog.models) {
+      for (const conflict of model.bindingConflict ? model.conflictInstances ?? [] : []) {
+        if (conflict.id === instance) {
+          $('meshNotices').append(element('p', `${model.modelName} · 本实例持有 ${conflict.staleCount} 个旧摘要绑定面，可在下方勾选后「解绑所选面」。`))
+          continue
+        }
+        const line = element('p', `${model.modelName} · 实例「${conflict.name}」持有 ${conflict.staleCount} 个旧摘要绑定面。`)
+        const jump = element('button', `切换到实例「${conflict.name}」清理`)
+        jump.onclick = () => runAction(() => ({ instanceId: conflict.id, containerId: '' }))
+        line.append(' ', jump)
+        $('meshNotices').append(line)
+      }
+    }
     $('orphans').replaceChildren()
     const orphans = catalog.containerBindings.filter(row => row.orphan)
     if (orphans.length) {
@@ -506,6 +520,25 @@ export async function mountPluginConfigPanel(containerHost, { signal: parentSign
       () => mutate({ operation: active === 'new' ? 'create' : 'update', ...(active === 'new' ? {} : { presetId: active }), ...value }), diverged ? '覆盖最新版本' : '确认保存')
   }
   $('delete').onclick = () => notice('删除预设', [current().name], () => mutate({ operation: 'delete', presetId: active }))
+  $('importConfig').onclick = () => $('importFile').click()
+  $('importFile').onchange = async () => {
+    const file = $('importFile').files?.[0]
+    $('importFile').value = ''
+    if (!file || writing) return
+    let payload
+    try { payload = JSON.parse(await file.text()) } catch { return notice('导入配置', ['文件不是有效的 JSON。']) }
+    if (payload?.kind !== 'dsh.vegetation-config-export' || !Array.isArray(payload.vegetationPresets))
+      return notice('导入配置', ['请选择「导出已保存配置」生成的 JSON 文件。'])
+    if (!payload.vegetationPresets.length) return notice('导入配置', ['文件中没有可导入的预设。'])
+    notice('导入配置',
+      [`将按当前目录修订导入 ${payload.vegetationPresets.length} 个预设；与现有预设重名的自动追加「（导入）」后缀，仍重名的跳过，不会覆盖已保存配置。`],
+      () => runAction(async () => {
+        const result = await write('/admin/import', 'POST', { ...payload, expectRevision: displayed.revision })
+        announce('vegetation', result.revision)
+        $('instanceStatus').textContent = `已导入 ${result.imported.length} 个预设` +
+          (result.skipped.length ? `，跳过 ${result.skipped.length} 个重名预设` : '') + '。'
+      }), '确认导入')
+  }
   $('allTargets').onchange = () => {
     updateBindingControls()
     const url = new URL(location.href)
