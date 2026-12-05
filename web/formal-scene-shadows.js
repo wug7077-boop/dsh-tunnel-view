@@ -265,6 +265,7 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
   let receives = false
   let dynamicCasterVersion = 1
   let farCasterVersion = 1
+  let farSnapshotVersion = 0
   let externalCasterSignature = ''
   let farReady = false
   let strategy = resolveShadowStrategy(null, null, options)
@@ -276,6 +277,7 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
   function clearAllSlotKeys() {
     slotKeys[0] = slotKeys[1] = slotKeys[2] = slotKeys[3] = ''
     farReady = false
+    farSnapshotVersion++
   }
 
   function rebuildDepthBoundsHooks() {
@@ -617,6 +619,7 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
       farCasterVersion++
       clearAllSlotKeys()
     }
+    farSnapshotVersion++
     syncUniformFlags()
   }
 
@@ -672,6 +675,8 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
           uniforms.uFormalShadowMatrices.value[0].copy(_scratchMatrix)
           setSlotBias(0, depthBias, normalBias)
           slotKeys[0] = key
+          farSunDir.copy(_sunDir)
+          farSnapshotVersion++
         }
       }
       farReady = false
@@ -740,6 +745,7 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
           slotKeys[3] = farKey
           farReady = true
           farSunDir.copy(_sunDir)
+          farSnapshotVersion++
         }
       }
     }
@@ -773,18 +779,34 @@ export function createFormalSceneShadows(renderer, scene, options = {}) {
       uniforms.uFormalShadowAtlas.value = null
       uniforms.uFormalShadowMeta.value.set(0, 0, 1, 0)
     },
-    /** 预留只读快照协议，便于未来植被渲染包或扩展共享同一张全域远景深度图。 */
+    /** 向植被渲染包与外部扩展暴露当前视口的全域静态远影（大场景 Slot 3 / 小场景 Slot 0）只读快照。 */
     getFarShadowSnapshot() {
-      if (!farReady || !atlas.texture) return null
+      const strength = shadowConfig?.modelShadowStrength ?? 1
+      if (!enabled || !receives || !(strength > 0) || !atlas.supported || !atlas.ready || !atlas.texture) return null
+      const useSingle = strategy.mode === 'single'
+      if (useSingle) {
+        if (!slotKeys[0]) return null
+      } else if (!farReady) {
+        return null
+      }
+      const slotIndex = useSingle ? 0 : 3
+      const comp = useSingle ? 'x' : 'w'
       return {
         ready: true,
         texture: atlas.texture,
-        matrix: uniforms.uFormalShadowMatrices.value[3],
-        tileOffset: [0.5, 0.5],
+        fallbackTexture: atlas.fallbackTexture,
+        matrix: uniforms.uFormalShadowMatrices.value[slotIndex],
+        tileOffset: useSingle ? [0, 0] : [0.5, 0.5],
         tileScale: 0.5,
         tileSize: atlas.tileSize,
+        depthBias: uniforms.uFormalShadowBias.value[comp],
+        normalBias: uniforms.uFormalShadowNormalBias.value[comp],
+        radiusTexels: uniforms.uFormalShadowFilter.value.y,
+        edgeFade: uniforms.uFormalShadowFilter.value.w,
+        strength,
         reversedDepth: atlas.reversedDepth,
         sunDirection: farSunDir.toArray(),
+        version: farSnapshotVersion,
       }
     },
     evidence() {

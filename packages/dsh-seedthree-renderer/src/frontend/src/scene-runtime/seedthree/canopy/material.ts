@@ -17,6 +17,13 @@ import {
   TERRAIN_SUN_OCCLUSION_DEFAULTS,
   TERRAIN_SUN_VIS_STYLE_NEUTRAL,
 } from '../far-cards/terrain-sun-occlusion'
+import {
+  HOST_FAR_SHADOW_PARS,
+  createHostFarShadowUniforms,
+  refreshHostFarShadowUniforms,
+  stripHostFarShadowUniforms,
+  type HostFarShadowUniforms,
+} from '../far-cards/host-far-shadow'
 // 灯光批 B 流（太阳拆锚）：环境模式太阳权威 = 环境配置直连（三态解析纯函数）；
 // 消费侧按帧从 store 快照取 env（zustand vanilla 用法，仓内既有先例）。
 // 【过渡】旧三态帧（步 3 迁移到 environment-light-frame 新合同后删，RET-05）
@@ -179,7 +186,7 @@ const CANOPY_VERTEX_BILLBOARD = /* glsl */ `
   #endif
 `
 
-const CANOPY_FRAGMENT_PARS = /* glsl */ `
+const CANOPY_DEPTH_FRAGMENT_PARS = /* glsl */ `
 uniform sampler2D uAlbedoAtlas;
 uniform sampler2D uNormalAoAtlas;
 uniform vec4 uViewRects[ 3 ];
@@ -220,8 +227,15 @@ varying mat3 vFarCardRot;
 #ifdef FAR_CARD_INSTANCE_TINT
 varying vec3 vFarCardTint;
 #endif
+`
+
+const CANOPY_FRAGMENT_PARS = /* glsl */ `
+${CANOPY_DEPTH_FRAGMENT_PARS}
+${HOST_FAR_SHADOW_PARS}
 float canopyTerrainVisibility() {
-  if ( uSunVisParams.x < 0.5 || uShadows < 0.5 ) return 1.0;
+  if ( uShadows < 0.5 ) return 1.0;
+  if ( uHostFarShadowParams.x > 0.5 ) return hostFarShadowVisibility( vCanopyShadeWorld, uCanopySunVisFloor );
+  if ( uSunVisParams.x < 0.5 ) return 1.0;
   vec4 canopySuv = uSunVisMatrix * vec4( vCanopyShadeWorld, 1.0 );
   vec3 canopyUvZ = canopySuv.xyz / canopySuv.w;
   if ( any( lessThan( canopyUvZ, vec3( 0.0 ) ) ) || any( greaterThan( canopyUvZ, vec3( 1.0 ) ) ) ) return 1.0;
@@ -313,7 +327,7 @@ export interface CanopyMaterialOptions {
 }
 
 /** canopy 材质 uniform 全集（`canopyUniforms` 探测键；外观热更新目标） */
-export interface CanopyUniforms {
+export interface CanopyUniforms extends HostFarShadowUniforms {
   uCanopyCenterLocal: { value: THREE.Vector3 }
   uCanopyRadius: { value: number }
   uUpBias: { value: number }
@@ -435,6 +449,7 @@ export function createOuterRingMaterial(
     uFadeGrain: { value: CANOPY_FADE_GRAIN_DEFAULT },
     // 双交叉：本卡相对 front 的绕 Y 交叉角（billboard 朝向 = 相机方向 − 该角）
     uCardYaw: { value: cardYaw },
+    ...createHostFarShadowUniforms(),
   }
   // 深度材质只替换观察相机，淡出仍须使用所属颜色视口的距离。
   uniforms.uFadeCamLocal = uniforms.uCamLocal
@@ -457,6 +472,7 @@ export function createOuterRingMaterial(
   // 取本格已注册环境，或独立宿主传给当前覆盖的太阳。关闭时清零直射。
   let contextSun = ctx.sunDirection != null
   material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     refreshFarCardSunVisibilityUniforms(
       uniforms as unknown as Parameters<typeof refreshFarCardSunVisibilityUniforms>[0],
       renderer,
@@ -525,6 +541,7 @@ export function createOuterRingMaterial(
   }
 
   material.onBeforeCompile = (shader, renderer) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     if (asset.reference) {
       compileReferenceCardShader(shader, uniforms, false, mfSunUniforms ?? undefined, renderer)
       material.userData.canopyShader = shader
@@ -575,6 +592,7 @@ ${CANOPY_VERTEX_BILLBOARD}`,
   /** canopy 图集 AO 未预合成（法线/AO 图集 A 通道），运行时乘 uOcclusion 环境项 */
   material.userData.aoComposited = false
   material.userData.canopyViewMix = mix
+  material.userData.formalShadowHandled = true
   return material
 }
 
@@ -698,13 +716,13 @@ export function createOuterRingDepthMaterial(
   colorMaterial: THREE.Material,
 ): THREE.MeshDepthMaterial {
   const original = colorMaterial.userData.canopyUniforms as CanopyUniforms
-  const uniforms: CanopyUniforms = {
-    ...original,
+  const uniforms = {
+    ...stripHostFarShadowUniforms(original as unknown as Record<string, unknown>),
     uCamLocal: { value: original.uCamLocal.value.clone() },
     uViewRects: { value: original.uViewRects.value.map(v => v.clone()) },
     uViewWeights: { value: original.uViewWeights.value.clone() },
     uCaptureCos: { value: original.uCaptureCos.value },
-  }
+  } as CanopyUniforms
   const material = new THREE.MeshDepthMaterial({
     map: original.uAlbedoAtlas.value,
     alphaTest: colorMaterial.alphaTest,
@@ -728,11 +746,12 @@ export function createOuterRingDepthMaterial(
       )
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${CANOPY_VERTEX_BILLBOARD}`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <packing>', `#include <packing>\n${CANOPY_FRAGMENT_PARS}`)
+      .replace('#include <packing>', `#include <packing>\n${CANOPY_DEPTH_FRAGMENT_PARS}`)
       .replace('#include <map_fragment>', CANOPY_MAP_INJECT)
     material.userData.canopyDepthShader = shader
   }
   material.userData.canopyUniforms = uniforms
+  material.userData.formalShadowHandled = true
   return material
 }
 

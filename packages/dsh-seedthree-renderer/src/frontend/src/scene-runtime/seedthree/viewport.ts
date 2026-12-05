@@ -16,6 +16,7 @@ import {
 } from './engine'
 import { SeedthreeElementStreamer } from './elements'
 import { registerFarCardLightingOverride } from './far-cards/material'
+import { setHostFarShadow, type HostFarShadowSnapshot } from './far-cards/host-far-shadow'
 import { registerNearSourceColorAdjust } from './far-cards/near-source-material'
 import { screenLodCameraFrom } from './far-cards/screen-lod'
 import { referenceOuterRingSourceSpec, REFERENCE_OUTER_RING_VARIANT_COUNT } from './canopy/reference-source'
@@ -55,6 +56,15 @@ export function setSeedthreeMountainFog(renderer: THREE.WebGLRenderer, fog?: Vie
     sunTintStrength: mountain.sunTint.strength,
     sunTintPower: mountain.sunTint.power,
   })
+}
+
+/** Publish or clear the host viewport's shared far-shadow atlas snapshot for far/outer tree cards. */
+export function setSeedthreeFarShadow(
+  renderer: THREE.WebGLRenderer,
+  snapshot?: HostFarShadowSnapshot | null,
+  options?: { dispose?: boolean },
+): void {
+  setHostFarShadow(renderer, snapshot, options)
 }
 
 interface CoverOptions {

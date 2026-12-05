@@ -12,6 +12,11 @@ import {
   TERRAIN_SUN_VIS_STYLE_NEUTRAL,
 } from './terrain-sun-occlusion'
 import {
+  HOST_FAR_SHADOW_PARS,
+  createHostFarShadowUniforms,
+  refreshHostFarShadowUniforms,
+} from './host-far-shadow'
+import {
   applyMountainFogShader,
   createMountainFogSunUniforms,
   getMountainFogUniforms,
@@ -173,11 +178,12 @@ vec2 nearAtlasUv(float index){
 // 保底 uNearSunVisFloor（缺省 0.55）为艺术参数（山影最暗保留 55% 直射当量）。
 // ★ S3 uniform 化：邻域循环用**固定 ±2 常量边界 + 半径门控 continue**（WebGL1 安全，
 // uniform 调整零重编译；radius 1→仅中心、3→±1、5→±2，配置层只认 1/3/5）。
+${HOST_FAR_SHADOW_PARS}
 float nearSunVisSample(vec2 uv,float z){
   float depth=unpackRGBAToDepth(texture2D(uNearSunMap,uv));
   return clamp((depth+uNearSunParams.y-z)/uNearSunVisBand+.5,0.0,1.0);
 }
-float nearTerrainVisibility(){
+float nearLegacyTerrainVisibility(){
   if(uNearSunParams.x<.5)return 1.0;
   vec4 p=uNearSunMatrix*vec4(vNearWorld,1.0);
   vec3 q=p.xyz/p.w;
@@ -194,6 +200,10 @@ float nearTerrainVisibility(){
     vis=max(vis,nearSunVisSample(q.xy+vec2(float(dx),float(dy))*texel,q.z));
   }
   return max(uNearSunVisFloor,vis);
+}
+float nearTerrainVisibility(){
+  if(uHostFarShadowParams.x>.5)return hostFarShadowVisibility(vNearWorld,uNearSunVisFloor);
+  return nearLegacyTerrainVisibility();
 }
 `
 
@@ -608,6 +618,7 @@ export function createNearSourceMaterial(asset: FarCardAsset): THREE.MeshStandar
           : asset.leafTransmissionColor!,
       ),
     },
+    ...createHostFarShadowUniforms(),
   }
   const fogSun = createMountainFogSunUniforms()
   const material = new THREE.MeshStandardMaterial({
@@ -638,7 +649,9 @@ export function createNearSourceMaterial(asset: FarCardAsset): THREE.MeshStandar
   material.userData.nearSourceUniforms = uniforms
   material.userData.balancedViewMix = { indices: [0, 0, 0], weights: [1, 0, 0] }
   material.userData.mountainFogHandled = true
+  material.userData.formalShadowHandled = true
   material.onBeforeRender = (renderer, _scene, camera) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     uniforms.uNearCamera.value.setFromMatrixPosition(camera.matrixWorld)
     uniforms.uNearViewDirection.value.setFromMatrixColumn(camera.matrixWorld, 2).normalize()
     uniforms.uNearCameraRight.value.setFromMatrixColumn(camera.matrixWorld, 0).normalize()
@@ -678,6 +691,7 @@ export function createNearSourceMaterial(asset: FarCardAsset): THREE.MeshStandar
     }
   }
   material.onBeforeCompile = (shader, renderer) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     const cullUnused = cullsUnused()
     Object.assign(shader.uniforms, uniforms)
     const anchors = [
@@ -741,13 +755,17 @@ reflectedLight.indirectDiffuse+=vec3(.14,.21,.22)*diffuseColor.rgb*nearAo*uNearA
       // three 会展开方向光循环；临时变量须在循环外声明，避免多灯时重复定义。
       .replace(
         'DirectionalLight directionalLight;',
-        'DirectionalLight directionalLight;\nIncidentLight nearViewLight;\nbool nearTerrainApplies;\nfloat nearTerrainVis;\nfloat nearSlopeMod;',
+        'DirectionalLight directionalLight;\nIncidentLight nearViewLight;\nbool nearHostMatch;\nbool nearLegacyMatch;\nbool nearTerrainApplies;\nfloat nearTerrainVis;\nfloat nearSlopeMod;',
       )
       .replace(
         'getDirectionalLightInfo( directionalLight, directLight );',
         `getDirectionalLightInfo( directionalLight, directLight );
-        nearTerrainApplies=uNearSunParams.x>.5 && dot(directLight.direction,normalize(mat3(viewMatrix)*uNearSunDirection))>.999;
-        nearTerrainVis=nearTerrainApplies ? nearTerrainVisibility() : 1.0;
+        nearHostMatch=uHostFarShadowParams.x>.5 && dot(directLight.direction,normalize(mat3(viewMatrix)*uHostFarShadowSunDir))>.999;
+        nearLegacyMatch=!nearHostMatch && uNearSunParams.x>.5 && dot(directLight.direction,normalize(mat3(viewMatrix)*uNearSunDirection))>.999;
+        nearTerrainApplies=nearHostMatch || nearLegacyMatch;
+        nearTerrainVis=nearHostMatch
+          ? hostFarShadowVisibility(vNearWorld,uNearSunVisFloor)
+          : (nearLegacyMatch ? nearLegacyTerrainVisibility() : 1.0);
         nearSlopeMod=mix(1.0,.76+.24*max(dot(normalize(mat3(viewMatrix)*vNearGroundN),directLight.direction),0.0),uNearSlopeStrength);`,
       )
       .replace(

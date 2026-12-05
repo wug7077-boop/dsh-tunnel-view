@@ -180,6 +180,7 @@ function createPrepassMaterial(colorMaterial: CardColorMaterial): PrepassEntry {
   prepass.depthWrite = true
   prepass.depthFunc = THREE.LessEqualDepth
   prepass.toneMapped = colorMaterial.toneMapped
+  prepass.userData.formalShadowHandled = true
 
   const entry: PrepassEntry = { material: prepass, signature: '' }
   syncPrepassMaterial(entry, colorMaterial)
