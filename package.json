@@ -189,6 +189,8 @@
     "!web/formal-scene-models.js",
     "!web/formal-glass-transmission.js",
     "!web/formal-depth-output.js",
+    "!web/formal-scene-shadows.js",
+    "!web/shadows",
     "!web/formal-scene-selection.js",
     "fixtures/vegetation/terrain.json",
     "fixtures/vegetation/editor-v1.json",

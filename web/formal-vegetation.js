@@ -104,6 +104,9 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
       fogSun = sunFrame
       runtime?.setSeedthreeMountainFog?.(renderer, fog, fogSun)
     },
+    configureShadow(treeShadow) {
+      for (const { cover } of covers) cover.setTreeShadow?.(treeShadow)
+    },
     drawOnCameraChange() {
       // A queued mount can fail without drawing. Hidden slots may not receive a refresh.
       cameraDrawPending = frame !== undefined && covers.length > 0 && !canvas.ownerDocument.hidden

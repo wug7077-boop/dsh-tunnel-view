@@ -52,8 +52,13 @@ const mountainFog = /* glsl */ `
   }
 `
 
-export function createSceneFog(scene) {
-  const patched = new WeakSet()
+const FOG_KEY_SUFFIX = '/tunnel-mountain-fog'
+const patchedFogMaterials = new WeakSet()
+const fogUniformsByRenderer = new WeakMap()
+const legacyFogUniformsByMaterial = new WeakMap()
+
+export function createSceneFog(scene, renderer = null) {
+  const seenInViewport = new WeakSet()
   const uniforms = {
     tunnelFogRange: { value: new Vector4() },
     tunnelFogColor: { value: new Color() },
@@ -62,6 +67,7 @@ export function createSceneFog(scene) {
     tunnelFogSunColor: { value: new Color() },
     tunnelFogTint: { value: { x: 0, y: 1 } },
   }
+  if (renderer) fogUniformsByRenderer.set(renderer, uniforms)
 
   return {
     uniforms,
@@ -70,27 +76,54 @@ export function createSceneFog(scene) {
       root.traverse(node => {
         if (!node.isMesh) return
         for (const material of [].concat(node.material)) {
-          if (material.isMeshStandardMaterial || material.isMeshBasicMaterial) materials.add(material)
+          if (material?.isMeshStandardMaterial || material?.isMeshBasicMaterial) materials.add(material)
         }
       })
       for (const material of materials) {
-        if (patched.has(material)) continue
-        patched.add(material)
-        const previous = material.onBeforeCompile
-        const previousKey = material.customProgramCacheKey === Material.prototype.customProgramCacheKey
-          ? () => previous.toString() : material.customProgramCacheKey.bind(material)
-        material.customProgramCacheKey = () => previousKey() + '/tunnel-mountain-fog'
-        material.onBeforeCompile = function (shader, renderer) {
-          previous.call(this, shader, renderer)
-          Object.assign(shader.uniforms, uniforms)
-          shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vTunnelFogWorld;')
-            .replace('#include <project_vertex>', '#include <project_vertex>\n' + worldPosition)
-          shader.fragmentShader = shader.fragmentShader
-            .replace('#include <common>', '#include <common>\n' + mountainFog)
-            .replace('#include <opaque_fragment>', 'outgoingLight = applyTunnelMountainFog(outgoingLight);\n#include <opaque_fragment>')
+        const firstForViewport = !seenInViewport.has(material)
+        seenInViewport.add(material)
+        if (!renderer) legacyFogUniformsByMaterial.set(material, uniforms)
+        if (!patchedFogMaterials.has(material)) {
+          patchedFogMaterials.add(material)
+          const previous = material.onBeforeCompile
+          const previousKey = material.customProgramCacheKey === Material.prototype.customProgramCacheKey
+            ? () => previous.toString() : material.customProgramCacheKey.bind(material)
+          material.customProgramCacheKey = () => {
+            const baseKey = String(previousKey())
+            return baseKey.includes(FOG_KEY_SUFFIX) ? baseKey : baseKey + FOG_KEY_SUFFIX
+          }
+          material.onBeforeCompile = function (shader, activeRenderer) {
+            previous.call(this, shader, activeRenderer)
+            const targetUniforms = (activeRenderer && fogUniformsByRenderer.get(activeRenderer))
+              ?? legacyFogUniformsByMaterial.get(this)
+              ?? (!activeRenderer ? uniforms : null)
+            if (!targetUniforms) return
+            Object.assign(shader.uniforms, targetUniforms)
+            if (
+              shader.vertexShader.includes('vTunnelFogWorld')
+              || shader.fragmentShader.includes('applyTunnelMountainFog')
+            ) {
+              return
+            }
+            if (
+              !shader.vertexShader.includes('#include <common>')
+              || !shader.vertexShader.includes('#include <project_vertex>')
+              || !shader.fragmentShader.includes('#include <common>')
+              || !shader.fragmentShader.includes('#include <opaque_fragment>')
+            ) {
+              return
+            }
+            shader.vertexShader = shader.vertexShader
+              .replace('#include <common>', '#include <common>\nvarying vec3 vTunnelFogWorld;')
+              .replace('#include <project_vertex>', '#include <project_vertex>\n' + worldPosition)
+            shader.fragmentShader = shader.fragmentShader
+              .replace('#include <common>', '#include <common>\n' + mountainFog)
+              .replace('#include <opaque_fragment>', 'outgoingLight = applyTunnelMountainFog(outgoingLight);\n#include <opaque_fragment>')
+          }
+          material.needsUpdate = true
+        } else if (firstForViewport) {
+          material.needsUpdate = true
         }
-        material.needsUpdate = true
       }
     },
     configure(fog, lighting) {
@@ -115,6 +148,11 @@ export function createSceneFog(scene) {
       if (scene.fog) return { mode: 'linear', near: scene.fog.near, far: scene.fog.far }
       const range = uniforms.tunnelFogRange.value
       return range.x ? { mode: 'mountain', start: range.y } : { mode: 'off' }
+    },
+    dispose() {
+      if (renderer && fogUniformsByRenderer.get(renderer) === uniforms) {
+        fogUniformsByRenderer.delete(renderer)
+      }
     },
   }
 }

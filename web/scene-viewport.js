@@ -3,6 +3,7 @@ import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewpor
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels, stageDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
 import { createFormalRenderer } from './formal-depth-output.js'
+import { createFormalSceneShadows } from './formal-scene-shadows.js'
 import { createGlassTransmissionController } from './formal-glass-transmission.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
@@ -76,6 +77,11 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     dispose() { outline?.dispose() },
   }
 
+  const treeShadowPolicy = core => ({
+    castTiers: core.lighting.castsShadow ? [0] : [],
+    receiveTiers: core.environment?.shadow?.canvasEnabled && core.environment.shadow.modelReceiveShadow ? [0, 1] : [],
+  })
+
   const vegetation = forestAssets.size && {
     onInit(core) {
       forest = createFormalVegetation({
@@ -84,8 +90,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         report: message => run.onVegetationIssue?.(message),
         options: () => ({
           sunLight: core.lighting.sun, wind: () => core.wind,
-          treeShadow: { castTiers: core.lighting.castsShadow ? [0] : [],
-            receiveTiers: core.environment?.shadow?.canvasEnabled && core.environment.shadow.modelReceiveShadow ? [0, 1] : [] },
+          treeShadow: treeShadowPolicy(core),
         }),
       })
     },
@@ -94,8 +99,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     canDraw: () => forest.canDraw(),
     beforeDraw: frame => forest.beforeDraw(frame.sunFrame),
     afterDraw: () => forest.afterDraw(),
-    onEnvironmentChanged: (environment, core) => forest.configureFog(environment?.fog,
-      environment?.lighting?.enabled ? core.lighting.sunFrame : null),
+    onEnvironmentChanged: (environment, core) => {
+      forest.configureFog(environment?.fog, environment?.lighting?.enabled ? core.lighting.sunFrame : null)
+      forest.configureShadow(treeShadowPolicy(core))
+    },
     onCameraChange: draw => forest.drawOnCameraChange(draw),
   }
 
@@ -162,6 +169,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       const previous = mesh.onAfterRender
       mesh.onAfterRender = function (...args) {
         previous.apply(this, args)
+        const renderCamera = args[2]
+        if (renderCamera && renderCamera !== core.camera) return
         if (!witness || mesh.userData.formalTerrain) witness = mesh
       }
       restore.push(() => { mesh.onAfterRender = previous })
@@ -203,8 +212,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       notifyTerrain()
       backgroundFrame ??= nextFrame(signal).then(() => {
         frameNewSubjects()
-        core.shadows.updateBounds(core.bounds)
+        core.shadows.updateBounds(core.bounds, core.worldBounds)
         core.lighting.invalidateShadow()
+        core.shadows.invalidate?.()
         core.draw()
       }).finally(() => { backgroundFrame = undefined })
       await backgroundFrame
@@ -215,8 +225,9 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       core.frameBounds(report.loadedBounds)
     } else frameNewSubjects()
     core.clouds.configure(core.cloudConfig, core.sphere.center)
-    core.shadows.updateBounds(core.bounds)
+    core.shadows.updateBounds(core.bounds, core.worldBounds)
     core.lighting.invalidateShadow()
+    core.shadows.invalidate?.()
     const witness = drawFirstAsset(asset)
     if (witness && Number(canvas.dataset.triangles) > 0 && !core.renderer.getContext().isContextLost()) {
       canvas.dataset.firstFrameMesh = witness.name
@@ -420,7 +431,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   // The published formal camera poses were framed with a 45-degree vertical field of view.
   const core = createViewportCore(host, run, onContextLost, {
-    createRenderer: createFormalRenderer, verticalFov: 45, logarithmicDepthBuffer: true, autoFrame: Boolean(run.autoFrame),
+    createRenderer: createFormalRenderer, createShadows: createFormalSceneShadows,
+    verticalFov: 45, logarithmicDepthBuffer: true, autoFrame: Boolean(run.autoFrame),
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
@@ -466,12 +478,14 @@ export function createSceneContainerInstance(host, run, onContextLost) {
           for (const update of updates) update.commit()
           for (const asset of assets) next?.attach(asset)
         }
-        for (const { asset } of updates) core.registerModel(asset)
+        for (const asset of assets) core.registerModel(asset)
         for (const asset of assets) glass.register(asset)
+        core.shadows.invalidate?.({ includeFar: updates.length > 0 })
         if (updates.length) {
           const report = refreshFormalBounds(model)
           core.setBounds(report.focusBounds, report.loadedBounds)
-          core.shadows.updateBounds(core.bounds)
+          core.shadows.updateBounds(core.bounds, core.worldBounds)
+          core.shadows.invalidate?.()
           core.recordBounds()
         }
         if (updates.length && outline) {
