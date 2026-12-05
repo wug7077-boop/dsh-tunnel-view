@@ -1,5 +1,6 @@
 import { LoadingManager } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { configureGltfLoader, needsCompressedDecoders, readGlbExtensions } from './glb-decoders.js'
 import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
 import { digestGlb } from './vegetation-preview-sha256.js'
 
@@ -25,7 +26,7 @@ function disposeModel(root) {
   for (const image of images) image?.close?.()
 }
 
-async function parseGlb(buffer, signal) {
+async function parseGlb(buffer, signal, options) {
   const manager = new LoadingManager()
   manager.setURLModifier(url => {
     if (/^(blob:|data:)/.test(url)) return url
@@ -33,8 +34,19 @@ async function parseGlb(buffer, signal) {
   })
   const abort = () => manager.abort()
   signal.addEventListener('abort', abort, { once: true })
-  try { return await new GLTFLoader(manager).parseAsync(buffer, '') }
-  finally { signal.removeEventListener('abort', abort) }
+  const loader = new GLTFLoader(manager)
+  const extensions = readGlbExtensions(buffer)
+  let cleanup = () => {}
+  try {
+    if (needsCompressedDecoders(extensions)) {
+      cleanup = await configureGltfLoader(loader, extensions, options)
+      signal.throwIfAborted()
+    }
+    return await loader.parseAsync(buffer, '')
+  } finally {
+    cleanup()
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 // A comparison loads and verifies the published asset once. Each WebGL scene borrows
@@ -44,7 +56,7 @@ export function createPreviewModelCache({
   digest = digestGlb, parseModel = parseGlb,
 } = {}) {
   const entries = new Map()
-  async function load(model, signal) {
+  async function load(model, signal, options) {
     const response = await fetchModel(model.glbUrl, signal)
     signal.throwIfAborted()
     if (!response.ok) throw Error('读取已发布 GLB 失败（HTTP ' + response.status + '）。')
@@ -53,7 +65,7 @@ export function createPreviewModelCache({
     const hash = (await digest(buffer, signal)).toLowerCase()
     signal.throwIfAborted()
     if (hash !== model.sha256.toLowerCase()) throw Error('GLB SHA-256 与已发布版本不符。')
-    const gltf = await parseModel(buffer, signal)
+    const gltf = await parseModel(buffer, signal, options)
     try {
       signal.throwIfAborted()
       tagGltfPrimitiveIdentities(gltf)
@@ -80,13 +92,13 @@ export function createPreviewModelCache({
       }
     } catch (error) { disposeModel(gltf.scene); throw error }
   }
-  return function acquire(model) {
+  return function acquire(model, options) {
     const key = JSON.stringify([model.assetSource ?? 'assets', model.modelId, model.versionId, model.glbUrl, model.sha256.toLowerCase()])
     let entry = entries.get(key)
     if (!entry) {
       const controller = new AbortController()
       entry = { controller, asset: null, count: 0 }
-      entry.promise = load(model, controller.signal).then(asset => {
+      entry.promise = load(model, controller.signal, options).then(asset => {
         if (controller.signal.aborted) { asset.dispose(); controller.signal.throwIfAborted() }
         entry.asset = asset
         return asset

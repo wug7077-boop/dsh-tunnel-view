@@ -9,25 +9,29 @@ const terrainBendVertexPars = `
       uniform float terrainBendStart;
       uniform float terrainBendRadius;
       varying vec3 terrainWorldPosition;
+      #define CUSTOM_WORLD_POSITION terrainWorld
     `
 
 const terrainBendVertexBody = `
-      vec4 terrainWorld = modelMatrix * vec4(transformed, 1.0);
-      #ifdef USE_INSTANCING
-        terrainWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+      vec4 terrainWorld = vec4(transformed, 1.0);
+      #ifdef USE_BATCHING
+        terrainWorld = batchingMatrix * terrainWorld;
       #endif
+      #ifdef USE_INSTANCING
+        terrainWorld = instanceMatrix * terrainWorld;
+      #endif
+      terrainWorld = modelMatrix * terrainWorld;
       terrainWorldPosition = terrainWorld.xyz;
       float terrainDistance = length(terrainWorld.xz);
       float terrainDelta = max(0.0, terrainDistance - terrainBendStart);
       if (terrainBendEnabled > 0.5 && terrainDelta > 0.0) {
         terrainWorld.y -= (terrainDelta * terrainDelta) / (2.0 * terrainBendRadius);
-        mat4 terrainObjectWorld = modelMatrix;
-        #ifdef USE_INSTANCING
-          terrainObjectWorld = modelMatrix * instanceMatrix;
-        #endif
-        transformed = (inverse(terrainObjectWorld) * terrainWorld).xyz;
       }
       #include <project_vertex>
+      if (terrainBendEnabled > 0.5 && terrainDelta > 0.0) {
+        mvPosition = viewMatrix * terrainWorld;
+        gl_Position = projectionMatrix * mvPosition;
+      }
     `
 
 function terrainBendUniforms(bend) {
@@ -78,7 +82,8 @@ function createTerrainDepthHook(bend) {
 }
 
 function installTerrainShader(material, source, bend) {
-  if (bend.fadeEnd > bend.fadeStart) material.transparent = true
+  const fades = bend.enabled && bend.fadeEnd > bend.fadeStart
+  if (fades) material.transparent = true
   const previousCompile = source.onBeforeCompile
   const previousKey = source.customProgramCacheKey?.bind(source)
   material.onBeforeCompile = function (shader, renderer) {
@@ -87,7 +92,13 @@ function installTerrainShader(material, source, bend) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${terrainBendVertexPars}`)
       .replace('#include <project_vertex>', terrainBendVertexBody)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+          worldPosition = terrainWorld;
+        #endif
+      `)
+    if (fades) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform float terrainBendEnabled;
         uniform float terrainFadeStart;
         uniform float terrainFadeEnd;
@@ -100,8 +111,9 @@ function installTerrainShader(material, source, bend) {
         }
         #include <dithering_fragment>
       `)
+    }
   }
-  material.customProgramCacheKey = () => `${previousKey?.() ?? ''}:terrain-bend`
+  material.customProgramCacheKey = () => `${previousKey?.() ?? ''}:terrain-bend${fades ? ':fade' : ''}`
   material.needsUpdate = true
 }
 
