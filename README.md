@@ -322,7 +322,9 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome node scripts/verify/verify
 
 从「场景运维 → 会话能力」打开 `/twin/dialogue-workbench`，可查看同一 profile 中已登记能力的示例、依赖和适用视口。新建用例时逐轮填写原话，选择动作和视口，填写执行目标与独立的预期。确认候选轮沿用上一轮的操作与视口。保存后可试跑草稿；该版本通过后，点击「加入回归集」。编辑会生成新版本，回归集仍使用原版本，直到手动加入通过试跑的新版本。
 
-「运行记录」展示每轮工具参数、浏览器页回执、视口前后状态和截图。可在历史批次中仅复跑失败项，或按用例与上一次结果比较。运行通过预置种子和固定工具参数执行，每条用例使用新的 DSH 会话。 [工作台插件装配](docs/reference/plugins.md#会话能力工作台装配) · [Open Design 原型](docs/explanation/design/dialogue-workbench-prototype/dialogue-workbench.html) · [实包验证与前端对照](e2e/README.md#会话能力与用例复跑)
+「运行回归集」在后台逐条执行，页面显示进度与当前用例，可点「取消运行」。取消在两条用例之间生效：正在执行的那一条照常跑完，已执行的结果保存为「已取消」的运行记录，未执行的条数记在记录的说明里。回归集任务只保存在内存中，同一实例同时只运行一个任务。
+
+「运行记录」展示每轮工具参数、浏览器页回执、视口前后状态和截图。可在历史批次中仅复跑失败项，或按用例与上一次结果比较。复跑失败项默认按原失败批次记录的版本；在「失败项复跑版本」中改选「按当前回归集版本」，则按失败用例当前入组的版本执行，已移出回归集或归档的用例会被跳过并提示条数。运行通过预置种子和固定工具参数执行，每条用例使用新的 DSH 会话。 [工作台插件装配](docs/reference/plugins.md#会话能力工作台装配) · [Open Design 原型](docs/explanation/design/dialogue-workbench-prototype/dialogue-workbench.html) · [实包验证与前端对照](e2e/README.md#会话能力与用例复跑)
 
 ## 线路目录
 

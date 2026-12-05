@@ -84,6 +84,27 @@ async function clickRun(page, runButton, route) {
   return data.run
 }
 
+/** 回归集走异步任务：创建请求得到 202，运行中显示进度与取消，页面轮询到任务终态后载入运行详情。 */
+async function clickSuite(page) {
+  const jobPath = new RegExp('^' + api + '/suite/jobs/[^/]+$')
+  const created = page.waitForResponse(result => new URL(result.url()).pathname === api + '/suite/jobs' &&
+    result.request().method() === 'POST', { timeout: 60_000 })
+  const settled = page.waitForResponse(async result => jobPath.test(new URL(result.url()).pathname) &&
+    (await result.json()).data.job.status !== 'running', { timeout: 240_000 })
+  await button(page, '运行回归集').click()
+  const start = await created
+  expect(start.status(), await start.text()).toBe(202)
+  const { job } = (await start.json()).data
+  await expect(page.locator('#suite-progress')).toContainText(`正在运行回归集：0 / ${job.total}`)
+  await expect(button(page, '取消运行')).toBeEnabled()
+  await expect(button(page, '运行回归集')).toBeDisabled()
+  const final = (await (await settled).json()).data.job
+  expect(final, JSON.stringify(final)).toMatchObject({ jobId: job.jobId, status: 'completed', completed: job.total })
+  await expect(page.locator('#suite-progress')).toBeHidden()
+  await expect(page.locator('#run-detail h2')).toContainText(runTitle(final.run))
+  return final.run
+}
+
 function assertOverlap(run, version) {
   expect(run.status, JSON.stringify(run.cases[0].rounds.map(round => ({ detail: round.detail, actual: round.actual })))).toBe('passed')
   expect(run.environment).toMatchObject({ build: 'sha256:' + state.tarballs.main.sha256,
@@ -278,13 +299,22 @@ test('AC1–AC5、AC7：同尺寸对照、录入两轮、试跑、反例、版�
   let suite
   try {
     must(await bindSpaces(runner.origin, 'scene-s1', [86101]), 200, '暂时缩小单体格装配')
-    suite = await clickRun(page, button(page, '运行回归集'), '/suite/run')
+    suite = await clickSuite(page)
     expect(suite.cases.map(item => [item.caseId, item.version, item.passed])).toEqual([[caseId, 1, false], [controlId, 1, true]])
     expect(suite.cases[0].rounds[1].result.status).toBe('outside-viewport')
   } finally {
     must(await bindSpaces(runner.origin, 'scene-s1', [tunnel.id]), 200, '恢复单体格种子')
   }
+  // 失败项复跑版本默认按原失败版本；切到当前回归集版本时提示随之更新，默认流程不受影响。
+  const retryMode = page.getByLabel('失败项复跑版本')
+  await expect(retryMode).toHaveValue('original')
+  await expect(page.locator('.db-retry-hint')).toHaveText('按原失败批次记录的版本复跑')
+  await retryMode.selectOption('latest-suite')
+  await expect(page.locator('.db-retry-hint')).toHaveText('按失败用例当前在回归集中的版本复跑')
+  await retryMode.selectOption('original')
+  const retryCall = page.waitForRequest(request => new URL(request.url()).pathname === api + `/runs/${suite.id}/retry-failed`)
   const retry = await clickRun(page, button(page, '仅重跑失败项'), `/runs/${suite.id}/retry-failed`)
+  expect((await retryCall).postDataJSON()).toEqual({ mode: 'original' })
   expect(retry.sourceRunId).toBe(suite.id)
   expect(retry.cases.map(item => [item.caseId, item.version])).toEqual([[caseId, 1]])
   assertOverlap(retry, 1)

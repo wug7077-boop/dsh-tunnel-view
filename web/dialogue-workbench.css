@@ -483,6 +483,43 @@
   background: var(--color-success);
   color: var(--raised);
 }
+.db-notice[data-tone="warning"] {
+  background: var(--color-warning);
+  color: var(--raised);
+}
+/* 回归集异步任务的进度与取消 */
+.db-suite-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  margin-bottom: var(--space-3);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--original);
+}
+.db-progress {
+  grid-column: 1 / -1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.db-progress > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 300ms ease-out;
+}
+#suite-progress-text {
+  overflow-wrap: anywhere;
+}
+.db-retry-hint {
+  margin: 0 0 12px;
+}
 .db-spinner {
   display: inline-flex;
   gap: 6px;
@@ -631,6 +668,7 @@
 .db-target-chip:hover {
   background: var(--bluewash);
 }
-#compare-baseline {
+#compare-baseline,
+#retry-mode {
   max-width: 15rem;
 }

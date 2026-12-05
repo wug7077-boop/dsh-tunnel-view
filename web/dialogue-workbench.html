@@ -61,6 +61,13 @@
             <button type="button" class="btn" data-control-kind="button" data-action="run-suite">运行回归集</button>
           </div>
         </header>
+        <div id="suite-progress" class="db-suite-progress" hidden>
+          <div class="db-progress" role="progressbar" aria-label="回归集运行进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+            <span id="suite-progress-bar"></span>
+          </div>
+          <span id="suite-progress-text" role="status" aria-live="polite"></span>
+          <button type="button" class="btn" id="cancel-suite" data-control-kind="button">取消运行</button>
+        </div>
         <div id="case-rows"></div>
       </section>
 
