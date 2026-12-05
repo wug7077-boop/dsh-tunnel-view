@@ -154,9 +154,10 @@
 | `GET /twin/api/vegetation/admin` | 已保存的预设、修订、模型版本及各个 primitive 的绑定、可用渲染描述。 |
 | `POST /twin/api/vegetation/admin` | 同源 JSON 写入。操作为 `create`、`update`、`delete`、`bind`、`fork-and-bind`。每次传 `expectRevision`。绑定目标含可选的 assetSource，以及 modelId、versionId、sha256、gltfNodeIndex、gltfMeshIndex 和 primitiveIndex。 |
 | `GET /twin/api/vegetation/admin/export` | 下载同一修订的预设与模型绑定。 |
+| `POST /twin/api/vegetation/admin/import` | 导入「导出已保存配置」生成的 JSON，提交当前目录的 `expectRevision`。逐条复用编辑校验，任一预设非法整批返回 400；与现有预设重名的追加「（导入）」后缀，仍重名跳过，不覆写已有预设；返回 `{ revision, imported, skipped }`。 |
 | `GET /twin/api/vegetation/overview` | 目录修订、预设及其引用、实例、容器与孤儿绑定。以下写接口均传此目录的 `expectRevision`，冲突返回 409。 |
 | `/twin/api/vegetation/presets`、`/twin/api/vegetation/instances` | GET 列表、POST 创建、PUT 或 DELETE 指定 ID。创建实例可传 `copyFromInstanceId` 同时复制逐面绑定。 |
-| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/batch`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型。PUT 单条绑定，批量面映射通过 POST bindings/batch 原子提交，POST bindings/fork 派生预设并绑定。 |
+| `/twin/api/vegetation/instances/:id/meshes`、`bindings`、`bindings/batch`、`bindings/fork` | GET 逐面目录可用 `containerId` 筛选工程与地形模型；模型 `bindingConflict` 时随响应给出 `conflictInstances`，即持有该模型旧摘要绑定的实例与各自条数；管理页据此列出其他持有实例并支持一键切换过去清理。PUT 单条绑定，批量面映射通过 POST bindings/batch 原子提交，POST bindings/fork 派生预设并绑定。 |
 | `/twin/api/vegetation/containers/:id`、`/twin/api/vegetation/orphans/cleanup` | GET、PUT、DELETE 容器绑定。POST 清理已消失或代次失效的绑定。首次装配时，已有正式容器绑定默认实例，新容器手动绑定。 |
 | `GET /twin/api/vegetation?modelId=…&versionId=…` | 正式生效视图。可追加 `&source=assets` 或 `&source=terrain`。模型引用地表预设时随响应提供对应定义。 |
 
@@ -174,7 +175,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
   ALTER COLUMN triangle_count TYPE BIGINT;
 ```
 
-地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
+地形服务上线后，植被插件通过 `registerReferenceGuard` 登记删除守卫。任一版本有绑定面时，删除地形模型返回 409；删除历史版本时按版本核对，只有仍有绑定面的版本返回 409。可自由切换版本，切回后恢复原绑定。服务停用时，植被目录中已保存的地形版本保留绑定，`glbUrl` 为 `null`，管理页只读展示。资产库的绑定仍可解析。
 
 ## 正式场景装配
 
@@ -274,7 +275,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 用当前正式模型复验时，可在运行命令后加 `--scene-snapshot /path/to/snapshot.json`。清单的 `seed` 标识本次模型与空间绑定快照，`entries` 是装配该快照的 Cordis 业务插件条目。把已发布的 GLB、资产目录、线路快照和空间绑定复制到独立数据目录，配置资产插件读取该目录，并装配正式场景和渲染器。工作台的 `seed` 填清单中的标识，运行结果会记录它。省略清单时使用默认的最小测试种子。
 
-[工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组与历史失败项的入口分别是 `POST /suite/run` 和 `POST /runs/:id/retry-failed`。比较使用 `GET /runs/:id/compare?caseId=…`。
+[工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组运行有两个入口：同步的 `POST /suite/run`，以及异步任务 `POST /suite/jobs`（运行前校验与同步入口相同；返回 202 与 `{ job }`，已有任务运行时返回 409 并在 `data.job` 附带该任务）。任务进度用 `GET /suite/jobs/:jobId` 轮询，只保留最近一个任务；`POST /suite/jobs/:jobId/cancel` 幂等，取消在两条用例之间生效，已执行的结果落盘为 `status: 'cancelled'` 并带 `error` 说明的运行记录。任务只保存在内存中，插件停用时中止且不落盘。历史失败项的入口是 `POST /runs/:id/retry-failed`，可带 `mode`：缺省 `original` 按原失败批次记录的版本复跑，返回 `{ run }`；`latest-suite` 按失败用例当前入组且未归档的版本复跑，返回 `{ run, skippedCaseIds }`，全部被跳过时返回 409。比较使用 `GET /runs/:id/compare?caseId=…`。
 
 ## 视口内核与扩展
 
@@ -326,12 +327,13 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 | 预留上传位 | `POST /models/:id/versions`，提交 `fileName`、`fileSize`、`version` 和模型的 `expectRevision` |
 | 上传或下载 GLB | 对返回的 `uploadUrl` 使用一次 `PUT`，发布成功后从 `GET /assets/:versionId` 流式下载 |
 | 切换已上传的历史版本 | `PUT /models/:id/current-version` |
+| 删除已上传的历史版本 | `DELETE /models/:id/versions/:versionId`，提交模型的 `expectRevision`，返回 `{ id, versionId }` |
 | 新建、复制、修改或删除实例 | `POST /instances`、`POST /instances/:id/copy`、`PUT /instances/:id`、`DELETE /instances/:id`；实例保存模型、网格前缀、位姿和弯曲参数 |
 | 查询、保存或解除容器绑定 | `GET /containers/:containerId`、`PUT /containers/:containerId`（提交 `instanceId`、`enabled` 和 `expectRevision`）、`DELETE /containers/:containerId`（提交 `expectRevision`） |
 | 清理孤儿绑定 | `POST /orphans/cleanup` |
 | 读取、追加、清空诊断 | `GET /telemetry`、`POST /telemetry`、`DELETE /telemetry` |
 
-表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
+表中相对路径均接在 `/twin/api/terrain` 后。修改已有行须带读取时的 `expectRevision`，新建或重建绑定使用 0。解绑保留修订号，重建后的修订号继续递增。预留上传时冻结模型修订，上传完成前模型发生变化会返回 409，可刷新后重新预留。每次成功发布都会更新当前版本。已上传的历史版本保留独立 URL 和逐面元数据，可凭模型修订删除：目标不是该模型的已上传版本返回 404，是当前发布版本返回 409 并提示先切换当前版本或删除整个模型，引用守卫按版本核对，例如植被守卫只拦仍有绑定的版本。版本记录提交后才清理对象文件，文件已缺失不阻塞删除，清理失败记入诊断。实例或在线植被守卫引用的模型、以及容器绑定引用的实例（含停用绑定），删除均返回 409。浏览器端刷新配置会保留未保存的实例草稿：服务器修订未变的草稿回填输入并标注「有未保存修改」，已变的保留草稿并提示冲突，保存一律沿用入稿时的修订。容器目录由 `tunnelFormalContainerDirectory` 实时提供，保存绑定（PUT）和清理孤儿需要目录在线。解除绑定（DELETE）在目录离线时仍可凭匹配的修订号执行。
 
 地形复用 L2 的 GLB 头解析和连接配置读取，各自持有 PostgreSQL 连接池和 MinIO 客户端。配置文件按插件的 `storageConfigFile`、环境变量 `DSH_TUNNEL_STORAGE_CONFIG`、`${DSH_HOME}/storage-config.json` 的优先顺序查找。数据库用户需要有地形四表（`terrain_models`、`terrain_versions`、`terrain_instances`、`terrain_container_bindings`）的建表及读写权限，对象库使用配置中已存在的 bucket，键为 `terrain/<uuid>.glb`。无配置时使用 `${DSH_HOME}/data/terrain.sqlite` 与同目录下的 `terrain-assets/`。默认上传上限为 1 GiB，可通过 `maxUploadBytes` 调整。
 
@@ -415,7 +417,7 @@ RETURNING revision, body
 
 联动编辑器从活动端点的物理目录选择业务点位。每一行可设单位、状态必需项、数值缩放或枚举转换；动作槽支持旋转、可见性和故障高亮。纯监测点进入热态与装配卡。
 
-核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
+核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀（`GET /commands?bindingId=…` 返回该绑定在途或保留期内最近一条 `outcome-unknown` 回执供页面刷新恢复）。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
 模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。删除仍被端点引用的源会返回 409，并列出需解绑或改指的端点。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
 

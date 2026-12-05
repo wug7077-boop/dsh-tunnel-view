@@ -189,6 +189,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       return (await assets.readModuleSnapshots([id]))[0] ?? null
     }
     if (method === 'POST' && key === 'commands') return runtime.submit(await readInput(req))
+    if (method === 'GET' && key === 'commands') return runtime.activeCommand(identifier(params.get('bindingId')))
     if (method === 'GET' && key.startsWith('commands/')) return runtime.getCommand(identifier(key.slice(9)))
     if (method === 'POST' && key === 'role-maps/confirm') {
       const input = await readInput(req),

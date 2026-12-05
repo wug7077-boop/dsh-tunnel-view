@@ -56,6 +56,87 @@ function observation(job, mode) {
   }
 }
 
+/** 可控运行器：hold 为真时每条到达的用例挂起，直到 release；arrived 按到达顺序逐条取出，先到的先缓存。 */
+async function gatedRunner(t, failing) {
+  const jobs = []
+  const closed = []
+  const queue = []
+  const waiting = []
+  const gates = []
+  let hold = false
+  const url = await startServer(t, async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const job = JSON.parse(Buffer.concat(chunks))
+    jobs.push(job)
+    closed.push(new Promise(resolve => res.once('close', resolve)))
+    const waiter = waiting.shift()
+    if (waiter) waiter(job)
+    else if (hold) queue.push(job)
+    if (hold) await new Promise(resolve => gates.push(resolve))
+    res.on('error', () => {})
+    res.end(JSON.stringify(observation(job, failing.has(job.caseName) ? 'missing' : undefined)))
+  })
+  return {
+    url, jobs, closed,
+    hold(value) { hold = value },
+    release: () => gates.shift()(),
+    arrived: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => waiting.push(resolve)),
+  }
+}
+
+/** 用临时数据文件装配工作台；start 供停用后重新装配，任务数据只存内存、运行记录留在文件里。 */
+async function mount(t, runnerUrl) {
+  const dir = await mkdtemp(join(tmpdir(), 'dialogue-workbench-jobs-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map()
+  ctx.provide('webServer', { register(route) {
+    assert.equal(route.auth, 'required')
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } })
+  const start = () => ctx.plugin(plugin, { stateFile: join(dir, 'state.json'), runnerUrl })
+  const fiber = start()
+  await fiber.await()
+  const origin = await startServer(t, (req, res) => {
+    const handler = routes.get(dialogueWorkbenchPath)?.handler
+    if (handler) return handler(req, res)
+    res.writeHead(404).end()
+  })
+  const request = async (path, method = 'GET', data = {}, expected = 200) => {
+    const response = await fetch(origin + dialogueWorkbenchPath + path, method === 'GET' ? undefined : {
+      method, body: JSON.stringify(data), headers: { 'content-type': 'application/json' },
+    })
+    const body = await response.json()
+    assert.equal(response.status, expected, JSON.stringify(body))
+    assert.equal(body.code, response.status < 300 ? 0 : response.status)
+    return body.data
+  }
+  const capability = ready => ctx.get(dialogueCapabilitiesService).register({
+    scope: 'test',
+    capabilities: [{ id: 'focus', title: '聚焦', tool: 'tw_assembly_view', summary: '', examples: ['请聚焦'],
+      viewports: [{ page: 'work', title: '作业三屏' }], dependencies: ['tools'] }],
+    status: () => ({ available: ready(), missing: ready() ? [] : ['tools'] }),
+  })
+  const settle = async jobId => {
+    for (let i = 0; i < 500; i++) {
+      const { job } = await request(`/suite/jobs/${jobId}`)
+      if (job.status !== 'running') return job
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.fail('回归集任务没有在预期时间内收敛')
+  }
+  const enroll = async name => {
+    const { case: row } = await request('/cases', 'POST', { ...form, name })
+    await request(`/cases/${row.id}/versions/1/run`, 'POST')
+    await request(`/cases/${row.id}/versions/1/publish`, 'POST')
+    return row.id
+  }
+  return { ctx, dir, fiber, origin, request, start, capability, settle, enroll }
+}
+
 test('公开工作台契约固定运行版本，拒绝缺失或不匹配的页面回执，并仅复跑历史批次的失败项', async t => {
   let mode
   const jobs = []
@@ -254,4 +335,133 @@ test('用例移出回归集、分级删除、归档排除与指定基线对比',
   assert.deepEqual(explicit, automatic)
   await request(`/runs/${second.id}/compare?caseId=${row.id}&baselineRunId=${second.id}`, 'GET', {}, 400)
   await request(`/runs/${second.id}/compare?caseId=${row.id}&baselineRunId=${unrelated.id}`, 'GET', {}, 404)
+})
+
+test('回归集异步任务逐条推进到完成；并发发起被拒；取消后已执行的结果落盘为已取消的运行记录；插件停用时中止任务', async t => {
+  const failing = new Set()
+  const runner = await gatedRunner(t, failing)
+  const { origin, ctx, fiber, request, start, capability, settle, enroll } = await mount(t, runner.url)
+  let ready = true
+  capability(() => ready)
+  await request('/suite/jobs', 'POST', {}, 400)
+  const names = ['定位风机', '选中风机', '启动风机']
+  const ids = {}
+  for (const name of names) ids[name] = await enroll(name)
+  ready = false
+  await request('/suite/jobs', 'POST', {}, 409)
+  ready = true
+
+  runner.hold(true)
+  failing.add('选中风机')
+  // 并发发起：只创建一条任务，另一条立即得到 409。
+  const fired = await Promise.all([1, 2].map(() => fetch(origin + dialogueWorkbenchPath + '/suite/jobs', {
+    method: 'POST', body: '{}', headers: { 'content-type': 'application/json' },
+  })))
+  assert.deepEqual(fired.map(response => response.status).sort(), [202, 409])
+  const started = (await fired.find(response => response.status === 202).json()).data.job
+  assert.equal(started.status, 'running')
+  assert.deepEqual([started.total, started.completed, started.passed, started.failed], [3, 0, 0, 0])
+  const snapshot = async () => (await request(`/suite/jobs/${started.jobId}`)).job
+
+  const first = await runner.arrived()
+  let progress = await snapshot()
+  assert.equal(progress.currentCaseId, first.caseId)
+  assert.equal(progress.currentCaseName, '定位风机')
+  assert.equal(progress.finishedAt, null)
+  assert.equal(progress.run, null)
+  // 进行中再发起得到 409，并附带该任务的快照：页面刷新后据此接回进度与取消。
+  const { job: busy } = await request('/suite/jobs', 'POST', {}, 409)
+  assert.equal(busy.jobId, started.jobId)
+  assert.equal(busy.currentCaseName, '定位风机')
+  runner.release()
+  await runner.arrived()
+  progress = await snapshot()
+  assert.deepEqual([progress.completed, progress.passed, progress.failed], [1, 1, 0])
+  assert.equal(progress.currentCaseName, '选中风机')
+
+  assert.equal((await request(`/suite/jobs/${started.jobId}/cancel`, 'POST')).job.status, 'running')
+  assert.equal((await request(`/suite/jobs/${started.jobId}/cancel`, 'POST')).job.status, 'running')
+  runner.release()
+  const done = await settle(started.jobId)
+  assert.equal(done.status, 'cancelled')
+  assert.deepEqual([done.total, done.completed, done.passed, done.failed], [3, 2, 1, 1])
+  assert.equal(done.currentCaseId, null)
+  assert.ok(done.finishedAt)
+  assert.equal(done.run.id, done.runId)
+  assert.equal(done.run.status, 'cancelled')
+  assert.deepEqual(done.run.cases.map(row => [row.caseName, row.passed]), [['定位风机', true], ['选中风机', false]])
+  assert.equal(done.run.error, '运行已取消：已执行 2 / 3 条，其余 1 条未执行。')
+  // 任务里只执行到取消点：第三次试跑之外没有再向运行器发新用例。
+  assert.equal(runner.jobs.filter(job => job.caseName === '启动风机').length, 1)
+  assert.deepEqual((await request('/runs')).runs.slice(0, 1).map(row => [row.id, row.status]), [[done.runId, 'cancelled']])
+  assert.deepEqual((await request('/runs/' + done.runId)).run, done.run)
+  assert.deepEqual((await request(`/suite/jobs/${started.jobId}/cancel`, 'POST')).job, done)
+  await request('/suite/jobs/missing-job', 'GET', {}, 404)
+  await request('/suite/jobs/missing-job/cancel', 'POST', {}, 404)
+
+  const { job: second } = await request('/suite/jobs', 'POST', {}, 202)
+  for (let index = 0; index < 3; index++) {
+    await runner.arrived()
+    runner.release()
+  }
+  const completed = await settle(second.jobId)
+  assert.equal(completed.status, 'completed')
+  assert.deepEqual([completed.completed, completed.passed, completed.failed], [3, 2, 1])
+  assert.equal(completed.run.status, 'failed')
+
+  // 插件停用：运行器连接被中止，残缺结果不落盘；任务只存内存，重新装配后查不到。
+  const beforeRuns = await request('/runs')
+  const { job: third } = await request('/suite/jobs', 'POST', {}, 202)
+  await runner.arrived()
+  const closed = runner.closed.at(-1)
+  await fiber.dispose()
+  await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error('运行器连接没有被中止')), 5000))])
+  runner.release()
+  await start().await()
+  assert.deepEqual(await request('/runs'), beforeRuns)
+  await request(`/suite/jobs/${third.jobId}`, 'GET', {}, 404)
+})
+
+test('失败项复跑按模式选原失败版本或当前回归集版本，移出回归集或归档的失败项被跳过', async t => {
+  const failing = new Set()
+  const runner = await gatedRunner(t, failing)
+  const { ctx, request, capability, enroll } = await mount(t, runner.url)
+  capability(() => true)
+  const ids = {}
+  for (const name of ['定位风机', '选中风机', '启动风机', '调整视角']) ids[name] = await enroll(name)
+  for (const name of ['定位风机', '选中风机', '调整视角']) failing.add(name)
+  const { run: batch } = await request('/suite/run', 'POST')
+  assert.deepEqual(batch.cases.map(row => [row.caseName, row.passed]),
+    [['定位风机', false], ['选中风机', false], ['启动风机', true], ['调整视角', false]])
+  failing.clear()
+
+  const original = await request(`/runs/${batch.id}/retry-failed`, 'POST', {})
+  assert.deepEqual(original.run.cases.map(row => [row.caseName, row.version, row.passed]),
+    [['定位风机', 1, true], ['选中风机', 1, true], ['调整视角', 1, true]])
+  assert.equal(original.run.sourceRunId, batch.id)
+  assert.equal('skippedCaseIds' in original, false)
+  const explicit = await request(`/runs/${batch.id}/retry-failed`, 'POST', { mode: 'original' })
+  assert.deepEqual(explicit.run.cases.map(row => [row.caseId, row.version]),
+    original.run.cases.map(row => [row.caseId, row.version]))
+  await request(`/runs/${batch.id}/retry-failed`, 'POST', { mode: 'unknown' }, 400)
+
+  // 定位风机升版入组；调整视角升版但不入组；选中风机移出回归集并归档。
+  const edited = { ...structuredClone(form), name: '定位风机' }
+  await request(`/cases/${ids['定位风机']}`, 'PUT', { ...edited, expectRevision: 1 })
+  await request(`/cases/${ids['定位风机']}/versions/2/run`, 'POST')
+  await request(`/cases/${ids['定位风机']}/versions/2/publish`, 'POST')
+  await request(`/cases/${ids['调整视角']}`, 'PUT', { ...structuredClone(form), name: '调整视角', expectRevision: 1 })
+  await request(`/cases/${ids['选中风机']}/unpublish`, 'POST')
+  await request(`/cases/${ids['选中风机']}/archive`, 'POST')
+
+  const latest = await request(`/runs/${batch.id}/retry-failed`, 'POST', { mode: 'latest-suite' })
+  assert.deepEqual(latest.run.cases.map(row => [row.caseName, row.version, row.passed]),
+    [['定位风机', 2, true], ['调整视角', 1, true]])
+  assert.deepEqual(latest.skippedCaseIds, [ids['选中风机']])
+  assert.equal(latest.run.sourceRunId, batch.id)
+  await request(`/runs/${latest.run.id}/retry-failed`, 'POST', { mode: 'latest-suite' }, 400)
+
+  await request(`/cases/${ids['定位风机']}/unpublish`, 'POST')
+  await request(`/cases/${ids['调整视角']}/unpublish`, 'POST')
+  await request(`/runs/${batch.id}/retry-failed`, 'POST', { mode: 'latest-suite' }, 409)
 })

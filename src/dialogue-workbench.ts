@@ -18,6 +18,7 @@ import {
   type DialogueRun,
   type DialogueRunJob,
   type DialogueRunnerResponse,
+  type DialogueSuiteJob,
   type DialogueWorkbenchService,
   type RegisteredDialogueCapability,
 } from './dialogue-workbench-contract.js'
@@ -52,6 +53,24 @@ interface CaseToRun {
   caseName: string
   capability: string
   version: DialogueCaseVersion
+}
+
+/** 回归集任务的推进钩子：同步接口不传，行为与以往一致。 */
+interface RunControl {
+  /** 每条用例执行前后各回调一次，带 result 的那次表示该条已执行完。 */
+  onProgress?: (progress: { item: CaseToRun; result?: DialogueCaseResult }) => void
+  /** 每条用例开始前检查；返回 true 时不再执行后续用例，本次运行收敛为 cancelled。 */
+  isCancelled?: () => boolean
+  /** 中止正在进行的运行器调用。 */
+  signal?: AbortSignal
+}
+
+/** 内存中的回归集任务；view 是返回给页面的进度快照。 */
+interface SuiteJob {
+  view: DialogueSuiteJob
+  cancelRequested: boolean
+  /** 插件停用时中止正在执行的运行器调用。 */
+  controller: AbortController
 }
 
 const currentVersion = (row: DialogueCase): DialogueCaseVersion => row.versions[row.versions.length - 1]
@@ -105,6 +124,21 @@ function passedTrial(runs: DialogueRun[], caseId: number, revision: number) {
 function executionOf(row: DialogueCase, revision: number): CaseToRun {
   const version = versionOf(row, revision)
   return { caseId: row.id, caseName: version.name ?? row.name, capability: row.capability, version }
+}
+
+/** latest-suite 失败项复跑的执行清单：取失败用例当前入组且未归档的版本，其余失败项跳过。 */
+function suiteRetry(state: WorkbenchState, failed: DialogueCaseResult[]) {
+  const picked: CaseToRun[] = []
+  const skippedCaseIds: number[] = []
+  for (const row of failed) {
+    const current = state.cases.find(item => item.id === row.caseId)
+    if (current && current.suiteRevision !== null && !current.archived) {
+      picked.push(executionOf(current, current.suiteRevision))
+    } else {
+      skippedCaseIds.push(row.caseId)
+    }
+  }
+  return { picked, skippedCaseIds }
 }
 
 function comparedRound(row?: DialogueRoundResult) {
@@ -187,7 +221,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     return capability
   }
 
-  async function callRunner(job: DialogueRunJob): Promise<DialogueRunnerResponse> {
+  async function callRunner(job: DialogueRunJob, signal?: AbortSignal): Promise<DialogueRunnerResponse> {
     if (!config.runnerUrl) throw new HttpDomainError(503, '当前 profile 没有装配隔离运行器，暂不能执行回归。')
     let response: Response
     try {
@@ -195,7 +229,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(job),
-        signal: AbortSignal.timeout(timeout),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
         redirect: 'error',
       })
     } catch (error) {
@@ -233,11 +267,11 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     }
   }
 
-  async function executeCase(item: CaseToRun): Promise<DialogueCaseResult> {
+  async function executeCase(item: CaseToRun, signal?: AbortSignal): Promise<DialogueCaseResult> {
     const { caseId, caseName, capability, version } = item
     try {
       capabilityOf(capability)
-      const runner = await callRunner(jobOf(item))
+      const runner = await callRunner(jobOf(item), signal)
       const { build, profile, seed, session } = runner
       return {
         ...caseResult(caseId, caseName, capability, version.revision, version.rounds, runner.rounds),
@@ -249,11 +283,22 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     }
   }
 
-  async function runCases(kind: DialogueRun['kind'], cases: CaseToRun[], sourceRunId?: number): Promise<DialogueRun> {
+  async function runCases(kind: DialogueRun['kind'], cases: CaseToRun[], sourceRunId?: number,
+    control: RunControl = {}): Promise<DialogueRun> {
     if (!config.runnerUrl) throw new HttpDomainError(503, '当前 profile 没有装配隔离运行器，暂不能执行回归。')
     const createdAt = now()
     const results: DialogueCaseResult[] = []
-    for (const item of cases) results.push(await executeCase(item))
+    let cancelled = false
+    for (const item of cases) {
+      if (control.isCancelled?.()) {
+        cancelled = true
+        break
+      }
+      control.onProgress?.({ item })
+      const result = await executeCase(item, control.signal)
+      results.push(result)
+      control.onProgress?.({ item, result })
+    }
     const environment: DialogueRun['environment'] = {}
     for (const key of ['build', 'profile', 'seed'] as const) {
       const value = results[0]?.environment?.[key]
@@ -261,9 +306,13 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
     }
     if (results.length === 1) environment.session = results[0].environment?.session
     const run: DialogueRun = {
-      id: 0, kind, status: results.every(result => result.passed) ? 'passed' : 'failed',
+      id: 0, kind,
+      status: cancelled ? 'cancelled' : results.every(result => result.passed) ? 'passed' : 'failed',
       createdAt, finishedAt: now(), environment, cases: results,
       ...(sourceRunId ? { sourceRunId } : {}),
+      ...(cancelled
+        ? { error: `运行已取消：已执行 ${results.length} / ${cases.length} 条，其余 ${cases.length - results.length} 条未执行。` }
+        : {}),
     }
     return run
   }
@@ -274,6 +323,71 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
       state.runs.push(run)
       return run
     })
+  }
+
+  let suiteJob: SuiteJob | undefined
+  let creating = false
+
+  const suiteJobOf = (id: string): SuiteJob => {
+    if (!suiteJob || suiteJob.view.jobId !== id) throw new HttpDomainError(404, '找不到该回归集任务。')
+    return suiteJob
+  }
+
+  /** 回归集任务逐条执行。取消只在两条用例之间生效：正在执行的那一条照常跑完，已执行的结果落盘为 cancelled 运行记录。 */
+  function startSuiteJob(cases: CaseToRun[]): DialogueSuiteJob {
+    const controller = new AbortController()
+    const created: SuiteJob = {
+      controller, cancelRequested: false,
+      view: {
+        jobId: randomUUID(), status: 'running', total: cases.length, completed: 0, passed: 0, failed: 0,
+        currentCaseId: null, currentCaseName: null, startedAt: now(), finishedAt: null,
+        runId: null, run: null, error: null,
+      },
+    }
+    const { view } = created
+    suiteJob = created
+    void (async () => {
+      try {
+        const run = await runCases('suite', cases, undefined, {
+          isCancelled: () => created.cancelRequested || controller.signal.aborted,
+          signal: controller.signal,
+          onProgress: ({ item, result }) => {
+            if (result) {
+              view.completed++
+              view[result.passed ? 'passed' : 'failed']++
+              view.currentCaseId = view.currentCaseName = null
+            } else {
+              view.currentCaseId = item.caseId
+              view.currentCaseName = item.caseName
+            }
+          },
+        })
+        // 插件停用会中止运行器调用，被中止的那条结果不完整，整次任务不再落盘。
+        if (!controller.signal.aborted) {
+          view.run = await saveRun(run)
+          view.runId = run.id
+        }
+        view.status = run.status === 'cancelled' ? 'cancelled' : 'completed'
+      } catch (error) {
+        view.status = 'failed'
+        view.error = error instanceof HttpDomainError ? error.message : '回归集任务执行失败。'
+      } finally {
+        view.currentCaseId = view.currentCaseName = null
+        view.finishedAt = now()
+      }
+    })()
+    return view
+  }
+
+  /** 回归集的执行清单与运行前校验；同步接口和异步任务共用同一套规则。 */
+  async function suitePlan(): Promise<CaseToRun[]> {
+    const state = await store.read()
+    const enrolled = state.cases.flatMap(row => row.suiteRevision === null || row.archived
+      ? [] : [executionOf(row, row.suiteRevision)])
+    if (!enrolled.length) throw new HttpDomainError(400, '回归集为空，请先把试跑通过的版本加入回归集。')
+    for (const item of enrolled) capabilityOf(item.capability)
+    if (!config.runnerUrl) throw new HttpDomainError(503, '当前 profile 没有装配隔离运行器，暂不能执行回归。')
+    return enrolled
   }
 
   async function capabilityResponse() {
@@ -474,12 +588,31 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
         return reply(200, 'ok', { cases: enrolled })
       }
       if (path === '/suite/run' && method === 'POST') {
-        const state = await store.read()
-        const enrolled = state.cases.flatMap(row => row.suiteRevision === null || row.archived
-          ? [] : [executionOf(row, row.suiteRevision)])
-        if (!enrolled.length) throw new HttpDomainError(400, '回归集为空，请先把试跑通过的版本加入回归集。')
-        for (const item of enrolled) capabilityOf(item.capability)
-        return reply(200, 'ok', { run: await saveRun(await runCases('suite', enrolled)) })
+        return reply(200, 'ok', { run: await saveRun(await runCases('suite', await suitePlan())) })
+      }
+      if (path === '/suite/jobs' && method === 'POST') {
+        // 创建入口同步占位，并发发起的第二个请求立即得到 409。
+        if (creating) throw new HttpDomainError(409, '已有回归集任务在运行，请等它结束或先取消。')
+        if (suiteJob?.view.status === 'running') {
+          // 附带进行中任务的快照，页面刷新后可据此接回进度与取消。
+          return reply(409, '已有回归集任务在运行，请等它结束或先取消。', { job: suiteJob.view })
+        }
+        creating = true
+        try {
+          return reply(202, 'ok', { job: startSuiteJob(await suitePlan()) })
+        } finally {
+          creating = false
+        }
+      }
+      const jobMatch = /^\/suite\/jobs\/([^/]+)(\/cancel)?$/.exec(path)
+      if (jobMatch && !jobMatch[2] && method === 'GET') {
+        return reply(200, 'ok', { job: suiteJobOf(jobMatch[1]).view })
+      }
+      if (jobMatch?.[2] && method === 'POST') {
+        // 幂等：取消只在任务运行中生效，已结束的任务原样返回。
+        const current = suiteJobOf(jobMatch[1])
+        if (current.view.status === 'running') current.cancelRequested = true
+        return reply(200, 'ok', { job: current.view })
       }
       if (path === '/runs' && method === 'GET') {
         const state = await store.read()
@@ -498,12 +631,19 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
         const source = runOf(state, idOf(retryMatch[1]))
         const failed = source.cases.filter(row => !row.passed)
         if (!failed.length) throw new HttpDomainError(400, '该批次没有失败项可复跑。')
-        for (const row of failed) capabilityOf(row.capability)
-        const retry = await runCases('failures', failed.map(row => ({
+        const mode = input.mode ?? 'original'
+        if (mode !== 'original' && mode !== 'latest-suite') throw new HttpDomainError(400, '未知的失败项复跑方式。')
+        const retry = mode === 'latest-suite' ? suiteRetry(state, failed) : undefined
+        if (retry && !retry.picked.length) {
+          throw new HttpDomainError(409, '该批次的失败用例都已移出回归集或归档，没有可按当前回归集版本复跑的用例。')
+        }
+        const cases = retry?.picked ?? failed.map(row => ({
           caseId: row.caseId, caseName: row.caseName, capability: row.capability,
           version: { revision: row.version, rounds: row.rounds.map(roundOf), createdAt: source.createdAt },
-        })), source.id)
-        return reply(200, 'ok', { run: await saveRun(retry) })
+        }))
+        for (const item of cases) capabilityOf(item.capability)
+        const run = await saveRun(await runCases('failures', cases, source.id))
+        return reply(200, 'ok', retry ? { run, skippedCaseIds: retry.skippedCaseIds } : { run })
       }
       const compareMatch = /^\/runs\/(\d+)\/compare$/.exec(path)
       if (compareMatch && method === 'GET') {
@@ -521,5 +661,7 @@ export function registerDialogueWorkbench(ctx: Context, config: WorkbenchConfig)
   }
 
   ctx.effect(() => registerProtectedHandler(ctx, dialogueWorkbenchPath, request, 'prefix'))
+  // 插件停用时中止进行中的回归集任务：取消等待中的运行器调用，残缺结果不再落盘。
+  ctx.effect(() => () => suiteJob?.controller.abort())
   return service
 }

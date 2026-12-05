@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { runInThisContext } from 'node:vm'
 import { parseChainageExpression } from '../dist/chainage.js'
-import { station } from '../web/admin-query.js'
+import { interval, lineHref, loadLineSelect, query, station } from '../web/admin-query.js'
 import {
   buildMileageDiagnostics,
   deriveSegmentMileage,
@@ -139,4 +141,95 @@ test('桩号解析兼容左右线前缀与小数米，负数桩号格式化保�
   assert.equal(station(8005.5), 'K8+005.5')
   assert.equal(station(-50), '-K0+050')
   assert.equal(station(-1050.5), '-K1+050.5')
+})
+
+// 极简 DOM 桩：页面脚本只用属性、子节点和事件监听，足以在 Node 里驱动真实交互。
+function node() {
+  const listeners = new Map()
+  let value = ''
+  return {
+    children: [], dataset: {}, hidden: false, disabled: false, checked: false, open: false, text: '',
+    get value() { return value },
+    set value(next) { value = String(next) },
+    get textContent() { return this.text },
+    set textContent(value) { this.text = String(value); this.children = [] },
+    get valueAsNumber() { return this.value.trim() === '' ? NaN : Number(this.value) },
+    append(...nodes) { this.children.push(...nodes) },
+    replaceChildren(...nodes) { this.children = nodes; this.text = '' },
+    setAttribute(name, value) { this[name] = String(value) },
+    hasAttribute(name) { return Boolean(this[name]) },
+    toggleAttribute(name, force) { this[name] = force ?? !this[name] },
+    querySelectorAll: () => [],
+    addEventListener(type, handler) { listeners.set(type, [...listeners.get(type) ?? [], handler]) },
+    async fire(type, event = {}) {
+      for (const handler of listeners.get(type) ?? []) {
+        await handler({ preventDefault() {}, stopImmediatePropagation() {}, ...event })
+      }
+    },
+  }
+}
+
+test('标定页改动后未试算时提示先试算，高危改动加重提示，试算成功后撤下且保存不弹确认框', async t => {
+  const stored = { lineTagId: 9, source: 'snapshot', revision: 0, editable: true, available: true, updatedAt: '2026-12-05 00:00:00',
+    calibration, thresholds: { mismatchMeters: 1 }, snapshotBaseline: { calibration, thresholds: { mismatchMeters: 1 } } }
+  const puts = []
+  let confirms = 0
+  const reply = data => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ code: 0, data }) })
+  t.mock.method(globalThis, 'fetch', async (url, { method = 'GET', body } = {}) => {
+    const path = new URL(url, 'http://localhost').pathname
+    if (path.endsWith('/lines')) return reply([{ lineTagId: 9, name: '测试线', status: 'ready' }])
+    if (path.endsWith('/preview')) return reply({ currentSummary: { status: 'ready' }, draftSummary: { status: 'ready' }, sampleSpans: [],
+      diagnosticChanges: { added: [], addedTotal: 0, removed: [], removedTotal: 0 } })
+    if (method === 'PUT') puts.push(JSON.parse(body))
+    return reply(stored)
+  })
+  const fields = Object.fromEntries(['axis', 'increasesToward', 'originAxisValue', 'originChainage', 'source', 'revision', 'mismatchMeters']
+    .map(name => [name, node()]))
+  const select = node()
+  const form = Object.assign(node(), { elements: fields, reportValidity: () => true })
+  const byId = id => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id) }
+  const elements = new Map([['calibration-form', form], ['calibration-line', select]])
+  Object.defineProperty(select, 'selectedOptions', { get: () => select.children.filter(option => option.value === select.value) })
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)) }
+  // 页面脚本与它依赖的 admin-query 都直接读全局的 location、history、document 等，测试期间临时提供。
+  const names = ['location', 'history', 'document', 'window', 'confirm', 'Option']
+  const previous = names.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+  Object.assign(globalThis, {
+    location: { origin: 'http://localhost', href: 'http://localhost/twin/mileage-calibration?lineTagId=9' },
+    history: { state: null, replaceState() {} }, window: node(), confirm: () => { confirms++; return true },
+    document: { getElementById: byId, createElement: node, querySelector: () => node(), querySelectorAll: () => [] },
+    Option: class { constructor(text, value) { this.textContent = text; this.value = value; this.dataset = {} } },
+  })
+  t.after(() => { for (const [key, descriptor] of previous) descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key] })
+  const source = (await readFile(new URL('../web/mileage-calibration.js', import.meta.url), 'utf8')).replace(/^import .*$/gm, '')
+  const start = runInThisContext('(async ({ interval, lineHref, loadLineSelect, query, station }) => {\n' + source + '\n})')
+  await start({ interval, lineHref, loadLineSelect, query, station })
+  await settle()
+  const status = byId('calibration-status')
+  const edit = async (name, value) => { fields[name].value = value; await form.fire('input') }
+  const plain = '草稿尚未保存。'
+  const general = plain + '当前参数已修改，建议先点击「试算预览」核对桩号与诊断变化。'
+  const risky = plain + '当前改动涉及标定轴、递增方向或原点，将改变全线桩号推导，建议先点击「试算预览」核对桩号与诊断变化再保存。'
+  assert.equal(status.textContent, '')
+  await edit('mismatchMeters', '2')
+  assert.deepEqual([status.textContent, status.dataset.tone], [general, ''])
+  await edit('originChainage', '8105')
+  assert.deepEqual([status.textContent, status.dataset.tone], [risky, 'warning'])
+  // 改回最近一次试算过的取值不算新改动。
+  await edit('mismatchMeters', '1')
+  await edit('originChainage', String(calibration.originChainage))
+  assert.deepEqual([status.textContent, status.dataset.tone], [plain, ''])
+  await edit('originChainage', '8105')
+  await byId('preview-calibration').fire('click')
+  await settle()
+  assert.deepEqual([status.textContent, status.dataset.tone], [plain, ''])
+  // 未试算的高危改动照常保存，不弹确认框。
+  await edit('originChainage', '8205')
+  await form.fire('submit')
+  await settle()
+  assert.deepEqual(puts, [{ calibration: { ...calibration, originChainage: 8205 }, thresholds: { mismatchMeters: 1 }, expectRevision: 0 }])
+  assert.deepEqual([confirms, status.textContent], [0, '标定已保存。'])
+  byId('no-calibration').checked = true
+  await form.fire('input')
+  assert.equal(status.textContent, '已勾选「显式设为无标定」：保存后将清除该线路桩号能力（尚未保存）。')
 })

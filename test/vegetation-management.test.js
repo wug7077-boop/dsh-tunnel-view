@@ -28,7 +28,7 @@ test('管理事务按修订和发布面核对，重启后保留草稿字段和�
   let fiber = ctx.plugin(plugin, options)
   await fiber.await()
   const path = '/twin/api/vegetation/admin'
-  const server = createServer((req, res) => routes.get(path).handler(req, res))
+  const server = createServer((req, res) => routes.get(new URL(req.url, 'http://localhost').pathname).handler(req, res))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const url = 'http://127.0.0.1:' + server.address().port + path
@@ -85,4 +85,34 @@ test('管理事务按修订和发布面核对，重启后保留草稿字段和�
   fade.autoDistance = true
   fade.distance.end = 0
   assert.equal((await post(6, create)).status, 200)
+  const importPath = url + '/import'
+  const send = async (revision, body, headers = {}) => {
+    const res = await fetch(importPath, { method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ ...body, expectRevision: revision }) })
+    return { status: res.status, ...await res.json() }
+  }
+  const method = await fetch(importPath, { method: 'GET' })
+  assert.equal(method.status, 405)
+  assert.equal(method.headers.get('allow'), 'POST')
+  await method.text()
+  // 导入先整体校验：结构不对或任一预设非法整批 400；修订过期 409；跨源 403。
+  assert.equal((await send(7, { kind: 'other', version: 1, vegetationPresets: [{ name: 'x', config: {} }] })).status, 400)
+  assert.equal((await send(7, { ...exported, vegetationPresets: [] })).status, 400)
+  assert.equal((await send(7, { ...exported, vegetationPresets: [{ ...exported.vegetationPresets[0], name: '' }] })).status, 400)
+  assert.equal((await send(6, exported)).status, 409)
+  assert.equal((await send(7, exported, { origin: 'https://example.invalid' })).status, 403)
+  const beforeImport = await read()
+  const batch = { ...exported, vegetationPresets: [...exported.vegetationPresets, { ...exported.vegetationPresets[0], name: '全新导入' }] }
+  const result = await send(7, batch)
+  assert.equal(result.revision, 8)
+  assert.deepEqual(result.imported.map(row => [row.name, row.originalName]),
+    [...exported.vegetationPresets.map(row => [row.name + '（导入）', row.name]), ['全新导入', '全新导入']])
+  assert.deepEqual(result.skipped, [])
+  const afterImport = await read()
+  assert.deepEqual(afterImport.presets.filter(row => beforeImport.presets.some(p => p.id === row.id)), beforeImport.presets)
+  // 重复导入同一文件：已有名称与「（导入）」后缀都被占用时跳过，不静默覆写。
+  const repeat = await send(8, batch)
+  assert.equal(repeat.revision, 9)
+  assert.deepEqual(repeat.imported.map(row => row.name), ['全新导入（导入）'])
+  assert.deepEqual(repeat.skipped.map(row => row.name), exported.vegetationPresets.map(row => row.name))
 })

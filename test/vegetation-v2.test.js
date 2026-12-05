@@ -462,6 +462,14 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   assert.equal(staleBindings[0].sha256, asset.sha256)
   assert.ok(staleBindings[0].meshes.some(m => m.presetId === preset.id))
   assert.equal((await get('/instances/default/meshes')).staleBindings[0].sha256, asset.sha256)
+  // 冲突模型同时列出旧摘要绑定的持有实例（含本实例与其他实例）及各自条数。
+  const stale = staleBindings[0]
+  const defaultName = (await get('/overview')).instances.find(row => row.id === 'default').name
+  const holders = (await get('/instances/default/meshes')).models.find(m => m.sha256 === sha256).conflictInstances
+  assert.deepEqual(Object.fromEntries(holders.map(row => [row.id, [row.name, row.staleCount]])), {
+    default: [defaultName, stale.meshes.filter(m => m.presetId !== null).length],
+    [sibling.id]: ['另一个实例', 1],
+  })
   await write('/presets/' + preset.id, 'DELETE', {}, 409)
   await write(path, 'PUT', { target: identity, presetId: preset.id }, 409)
   await write(path + '/fork', 'POST', { target: identity, presetId: preset.id, name: '无效', config: preset.config }, 409)
@@ -471,7 +479,10 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   const newBinding = { target: target(live, live.meshes[0]), presetId: preset.id }
   const blocked = await get('/instances/default/meshes')
   assert.deepEqual(blocked.staleBindings, [])
-  assert.equal(blocked.models.find(m => m.sha256 === sha256).bindingConflict, true)
+  const conflict = blocked.models.find(m => m.sha256 === sha256)
+  assert.equal(conflict.bindingConflict, true)
+  // 本实例清理后只剩另一个实例持有旧摘要绑定。
+  assert.deepEqual(conflict.conflictInstances, [{ id: sibling.id, name: '另一个实例', staleCount: 1 }])
   const siblingBefore = await get(siblingPath + '/meshes')
   await write(path, 'PUT', newBinding, 409)
   await write('/admin', 'POST', { operation: 'bind', ...newBinding }, 409)
@@ -479,7 +490,9 @@ test('限定容器的网格保留实际 GLB，并分开列出旧摘要绑定', a
   assert.equal(siblingBefore.staleBindings[0].meshes[0].presetId, preset.id)
   await write(siblingPath + '/bindings', 'PUT', { target: identity, presetId: null })
   const eligible = await get('/instances/default/meshes')
-  assert.equal(eligible.models.find(m => m.sha256 === sha256).bindingConflict, false)
+  const eligibleModel = eligible.models.find(m => m.sha256 === sha256)
+  assert.equal(eligibleModel.bindingConflict, false)
+  assert.equal('conflictInstances' in eligibleModel, false)
   await write(path, 'PUT', newBinding)
   const rebound = await get('/instances/default/meshes')
   assert.deepEqual(rebound.staleBindings, [])

@@ -40,6 +40,8 @@ export type PublishedTerrainModel = PublishedSceneModel
 export interface TerrainReferenceGuard {
   id: string
   hasReferences(terrainModelId: number): Promise<string | null>
+  /** 删除历史版本前按已上传版本核对；未提供时沿用模型级的 hasReferences。 */
+  hasVersionReferences?(terrainModelId: number, versionId: number): Promise<string | null>
 }
 
 export interface SceneTerrainService {

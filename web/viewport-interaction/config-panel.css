@@ -93,7 +93,7 @@
 
 .viewport-config .focus-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .viewport-config .field { display: grid; gap: var(--space-1); min-width: 0; font-size: 12px; }
-.viewport-config :is(select, .number-field) {
+.viewport-config :is(select, .number-field, .candidate-search) {
   width: 100%;
   min-width: 0;
   min-height: var(--config-control-height);
@@ -104,6 +104,7 @@
 }
 
 .viewport-config select { padding: var(--space-1) var(--space-2); font: inherit; font-size: 13px; }
+.viewport-config .candidate-search { grid-column: 1 / -1; padding: var(--space-1) var(--space-2); font: inherit; font-size: 13px; }
 .viewport-config .number-field { display: flex; align-items: center; }
 .viewport-config .number-field input {
   flex: 1;

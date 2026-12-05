@@ -28,6 +28,7 @@ const state = {
   capabilities: [], cases: [], runs: [], targets: [], runner: null,
   selectedCapability: null, filterCapability: null, selectedRun: null, selectedRunCase: null,
   editing: null, comparison: null, compareBaseline: null, showArchived: false, busy: false,
+  suiteJob: null, retryMode: 'original',
 }
 const refPattern = /^(tunnel|line|segment|placement):[1-9]\d*$/
 const defaultAction = capability => capability?.id === 'select' ? 'select' : 'focus'
@@ -42,7 +43,8 @@ async function request(path, options = {}) {
   const response = await fetch(API + path, init)
   const payload = await response.json().catch(() => ({}))
   if (!response.ok || payload.code !== 0) {
-    throw new Error(payload.message || `请求失败（HTTP ${response.status}）`)
+    throw Object.assign(new Error(payload.message || `请求失败（HTTP ${response.status}）`),
+      { status: response.status, data: payload.data })
   }
   return payload.data
 }
@@ -65,6 +67,8 @@ function setBusy(busy, text) {
   document.querySelector('[data-action="new-case"]').disabled = busy || !state.capabilities.some(row => row.available)
 }
 const tone = pass => pass ? 'success' : 'danger'
+const statusLabel = status => ({ passed: '通过', failed: '失败', cancelled: '已取消' }[status] ?? status)
+const statusTone = status => status === 'cancelled' ? 'warning' : tone(status === 'passed')
 const badge = (text, kind = '') => `<span class="db-status" data-tone="${kind}">${escapeHtml(text)}</span>`
 const capabilityOf = id => state.capabilities.find(row => row.id === id)
 const capabilityTitle = id => capabilityOf(id)?.title ?? id
@@ -496,7 +500,7 @@ function renderRuns() {
   element('run-list').innerHTML = runs.length ? runs.map(row => `<button type="button" class="db-run-row"
       data-action="choose-run" data-id="${row.id}" aria-pressed="${row.id === run?.id}"${state.busy ? ' disabled' : ''}>
       <span class="db-run-row-title"><code>RUN-${String(row.id).padStart(4, '0')}</code>
-        ${badge(row.status === 'passed' ? '通过' : '失败', tone(row.status === 'passed'))}</span>
+        ${badge(statusLabel(row.status), statusTone(row.status))}</span>
       <span class="db-run-summary">${escapeHtml(kindLabel(row.kind))} · ${row.cases.length} 条用例</span>
       <span class="db-row-meta">${row.cases.filter(item => item.passed).length} 通过 ·
         ${row.cases.filter(item => !item.passed).length} 失败 · ${formatTime(row.createdAt)}</span>
@@ -511,13 +515,23 @@ function renderRuns() {
   if (!selected) {
     detail.innerHTML = `<header class="panel-head db-panel-head">
         <div class="db-page-title"><h2>RUN-${String(run.id).padStart(4, '0')} · ${escapeHtml(kindLabel(run.kind))}</h2></div>
-        ${badge(run.status === 'passed' ? '通过' : '失败', tone(run.status === 'passed'))}
+        ${badge(statusLabel(run.status), statusTone(run.status))}
       </header>
       <p class="db-empty">该批次没有用例记录。</p>`
     return
   }
   const failed = run.cases.filter(item => !item.passed)
   const failedReady = failed.every(item => capabilityOf(item.capability)?.available)
+  const latestSuite = state.retryMode === 'latest-suite'
+  // latest-suite 按失败用例当前入组的版本复跑；已移出回归集或已归档的用例会被跳过。
+  const skipped = latestSuite ? failed.filter(item => {
+    const row = state.cases.find(row => row.id === item.caseId)
+    return !row || row.archived || row.suiteRevision === null
+  }).length : 0
+  const retryReason = !failedReady ? '失败项所需能力当前不可用'
+    : skipped && skipped === failed.length ? '失败用例都已移出回归集或归档，没有可按当前回归集版本复跑的用例'
+      : latestSuite ? `按失败用例当前在回归集中的版本复跑${skipped ? `；${skipped} 条已移出回归集或归档，将被跳过` : ''}`
+        : '按原失败批次记录的版本复跑'
   const comparison = state.comparison?.runId === run.id ? state.comparison : null
   const earlier = runs.filter(row => row.id < run.id && row.cases.some(item => item.caseId === selected.caseId))
   const baselineId = earlier.some(row => row.id === state.compareBaseline) ? state.compareBaseline : null
@@ -533,13 +547,13 @@ function renderRuns() {
       <div class="db-page-title"><h2>RUN-${String(run.id).padStart(4, '0')} · ${escapeHtml(kindLabel(run.kind))}</h2>
         <p class="muted">${escapeHtml(environmentText(run.environment))}</p>
         <p class="muted">${formatTime(run.createdAt)}${run.sourceRunId ? ` · 来源批次 RUN-${String(run.sourceRunId).padStart(4, '0')}` : ''}</p></div>
-      ${badge(run.status === 'passed' ? '通过' : '失败', tone(run.status === 'passed'))}
+      ${badge(statusLabel(run.status), statusTone(run.status))}
     </header>
     ${run.cases.length > 1 ? `<div class="db-batch-items" aria-label="批次用例">${run.cases.map(item =>
       `<button type="button" class="btn" data-control-kind="button" data-action="run-item"
         data-id="${item.caseId}" aria-pressed="${item.caseId === state.selectedRunCase}">${escapeHtml(item.caseName)}
         v${item.version} · ${item.passed ? '通过' : '失败'}</button>`).join('')}</div>` : ''}
-    ${run.error ? `<p class="notice" data-tone="danger">${escapeHtml(run.error)}</p>` : ''}
+    ${run.error ? `<p class="notice" data-tone="${run.status === 'cancelled' ? 'warning' : 'danger'}">${escapeHtml(run.error)}</p>` : ''}
     <div class="db-page-title">
       <h3>${escapeHtml(selected.caseName)} · v${selected.version}</h3>
       <p class="muted">${escapeHtml(capabilityTitle(selected.capability))}</p>
@@ -558,12 +572,17 @@ function renderRuns() {
         data-id="${run.id}" data-case="${selected.caseId}" data-version="${selected.version}"
         ${state.busy || !state.runner?.configured || !capabilityOf(selected.capability)?.available ? 'disabled' : ''}>复跑当前版本</button>
       <button type="button" class="btn" data-control-kind="button" data-action="retry-failed"
-        data-id="${run.id}" title="${failedReady ? '按原失败批次记录的版本复跑' : '失败项所需能力当前不可用'}"${state.busy || !state.runner?.configured || !failed.length || !failedReady ? ' disabled' : ''}>仅重跑失败项</button>
+        data-id="${run.id}" title="${escapeHtml(retryReason)}"${state.busy || !state.runner?.configured || !failed.length || !failedReady || skipped === failed.length ? ' disabled' : ''}>仅重跑失败项</button>
+      ${failed.length ? `<select id="retry-mode" class="select" data-control-kind="input" aria-label="失败项复跑版本"${state.busy ? ' disabled' : ''}>
+        <option value="original"${latestSuite ? '' : ' selected'}>按原失败版本</option>
+        <option value="latest-suite"${latestSuite ? ' selected' : ''}>按当前回归集版本</option>
+      </select>` : ''}
       ${baselineSelect}
       <button type="button" class="btn" data-control-kind="button" data-action="compare"
         data-id="${run.id}" data-case="${selected.caseId}" data-baseline="${baselineId ?? ''}"
         ${state.busy || !hasEarlierRun ? 'disabled' : ''}>${baselineId ? '比较所选运行' : '与上次比较'}</button>
     </div>
+    ${failed.length ? `<p class="muted db-retry-hint">${escapeHtml(retryReason)}</p>` : ''}
     ${comparison ? comparisonBlock(comparison) : ''}
     <div aria-label="逐轮证据">${selected.rounds.map((round, index) => evidenceBlock(round, index, selected.passed)).join('')}</div>`
 }
@@ -688,13 +707,68 @@ function selectRun(run) {
   state.compareBaseline = null
 }
 
-async function showRun(path) {
-  const data = await request(path, { method: 'POST' })
-  selectRun(data.run)
+/** 把一次运行切到前台：载入详情、跳到运行记录页并提示结论。 */
+async function presentRun(run, note = '') {
+  selectRun(run)
   await refresh()
   showPanel('runs')
-  showNotice(`RUN-${String(data.run.id).padStart(4, '0')} 已完成：${data.run.status === 'passed' ? '通过' : '失败'}`,
-    data.run.status === 'passed' ? 'success' : 'danger')
+  showNotice(`RUN-${String(run.id).padStart(4, '0')} 已完成：${run.status === 'passed' ? '通过' : '失败'}${note}`,
+    run.status === 'passed' ? 'success' : 'danger')
+}
+
+async function showRun(path) {
+  await presentRun((await request(path, { method: 'POST' })).run)
+}
+
+let cancelRequested = false
+
+/** 回归集任务进行中：展示进度条、状态文字与取消按钮；结束后隐藏。 */
+function renderSuiteProgress(job) {
+  const progress = element('suite-progress')
+  progress.hidden = job.status !== 'running'
+  if (job.status !== 'running') return
+  const track = progress.querySelector('.db-progress')
+  track.setAttribute('aria-valuemax', String(job.total))
+  track.setAttribute('aria-valuenow', String(job.completed))
+  element('suite-progress-bar').style.width = `${Math.round(job.completed / job.total * 100)}%`
+  const text = `正在运行回归集：${job.completed} / ${job.total}` +
+    (job.currentCaseName ? ` · 当前：${job.currentCaseName}` : '') +
+    (cancelRequested ? ' · 已请求取消，当前用例执行完后停止' : '')
+  if (element('suite-progress-text').textContent !== text) element('suite-progress-text').textContent = text
+  const cancel = element('cancel-suite')
+  cancel.disabled = cancelRequested
+  cancel.textContent = cancelRequested ? '正在取消…' : '取消运行'
+}
+
+/** 回归集优先走异步任务：创建后每秒轮询进度，可中途取消；旧后端没有任务接口时回退到同步接口。 */
+async function runSuite() {
+  let job
+  try {
+    ({ job } = await request('/suite/jobs', { method: 'POST' }))
+  } catch (error) {
+    // 已有任务在运行时接回它的进度与取消（例如刷新页面后再点运行）；旧后端没有任务接口时回退到同步接口。
+    if (error.status === 409 && error.data?.job) job = error.data.job
+    else if (error.status === 404) return showRun('/suite/run')
+    else throw error
+  }
+  cancelRequested = false
+  try {
+    for (;;) {
+      state.suiteJob = job
+      renderSuiteProgress(job)
+      if (job.status !== 'running') break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      job = (await request(`/suite/jobs/${job.jobId}`)).job
+    }
+  } finally {
+    renderSuiteProgress({ status: 'completed' })
+  }
+  if (job.status === 'completed') return presentRun(job.run)
+  await refresh()
+  if (job.status === 'failed') throw new Error(job.error || '回归集任务执行失败。')
+  showNotice(job.run
+    ? `已取消运行回归集：已执行 ${job.completed} / ${job.total} 条，结果记为 RUN-${String(job.run.id).padStart(4, '0')}。`
+    : `已取消运行回归集：已执行 ${job.completed} / ${job.total} 条，没有生成运行记录。`, 'warning')
 }
 
 function readEditorFields() {
@@ -846,7 +920,7 @@ document.addEventListener('click', event => {
       })
       break
     case 'run-suite':
-      perform('正在运行回归集…', () => showRun('/suite/run'))
+      perform('正在运行回归集…', runSuite)
       break
     case 'choose-run':
       perform('正在读取逐轮证据…', () => readRun(Number(id)))
@@ -862,7 +936,11 @@ document.addEventListener('click', event => {
         () => showRun(`/cases/${control.dataset.case}/versions/${control.dataset.version}/run`))
       break
     case 'retry-failed':
-      perform('正在复跑该批次的失败项…', () => showRun(`/runs/${id}/retry-failed`))
+      perform('正在复跑该批次的失败项…', async () => {
+        const data = await request(`/runs/${id}/retry-failed`, { method: 'POST', body: { mode: state.retryMode } })
+        await presentRun(data.run, data.skippedCaseIds?.length
+          ? `，跳过 ${data.skippedCaseIds.length} 条已移出回归集或归档的用例` : '')
+      })
       break
     case 'compare':
       perform('正在读取同一用例的上一次运行…', async () => {
@@ -903,9 +981,27 @@ element('case-editor').addEventListener('input', event => {
   if (event.target.matches('[data-field="candidates"]')) updateCandidateHint(event.target.closest('[data-round]'))
 })
 document.addEventListener('change', event => {
+  if (event.target.id === 'retry-mode') {
+    state.retryMode = event.target.value
+    renderRuns()
+    element('retry-mode')?.focus()
+    return
+  }
   if (event.target.id !== 'compare-baseline') return
   state.compareBaseline = event.target.value ? Number(event.target.value) : null
   renderRuns()
+})
+// 取消运行只在任务进行中可用，不受 busy 状态限制，所以单独监听而不走全局的 data-action 分发。
+element('cancel-suite').addEventListener('click', () => {
+  const button = element('cancel-suite')
+  button.disabled = true
+  request(`/suite/jobs/${state.suiteJob.jobId}/cancel`, { method: 'POST' }).then(data => {
+    cancelRequested = true
+    renderSuiteProgress(data.job)
+  }, error => {
+    button.disabled = false
+    showNotice(`取消失败：${error.message}`, 'danger')
+  })
 })
 window.addEventListener('beforeunload', event => {
   if (!isEditorDirty()) return

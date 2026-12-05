@@ -543,7 +543,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
           aria-label={groupLabel}
           data-testid={testId}
           options={[
-            { label: '全景', value: 'overview' },
+            { label: '总览', value: 'overview' },
             { label: '详情', value: 'detail' },
           ]}
           onChange={v => setLightingZone(v as SeedthreeLightingZone)}
@@ -554,6 +554,8 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
 
   const bgMode = env.background.mode
   const bgDisabled = !env.background.enabled
+  // 自定义外观模式直接取基础背景与灯光，深浅主题覆盖不参与取值。
+  const overridesDisabled = env.appearance.mode === 'custom'
 
   return (
     <div
@@ -655,6 +657,11 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
               />
             </div>
           </div>
+          {overridesDisabled && (
+            <p className="st3-hint st3-env-hint">
+              当前为「自定义」外观模式，直接使用基础背景与灯光参数，以下深/浅主题覆盖不生效。
+            </p>
+          )}
           {(['dark', 'light'] as const).map(theme => (
             <div
               className="st3-env-row"
@@ -666,6 +673,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
                 <ColorPicker
                   value={env.appearance[theme].background?.color ?? env.background.color}
                   disabledAlpha
+                  disabled={overridesDisabled}
                   aria-label={theme === 'dark' ? '深色背景覆盖' : '浅色背景覆盖'}
                   allowClear={env.appearance[theme].background?.color !== undefined}
                   onClear={() => {
@@ -688,7 +696,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
             </div>
           ))}
           <AppearanceOverrides config={env} zone={lightingZone} onZoneChange={setLightingZone}
-            onChange={appearance => onPatch({ appearance })} />
+            disabled={overridesDisabled} onChange={appearance => onPatch({ appearance })} />
         </EnvCard>
         {/* 背景（Canvas 颜色与 DOM 渐变/暗角同源；mode 是唯一选择器） */}
         <EnvCard
@@ -963,7 +971,7 @@ export const EnvPanel = forwardRef<SeedthreePanelFocusHandle, EnvPanelProps>(fun
         {/* 环境光底座（按视口档取值；可与半球光同开） */}
         <EnvCard
           title="环境光底座"
-          hint="环境光底座（可与半球光同时开启）；全景 / 详情两档分别取值"
+          hint="环境光底座（可与半球光同时开启）；总览 / 详情两档分别取值"
           enabled={zoneLighting.ambient.enabled}
           toggleLabel="底座开关"
           onToggle={v => patchAmbient({ enabled: v })}

@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import * as core from 'dsh-tunnel-view'
 import * as assets from 'dsh-tunnel-view/assets'
@@ -609,4 +610,88 @@ test('地形通过插件管理 bootstrap 启停并提供配置详情，停用后
   await change('terrain', 'enable')
   assert.equal(row(await list(), 'terrain').status, 'running')
   assert.equal((await request('/twin/api/terrain')).status, 200)
+})
+
+// 极简 DOM 桩：记录文本、子节点与事件监听，子元素按选择器惰性生成。
+function stub(overrides) {
+  const listeners = new Map(), found = new Map()
+  return Object.assign({
+    children: [], dataset: {}, hidden: false, disabled: false, text: '',
+    get textContent() { return this.text + this.children.map(child => typeof child === 'string' ? child : child.textContent).join('') },
+    set textContent(value) { this.text = String(value); this.children = [] },
+    append(...nodes) { for (const node of nodes) { if (typeof node === 'object') node.parent = this; this.children.push(node) } },
+    replaceChildren(...nodes) { this.text = ''; this.children = []; this.append(...nodes) },
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this) },
+    setAttribute(name, value) { this[name] = String(value) },
+    getAttribute(name) { return this[name] ?? null },
+    toggleAttribute(name, force) { this[name] = force ?? !this[name] },
+    querySelector(selector) { if (!found.has(selector)) found.set(selector, stub()); return found.get(selector) },
+    querySelectorAll: () => [], contains: () => false, focus() {},
+    addEventListener(type, handler) { listeners.set(type, handler) },
+    fire(type, event = {}) { return listeners.get(type)?.({ preventDefault() {}, ...event }) },
+  }, overrides)
+}
+
+test('停用时业务配置面板有未保存草稿则暂留并给出放弃入口，无草稿照常卸载，恢复运行后撤下横幅', async () => {
+  const labels = { running: '运行中', disabled: '已停用' }
+  const running = { id: 'sample', name: '示例插件', status: 'running', action: 'disable', blockedBy: null, ephemeralChange: false,
+    entry: 'src/sample.ts', summary: '示例', profileConfigSpecs: { fields: [], description: '' },
+    runtimeConfig: { profileSource: 'fiber', profileValues: {}, values: {}, panelModuleUrl: '/twin/sample/assets/config-panel.js' },
+    diagnostics: { events: [], canClear: false } }
+  const stopped = { ...running, status: 'disabled', action: 'enable', runtimeConfig: { ...running.runtimeConfig, panelModuleUrl: undefined } }
+  let detail = running, dirty = false, disposed = 0
+  const imported = []
+  const elements = new Map()
+  const byId = id => { if (!elements.has(id)) elements.set(id, stub()); return elements.get(id) }
+  const tabs = ['topology', 'config', 'diagnostics', 'architecture'].map(tab =>
+    Object.assign(stub(), { dataset: { tab }, getAttribute: name => name === 'aria-controls' ? 'panel-' + tab : null }))
+  byId('plugin-detail-tabs').querySelectorAll = () => tabs
+  byId('plugin-graph-template').content = { firstElementChild: { cloneNode: () => stub() } }
+  const source = (await readFile(new URL('../web/plugin-manager-detail.js', import.meta.url), 'utf8'))
+    .replace(/^export /gm, '').replace('import(url.href)', 'importConfig(url.href)')
+  const { createPluginDetail } = runInNewContext(source + '\n;({ createPluginDetail })', {
+    document: { getElementById: byId, createElement: () => stub(), body: stub({ classList: { toggle() {} } }) },
+    location: { origin: 'http://localhost', search: '?plugin=sample&tab=config' }, history: { state: null },
+    URL, URLSearchParams, AbortController,
+    importConfig: async url => {
+      imported.push(url)
+      return { mountPluginConfigPanel: async () => ({ hasUnsavedChanges: () => dirty, dispose: () => { disposed++ } }) }
+    },
+  })
+  const view = createPluginDetail({ request: async () => detail, api, labels, impactText: () => '', change() {}, busy: () => false, navigate() {} })
+  const note = byId('plugin-config-note'), host = byId('plugin-config-panel')
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)) }
+  view.show({ id: 'sample', tab: 'config', large: false, search: '?plugin=sample&tab=config' })
+  await settle()
+  const unavailable = '插件已停用，业务配置面板不可用。启用后可加载插件提供的业务配置面板。'
+  assert.equal(note.textContent, '')
+  // 没有未保存草稿：停用后立即卸载面板并显示停用提示，与原先一致。
+  detail = stopped
+  await view.refresh()
+  assert.deepEqual([note.textContent, host.children.length, disposed], [unavailable, 0, 1])
+  // 有未保存草稿：面板暂留并显示警示横幅与放弃按钮，重复轮询不重建按钮。
+  detail = running
+  await view.refresh()
+  await settle()
+  const panel = host.children[0]
+  dirty = true
+  detail = stopped
+  await view.refresh()
+  const [text, discard] = note.children
+  assert.deepEqual([text, discard.textContent, discard.dataset.discardDraft, host.children[0] === panel, view.hasUnsavedConfig()],
+    ['插件已停用，当前表单存在未保存草稿已暂留，请复制/备份参数后点击「放弃草稿并收起面板」。', '放弃草稿并收起面板', '', true, true])
+  await view.refresh()
+  assert.equal(note.children[1], discard)
+  // 插件恢复运行后撤下横幅，原面板保持挂载。
+  detail = running
+  await view.refresh()
+  const moduleUrl = 'http://localhost/twin/sample/assets/config-panel.js'
+  assert.deepEqual([note.textContent, host.children[0] === panel], ['', true])
+  assert.deepEqual(imported, [moduleUrl, moduleUrl])
+  // 再次停用后放弃草稿：卸载面板并回到正常停用态。
+  dirty = true
+  detail = stopped
+  await view.refresh()
+  await note.children[1].fire('click')
+  assert.deepEqual([note.textContent, host.children.length, view.hasUnsavedConfig(), disposed], [unavailable, 0, false, 2])
 })

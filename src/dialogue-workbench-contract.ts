@@ -233,14 +233,38 @@ export interface DialogueRunEnvironment {
 export interface DialogueRun {
   id: number
   kind: DialogueRunKind
-  status: 'passed' | 'failed'
+  /** cancelled 只来自被中途取消的回归集任务：已执行用例的结果照常保留，未执行的部分记在 error 里。 */
+  status: 'passed' | 'failed' | 'cancelled'
   createdAt: string
   finishedAt: string
   environment: DialogueRunEnvironment
   cases: DialogueCaseResult[]
   /** 失败项复跑时指向来源批次。 */
   sourceRunId?: number
+  /** 运行没有完整执行时的说明。 */
   error?: string
+}
+
+/** 回归集异步任务的进度快照。任务只保存在内存里，插件停用时即中止并丢弃。 */
+export interface DialogueSuiteJob {
+  jobId: string
+  status: 'running' | 'completed' | 'cancelled' | 'failed'
+  total: number
+  /** 已执行完的用例数，等于 passed 与 failed 之和。 */
+  completed: number
+  passed: number
+  failed: number
+  /** 正在执行的用例；两条用例之间为 null。 */
+  currentCaseId: number | null
+  currentCaseName: string | null
+  startedAt: string
+  finishedAt: string | null
+  /** 落盘的运行记录编号；没有生成运行记录时为 null。 */
+  runId: number | null
+  /** 终态附带的运行记录；运行中为 null。 */
+  run: DialogueRun | null
+  /** 任务失败的原因；其余情况为 null。 */
+  error: string | null
 }
 
 /** 工作台对外发布的只读服务；路由与页面由插件自己登记。 */

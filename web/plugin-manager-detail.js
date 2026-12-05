@@ -123,6 +123,8 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
   let graphMarkup
   let nodes = new Map()
   let edges = []
+  // 停用后暂留草稿的横幅正在显示：轮询重复渲染时不重建，插件恢复运行后撤下。
+  let draftRetained = false
 
   function readLocation() {
     const params = new URLSearchParams(location.search)
@@ -218,11 +220,16 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     dispose(previous.cleanup)
   }
 
+  function setConfigNote(text) {
+    draftRetained = false
+    configNote.textContent = text
+  }
+
   async function mountConfig(plugin, path) {
     const panel = { path, host: newElement('div'), controller: new AbortController() }
     configPanel = panel
     configHost.replaceChildren(panel.host)
-    configNote.textContent = '正在加载业务配置…'
+    setConfigNote('正在加载业务配置…')
     try {
       const url = new URL(path, location.origin)
       if (url.origin !== location.origin || url.pathname + url.search !== path) throw new Error('配置模块须使用同源路径。')
@@ -237,13 +244,29 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
         return
       }
       panel.cleanup = cleanup
-      configNote.textContent = ''
+      setConfigNote('')
     } catch (error) {
       if (configPanel === panel) {
         panel.host.replaceChildren()
-        configNote.textContent = `业务配置加载失败。${error.message}`
+        setConfigNote(`业务配置加载失败。${error.message}`)
       }
     }
+  }
+
+  // 停用时面板里还有未保存草稿：保留表单供复制/备份，并给出放弃入口，不再立即卸载。
+  function retainDraft(plugin) {
+    if (draftRetained) return
+    draftRetained = true
+    const discard = newElement('button', '放弃草稿并收起面板')
+    discard.type = 'button'
+    discard.className = 'btn'
+    discard.dataset.discardDraft = ''
+    discard.addEventListener('click', () => {
+      unmountConfig()
+      if (session.detail) renderConfig(session.detail)
+    })
+    configNote.replaceChildren(
+      `插件${labels[plugin.status]}，当前表单存在未保存草稿已暂留，请复制/备份参数后点击「放弃草稿并收起面板」。`, discard)
   }
 
   function renderConfig(plugin) {
@@ -255,24 +278,32 @@ export function createPluginDetail({ request, api, labels, impactText, change, b
     const running = plugin.status === 'running'
     enable.hidden = running
     const path = running && plugin.runtimeConfig.panelModuleUrl
-    const hasModule = Boolean(path)
+    const retained = !running && hasUnsavedConfig()
+    const hasModule = Boolean(path || retained)
     if (session.hasConfigModule !== hasModule) {
       session.hasConfigModule = hasModule
       profileDisclosure.open = !hasModule
     }
     configHeading.hidden = hasModule
     configCard.toggleAttribute('data-module', hasModule)
-    if (path && configPanel?.path === path) return
+    if (path && configPanel?.path === path) {
+      if (draftRetained) setConfigNote('')
+      return
+    }
+    if (retained) {
+      retainDraft(plugin)
+      return
+    }
     unmountConfig()
     if (path) {
       void mountConfig(plugin, path)
     } else if (running) {
-      configNote.textContent = '当前未注册业务配置面板。'
+      setConfigNote('当前未注册业务配置面板。')
     } else {
       const reason = plugin.blockedBy || (plugin.action === 'enable'
         ? '启用后可加载插件提供的业务配置面板。'
         : '该插件已经装配，请在调试与故障诊断中查看原因。')
-      configNote.textContent = `插件${labels[plugin.status]}，业务配置面板不可用。${reason}`
+      setConfigNote(`插件${labels[plugin.status]}，业务配置面板不可用。${reason}`)
     }
   }
 

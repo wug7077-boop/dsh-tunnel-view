@@ -109,6 +109,28 @@ function savedPreset(catalog: VegetationCatalog, id: unknown) {
   return preset
 }
 
+/** 导入只做安全增量：先逐条复用编辑校验（任一非法整批拒绝），重名追加「（导入）」后缀，仍重名跳过，绝不覆写已有预设。 */
+function importPresets(catalog: VegetationCatalog, input: Record<string, unknown>) {
+  if (input.kind !== 'dsh.vegetation-config-export' || input.version !== 1 || !Array.isArray(input.vegetationPresets) || !input.vegetationPresets.length)
+    bad('需要「导出已保存配置」生成的、含预设清单的 JSON 文件。')
+  const entries = input.vegetationPresets.map(asRecord), values = entries.map(editValues)
+  const taken = (name: string) => catalog.presets.some((p) => p.name === name)
+  const imported: { id: string; name: string; originalName: string }[] = []
+  const skipped: { name: string; reason: string }[] = []
+  values.forEach((value, index) => {
+    const originalName = value.name
+    let name = originalName
+    if (taken(name)) {
+      name = originalName.slice(0, 176) + '（导入）'
+      if (taken(name)) return skipped.push({ name: originalName, reason: '同名预设已存在' })
+    }
+    const id = randomUUID()
+    catalog.presets.push({ ...value, name, id, isBuiltin: false, createdAt: new Date().toISOString() })
+    imported.push({ id, name, originalName })
+  })
+  return { imported, skipped }
+}
+
 type BindingInventory = { assetSource: VegetationAssetSource; models?: PublishedModel[] }
 
 function bindingTarget(input: Record<string, unknown>) {
@@ -307,6 +329,25 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
       )
     })
   )
+  ctx.effect(() =>
+    registerProtectedHandler(ctx, adminPath + '/import', async (req, res) => {
+      res.setHeader('cache-control', 'no-store')
+      res.setHeader('content-type', 'application/json; charset=utf-8')
+      try {
+        if (req.method !== 'POST') {
+          res.setHeader('allow', 'POST')
+          throw new HttpDomainError(405, '不支持的请求方法。')
+        }
+        const input = await readInput(req, 8 * 1024 * 1024)
+        let summary!: { imported: unknown[]; skipped: unknown[] }
+        const result = await store.edit(input.expectRevision, (catalog) => void (summary = importPresets(catalog, input)))
+        res.end(JSON.stringify({ ...result, imported: summary.imported, skipped: summary.skipped }))
+      } catch (error) {
+        res.statusCode = error instanceof HttpDomainError ? error.status : 500
+        res.end(JSON.stringify({ message: error instanceof HttpDomainError ? error.message : '植被配置导入失败。' }))
+      }
+    })
+  )
   const formal = () => ctx.get(formalContainerDirectoryService, false)
   const requireDirectory = () => formal() ?? fail(503, '正式容器目录离线。')
   function fail(status: number, message: string): never { throw new HttpDomainError(status, message) }
@@ -428,7 +469,7 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
     }
     if (method === 'GET') {
       if (area === 'instances' && id && action === 'meshes' && parts.length === 3) {
-        const { revision, catalog, activeDigests } = await store.readBindingDirectory(id)
+        const { revision, catalog, activeDigests, bindingHolders } = await store.readBindingDirectory(id)
         const ids = url.searchParams.getAll('containerId')
         if (ids.length > 1 || ids[0] === '') bad('需要唯一的容器标识。')
         let digests: Map<string, string> | undefined
@@ -448,7 +489,10 @@ export function registerVegetationManagement(ctx: Context, store: Store) {
           .map(m => ({ ...m, meshes: m.meshes.filter(mesh => mesh.presetId !== null) })).filter(m => m.meshes.length)
         const models = adminModels({ ...catalog, models: catalog.models.filter(visible) }, live.filter(visible)).map(model => {
           const boundDigest = activeDigests.get(vegetationModelKey(model))
-          return { ...model, bindingConflict: boundDigest !== undefined && boundDigest !== model.sha256 }
+          const bindingConflict = boundDigest !== undefined && boundDigest !== model.sha256
+          // 冲突时列出（含其他实例在内的）旧摘要绑定持有者，便于前端一键切换清理。
+          return { ...model, bindingConflict,
+            ...(bindingConflict ? { conflictInstances: bindingHolders.get(vegetationModelKey(model)) ?? [] } : {}) }
         })
         return { revision, models, staleBindings }
       }

@@ -14,8 +14,11 @@ const defaultTransform = { upAxis: 'y', forwardAxis: 'z', scale: 1, offset: [0, 
 const assetUrl = (id: number) => terrainApiPath + '/assets/' + id
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 const missingModel = () => new HttpDomainError(404, '地形模型不存在。')
+const missingVersion = () => new HttpDomainError(404, '地形版本不存在。')
+const currentVersion = () => new HttpDomainError(409, '当前发布版本不能删除，请先切换当前版本，或删除整个地形模型。')
 const modelBusy = () => new HttpDomainError(409, '地形模型正在处理引用或删除请求，请稍后重试。')
 const conflict = () => new HttpDomainError(409, '地形记录已变更，请刷新后重试。')
+const missingObject = (error: unknown) => ['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')
 
 // A disconnected DB session or an old timestamp does not prove that an external writer has stopped.
 const processNamespace = Promise.all([readFile('/proc/sys/kernel/random/boot_id', 'utf8'), readlink('/proc/self/ns/pid')])
@@ -340,7 +343,7 @@ export class TerrainStore {
     try {
       return { stream: await this.storage.objects.get(String(row.object_key)), size: Number(row.file_size), sha256: String(row.sha256) }
     } catch (error) {
-      if (['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')) throw new HttpDomainError(404, '地形文件缺失。')
+      if (missingObject(error)) throw new HttpDomainError(404, '地形文件缺失。')
       throw error
     }
   }
@@ -355,6 +358,39 @@ export class TerrainStore {
       if (!saved) throw conflict()
       return model(saved)
     })
+  }
+
+  /** 待删除的历史版本须属于该模型、已上传且不是当前版本，模型修订与读取时一致。 */
+  private async deletableVersion(q: Query, id: number, versionId: number, expected: number, lock = '') {
+    const row = await this.liveModel(q, id, lock)
+    if (Number(row.revision) !== expected) throw conflict()
+    const [target] = await q(`SELECT object_key FROM ${this.versions} WHERE id = ? AND model_id = ? AND sha256 IS NOT NULL`, [versionId, id])
+    if (!target) throw missingVersion()
+    if (Number(row.current_version_id) === versionId) throw currentVersion()
+    return String(target.object_key)
+  }
+
+  /** 引用守卫与删除提交同在模型占用内完成；记录提交后才清理对象，清理失败不回滚删除。 */
+  async deleteVersion(id: number, versionId: number, expected: unknown, checkReferences?: () => Promise<void>) {
+    const rev = revision(expected)
+    await this.storage.transaction(q => this.deletableVersion(q, id, versionId, rev), true)
+    const token = await this.claimToken()
+    await this.acquireClaim(id, token)
+    let objectKey: string
+    try {
+      await checkReferences?.()
+      objectKey = await this.storage.transaction(async q => {
+        const key = await this.deletableVersion(q, id, versionId, rev, ' FOR UPDATE')
+        await q(`DELETE FROM ${this.versions} WHERE id = ?`, [versionId])
+        await q(`UPDATE ${this.models} SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [id])
+        return key
+      })
+    } finally { await this.releaseClaim(id, token) }
+    let objectRemoved = true
+    try { await this.storage.objects.remove(objectKey) }
+    // 孤立文件缺失视为清理完成；其余失败由调用方记录，删除本身已经提交。
+    catch (error) { objectRemoved = missingObject(error) }
+    return { objectKey, objectRemoved }
   }
 
   private async instanceParams(q: Query, input: Record<string, unknown>) {

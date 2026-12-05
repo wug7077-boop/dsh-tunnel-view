@@ -15,7 +15,8 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   let snapshot = { models: [], versions: [], instances: [], bindings: [], containers: [], orphans: [] }
   let busy = false
   let upload = null
-  const dirtyInstances = new Set()
+  // 脏实例的未保存草稿：baseRevision 记录入稿时的服务器修订，values 在重绘前从表单快照。
+  const dirtyInstances = new Map()
   const meshName = entry => typeof entry === 'string' ? entry : String(entry?.name ?? '')
   const modelMeshes = modelId => {
     const model = (snapshot.models || []).find(row => String(row.id) === String(modelId))
@@ -45,7 +46,6 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
   }
   const request = (path, options) => requestTerrain(path, active, options)
   const render = () => {
-    dirtyInstances.clear()
     const models = snapshot.models || []
     const versions = snapshot.versions || []
     const bindings = snapshot.bindings || []
@@ -56,13 +56,16 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       const refInstances = (snapshot.instances || []).filter(item => item.modelId === model.id)
       const rows = versions.filter(version => version.modelId === model.id).map(version => {
         const meshCount = Array.isArray(version.meshes) ? version.meshes.length : 0
-        const switchButton = version.sha256 && version.id !== model.currentVersionId
-          ? `<button type="button" class="terrain-secondary" data-switch="${escape(version.id)}"
-               data-model="${escape(model.id)}">设为当前版本</button>`
-          : ''
+        const published = Boolean(version.sha256) && version.id !== model.currentVersionId
+        const actions = published ? `<div class="terrain-version-actions">
+          <button type="button" class="terrain-secondary" data-switch="${escape(version.id)}"
+            data-model="${escape(model.id)}">设为当前版本</button>
+          <button type="button" class="terrain-danger" data-remove-version="${escape(version.id)}"
+            data-model="${escape(model.id)}">删除版本</button>
+        </div>` : ''
         return `<div class="terrain-version">
           <span>${escape(version.version)} · ${bytes(version.fileSize)} · ${meshCount} 个网格 · ${escape(version.sha256 || '待上传')}</span>
-          ${switchButton}
+          ${actions}
         </div>`
       }).join('')
       const meshPreview = currentMeshes.length
@@ -110,10 +113,19 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       ].map(([key, label]) => `<label>${label}（m）
         <input type="number" step="any" name="${key}" value="${escape(bend[key])}" required>
       </label>`).join('')
+      const draft = dirtyInstances.get(item.id)
+      const conflict = draft && draft.baseRevision !== item.revision
+        ? `<div class="terrain-conflict" role="status">
+          <span>服务器上的此实例已更新（当前修订 ${escape(item.revision)}，草稿基于修订 ${escape(draft.baseRevision)}），直接保存会被拒绝。</span>
+          <button type="button" class="terrain-secondary" data-discard-draft="${escape(item.id)}">放弃草稿载入服务端最新</button>
+        </div>`
+        : ''
       return `<form class="terrain-card" data-instance="${escape(item.id)}">
-        <div class="terrain-section-heading">
+        <div class="terrain-section-heading terrain-instance-heading">
           <label>实例名称<input name="name" required maxlength="255" value="${escape(item.name)}"></label>
+          <span class="terrain-draft-note" data-draft-note${draft ? '' : ' hidden'}>有未保存修改</span>
         </div>
+        ${conflict}
         ${refHtml}
         <div class="terrain-grid">
           <label>地形模型<select name="modelId"><option value="">未选择</option>${options}</select></label>
@@ -150,14 +162,47 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     </section>`
   }
   let generation = 0
+  const instanceForms = () => [...content.querySelectorAll('form[data-instance]')]
+  const formValues = form => Object.fromEntries([...form.querySelectorAll('[name]')].map(field =>
+    [field.name, field.type === 'checkbox' ? field.checked : field.value]))
+  const applyFormValues = (form, values) => {
+    for (const field of form.querySelectorAll('[name]')) {
+      if (!Object.hasOwn(values, field.name)) continue
+      if (field.type === 'checkbox') field.checked = values[field.name]
+      else field.value = values[field.name]
+    }
+  }
+  // 重绘只写入服务器值；草稿输入、网格候选与弯曲态在此回填，其余实例的草稿不因重绘丢失。
+  const restoreDrafts = () => {
+    for (const form of instanceForms()) {
+      const draft = dirtyInstances.get(form.dataset.instance)
+      if (!draft?.values) continue
+      applyFormValues(form, draft.values)
+      syncInstanceForm(form)
+    }
+  }
   const refresh = async () => {
     const current = ++generation
     try {
       const data = await request(api)
       if (current !== generation || active.aborted) return false
+      if (dirtyInstances.size) {
+        for (const form of instanceForms()) {
+          const draft = dirtyInstances.get(form.dataset.instance)
+          if (draft) draft.values = formValues(form)
+        }
+      }
       snapshot = data
       render()
-      return true
+      if (dirtyInstances.size) restoreDrafts()
+      const dropped = []
+      for (const [id, draft] of dirtyInstances) {
+        if (!(snapshot.instances || []).some(row => row.id === id)) {
+          dirtyInstances.delete(id)
+          dropped.push(draft.values?.name || id)
+        }
+      }
+      return { dropped }
     } catch (error) {
       if (current !== generation || active.aborted) return false
       throw error
@@ -230,19 +275,22 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
         await send(api + '/instances', 'POST', { name: fields.get('name') })
         announce('地形实例已创建。')
       } else if (form.hasAttribute('data-instance')) {
+        // 草稿基于入稿时的修订保存：服务器上已有更新时由修订校验拒绝，不覆盖别人的修改。
         const old = snapshot.instances.find(row => row.id === form.dataset.instance)
+        const expectRevision = dirtyInstances.get(old.id)?.baseRevision ?? old.revision
         const bend = { enabled: fields.has('bendEnabled') }
         for (const key of ['bendStart', 'radius', 'fadeStart', 'fadeEnd']) {
           bend[key] = Number(fields.get(key))
         }
         await send(`${api}/instances/${old.id}`, 'PUT', {
-          expectRevision: old.revision, name: fields.get('name'),
+          expectRevision, name: fields.get('name'),
           modelId: fields.get('modelId') ? Number(fields.get('modelId')) : null,
           meshPattern: fields.get('meshPattern'),
           position: parseVector(fields.get('position')),
           rotation: parseVector(fields.get('rotation')),
           bend,
         })
+        dirtyInstances.delete(old.id)
         announce('地形实例已保存。')
         broadcast()
       }
@@ -254,38 +302,52 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       upload = null
     }
   }, { signal: active })
+  const syncInstanceForm = form => {
+    const list = form.querySelector('datalist')
+    if (list) {
+      const meshes = modelMeshes(form.querySelector('[name="modelId"]')?.value)
+      list.innerHTML = meshes.map(name => `<option value="${escape(name)}"></option>`).join('')
+    }
+    const enabled = form.querySelector('[name="bendEnabled"]')?.checked
+    form.querySelector('.terrain-bend')?.classList.toggle('is-inactive', !enabled)
+    const note = form.querySelector('[data-bend-note]')
+    if (note) note.hidden = enabled
+  }
   const markInstanceDirty = event => {
     const form = event.target.closest('form[data-instance]')
     if (!form) return
-    dirtyInstances.add(form.dataset.instance)
-    if (event.target.name === 'modelId') {
-      const list = form.querySelector('datalist')
-      if (list) {
-        const meshes = modelMeshes(event.target.value)
-        list.innerHTML = meshes.map(name => `<option value="${escape(name)}"></option>`).join('')
-      }
-    } else if (event.target.name === 'bendEnabled') {
-      const enabled = event.target.checked
-      form.querySelector('.terrain-bend')?.classList.toggle('is-inactive', !enabled)
-      const note = form.querySelector('[data-bend-note]')
-      if (note) note.hidden = enabled
+    if (!dirtyInstances.has(form.dataset.instance)) {
+      dirtyInstances.set(form.dataset.instance, {
+        baseRevision: snapshot.instances.find(row => row.id === form.dataset.instance)?.revision,
+      })
     }
+    const note = form.querySelector('[data-draft-note]')
+    if (note) note.hidden = false
+    if (event.target.name === 'modelId' || event.target.name === 'bendEnabled') syncInstanceForm(form)
   }
   container.addEventListener('input', markInstanceDirty, { signal: active })
   container.addEventListener('change', markInstanceDirty, { signal: active })
   container.addEventListener('click', async event => {
-    const button = event.target.closest('button[data-cancel-upload], button[data-delete], button[data-switch], button[data-refresh], button[data-copy], button[data-remove], button[data-clean]')
+    const button = event.target.closest('button[data-cancel-upload], button[data-delete], button[data-switch], button[data-refresh], button[data-copy], button[data-remove], button[data-clean], button[data-remove-version], button[data-discard-draft]')
     if (!button) return
     if (button.hasAttribute('data-cancel-upload')) {
       upload?.abort()
       return
     }
     if (busy) return
+    if (button.hasAttribute('data-discard-draft')) {
+      dirtyInstances.delete(button.dataset.discardDraft)
+      render()
+      restoreDrafts()
+      announce('已放弃草稿，已载入服务器当前内容。')
+      return
+    }
     if (button.hasAttribute('data-refresh')) {
-      if (dirtyInstances.size && typeof confirm === 'function' && !confirm('当前地形实例有未保存修改，刷新将丢弃草稿，是否继续？')) return
       busy = true
       try {
-        if (await refresh()) announce('')
+        const result = await refresh()
+        if (result) announce(result.dropped.length
+          ? `实例「${result.dropped.join('、')}」已在服务器上删除，其未保存修改已丢弃。` : '')
       } catch (error) {
         if (!active.aborted) announce(`刷新失败。${error.message}`, true)
       } finally {
@@ -295,8 +357,10 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
     }
     const instance = snapshot.instances.find(row => row.id === (button.dataset.copy || button.dataset.remove))
     const model = snapshot.models.find(row => String(row.id) === (button.dataset.delete || button.dataset.model))
+    const version = snapshot.versions.find(row => String(row.id) === button.dataset.removeVersion)
     if (button.dataset.delete && !confirm(`删除地形模型「${model.name}」及其版本？`)) return
     if (button.dataset.remove && !confirm(`删除实例「${instance.name}」？`)) return
+    if (button.dataset.removeVersion && !confirm(`删除地形模型「${model.name}」的历史版本「${version.version}」？删除后不可恢复。`)) return
     if (button.dataset.switch && model) {
       const refs = (snapshot.instances || []).filter(row => row.modelId === model.id)
       if (refs.length && !confirm(`切换模型「${model.name}」的当前版本会影响以下地形实例及关联植被绑定：${refs.map(row => row.name).join('、')}。确认切换？`)) {
@@ -319,6 +383,9 @@ export function mountPluginConfigPanel(container, { signal } = {}) {
       } else if (button.dataset.delete) {
         await send(`${api}/models/${model.id}`, 'DELETE', { expectRevision: model.revision })
         announce('地形模型已删除。')
+      } else if (button.dataset.removeVersion) {
+        await send(`${api}/models/${model.id}/versions/${version.id}`, 'DELETE', { expectRevision: model.revision })
+        announce('地形版本已删除。')
       } else {
         await send(`${api}/models/${model.id}/current-version`, 'PUT', {
           versionId: Number(button.dataset.switch), expectRevision: model.revision,

@@ -92,6 +92,9 @@ export async function apply(ctx: Context, config?: Config): Promise<void> {
       async hasReferences(modelId) {
         return await service.hasTerrainBindings(modelId) ? '地形模型仍有植被绑定，请先解除绑定。' : null
       },
+      async hasVersionReferences(modelId, versionId) {
+        return await service.hasTerrainVersionBindings(modelId, versionId) ? '地形版本仍有植被绑定，请先解除绑定。' : null
+      },
     }))
   }).await()
   ctx.effect(() => registerProtectedResource(ctx, vegetationPath, async request => {
