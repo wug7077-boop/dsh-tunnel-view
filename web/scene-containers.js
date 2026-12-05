@@ -8,7 +8,6 @@ const spaceChoice = get('container-space')
 const previewSlot = get('preview-slot')
 const originalChoice = get('container-space-original')
 const hit = get('container-hit')
-const hitList = get('container-hit-list')
 const hitSummary = get('container-hit-summary')
 const hitIssues = get('container-hit-issues')
 const rules = {
@@ -16,7 +15,6 @@ const rules = {
   excludePlacementIds: get('container-exclude-placements'), includeModelIds: get('container-include-models'),
   includePlacementIds: get('container-include-placements'),
 }
-const sources = { space: '空间命中', included: '追加', mixed: '空间命中与追加' }
 const formalRoute = 'formal-scene/containers'
 const initialParams = new URL(location.href).searchParams
 let selectedId = initialParams.get('container')
@@ -190,21 +188,6 @@ function updateSpaceSave() {
 }
 
 function renderHit({ models, issues }) {
-  hitList.replaceChildren(...models.map(row => {
-    const tr = document.createElement('tr')
-    const legacy = row.legacyCount ?? 0
-    for (const [label, value] of [
-      ['模型', row.modelName + ' #' + row.modelId], ['版本', '#' + row.versionId],
-      ['摆放数', row.placementCount + legacy + (legacy ? '（含原场景历史资产 ' + legacy + '）' : '')],
-      ['来源', sources[row.source]], ['来源空间', row.spaceIds.map(spacePath).join('；') || '—'],
-      ['标记', [row.isDecorative && '装饰件', row.vegetationBound && '植被绑定'].filter(Boolean).join('、') || '—'],
-    ]) {
-      const cell = tr.insertCell()
-      cell.dataset.label = label
-      cell.textContent = value
-    }
-    return tr
-  }))
   const total = models.reduce((sum, row) => sum + row.placementCount + (row.legacyCount ?? 0), 0)
   hitSummary.textContent = models.length ? '共 ' + models.length + ' 个模型、' + total + ' 个摆放实例。' : '当前选择没有命中任何模型。'
   hitIssues.replaceChildren(...issues.map(item => {
@@ -220,7 +203,6 @@ function renderHit({ models, issues }) {
 async function refreshPreview() {
   clearTimeout(previewTimer)
   preview?.abort()
-  hitList.replaceChildren()
   hitIssues.replaceChildren()
   hitIssues.hidden = true
   get('container-hit-retry').hidden = true

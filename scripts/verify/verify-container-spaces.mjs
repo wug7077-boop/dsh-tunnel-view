@@ -62,10 +62,10 @@ try {
   assert.ok(changed.geometries.length > 0)
   assert.ok(changed.geometries.every(item => placementIds.has(item.placementId)))
   assert.notDeepEqual(changed.geometries.map(item => item.placementId), original.geometries.map(item => item.placementId))
-  // 页面清单的摆放数与正式场景实际加载的摆放逐项对得上；原场景的历史资产没有摆放编号，不计入。
-  const counts = await page.locator('#container-hit-list tr td:nth-child(3)').allTextContents()
-  assert.equal(counts.reduce((sum, text) => sum + Number(text.split('（')[0]), 0),
-    changed.geometries.filter(item => item.placementId !== undefined).length)
+  // 页面汇总的摆放实例数与正式场景实际加载的摆放对得上；原场景的历史资产没有摆放编号，不计入。
+  const summaryText = await page.locator('#container-hit-summary').textContent()
+  const hitTotal = Number((summaryText.match(/共 \d+ 个模型、(\d+) 个摆放实例/) ?? [])[1])
+  assert.equal(hitTotal, changed.geometries.filter(item => item.placementId !== undefined).length)
   const stale = await page.request.post(binding, { data: { id: 'scene-s2', spaceIds: null, expectRevision: savedBefore.revision } })
   assert.equal(stale.status(), 409)
   await display.waitForFunction(count => {
