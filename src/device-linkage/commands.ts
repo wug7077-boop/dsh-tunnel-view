@@ -157,6 +157,16 @@ export function commandBook(
       else if (row.status === 'sending' || row.status === 'awaiting-execution')
         finish(row, success ? 'executed' : 'execution-failed')
     },
+    // 锁上的在途指令优先；其次取保留期内最近一条结果未明的回执，供页面刷新后恢复锁定。
+    activeForBinding(bindingId: string): CommandReceipt | null {
+      let unknown: CommandReceipt | undefined
+      for (const row of records.values()) {
+        if (row.bindingId !== bindingId) continue
+        if (locks.get(row.deviceId) === row.commandId) return { ...row }
+        if (row.status === 'outcome-unknown' && (terminal.get(row.commandId)?.expires ?? 0) > now()) unknown = row
+      }
+      return unknown ? { ...unknown } : null
+    },
     get(id: string) {
       const row = records.get(id)
       if (row) return { ...row }

@@ -59,6 +59,7 @@ const markup = `
             <tbody></tbody>
           </table>
           <div class="candidate-fields">
+            <input type="search" class="candidate-search" data-rule-search aria-label="筛选策略对象" placeholder="按名称或 #ID 筛选…">
             <label class="field">对象类别<select name="ruleKind">
               <option value="meta-model">元模型</option><option value="model">模型</option><option value="placement">摆放实例</option>
             </select></label>
@@ -119,6 +120,11 @@ function emptyRow(colSpan, message) {
   return element('tr', { className: 'config-empty-row' }, element('td', { colSpan }, message))
 }
 
+// 候选按名称或 #ID 做大小写不敏感的子串匹配；搜索词为空时全部保留。
+function matchesCandidate({ id, name }, term) {
+  return !term || `${name} #${id}`.toLowerCase().includes(term)
+}
+
 async function request(path, signal, method = 'GET', body) {
   const response = await fetch(viewportInteractionPath + path, {
     method, signal, cache: 'no-store',
@@ -160,6 +166,7 @@ function mountEditor(container, instance, active, updated) {
   const save = get('[type="submit"]')
   const ruleKind = control('ruleKind')
   const ruleId = control('ruleId')
+  const ruleSearch = get('[data-rule-search]')
   const addRule = get('[data-add-rule]')
   const refreshCandidates = get('[data-refresh-candidates]')
   const candidateStatus = get('[data-candidate-status]')
@@ -216,13 +223,16 @@ function mountEditor(container, instance, active, updated) {
 
   function renderChoices() {
     const alreadyAdded = new Set(rules.filter(rule => rule.kind === ruleKind.value).map(rule => rule.id))
-    const options = [...(candidates?.[ruleTypes[ruleKind.value].list].values() ?? [])]
+    const available = [...(candidates?.[ruleTypes[ruleKind.value].list].values() ?? [])]
       .filter(candidate => !alreadyAdded.has(candidate.id))
+    const term = ruleSearch.value.trim().toLowerCase()
+    const options = available.filter(candidate => matchesCandidate(candidate, term))
     const previous = ruleId.value
-    ruleId.replaceChildren(new Option(options.length ? '请选择策略对象' : '暂无候选', ''),
+    // 有候选但全被搜索词排除时说明是筛选未命中，而不是该类别没有候选。
+    ruleId.replaceChildren(new Option(options.length ? '请选择策略对象' : available.length ? '没有匹配的候选' : '暂无候选', ''),
       ...options.map(({ id, name }) => new Option(`${name} · #${id}`, String(id))))
     if (options.some(({ id }) => String(id) === previous)) ruleId.value = previous
-    ruleKind.disabled = ruleId.disabled = readingCandidates || !candidates
+    ruleKind.disabled = ruleId.disabled = ruleSearch.disabled = readingCandidates || !candidates
     addRule.disabled = ruleId.disabled || !ruleId.value
     refreshCandidates.disabled = readingCandidates
   }
@@ -324,7 +334,13 @@ function mountEditor(container, instance, active, updated) {
     }
   }
 
-  on(ruleKind, 'change', renderChoices)
+  on(ruleSearch, 'input', renderChoices)
+  // 搜索框内按回车只确认输入，不触发表单的隐式提交。
+  on(ruleSearch, 'keydown', event => { if (event.key === 'Enter') event.preventDefault() })
+  on(ruleKind, 'change', () => {
+    ruleSearch.value = ''
+    renderChoices()
+  })
   on(ruleId, 'change', () => { addRule.disabled = !ruleId.value })
   on(rulesTable, 'click', event => {
     const key = event.target.closest('button')?.closest('tr').dataset.ruleKey

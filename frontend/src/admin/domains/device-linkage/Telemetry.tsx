@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
 import { nameWithKey, usePhysicalCatalog } from '@shared/physical/workbench'
@@ -45,11 +45,29 @@ function Controls({ live, entry, connected }: { live: Live; entry: Entry; connec
     ),
     [unlockedCommandId, setUnlockedCommandId] = useState<string | null>(null),
     [message, setMessage] = useState(''),
-    [posting, setPosting] = useState(false)
+    [posting, setPosting] = useState(false),
+    // undefined 表示尚未读完服务端的在途/结果未明记录；恢复前先锁住操作按钮。
+    [restored, setRestored] = useState<CommandReceipt | null | undefined>(undefined)
   const inFlight = useRef(false)
   const fan = live.profileKey === 'jet_fan'
   const isGateway = live.sourceMode === 'gateway'
   const isFault = live.state === 'fault'
+  useEffect(() => {
+    // 刷新或切换设备后向服务端恢复仍在途或结果未明的最近一条指令，人工解锁的锁定不因刷新丢失。
+    const abort = new AbortController()
+    get<CommandReceipt | null>(base + 'commands?bindingId=' + encodeURIComponent(live.id), abort.signal).then(
+      (row) => {
+        if (abort.signal.aborted) return
+        setRestored(row ?? null)
+        // 服务端记录只在读到时注入一次，本会话随后新发的指令不被它顶回；同一指令不重复注入，保留本地解锁状态。
+        setSubmitted((current) => (row && row.commandId !== current?.commandId ? row : current))
+      },
+      () => {
+        if (!abort.signal.aborted) setRestored(null)
+      },
+    )
+    return () => abort.abort()
+  }, [live.id])
   const query = useQuery({
     queryKey: ['linkage-command', submitted?.commandId],
     enabled: !!submitted,
@@ -156,6 +174,7 @@ function Controls({ live, entry, connected }: { live: Live; entry: Entry; connec
             key={v}
             className={i === 0 ? 'primary' : ''}
             disabled={
+              restored === undefined ||
               !connected ||
               active ||
               outcomeLocked ||

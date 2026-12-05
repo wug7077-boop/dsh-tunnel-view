@@ -461,6 +461,7 @@ export function createRuntime(
       })
     },
     getCommand: commands.get,
+    activeCommand: commands.activeForBinding,
     expire() {
       for (const b of bindings.values()) derive(b, true)
     },

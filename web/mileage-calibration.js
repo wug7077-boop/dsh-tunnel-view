@@ -23,6 +23,10 @@ let loadRequest
 let previewRequest
 let compareRequest
 let serverConfig
+// 最近一次成功试算的草稿；刚载入配置时先以载入值为基准，用来判断当前改动是否已经试算。
+let previewedDraft
+// 改动这几项会改变全线桩号的推导，保存前更需要先试算。
+const geometricFields = ['axis', 'increasesToward', 'originAxisValue', 'originChainage']
 
 function feedback(message, tone = '') {
   status.textContent = message
@@ -49,6 +53,22 @@ function currentDraft() {
     revision: fields.revision.value.trim(),
   }
   return { calibration, thresholds: { mismatchMeters: fields.mismatchMeters.valueAsNumber } }
+}
+
+// 未试算提醒：草稿与最近一次成功试算不一致就提示先试算，改动轴、方向或原点时加重。
+// E2E 的保存流程不先试算也不监听确认框，所以只在状态区提示，不拦截保存。
+function unpreviewedNote() {
+  const draft = currentDraft()
+  if (JSON.stringify(draft) === JSON.stringify(previewedDraft)) return ['', '']
+  return geometricFields.some(key => draft.calibration[key] !== previewedDraft.calibration?.[key])
+    ? ['当前改动涉及标定轴、递增方向或原点，将改变全线桩号推导，建议先点击「试算预览」核对桩号与诊断变化再保存。', 'warning']
+    : ['当前参数已修改，建议先点击「试算预览」核对桩号与诊断变化。', '']
+}
+
+// 草稿变更后的常规提示；只读、冲突和「显式设为无标定」各有专属提示，不在此列。
+function draftFeedback() {
+  const [note, tone] = unpreviewedNote()
+  feedback('草稿尚未保存。' + note, tone)
 }
 
 // 时间戳按 UTC 解析（数据库默认 CURRENT_TIMESTAMP 为 UTC），无法识别时原样展示。
@@ -194,10 +214,14 @@ async function showPreview() {
   const { signal } = previewRequest
   previewStatus.textContent = '正在试算…'
   try {
-    const result = await send('POST', currentDraft(), signal)
+    const draft = currentDraft()
+    const result = await send('POST', draft, signal)
     if (signal.aborted) return
+    previewedDraft = draft
     renderPreview(result)
     previewStatus.textContent = dirty ? '草稿试算完成，尚未保存。' : '当前配置的试算结果。'
+    // 试算成功后撤下未试算提醒；只读、冲突和「显式设为无标定」的状态提示保持不动。
+    if (dirty && config.editable && !conflict && !noCalibration.checked) draftFeedback()
   } catch (error) {
     if (!signal.aborted) {
       byId('preview-details').hidden = true
@@ -224,6 +248,8 @@ function displayConfig(data, message = '') {
   serverConfig = undefined
   compareRequest?.abort()
   applyConfigValues()
+  // 刚载入的配置先充当比较基准，随后的自动试算成功后由试算结果取代。
+  previewedDraft = currentDraft()
   byId('config-source').textContent = `里程标定管理（${config.editable ? '可编辑' : '只读试算'}）`
     + (config.available ? '' : ' · 无有效标定')
   byId('config-meta').textContent = `${config.source === 'store'
@@ -320,7 +346,7 @@ form.addEventListener('input', () => {
   } else if (noCalibration.checked) {
     feedback('已勾选「显式设为无标定」：保存后将清除该线路桩号能力（尚未保存）。', 'warning')
   } else {
-    feedback('草稿尚未保存。')
+    draftFeedback()
   }
   updateControls()
 })

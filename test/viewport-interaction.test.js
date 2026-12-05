@@ -5,13 +5,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import * as assets from 'dsh-tunnel-view/assets'
 import { formalContainerDirectoryService } from 'dsh-tunnel-view/formal-scene-contract'
 import { pluginDetailRegistryService } from 'dsh-tunnel-view/plugin-detail-contract'
 import * as plugin from 'dsh-tunnel-view/viewport-interaction'
 import { openFormalSceneStore } from '../dist/formal-scene-store.js'
-import { parseViewportInteractionConfig, resolveViewportInteractionConfig } from '../dist/viewport-interaction-rules.js'
+import {
+  defaultViewportInteractionConfig,
+  parseViewportInteractionConfig,
+  resolveViewportInteractionConfig,
+  viewportPickRuleKey,
+} from '../dist/viewport-interaction-rules.js'
 import { viewportInteractionConfigModuleUrl, viewportInteractionModuleUrl, viewportInteractionPath, viewportInteractionService } from 'dsh-tunnel-view/viewport-interaction-contract'
 
 const emptyCandidates = { assetsAvailable: false, metaModels: [], models: [], placements: [] }
@@ -261,4 +267,106 @@ test('调试上报校验同源、类型及长度，环形保留最后 200 条并
   provider.clearDiagnostics()
   assert.deepEqual(await request('/telemetry'), [])
   assert.equal((await request()).revision, 1)
+})
+
+// 极简 DOM 桩：按属性记录状态、用事件表驱动交互，select 的选项即子节点。
+function stub(tag, props) {
+  const listeners = new Map()
+  let value = ''
+  return Object.assign({
+    children: [], dataset: {}, hidden: false, disabled: false, checked: false, textContent: '',
+    get value() { return value },
+    set value(next) { value = String(next) },
+    append(...nodes) { this.children.push(...nodes) },
+    // 真实 select 重建选项后默认选中第一项。
+    replaceChildren(...nodes) { this.children = nodes; if (tag === 'select') value = nodes[0]?.value ?? '' },
+    setAttribute() {}, focus() {},
+    addEventListener(type, handler) { listeners.set(type, handler) },
+    async fire(type, event = {}) {
+      const payload = { defaultPrevented: false, preventDefault() { this.defaultPrevented = true }, ...event }
+      await listeners.get(type)?.(payload)
+      return payload.defaultPrevented
+    },
+  }, props)
+}
+
+test('拾取规则候选区按名称或 #ID 实时筛选，切换类别清空搜索词，未命中与离线各有提示', async t => {
+  const panel = await readFile(new URL('../web/viewport-interaction/config-panel.js', import.meta.url), 'utf8')
+  // 对象类别、策略对象与添加规则沿用原有名称与 name，E2E 选择器不受影响。
+  const markup = panel.match(/const markup = `([\s\S]*?)`/)[1]
+  for (const control of [
+    '<label class="field">对象类别<select name="ruleKind">',
+    '<label class="field">策略对象<select name="ruleId"></select></label>',
+    '<button type="button" class="btn" data-add-rule>添加规则</button>',
+    '<input type="search" class="candidate-search" data-rule-search aria-label="筛选策略对象" placeholder="按名称或 #ID 筛选…">',
+  ]) assert.ok(markup.includes(control), control)
+
+  const source = panel.replace(/^import .*$/gm, '').replace('export function', 'function')
+    .replaceAll('import.meta.url', "'http://localhost/'")
+  let available = true
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ code: 0, data: { assetsAvailable: available,
+    metaModels: [{ id: 12, name: 'Jet Fan' }, { id: 120, name: '射流风机' }, { id: 7, name: '左洞门' }],
+    models: [{ id: 3, name: '主模型' }], placements: [] } }) }))
+  const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)) }
+  async function mount() {
+    const found = new Map()
+    const lazy = (key, tag) => { if (!found.has(key)) found.set(key, stub(tag)); return found.get(key) }
+    const form = Object.assign(stub('form'), {
+      querySelector: selector => lazy(selector, 'div'),
+      elements: { namedItem: name => lazy(name, name === 'ruleKind' || name === 'ruleId' ? 'select' : 'input') },
+    })
+    const template = Object.assign(stub('template'), { content: { firstElementChild: form } })
+    // 真实下拉默认选中第一个选项「元模型」。
+    found.set('ruleKind', Object.assign(stub('select'), { value: 'meta-model' }))
+    const { mountEditor } = runInNewContext(source + '\n;({ mountEditor })', {
+      document: { createElement: tag => tag === 'template' ? template : stub(tag) }, URL,
+      Option: class { constructor(text, value) { this.textContent = text; this.value = value } },
+      fetch: (...args) => globalThis.fetch(...args), viewportInteractionPath,
+      parseViewportInteractionConfig, defaultViewportInteractionConfig, viewportPickRuleKey,
+    })
+    await mountEditor(stub('div'), { id: 'default', revision: 1, config: defaultViewportInteractionConfig() },
+      new AbortController().signal, () => {})
+    await settle()
+    return found
+  }
+  const found = await mount()
+  const search = found.get('[data-rule-search]'), kind = found.get('ruleKind'), target = found.get('ruleId')
+  const add = found.get('[data-add-rule]')
+  const options = () => target.children.map(option => option.textContent)
+  assert.deepEqual(options(), ['请选择策略对象', 'Jet Fan · #12', '射流风机 · #120', '左洞门 · #7'])
+  // 名称与 #ID 均为大小写不敏感的子串匹配，搜索词首尾空白不计。
+  search.value = ' jet '
+  await search.fire('input')
+  assert.deepEqual(options(), ['请选择策略对象', 'Jet Fan · #12'])
+  search.value = '#12'
+  await search.fire('input')
+  assert.deepEqual(options(), ['请选择策略对象', 'Jet Fan · #12', '射流风机 · #120'])
+  search.value = '#99'
+  await search.fire('input')
+  assert.deepEqual([options(), add.disabled], [['没有匹配的候选'], true])
+  // 切换对象类别时清空搜索词。
+  kind.value = 'model'
+  await kind.fire('change')
+  assert.deepEqual([search.value, options()], ['', ['请选择策略对象', '主模型 · #3']])
+  // 回车不触发表单提交。
+  search.value = '主'
+  await search.fire('input')
+  assert.equal(await search.fire('keydown', { key: 'Enter' }), true)
+  // 添加后该候选在当前搜索词下即时移除，其余命中保留。
+  kind.value = 'meta-model'
+  await kind.fire('change')
+  search.value = '#12'
+  await search.fire('input')
+  target.value = '12'
+  await target.fire('change')
+  assert.equal(add.disabled, false)
+  await add.fire('click')
+  assert.deepEqual([found.get('.rules-table tbody').children[0].dataset.ruleKey, options(), search.value],
+    [viewportPickRuleKey({ kind: 'meta-model', id: 12 }), ['请选择策略对象', '射流风机 · #120'], '#12'])
+  // 资产离线时没有候选可筛，搜索框随下拉一并禁用，仍提示离线而不是未命中。
+  available = false
+  const offline = await mount()
+  assert.deepEqual([offline.get('[data-rule-search]').disabled, offline.get('ruleId').children.map(option => option.textContent),
+    offline.get('[data-candidate-status]').textContent],
+  [true, ['暂无候选'], '资产插件离线。仍可查看和删除已有规则。'])
 })

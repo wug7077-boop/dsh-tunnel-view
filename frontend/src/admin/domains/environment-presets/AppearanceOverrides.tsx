@@ -94,40 +94,44 @@ export function GradientColors({ colors, onChange, disabled }: {
   </>
 }
 
-function OverrideField({ field, value, base, set }: { field: Field; value: Value; base: Value; set: (value: Value) => void }) {
+function OverrideField({ field, value, base, set, disabled }: {
+  field: Field; value: Value; base: Value; set: (value: Value) => void; disabled?: boolean
+}) {
   const active = value === undefined ? base : value
   switch (field.kind) {
     case 'number':
       return <InputNumber size="small" aria-label={field.label} value={typeof value === 'number' ? value : null}
         placeholder={typeof base === 'number' ? String(base) : '继承'} min={field.min} max={field.max} step={field.step}
-        onChange={value => set(value ?? undefined)} />
+        disabled={disabled} onChange={value => set(value ?? undefined)} />
     case 'color':
       return <ColorPicker aria-label={field.label} format="hex" disabledAlpha value={typeof active === 'string' ? active : null}
         showText={color => active == null ? '跟随基础值或生境' : color.toHexString()}
         allowClear={field.nullable} onClear={field.nullable ? () => set(null) : undefined}
-        onChange={color => set(color.toHexString())} />
+        disabled={disabled} onChange={color => set(color.toHexString())} />
     case 'gradient':
       return <Select size="small" aria-label={field.label} value={typeof value === 'string' ? value : undefined}
         placeholder={base === 'linear' ? '继承线性' : '继承径向'} options={[
           { label: '径向', value: 'radial' }, { label: '线性', value: 'linear' },
-        ]} onChange={set} />
+        ]} disabled={disabled} onChange={set} />
     case 'colors':
-      return <GradientColors colors={Array.isArray(active) ? active : []} onChange={set} />
+      return <GradientColors colors={Array.isArray(active) ? active : []} onChange={set} disabled={disabled} />
   }
 }
 
-export function AppearanceOverrides({ config, zone, onZoneChange, onChange }: {
+// disabled：外观模式为「自定义」时深浅覆盖不生效，控件整体禁用但保留取值。
+export function AppearanceOverrides({ config, zone, onZoneChange, onChange, disabled = false }: {
   config: SceneEnvironmentConfig
   zone: SeedthreeLightingZone
   onZoneChange: (zone: SeedthreeLightingZone) => void
   onChange: (appearance: SceneEnvironmentConfig['appearance']) => void
+  disabled?: boolean
 }) {
   const [theme, setTheme] = useState<Theme>('dark')
   const { appearance } = config
   return <details className="st3-env-overrides" data-surface="group">
     <summary data-control-kind="flat">深浅主题参数</summary>
     <p className="st3-env-hint">主题覆盖按项保存。继承时使用基础配置，两个主题可分别调整。</p>
-    <Segmented<Theme> aria-label="编辑主题" value={theme} onChange={setTheme}
+    <Segmented<Theme> aria-label="编辑主题" value={theme} onChange={setTheme} disabled={disabled}
       options={[{ label: '深色主题', value: 'dark' }, { label: '浅色主题', value: 'light' }]} />
     {[
       { label: '背景与暗角覆盖', fields: backgroundFields },
@@ -136,7 +140,7 @@ export function AppearanceOverrides({ config, zone, onZoneChange, onChange }: {
     ].map(group => <details key={group.label} className="st3-env-overrides" data-surface="group">
       <summary data-control-kind="flat">{group.label}</summary>
       {group.zoned && <Segmented<SeedthreeLightingZone> aria-label="主题灯光档位" value={zone} onChange={onZoneChange}
-        options={[{ label: '总览档', value: 'overview' }, { label: '详情档', value: 'detail' }]} />}
+        disabled={disabled} options={[{ label: '总览档', value: 'overview' }, { label: '详情档', value: 'detail' }]} />}
       {group.fields.map(field => {
         const path = field.key.split('.')
         const variant = appearance[theme]
@@ -145,9 +149,9 @@ export function AppearanceOverrides({ config, zone, onZoneChange, onChange }: {
         return <div className="st3-env-row" key={field.key} data-st3-field={`env.appearance.${theme}.${field.key}`}>
           <span className="st3-field-label">{field.label}</span>
           <div className="st3-env-row-controls">
-            <OverrideField field={field} base={valueAt(config, path)} value={value} set={set} />
+            <OverrideField field={field} base={valueAt(config, path)} value={value} set={set} disabled={disabled} />
             {value !== undefined && <Button size="small" type="text" aria-label={field.label + '恢复继承'}
-              onClick={() => set(undefined)}>恢复继承</Button>}
+              disabled={disabled} onClick={() => set(undefined)}>恢复继承</Button>}
           </div>
         </div>
       })}

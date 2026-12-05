@@ -516,6 +516,62 @@ test('独立 TTL、模拟丢回执与晚到执行、网关受理拒绝', async (
       )
   }
 })
+test('按绑定查询在途与结果未明的指令，供页面刷新后恢复锁定', async (t) => {
+  const f = await fixture(t, { timeout: 400 })
+  await f.seed()
+  const active = () => f.api(base + '/commands?bindingId=B')
+  await f.api(base + '/commands', 'GET', undefined, 400)
+  assert.equal(await f.api(base + '/commands?bindingId=missing'), null)
+  assert.equal(await active(), null)
+  let revision = 1
+  const configure = async (scenario) => {
+    const before = await f.detail()
+    await f.api(sim + '/sources', 'PUT', {
+      ...f.source,
+      expectRevision: revision++,
+      scenario: { ...f.source.scenario, ...scenario },
+    })
+    await until(f.detail, (row) => row.fingerprint !== before.fingerprint && row.quality === 'good')
+  }
+  const send = async (key) =>
+    f.api(
+      base + '/commands',
+      'POST',
+      { clientRequestId: key, bindingId: 'B', action: 'forward', fingerprint: (await f.detail()).fingerprint },
+      202,
+    )
+  // 执行延迟期间指令在锁上，可按绑定原样查回；终态回执不再返回。
+  await configure({ delayMs: 300 })
+  const running = await send('in-flight')
+  assert.equal((await active()).commandId, running.commandId)
+  await until(
+    () => f.api(running.queryUrl),
+    (row) => row.status === 'executed',
+  )
+  assert.equal(await active(), null)
+  // 晚到回执了结结果未明后不返回。
+  await configure({ receipt: 'late', delayMs: 5 })
+  const late = await send('late')
+  await until(
+    () => f.api(late.queryUrl),
+    (row) => row.status === 'late-executed',
+  )
+  assert.equal(await active(), null)
+  // 丢回执超时后结果未明，返回最近一条未过期的记录。
+  await configure({ receipt: 'drop', delayMs: 5 })
+  const lost = await send('lost')
+  await until(
+    () => f.api(lost.queryUrl),
+    (row) => row.status === 'outcome-unknown',
+  )
+  assert.equal((await active()).commandId, lost.commandId)
+  const again = await send('again')
+  await until(
+    () => f.api(again.queryUrl),
+    (row) => row.status === 'outcome-unknown',
+  )
+  assert.equal((await active()).commandId, again.commandId)
+})
 test('模型角色匹配校验版本、摘要、三元组重叠与单台稀疏轴覆盖', () => {
   const resolved = resolvePlan('jet_fan', model, [{ ...mapping, revision: 1 }], { rotor: { axis: [1, 0, 0] } })
   assert.deepEqual(resolved.rule.axis, [1, 0, 0])
@@ -1000,6 +1056,44 @@ test('跨设备流量达硬上限时保留幂等窗口，过期后释放容量�
   assert.equal(post('busy', 'hold').commandId, live.commandId)
   assert.equal(book.busy('busy'), true)
   assert.equal(book.get(live.commandId).status, 'awaiting-execution')
+})
+
+test('按绑定查询优先返回锁上的在途指令，其次为保留期内结果未明的指令', async t => {
+  let clock = 0
+  const book = commandBook('boot', 30000, () => {}, { retentionMs: 50, now: () => clock })
+  t.after(() => book.dispose())
+  const resolve = id => ({
+    fingerprint: 'fp', diagnostic: 'bound', bindingId: id, deviceId: id, profileKey: 'jet_fan',
+    commandMap: {}, sessionEpoch: id, externalDeviceKey: id, sourceMode: 'gateway', sourceInstanceId: id,
+    session: { async send() { return { accepted: true } } },
+  })
+  const post = (bindingId, key) =>
+    book.submit({ bindingId, action: 'stop', fingerprint: 'fp', clientRequestId: key }, resolve)
+  assert.equal(book.activeForBinding('B'), null)
+  const first = post('B', 'one')
+  // 提交即在锁上，无需等待派发完成即可按绑定查回。
+  assert.equal(book.activeForBinding('B').commandId, first.commandId)
+  await Promise.resolve()
+  assert.equal(book.activeForBinding('B').status, 'awaiting-execution')
+  book.receipt(first.commandId, 'B', 'B', true)
+  assert.equal(book.activeForBinding('B'), null)
+  const lost = post('B', 'two')
+  await Promise.resolve()
+  book.disconnect('B')
+  assert.equal(book.activeForBinding('B').status, 'outcome-unknown')
+  assert.equal(book.activeForBinding('B').commandId, lost.commandId)
+  const live = post('B', 'three')
+  // 锁已随结果未明释放：新的在途指令优先于结果未明的旧指令。
+  assert.equal(book.activeForBinding('B').commandId, live.commandId)
+  book.receipt(live.commandId, 'B', 'B', true)
+  assert.equal(book.activeForBinding('B').commandId, lost.commandId)
+  book.receipt(lost.commandId, 'B', 'B', false)
+  assert.equal(book.activeForBinding('B'), null)
+  clock = 51
+  const other = post('C', 'four')
+  await Promise.resolve()
+  assert.equal(book.activeForBinding('B'), null)
+  assert.equal(book.activeForBinding('C').commandId, other.commandId)
 })
 
 test('台账实时投影始终关联启用的绑定 ID', () => {
