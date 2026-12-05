@@ -145,9 +145,17 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(model.currentVersionId).toBe(second.id)
   const download = await page.request.get(`${api}/assets/${first.id}`)
   expect(download.status()).toBe(200)
-  expect(download.headers()['cache-control']).toContain('no-store')
+  expect(download.headers()['cache-control']).toBe('private, no-cache')
   expect(download.headers()['content-type']).toContain('model/gltf-binary')
   expect(await download.body()).toEqual(file.buffer)
+  for (const [path, version] of [
+    [api + '/assets/', first],
+    ['/twin/api/model-versions/assets/', engineering.currentVersion],
+  ]) {
+    const cached = await page.request.get(path + version.id, { headers: { 'if-none-match': '"' + version.sha256 + '"' } })
+    expect(cached.status()).toBe(304)
+    expect(await cached.body()).toHaveLength(0)
+  }
   await modelCard.getByRole('button', { name: '设为当前版本' }).click()
   await expect.poll(async () => (await read(page)).models.find(row => row.id === model.id).currentVersionId).toBe(first.id)
   await expect(modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' })).toBeVisible()
@@ -409,4 +417,107 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   await expect.poll(() => observer.evaluate(() => window.terrainMessages.length), { timeout: 30_000 }).toBeGreaterThan(messageCount)
   events.push({ step: '停用', messages: await observer.evaluate(() => window.terrainMessages) })
   await record(info, '地形版本、容器和启停广播', { modelId: model.id, first: first.id, second: second.id, containerId, events })
+})
+
+test('正式视口主画布的深度、透射、后处理与上下文恢复 @packed @webgl', async ({ page }, info) => {
+  await page.route('**/__depth-test', route => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><body><div id="view" style="width:256px;height:180px"></div></body>' }))
+  await page.goto('/__depth-test')
+  const bytes = Array.from(minimalGlb())
+  const result = await page.evaluate(async ({ bytes, viewportUrl, threeUrl }) => {
+    const { createSceneContainerInstance } = await import(viewportUrl)
+    const { MeshPhysicalMaterial } = await import(threeUrl)
+    const pose = { position: [0, 30, 92], target: [0, 30, 0] }
+    const model = { id: 'test-model', position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }
+    const probe = document.createElement('canvas').getContext('webgl2', { alpha: true, antialias: false })
+    const canUseD32F = Boolean(probe.getExtension('EXT_clip_control')) && probe.getParameter(probe.SAMPLES) === 0
+      && [probe.RED_BITS, probe.GREEN_BITS, probe.BLUE_BITS, probe.ALPHA_BITS].every(c => probe.getParameter(c) === 8)
+      && [probe.RGBA8, probe.DEPTH_COMPONENT32F].every(format =>
+        probe.getInternalformatParameter(probe.RENDERBUFFER, format, probe.SAMPLES).includes(4))
+    probe.getExtension('WEBGL_lose_context')?.loseContext()
+    async function run(disableReversedDepth) {
+      const original = WebGL2RenderingContext.prototype.getExtension
+      if (disableReversedDepth) WebGL2RenderingContext.prototype.getExtension = function (name) {
+        return name === 'EXT_clip_control' ? null : original.call(this, name)
+      }
+      let core, mainDepth, instance
+      try {
+        instance = createSceneContainerInstance(document.querySelector('#view'), {
+          id: 'depth-test', baseline: { container: { id: 'view' }, slot: { id: 'test', containerId: 'view' }, model, camera: pose,
+            background: { mode: 'gradient', centerColor: '#ffffff', edgeColor: '#eeeeee', centerX: 50, centerY: 50 } },
+          geometries: [{ ...model, assetKey: 'box', placementId: 1, modelId: 1, versionId: 1, vegetationEnabled: true,
+            transform: { upAxis: 'y', forwardAxis: 'z' } }], vegetationInputs: {},
+          assetBuffer: async () => Uint8Array.from(bytes).buffer,
+          onGltfParsed(gltf) {
+            gltf.scene.traverse(mesh => {
+              if (!mesh.isMesh) return
+              mesh.material.dispose()
+              mesh.material = new MeshPhysicalMaterial({ transmission: 0.12, emissive: 0x00ff00, color: 0x004400 })
+            })
+          },
+          modelExtension: {
+            placementIds: new Set(), onInit(viewport) { core = viewport },
+            attach(root) {
+              root.traverse(mesh => {
+                if (!mesh.isMesh) return
+                mesh.onBeforeRender = renderer => {
+                  if (renderer.getRenderTarget()) return
+                  const gl = renderer.getContext()
+                  mainDepth = [gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.SAMPLES)]
+                }
+              })
+            }, beforeDraw() {}, onContextLost() {}, onContextRestored() {}, dispose() {},
+          },
+        }, () => { throw Error('正式绘制上下文提前中断') })
+        await instance.mount()
+        const { renderer, canvas } = core, gl = renderer.getContext()
+        const read = (x, y) => {
+          const px = new Uint8Array(4)
+          gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+          return [...px]
+        }
+        const sample = () => {
+          core.draw()
+          return { mainDepth, center: read(canvas.width >> 1, canvas.height >> 1), corner: read(0, 0),
+            screen: gl.getParameter(gl.FRAMEBUFFER_BINDING) === null, error: gl.getError(),
+            transmission: renderer.renderLists.get(core.scene, 0).transmissive.length }
+        }
+        const plain = sample()
+        instance.setImageAdjustments({ bloom: true })
+        const bloom = sample()
+        const extension = gl.getExtension('WEBGL_lose_context')
+        let recovery
+        if (extension) {
+          const lost = new Promise(resolve => canvas.addEventListener('webglcontextlost', resolve, { once: true }))
+          const restored = new Promise(resolve => canvas.addEventListener('webglcontextrestored', resolve, { once: true }))
+          extension.loseContext()
+          await lost
+          await new Promise(resolve => setTimeout(resolve, 100))
+          extension.restoreContext()
+          await restored
+          recovery = sample()
+        }
+        return { restored: canvas.dataset.contextState, reversed: renderer.capabilities.reversedDepthBuffer,
+          log: renderer.capabilities.logarithmicDepthBuffer, screenSamples: gl.getParameter(gl.SAMPLES),
+          bloomActive: JSON.parse(canvas.dataset.imageAdjustments).bloom, plain, bloom, recovery }
+      } finally {
+        instance?.dispose()
+        WebGL2RenderingContext.prototype.getExtension = original
+      }
+    }
+    return { canUseD32F, native: await run(false), fallback: await run(true) }
+  }, { bytes, viewportUrl: '/twin/formal-scene/assets/scene-viewport.js', threeUrl: '/twin/formal-scene/assets/three.module.min.js' })
+  await record(info, 'depth-output', result)
+  expect(result.native).toMatchObject({ reversed: result.canUseD32F, log: !result.canUseD32F, bloomActive: true })
+  expect(result.fallback).toMatchObject({ reversed: false, log: true, bloomActive: true })
+  for (const variant of [result.native, result.fallback]) {
+    if (variant.recovery) expect(variant.restored).toBe('restored')
+    expect(variant.plain.corner[3]).toBe(0)
+    for (const sample of [variant.plain, variant.bloom, variant.recovery].filter(Boolean)) {
+      expect(sample).toMatchObject({ screen: true, error: 0, transmission: 1 })
+      if (variant.reversed) expect(sample.mainDepth).toEqual([32, 4])
+      else expect(sample.mainDepth[1]).toBe(variant.screenSamples)
+      expect(sample.center[1] - Math.max(sample.center[0], sample.center[2])).toBeGreaterThan(80)
+    }
+  }
 })

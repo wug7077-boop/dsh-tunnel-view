@@ -130,7 +130,7 @@ test('每帧只挂一块，首绘来自运行时，卸载取消下一帧并释�
     mountSeedthreeCover: options => {
       mounted++
       assert.equal(options.assetBase, vegetationRenderer.textureRoot)
-      assert.equal(options.terrainBend(), null)
+      assert.equal(options.terrainBend, undefined)
       return { update() {}, stats: () => ({ firstDrawMs: { near: null } }), dispose() { released++ } }
     },
   }))

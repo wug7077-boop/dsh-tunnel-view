@@ -22,7 +22,7 @@ const fallbackLighting = {
   directional: { enabled: true, color: '#fff3df', intensity: 2.7, direction: [2, 4, 3], followGaze: false },
 }
 
-function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, shadow) {
+function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, shadow, reversedDepth) {
   const fill = enabled && ambient.enabled ? new AmbientLight(ambient.color, ambient.intensity) : null
   const sky = enabled && hemisphere.enabled
     ? new HemisphereLight(hemisphere.skyColor, hemisphere.groundColor, hemisphere.intensity) : null
@@ -43,7 +43,7 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
       near: shadow.near, far: shadow.far, left: shadow.left, right: shadow.right, bottom: shadow.bottom, top: shadow.top,
     })
     sun.shadow.camera.updateProjectionMatrix()
-    Object.assign(sun.shadow, { bias: shadow.bias, normalBias: shadow.normalBias, radius: shadow.radius })
+    Object.assign(sun.shadow, { bias: reversedDepth ? -shadow.bias : shadow.bias, normalBias: shadow.normalBias, radius: shadow.radius })
   }
   for (const light of [fill, sky, sun, sun?.target]) if (light) scene.add(light)
   return {
@@ -143,6 +143,7 @@ export function parseGlb(buffer, signal, onGltfParsed) {
  * 纯 3D 视口内核：渲染器、相机与轨道控制、尺寸、基础环境栈、取景、环境切换，以及 WebGL 上下文丢失与恢复。
  * 内核不认识具体场景：模型怎么装、镜头取多远由入口以策略注入，逐帧的附加行为由扩展经钩子参与。
  *
+ * createRenderer(options, size) 可提供视口私有的 renderer、主绘制 draw(scene, camera) 和输出资源 dispose()。
  * 选项：verticalFov 为垂直视场角（度）；logarithmicDepthBuffer 启用对数深度缓冲；autoFrame 启用自动取景，
  * 即尺寸变化时保持模型入镜，直到用户移动镜头或 setCamera；minFar 为远裁剪面下限。
  *
@@ -167,6 +168,7 @@ export function parseGlb(buffer, signal, onGltfParsed) {
  */
 export function createViewportCore(host, run, onContextLost, {
   verticalFov = 46, logarithmicDepthBuffer = false, autoFrame = false, minFar = 0,
+  createRenderer = options => ({ renderer: new WebGLRenderer(options) }),
   modelUrl, mountModel, frameDistance = view => view.distance, extensions = [],
 } = {}) {
   const { baseline } = run
@@ -213,14 +215,18 @@ export function createViewportCore(host, run, onContextLost, {
       host.append(vignette)
     }
     shadow = next?.shadow
-    lighting = addSceneLighting(scene, next?.lighting ?? fallbackLighting, shadow)
+    lighting = addSceneLighting(scene, next?.lighting ?? fallbackLighting, shadow, renderer.capabilities?.reversedDepthBuffer)
     fog.configure(next?.fog, next?.lighting)
     sky.configure(next?.sky)
     cloudConfig = next?.cloud
   }
-  let renderer
-  try { renderer = new WebGLRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer }) }
-  catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
+  const pixelRatio = Math.min(window.devicePixelRatio, 2)
+  let output
+  try {
+    output = createRenderer({ antialias: true, alpha: true, logarithmicDepthBuffer },
+      { width: host.clientWidth, height: host.clientHeight, pixelRatio })
+  } catch { throw new Error('无法创建 3D 视口，请启用浏览器的 WebGL 2 后重试。') }
+  const { renderer } = output
   const canvas = renderer.domElement
   canvas.setAttribute('aria-label', '隧道模型，可拖动旋转或滚轮缩放')
   host.replaceChildren(canvas)
@@ -228,7 +234,7 @@ export function createViewportCore(host, run, onContextLost, {
   host.dataset.instanceId = run.id
   host.dataset.containerId = baseline.container.id
   host.dataset.slotId = baseline.slot.id
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  renderer.setPixelRatio(pixelRatio)
   const camera = new PerspectiveCamera(verticalFov, 1, 0.01, 1e6)
   canvas.dataset.verticalFov = String(camera.fov)
   camera.position.fromArray(baseline.camera.position)
@@ -253,6 +259,7 @@ export function createViewportCore(host, run, onContextLost, {
   shadows.configure(shadow, lighting.castsShadow, bounds)
 
   function drawScene() {
+    if (output.draw) return output.draw(scene, camera)
     renderer.render(scene, camera)
     return renderer.info.render.triangles
   }
@@ -365,6 +372,7 @@ export function createViewportCore(host, run, onContextLost, {
     return corners(target).every(corner => {
       const point = corner.project(camera)
       return [point.x, point.y, point.z].every(n => Number.isFinite(n) && Math.abs(n) <= 1.0001)
+        && (!camera.reversedDepth || point.z >= -0.0001)
     })
   }
 
@@ -511,6 +519,7 @@ export function createViewportCore(host, run, onContextLost, {
       clouds.dispose()
       vignette?.remove()
       lighting.dispose()
+      output.dispose?.()
       renderer.dispose()
       renderer.forceContextLoss()
       canvas.remove()

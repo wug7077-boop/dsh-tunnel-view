@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import type { SeedthreeMountainFogConfig } from '../../shared/types/seedthree-mountain-config'
 import { publishMountainFog, setMountainFogViewportSun } from '../components/mountain-fog'
 import { normalizeSeedthreePresetConfig, resolveFarCardFadeWindow, resolveSeedthreeOuterRingBoundary } from '../../shared/types/seedthree-config'
-import { createTerrainHeightSampler, createTerrainSurfaceSampler, measureTerrainExtent } from '../forest/terrain'
+import { createTerrainSamplers, measureTerrainExtent } from '../forest/terrain'
 import { bindGpuResourceOwner } from '../rendering/resourceOwners/gpu-asset-owner'
 import {
   acquireFarCardBucketSource, acquireReferenceOuterRingForest, acquireSeedthreeExemplar,
@@ -228,8 +228,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
       if (bend) point.y -= ((point.x - bend.x) ** 2 + (point.z - bend.z) ** 2) / (2 * Math.max(1, bend.radius))
     } : undefined
     const active = config.enabled
-    const heightAt = active ? createTerrainHeightSampler(mesh, 50, deform) : null
-    const surfaceAt = active ? createTerrainSurfaceSampler(mesh, 50, deform) : null
+    const { heightAt, surfaceAt } = active ? createTerrainSamplers(mesh, 50, deform) : { heightAt: null, surfaceAt: null }
     const bounds = active ? measureTerrainExtent(mesh) : null
     const slots = active && trees.enabled ? generateSlotsPoisson({
       ...trees.placement, bounds, heightAt, seed: trees.seed,
@@ -469,7 +468,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
       camera.getWorldPosition(eye)
       camera.getWorldDirection(forward)
       const canvas = renderer.domElement
-      const frame = { projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
+      const frame = { reversedDepth: camera.reversedDepth, projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
         widthCss: canvas.clientWidth, heightCss: canvas.clientHeight }
       const screen = streamerOptions.lodMetric === 'screen' ? screenLodCameraFrom(camera, frame) : null
       const currentWind = wind()

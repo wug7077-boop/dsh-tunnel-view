@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import * as THREE from 'three'
 import { build } from 'esbuild'
@@ -9,7 +10,8 @@ const modules = {
     'createTreesExemplar', 'prepareNearSourceCapture', 'createStaticTreeBucketSet', 'updateStaticTreeBucketSet', 'rebinTreeBucketSet', 'buildStaticTreeBucketSetSteps', 'disposeTreeBucketSet'],
   streamer: ['assignTreeTiers', 'SeedthreeStreamer', '__testResetBucketBudgetFrame'],
   bindings: ['tagSeedthreePrimitives', 'resolveSeedthreeBindings'],
-  '../forest/terrain': ['createTerrainHeightSampler', 'createTerrainSurfaceSampler'],
+  '../forest/poisson': ['poissonDiscSampler'],
+  '../forest/terrain': ['createTerrainSamplers', 'createTerrainHeightSampler', 'createTerrainSurfaceSampler'],
   'far-cards/budget': ['reserveFarCardBytes', 'farCardBudgetStats'],
   'far-cards/cooperative-work': ['runCooperativeWork'],
   'viewport-admission': ['SeedthreeViewportAdmission'],
@@ -171,6 +173,49 @@ test('三环、地形插值、树位混交和视锥', () => {
   const box = new THREE.Box3(new THREE.Vector3(-1,-1,-20), new THREE.Vector3(1,1,-18))
   assert.equal(view.priority(box), 0)
   assert.equal(view.priority(box.translate(new THREE.Vector3(100,0,0))), 2)
+})
+
+test('反向深度视口将远裁面以外的树桶排在预加载区之外', () => {
+  const view = new runtime.SeedthreeViewportAdmission()
+  const camera = new THREE.PerspectiveCamera(45, 1, 1, 30)
+  camera._reversedDepth = true
+  camera.updateProjectionMatrix()
+  view.update({ projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
+    widthCss: 640, heightCss: 640, reversedDepth: camera.reversedDepth })
+  const box = new THREE.Box3(new THREE.Vector3(-1, -1, -25), new THREE.Vector3(1, 1, -24))
+  assert.equal(view.priority(box), 0)
+  assert.equal(view.priority(box.translate(new THREE.Vector3(0, 0, -10))), 2)
+})
+
+test('泊松邻域加速保留旧仓在矩形与窄条地形上的种植序列', () => {
+  for (const [width, depth, expected] of [
+    [16, 12, 'e1900446fdac966af4e56042df0ef4a9e7232d987b98d70a3de5059b5fe58929'],
+    [2, 12, 'dcb554b9d7c7b8d6992e3b12c9e7963239d7babbbb464c9322efa781b1e269d4'],
+    [12, 2, '072789eb5434ca1b27fb8618cdecbb91c1343c9d3e82d80bd7baeff92dc08599'],
+  ]) {
+    let seed = 777
+    const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+    const points = runtime.poissonDiscSampler(width, depth, 1, random, 2)
+    // 量化到微米以容纳不同平台上三角函数的末位舍入。
+    const coordinates = points.map(({ x, z }) => [Math.round(x * 1e6), Math.round(z * 1e6)])
+    assert.equal(createHash('sha256').update(JSON.stringify(coordinates)).digest('hex'), expected)
+  }
+})
+
+test('同一地形面的高度和法线共享一次建格及实例移动后的重建', t => {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 10, 0, 0, 0, 0, 10], 3))
+  geometry.setIndex([0, 1, 2])
+  const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 1)
+  const readIndex = t.mock.method(geometry.index, 'getX')
+  const { heightAt, surfaceAt } = runtime.createTerrainSamplers(mesh)
+  assert.equal(readIndex.mock.callCount(), 3)
+  mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(100, 7, 0))
+  mesh.instanceMatrix.needsUpdate = true
+  assert.ok(Math.abs(surfaceAt(102, 2).y - 7) < 1e-9)
+  assert.ok(Math.abs(heightAt(102, 2) - 7) < 1e-9)
+  assert.equal(heightAt(2, 2), null)
+  assert.equal(readIndex.mock.callCount(), 6)
 })
 
 test('多 primitive 绑定只命中对应发布面，保留停用预设并诊断缺失', () => {

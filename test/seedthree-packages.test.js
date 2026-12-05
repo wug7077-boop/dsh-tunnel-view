@@ -7,6 +7,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import rendererPlugin from '../packages/dsh-seedthree-renderer/dist/index.js'
 import { request } from 'playwright'
 import {
   LEGACY_MODULE_PATH,
@@ -20,6 +22,26 @@ import {
 } from '../scripts/verify/verify-seedthree-packages-lib.mjs'
 
 const acceptedPreset = 'f88c3723-45f4-4362-9d74-28256779dbf4'
+
+test('渲染入口按内容摘要返回 304，旧摘要获得当前模块', async t => {
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  let route
+  ctx.provide('webServer', { register(entry) { route = entry; return () => {} } })
+  await ctx.plugin(rendererPlugin).await()
+  assert.equal(route.auth, 'required')
+  const url = 'http://localhost' + ctx.get('seedThreeRenderer').describe().moduleUrl
+  const cold = await route.resource(new Request(url, { headers: { 'if-none-match': '"previous-build"' } }))
+  assert.equal(cold.status, 200)
+  assert.equal(cold.headers.get('cache-control'), 'private, no-cache')
+  const etag = '"' + sha256(Buffer.from(await cold.arrayBuffer())) + '"'
+  assert.equal(cold.headers.get('etag'), etag)
+  const cached = await route.resource(new Request(url, { headers: { 'if-none-match': 'W/' + etag } }))
+  assert.equal(cached.status, 304)
+  assert.equal(cached.headers.get('etag'), etag)
+  assert.equal(cached.body, null)
+})
+
 const renderer = version => ({
   apiMajor: 1,
   version,
