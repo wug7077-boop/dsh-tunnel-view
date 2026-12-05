@@ -250,29 +250,39 @@ test('Open Design 对照两个植被工作区在桌面与窄屏均无横向溢�
 })
 
 test('预设保存冲突保留草稿，标签切换中止目录恢复请求 @packed', async ({ page, monitor }) => {
-  let recovery = false
-  const loaded = Promise.withResolvers()
-  let finishRecovery
-  await page.route('**/twin/api/vegetation/overview', async route => {
-    if (recovery) {
-      loaded.resolve()
-      await new Promise(resolve => { finishRecovery = resolve })
-      await route.abort().catch(() => {})
-    } else await route.continue()
-  })
   await page.route('**/twin/api/vegetation/presets/*', route => {
     monitor.expectStatus('PUT', new URL(route.request().url()).pathname, 409)
-    recovery = true
     return route.fulfill({ status: 409, json: { message: '修订冲突' } })
-  })
+  }, { times: 1 })
   await page.goto(editorPath)
   await nameInput(page).fill('冲突后保留的预设草稿')
   await page.getByRole('button', { name: '保存预设' }).click()
-  await page.getByRole('button', { name: '确认保存' }).click()
-  await loaded.promise
-  await page.getByRole('tab', { name: '拓扑', exact: false }).click()
-  finishRecovery()
-  recovery = false
+  const overviewPath = '/twin/api/vegetation/overview'
+  const releaseRecovery = Promise.withResolvers()
+  await page.route('**' + overviewPath, async route => {
+    await releaseRecovery.promise
+    await route.continue().catch(() => {})
+  }, { times: 1 })
+  try {
+    const [recovery] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === overviewPath, { timeout: 10000 }),
+      page.getByRole('button', { name: '确认保存' }).click(),
+    ])
+    const [confirmation, failed] = await Promise.all([
+      page.waitForEvent('dialog', { timeout: 5000 }).then(async dialog => {
+        await dialog.accept()
+        return dialog
+      }),
+      page.waitForEvent('requestfailed', { predicate: request => request === recovery, timeout: 5000 }),
+      page.getByRole('tab', { name: '拓扑', exact: false }).click(),
+    ])
+    expect(confirmation.type()).toBe('confirm')
+    expect(confirmation.message()).toContain('未保存的修改')
+    expect(failed.failure()?.errorText).toBe('net::ERR_ABORTED')
+    await expect(page.locator('.veg-workspace')).toHaveCount(0)
+  } finally {
+    releaseRecovery.resolve()
+  }
   await page.getByRole('tab', { name: '插件配置项' }).click()
   await expect(nameInput(page)).toHaveValue('冲突后保留的预设草稿')
   await expect(status(page)).toContainText('未保存')
