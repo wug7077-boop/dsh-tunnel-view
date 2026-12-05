@@ -4,25 +4,14 @@ function matchesTerrain(mesh, meshPattern) {
   return !meshPattern || mesh.name.startsWith(meshPattern)
 }
 
-function installTerrainShader(material, source, bend) {
-  if (bend.fadeEnd > bend.fadeStart) material.transparent = true
-  const previousCompile = source.onBeforeCompile
-  const previousKey = source.customProgramCacheKey?.bind(source)
-  material.onBeforeCompile = function (shader, renderer) {
-    previousCompile?.call(this, shader, renderer)
-    Object.assign(shader.uniforms, {
-      terrainBendEnabled: { value: bend.enabled ? 1 : 0 },
-      terrainBendStart: { value: bend.bendStart },
-      terrainBendRadius: { value: bend.radius },
-      terrainFadeStart: { value: bend.fadeStart },
-      terrainFadeEnd: { value: bend.fadeEnd },
-    })
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+const terrainBendVertexPars = `
       uniform float terrainBendEnabled;
       uniform float terrainBendStart;
       uniform float terrainBendRadius;
       varying vec3 terrainWorldPosition;
-    `).replace('#include <project_vertex>', `
+    `
+
+const terrainBendVertexBody = `
       vec4 terrainWorld = modelMatrix * vec4(transformed, 1.0);
       #ifdef USE_INSTANCING
         terrainWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
@@ -39,7 +28,65 @@ function installTerrainShader(material, source, bend) {
         transformed = (inverse(terrainObjectWorld) * terrainWorld).xyz;
       }
       #include <project_vertex>
-    `)
+    `
+
+function terrainBendUniforms(bend) {
+  return {
+    terrainBendEnabled: { value: bend.enabled ? 1 : 0 },
+    terrainBendStart: { value: bend.bendStart },
+    terrainBendRadius: { value: bend.radius },
+    terrainFadeStart: { value: bend.fadeStart },
+    terrainFadeEnd: { value: bend.fadeEnd },
+  }
+}
+
+/** 通用深度通道着色器钩子：让阴影深度渲染与远距地形弯曲及淡出保持一致，零 three 依赖。 */
+function createTerrainDepthHook(bend) {
+  const key = `:terrain-bend-depth:${bend.bendStart}:${bend.radius}:${bend.fadeStart}:${bend.fadeEnd}`
+  return {
+    key,
+    expandBounds(box) {
+      if (!bend.enabled || !box || box.isEmpty()) return
+      const maxX = Math.max(Math.abs(box.min.x), Math.abs(box.max.x))
+      const maxZ = Math.max(Math.abs(box.min.z), Math.abs(box.max.z))
+      const maxDist = Math.hypot(maxX, maxZ)
+      const effectiveDist = bend.fadeEnd > bend.fadeStart ? Math.min(maxDist, bend.fadeEnd) : maxDist
+      const drop = terrainBendOffset(effectiveDist, 0, bend)
+      if (drop < 0) box.min.y += drop
+    },
+    apply(shader) {
+      Object.assign(shader.uniforms, terrainBendUniforms(bend))
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>${terrainBendVertexPars}`)
+        .replace('#include <project_vertex>', terrainBendVertexBody)
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform float terrainBendEnabled;
+          uniform float terrainFadeStart;
+          uniform float terrainFadeEnd;
+          varying vec3 terrainWorldPosition;
+        `)
+        .replace('#include <clipping_planes_fragment>', `
+          #include <clipping_planes_fragment>
+          if (terrainBendEnabled > 0.5 && terrainFadeEnd > terrainFadeStart) {
+            float terrainCoverage = 1.0 - smoothstep(terrainFadeStart, terrainFadeEnd, length(terrainWorldPosition.xz));
+            if (terrainCoverage < 0.01) discard;
+          }
+        `)
+    },
+  }
+}
+
+function installTerrainShader(material, source, bend) {
+  if (bend.fadeEnd > bend.fadeStart) material.transparent = true
+  const previousCompile = source.onBeforeCompile
+  const previousKey = source.customProgramCacheKey?.bind(source)
+  material.onBeforeCompile = function (shader, renderer) {
+    previousCompile?.call(this, shader, renderer)
+    Object.assign(shader.uniforms, terrainBendUniforms(bend))
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>${terrainBendVertexPars}`)
+      .replace('#include <project_vertex>', terrainBendVertexBody)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform float terrainBendEnabled;
         uniform float terrainFadeStart;
@@ -78,14 +125,22 @@ function updateInstanceBounds(mesh) {
 export function createTerrainViewportExtension({ bend: input, meshPattern } = {}) {
   const bend = validateTerrainBend(input)
   const originalMaterials = new Map()
+  const originalDepthHooks = new Map()
   const clones = new Map()
   const objects = new Map()
   const instances = new Map()
+  const depthHook = bend.enabled ? createTerrainDepthHook(bend) : null
 
   function detach() {
-    for (const [mesh, material] of originalMaterials) mesh.material = material
+    for (const [mesh, material] of originalMaterials) {
+      mesh.material = material
+      const previousHook = originalDepthHooks.get(mesh)
+      if (previousHook === undefined) delete mesh.userData.shadowDepthHook
+      else mesh.userData.shadowDepthHook = previousHook
+    }
     for (const clone of clones.values()) clone.dispose()
     originalMaterials.clear()
+    originalDepthHooks.clear()
     clones.clear()
   }
 
@@ -104,6 +159,8 @@ export function createTerrainViewportExtension({ bend: input, meshPattern } = {}
     root.traverse(mesh => {
       if (!mesh.isMesh || !matchesTerrain(mesh, meshPattern)) return
       originalMaterials.set(mesh, mesh.material)
+      originalDepthHooks.set(mesh, mesh.userData.shadowDepthHook)
+      mesh.userData.shadowDepthHook = depthHook
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(terrainMaterial) : terrainMaterial(mesh.material)
     })
   }

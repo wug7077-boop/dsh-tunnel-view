@@ -144,6 +144,7 @@ export function parseGlb(buffer, signal, onGltfParsed) {
  * 内核不认识具体场景：模型怎么装、镜头取多远由入口以策略注入，逐帧的附加行为由扩展经钩子参与。
  *
  * createRenderer(options, size) 可提供视口私有的 renderer、主绘制 draw(scene, camera) 和输出资源 dispose()。
+ * createShadows(renderer, scene) 可替换默认的阴影策略（默认使用单阴影图 createSceneShadows）。
  * 选项：verticalFov 为垂直视场角（度）；logarithmicDepthBuffer 启用对数深度缓冲；autoFrame 启用自动取景，
  * 即尺寸变化时保持模型入镜，直到用户移动镜头或 setCamera；minFar 为远裁剪面下限。
  *
@@ -169,14 +170,13 @@ export function parseGlb(buffer, signal, onGltfParsed) {
 export function createViewportCore(host, run, onContextLost, {
   verticalFov = 46, logarithmicDepthBuffer = false, autoFrame = false, minFar = 0,
   createRenderer = options => ({ renderer: new WebGLRenderer(options) }),
+  createShadows = createSceneShadows,
   modelUrl, mountModel, frameDistance = view => view.distance, extensions = [],
 } = {}) {
   const { baseline } = run
   if (baseline.slot.containerId !== baseline.container.id) throw new Error('布局槽位与场景容器不匹配，请检查验证基线。')
   const lifetime = new AbortController()
   const scene = new Scene()
-  const fog = createSceneFog(scene)
-  const sky = createSceneSky(scene, fog.uniforms)
   const ambience = createSceneAmbience(host, run.ambientAudioUrl)
   const clouds = createSceneClouds(scene)
   let lighting
@@ -248,15 +248,18 @@ export function createViewportCore(host, run, onContextLost, {
   placement.scale.fromArray(baseline.model.scale)
   scene.add(placement)
   const bounds = new Box3()
+  const worldBounds = new Box3()
   const sphere = new Sphere()
   const clippingSphere = new Sphere()
   let awaitingRestoredFrame = false
   let deferredDraw = false
   let disposed = false
   let keepInFrame = autoFrame
-  const shadows = createSceneShadows(renderer, scene)
+  const shadows = createShadows(renderer, scene)
+  const fog = createSceneFog(scene, renderer)
+  const sky = createSceneSky(scene, fog.uniforms)
   installEnvironment(baseline)
-  shadows.configure(shadow, lighting.castsShadow, bounds)
+  shadows.configure(shadow, lighting.castsShadow, bounds, worldBounds)
 
   function drawScene() {
     if (output.draw) return output.draw(scene, camera)
@@ -275,7 +278,7 @@ export function createViewportCore(host, run, onContextLost, {
     const frame = { camera, scene, renderer, canvas, controls, lightTarget: controls.target, sunFrame: lighting.sunFrame }
     for (const extension of extensions) extension.beforeDraw?.(frame)
     lighting.update(frame.lightTarget)
-    shadows.beforeDraw()
+    shadows.beforeDraw(frame)
     sky.beforeDraw()
     clouds.beforeDraw()
     const sceneTriangles = renderScene()
@@ -332,6 +335,7 @@ export function createViewportCore(host, run, onContextLost, {
 
   function contextLost(event) {
     event.preventDefault()
+    shadows.onContextLost?.()
     for (const extension of extensions) extension.onContextLost?.()
     if (extensions.some(extension => extension.survivesContextLoss?.())) {
       awaitingRestoredFrame = false
@@ -359,6 +363,7 @@ export function createViewportCore(host, run, onContextLost, {
     awaitingRestoredFrame = true
     for (const extension of extensions) extension.onContextRestored?.()
     lighting.invalidateShadow()
+    shadows.invalidate?.()
     draw()
   }
   const observer = new ResizeObserver(resize)
@@ -406,6 +411,7 @@ export function createViewportCore(host, run, onContextLost, {
   /** 登记取景包围盒，取景、阴影接收面和聚焦核对都按它计算；clip 为裁剪范围，省略时同取景包围盒。 */
   function setBounds(framed, clip = framed) {
     bounds.copy(framed)
+    worldBounds.copy(clip)
     bounds.getBoundingSphere(sphere)
     clip.getBoundingSphere(clippingSphere)
   }
@@ -432,7 +438,7 @@ export function createViewportCore(host, run, onContextLost, {
     if (run.autoFrame) frameBounds()
     clouds.configure(cloudConfig, sphere.center)
     lighting.invalidateShadow()
-    shadows.configure(shadow, lighting.castsShadow, bounds)
+    shadows.configure(shadow, lighting.castsShadow, bounds, worldBounds)
     await nextFrame(deadline)
     draw()
     if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
@@ -444,7 +450,7 @@ export function createViewportCore(host, run, onContextLost, {
   }
 
   const core = {
-    host, run, scene, renderer, canvas, camera, controls, placement, bounds, sphere,
+    host, run, scene, renderer, canvas, camera, controls, placement, bounds, worldBounds, sphere,
     shadows, fog, sky, clouds, ambience,
     get signal() { return lifetime.signal },
     get lighting() { return lighting },
@@ -493,7 +499,7 @@ export function createViewportCore(host, run, onContextLost, {
       installEnvironment(environment)
       for (const extension of extensions) extension.onEnvironmentChanged?.(environment, core)
       clouds.configure(cloudConfig, sphere.center)
-      shadows.configure(shadow, lighting.castsShadow, bounds)
+      shadows.configure(shadow, lighting.castsShadow, bounds, worldBounds)
       draw()
       await finishDeferredDraw(signal)
       if (Number(canvas.dataset.triangles) <= 0 || renderer.getContext().isContextLost()) {
@@ -514,6 +520,7 @@ export function createViewportCore(host, run, onContextLost, {
       disposeModel(placement)
       shadows.dispose()
       fog.configure()
+      fog.dispose?.()
       sky.dispose()
       ambience.dispose()
       clouds.dispose()

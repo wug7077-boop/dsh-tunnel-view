@@ -400,6 +400,7 @@ test('内核与验证入口不含正式实现，验证产物不打包正式代�
   // 每组先确认正式产物里确有这些标记。
   for (const [label, marker] of [
     ['正式地形', /firstFrameTerrain/],
+    ['正式大场景级联阴影', /uFormalShadowAtlas|formalShadowEvaluate/],
     ['植被覆盖', /mountSeedthreeCover|seedthreePrimitive|vegetationEnabled/],
     ['图像后处理', /imageAdjustmentsError|DisplayBloomTransfer|UnrealBloom/],
     ['渐进首帧', /mountedCount|allReadyAt|interactiveAt|firstFrameMesh/],
