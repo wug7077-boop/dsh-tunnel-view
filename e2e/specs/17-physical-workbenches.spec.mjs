@@ -304,9 +304,13 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     )
     const phase = { ...address, pointKey: 'phase', name: '作业阶段', type: 'enum', initialValue: 'ready' }
     await req(simulatorApi + 'point-definitions', 'PUT', { ...phase, enumValues: ['ready', 'stage,hold'], expectRevision: 0 })
+    await req(simulatorApi + 'point-definitions', 'PUT', {
+      ...phase, pointKey: 'legacyPhase', name: '旧作业阶段', enumValues: ['ready', ''], expectRevision: 0,
+    })
     // A fresh simulator view reads the point created by an external API client.
     await page.reload()
-    await page.getByRole('row').filter({ hasText: '作业阶段' }).getByRole('button', { name: '编辑', exact: true }).click()
+    await page.getByRole('row').filter({ has: page.getByText('作业阶段', { exact: true }) })
+      .getByRole('button', { name: '编辑', exact: true }).click()
     await expect(d.getByLabel('枚举项 2', { exact: true })).toHaveValue('stage,hold')
     await d.getByRole('button', { name: '＋ 添加枚举项' }).click()
     await d.getByLabel('枚举项 3', { exact: true }).fill('done')
@@ -316,6 +320,28 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     expect(enumResponse.status()).toBe(200)
     expect(enumResponse.request().postDataJSON().enumValues).toEqual(['ready', 'stage,hold', 'done'])
     await expect(d).toHaveCount(0)
+    await page.getByRole('row').filter({ hasText: '旧作业阶段' }).getByRole('button', { name: '编辑', exact: true }).click()
+    const storedEmpty = d.getByLabel('枚举项 2', { exact: true })
+    await expect(storedEmpty).toHaveValue('')
+    await expect(storedEmpty).toHaveAttribute('placeholder', '（空字符串）')
+    await expect(storedEmpty).toHaveJSProperty('required', false)
+    await d.getByRole('button', { name: '＋ 添加枚举项' }).click()
+    const newEmpty = d.getByLabel('枚举项 3', { exact: true })
+    await expect(newEmpty).toHaveJSProperty('required', true)
+    expect(await newEmpty.evaluate((input) => input.validity.valueMissing)).toBe(true)
+    await d.getByRole('button', { name: '删除枚举项 3', exact: true }).click()
+    await d.getByLabel('点位名称').fill('旧作业阶段已改名')
+    const savedLegacy = waitForSimulatorPut(page, 'point-definitions')
+    await d.getByRole('button', { name: '保存', exact: true }).click()
+    const legacyResponse = await savedLegacy
+    expect(legacyResponse.status()).toBe(200)
+    expect(legacyResponse.request().postDataJSON().enumValues).toEqual(['ready', ''])
+    await expect(d).toHaveCount(0)
+    await expect(page.getByText('旧作业阶段已改名', { exact: true })).toBeVisible()
+    const savedDefinitions = await req(simulatorApi + 'point-definitions?' + new URLSearchParams(address))
+    expect(savedDefinitions.find((point) => point.pointKey === 'legacyPhase')).toMatchObject({
+      name: '旧作业阶段已改名', enumValues: ['ready', ''],
+    })
     await page.getByLabel('备注输出').fill('现场检查')
     await page.getByLabel('备注输出').press('Enter')
     await expect

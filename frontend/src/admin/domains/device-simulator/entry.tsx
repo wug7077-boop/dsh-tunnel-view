@@ -110,7 +110,9 @@ function PointForm({
   const previousWave = definition?.fluctuation
   const [type, setType] = useState<Def['type']>(definition?.type ?? 'number'),
     [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false),
-    [enumValues, setEnumValues] = useState(definition?.enumValues ?? [''])
+    [enumItems, setEnumItems] = useState(
+      definition?.enumValues?.map((value) => ({ value, allowEmpty: value === '' })) ?? [{ value: '', allowEmpty: false }],
+    )
   return (
     <Modal
       title={definition ? '编辑点位' : '新增点位'}
@@ -118,8 +120,10 @@ function PointForm({
       submit={async (f) => {
         const get = (k: string) => String(f.get(k) ?? '')
         const initial = get('initialValue')
+        const enumValues = enumItems.map(({ value }) => value)
         if (type === 'enum') {
-          if (!enumValues.length || enumValues.some((value) => value.length === 0)) throw new Error('请填写每个枚举项。')
+          if (!enumItems.length || enumItems.some(({ value, allowEmpty }) => value === '' && !allowEmpty))
+            throw new Error('请填写每个枚举项。')
           if (new Set(enumValues).size !== enumValues.length) throw new Error('枚举项不能重复。')
           if (!enumValues.includes(initial)) throw new Error('初始值须包含在枚举集中。')
         }
@@ -168,28 +172,31 @@ function PointForm({
       {type === 'enum' && (
         <fieldset className="enum-values">
           <legend>枚举项</legend>
-          {enumValues.map((value, i) => (
+          {enumItems.map(({ value, allowEmpty }, i) => (
             <div className="row" key={i}>
               <Field label={`枚举项 ${i + 1}`}>
                 <input
-                  required
+                  required={!allowEmpty}
+                  placeholder={allowEmpty ? '（空字符串）' : undefined}
                   value={value}
                   onChange={(e) => {
                     const next = e.target.value
-                    setEnumValues((values) => values.map((v, index) => index === i ? next : v))
+                    setEnumItems((items) => items.map((item, index) => index === i ? { ...item, value: next } : item))
                   }}
                 />
               </Field>
               <button
                 type="button"
                 aria-label={`删除枚举项 ${i + 1}`}
-                onClick={() => setEnumValues((values) => values.filter((_, index) => index !== i))}
+                onClick={() => setEnumItems((items) => items.filter((_, index) => index !== i))}
               >
                 删除
               </button>
             </div>
           ))}
-          <button type="button" onClick={() => setEnumValues((values) => [...values, ''])}>＋ 添加枚举项</button>
+          <button type="button" onClick={() => setEnumItems((items) => [...items, { value: '', allowEmpty: false }])}>
+            ＋ 添加枚举项
+          </button>
         </fieldset>
       )}
       <Field label="初始值">
