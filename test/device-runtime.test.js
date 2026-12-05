@@ -24,6 +24,10 @@ import * as plugin from 'dsh-tunnel-view/device-linkage'
 import * as dataSources from 'dsh-tunnel-view/data-sources'
 import * as simulator from 'dsh-tunnel-view/device-simulator'
 import * as gateway from 'dsh-tunnel-view/device-gateway'
+import * as dictionaries from 'dsh-tunnel-view/dictionaries'
+import {
+  builtinPhysicalDictionaries, dictionariesPath, dictionariesService, physicalDictionariesResource,
+} from 'dsh-tunnel-view/dictionaries-contract'
 import { reduceDevice } from 'dsh-tunnel-view/device-runtime-contract'
 
 test('模拟模板使用中文点位名称，车道指示器兼容旧种子和指令', async () => {
@@ -272,6 +276,48 @@ async function fixture(t, options = {}) {
     routes,
   }
 }
+
+test('三个物理工作台共用点位词表，字典或工作台卸载时仍可安全读取', async t => {
+  const { api, ctx, install, routes, core, sources, sourceCore } = await fixture(t, { bare: true })
+  const snapshot = () => api('/twin/api' + physicalDictionariesResource)
+  assert.equal(routes.has(dictionariesPath), false)
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+
+  const fiber = await install(dictionaries, { stateFile: ':memory:' })
+  const qualityPath = dictionariesPath + '/point_quality/items'
+  const good = (await api(qualityPath)).find(row => row.key === 'good')
+  await api(qualityPath + '/' + good.id, 'PUT',
+    { label: '通信正常', sortOrder: 50, enabled: true, expectRevision: good.revision })
+  await api(dictionariesPath + '/point_value_type/items', 'POST', { key: 'unsupported', label: '未定义类型' })
+  const pointPath = dictionariesPath + '/device_point_name/items'
+  await api(pointPath, 'POST', { key: 'shaft_temp', label: '轴端温度' })
+  const bearing = (await api(pointPath)).find(row => row.key === 'bearing_temp')
+  await api(pointPath + '/' + bearing.id, 'PUT',
+    { label: '旧轴承温度', sortOrder: bearing.sortOrder, enabled: false, expectRevision: bearing.revision })
+  const { source, categories } = await snapshot()
+  assert.equal(source, 'dictionaries')
+  assert.deepEqual(categories.point_quality.map(row => [row.key, row.label]), [
+    ['bad', '异常'], ['stale', '过期'], ['good', '通信正常'],
+  ])
+  assert.deepEqual(categories.point_value_type.map(row => row.key), ['boolean', 'number', 'enum', 'string'])
+  assert.deepEqual(categories.device_point_name.find(row => row.key === 'shaft_temp'),
+    { key: 'shaft_temp', label: '轴端温度', fromDictionary: true })
+  assert.deepEqual(categories.device_point_name.find(row => row.key === 'bearing_temp'),
+    { key: 'bearing_temp', label: '轴承温度', fromDictionary: false })
+
+  await fiber.dispose()
+  assert.equal(routes.has(dictionariesPath), false)
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+  await ctx.plugin({ apply(scope) {
+    scope.provide(dictionariesService, { async listItems() { throw new Error('storage unavailable') } })
+  } }).await()
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+  await core.dispose()
+  await sources.dispose()
+  await sourceCore.dispose()
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries, '工作台卸载后，已打开页面仍可读取词表')
+})
+
 async function events(url) {
   const ac = new AbortController(),
     res = await fetch(url, { signal: ac.signal })

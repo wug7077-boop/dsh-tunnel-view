@@ -3,7 +3,10 @@ import { isAbsolute } from 'node:path'
 import pg, { type PoolClient } from 'pg'
 import { HttpDomainError } from './domain-error.js'
 import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
-import type { DictionaryCategory, DictionaryItem, PlacementObjectType } from './dictionaries-contract.js'
+import {
+  fixedPhysicalDictionaryKeys, physicalDictionaryCodes, physicalDictionaryDefaults,
+  type DictionaryCategory, type DictionaryItem, type PhysicalDictionaryCode, type PlacementObjectType,
+} from './dictionaries-contract.js'
 
 interface StoredCategory {
   id: number
@@ -52,8 +55,26 @@ export interface DictionaryStore {
   placementObjectTypes(enabledOnly: boolean): Promise<PlacementObjectType[]>
 }
 
+const physicalCategoryDetails: Record<PhysicalDictionaryCode, { name: string; remark: string }> = {
+  point_value_type: {
+    name: '点位数据类型', remark: '物理点位的数据类型中文名称（协议键固定，供数据源管理与设备模拟台展示）。',
+  },
+  point_access_mode: {
+    name: '点位访问权限', remark: '物理点位的读写访问权限中文名称。',
+  },
+  point_quality: {
+    name: '点位数据质量', remark: '物理点位采集质量状态的中文名称。',
+  },
+  device_point_name: {
+    name: '标准设备点位名称', remark: '常用物理点位键的中文名称词表，支持新增并在设备模拟台快捷选用。',
+  },
+  device_enum_label: {
+    name: '常用点位枚举值', remark: '常用点位枚举值的业务中文标签，支持扩展与改名。',
+  },
+}
+
 /** 内置种子：类别与条目只在缺失时补入，不覆盖用户改过的名称、备注和排序。 */
-const seeds = [
+const seeds: readonly { code: string; name: string; remark: string; items: readonly (readonly [string, string])[] }[] = [
   {
     code: 'assembly_type', name: '顶层类型', remark: '装配与业务对象的顶层分类。',
     items: [['device', '设备'], ['structure', '构件']],
@@ -68,7 +89,10 @@ const seeds = [
     items: [['exit_sign', '疏散指示牌'], ['speed_sign', '限速标志'], ['guardrail', '护栏'],
       ['fire_hydrant', '消防栓'], ['emergency_phone', '紧急电话'], ['vms_board', '可变情报板'], ['inspection_door', '检修门']],
   },
-] as const
+  ...physicalDictionaryCodes.map(code => ({
+    code, ...physicalCategoryDetails[code], items: Object.entries(physicalDictionaryDefaults[code]),
+  })),
+]
 
 /** 参与业务对象类型候选的类别；顶层类型只用于分类，不直接定型。 */
 const placementCategories = ['device_type', 'structure_type']
@@ -209,6 +233,7 @@ function localStore(stateFile: string): DictionaryStore {
         const category = state.categories.find(row => row.code === code) ?? fail(404, '找不到数据字典类别「' + code + '」。')
         const row = itemOf(state, category.id, id)
         requireRevision(expectRevision, row.revision, '数据字典条目')
+        if (!enabled && fixedPhysicalDictionaryKeys(code).includes(row.key)) fail(400, '固定协议条目不可停用。')
         Object.assign(row, { label, sortOrder, enabled, revision: row.revision + 1 })
         return { ...row }
       })
@@ -217,6 +242,7 @@ function localStore(stateFile: string): DictionaryStore {
       return write(state => {
         const category = state.categories.find(row => row.code === code) ?? fail(404, '找不到数据字典类别「' + code + '」。')
         const row = itemOf(state, category.id, id)
+        if (fixedPhysicalDictionaryKeys(code).includes(row.key)) fail(400, '固定协议条目不可删除。')
         if (row.isBuiltin) fail(400, '内置字典条目不可删除，可停用。')
         requireRevision(expectRevision, row.revision, '数据字典条目')
         state.items = state.items.filter(item => item !== row)
@@ -359,23 +385,27 @@ function postgresStore(connectionString: string): DictionaryStore {
     },
     async updateItem(code, id, { label, sortOrder, enabled, expectRevision }) {
       const categoryId = await categoryByCode(code)
+      const fixedKeys = fixedPhysicalDictionaryKeys(code)
       const { rows } = await pool.query(`UPDATE tunnel_view.dictionary_items
         SET label = $3, sort_order = $4, enabled = $5, revision = revision + 1
-        WHERE id = $1 AND dictionary_id = $2 AND revision = $6 RETURNING *`,
-      [id, categoryId, label, sortOrder, enabled, expectRevision])
+        WHERE id = $1 AND dictionary_id = $2 AND revision = $6 AND ($5 OR NOT (key = ANY($7::text[]))) RETURNING *`,
+      [id, categoryId, label, sortOrder, enabled, expectRevision, fixedKeys])
       if (rows.length) return itemWire(rows[0])
-      const existing = await pool.query('SELECT revision FROM tunnel_view.dictionary_items WHERE id = $1 AND dictionary_id = $2',
+      const existing = await pool.query('SELECT key, revision FROM tunnel_view.dictionary_items WHERE id = $1 AND dictionary_id = $2',
         [id, categoryId])
       if (!existing.rows.length) fail(404, '找不到数据字典条目。')
+      requireRevision(expectRevision, Number(existing.rows[0].revision), '数据字典条目')
+      if (!enabled && fixedKeys.includes(existing.rows[0].key)) fail(400, '固定协议条目不可停用。')
       return fail(409, '数据字典条目已更新，请刷新后重试。')
     },
     deleteItem(code, id, expectRevision) {
       return inTransaction(async transaction => {
         const categoryId = await categoryByCode(code, transaction)
-        const { rows } = await transaction.query(`SELECT is_builtin, revision FROM tunnel_view.dictionary_items
+        const { rows } = await transaction.query(`SELECT key, is_builtin, revision FROM tunnel_view.dictionary_items
           WHERE id = $1 AND dictionary_id = $2 FOR UPDATE`, [id, categoryId])
         const row = rows[0]
         if (!row) fail(404, '找不到数据字典条目。')
+        if (fixedPhysicalDictionaryKeys(code).includes(row.key)) fail(400, '固定协议条目不可删除。')
         if (row.is_builtin) fail(400, '内置字典条目不可删除，可停用。')
         if (Number(row.revision) !== expectRevision) fail(409, '数据字典条目已更新，请刷新后重试。')
         await transaction.query('DELETE FROM tunnel_view.dictionary_items WHERE id = $1 AND dictionary_id = $2', [id, categoryId])

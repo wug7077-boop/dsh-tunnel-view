@@ -8,7 +8,7 @@ import type { DeviceSample } from './device-state-rules.js'
 import { readSimulatorSources, simulatorDefinitions } from './device-simulator-definitions.js'
 import { SimulatedDeviceAdapter } from './device-simulator-engine.js'
 import { identifier, invalid, record, type RevisionRow } from './revision-table.js'
-import { deviceRoutes, diagnostics, rawStream, streaming, storageFor } from './device-plugin-support.js'
+import { deviceRoutes, diagnostics, ensurePhysicalDictionaryRoute, rawStream, streaming, storageFor } from './device-plugin-support.js'
 import { HttpDomainError } from './domain-error.js'
 import { readInput } from './web-resource.js'
 
@@ -370,6 +370,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       timer.unref()
       return () => clearInterval(timer)
     })
+  await ensurePhysicalDictionaryRoute(ctx)
   await registerAdminPages(ctx, 'deviceSimulator')
   deviceRoutes(ctx, '/twin/api/device-simulator', async (method, path, params, req, res) => {
     if (path === '/sources') {

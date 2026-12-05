@@ -47,13 +47,15 @@ test.describe('仅数据字典装配', () => {
     expect((await call(base, business + '/types')).status).toBe(404)
     expect((await call(base, path)).status).toBe(200)
     expect((await data(base, api)).map(row => [row.code, row.itemCount, row.enabledItemCount, row.isBuiltin])).toEqual([
-      ['assembly_type', 2, 2, true], ['device_type', 6, 6, true], ['structure_type', 7, 7, true]])
+      ['assembly_type', 2, 2, true], ['device_type', 6, 6, true], ['structure_type', 7, 7, true],
+      ['point_value_type', 4, 4, true], ['point_access_mode', 2, 2, true], ['point_quality', 3, 3, true],
+      ['device_point_name', 9, 9, true], ['device_enum_label', 6, 6, true]])
 
     const nav = page.getByRole('navigation', { name: '管理菜单' })
     await page.goto(path)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('数据字典')
-    await expect(page.locator('#category-summary')).toHaveText('3 个类别 · 15 个条目')
-    await expect(page.getByRole('option')).toHaveCount(3)
+    await expect(page.locator('#category-summary')).toHaveText('8 个类别 · 39 个条目')
+    await expect(page.getByRole('option')).toHaveCount(8)
     await expect(category(page, '顶层类型')).toHaveAttribute('aria-selected', 'true')
     await expect(itemRow(page, 'device')).toContainText('设备')
     await expect(itemRow(page, 'structure')).toContainText('构件')
@@ -84,6 +86,15 @@ test.describe('仅数据字典装配', () => {
     expect((await items(base, 'device_type')).find(row => row.key === 'lighting'))
       .toMatchObject({ label: '照明灯具', sortOrder: 25, enabled: true, revision: 2 })
 
+    await category(page, '点位数据质量').click()
+    await expect(page.locator('#item-linkage')).toContainText('固定协议键')
+    const good = itemRow(page, 'good')
+    await expect(good.getByRole('button', { name: '停用', exact: true })).toBeDisabled()
+    await expect(good.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
+    await good.getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(editItem.getByRole('checkbox')).toBeDisabled()
+    await editItem.getByRole('button', { name: '取消' }).click()
+
     await page.getByRole('button', { name: '＋ 新增字典类别' }).click()
     const createCategory = dialog(page, '新增字典类别')
     await createCategory.getByRole('textbox', { name: '类别编码' }).fill('inspection_result')
@@ -106,7 +117,7 @@ test.describe('仅数据字典装配', () => {
       await expect(createCategory).toBeHidden()
       await expect(category(page, '巡检结果')).toHaveAttribute('aria-selected', 'true')
     }
-    await expect(page.locator('#category-summary')).toHaveText('4 个类别 · 15 个条目')
+    await expect(page.locator('#category-summary')).toHaveText('9 个类别 · 39 个条目')
 
     await page.getByRole('button', { name: '＋ 新增条目' }).click()
     const createItem = dialog(page, '新增字典条目')
@@ -116,7 +127,7 @@ test.describe('仅数据字典装配', () => {
     await createItem.getByRole('button', { name: '新增条目' }).click()
     await expect(createItem).toBeHidden()
     await expect(itemRow(page, 'pass')).toContainText('通过')
-    await expect(page.locator('#category-summary')).toHaveText('4 个类别 · 16 个条目')
+    await expect(page.locator('#category-summary')).toHaveText('9 个类别 · 40 个条目')
 
     await page.getByRole('button', { name: '编辑类别', exact: true }).click()
     const editCategory = dialog(page, '编辑字典类别')
@@ -140,7 +151,7 @@ test.describe('仅数据字典装配', () => {
     await confirmCategory.getByRole('button', { name: '删除', exact: true }).click()
     await expect(confirmCategory).toBeHidden()
     await expect(category(page, '巡检结论')).toHaveCount(0)
-    await expect(page.locator('#category-summary')).toHaveText('3 个类别 · 15 个条目')
+    await expect(page.locator('#category-summary')).toHaveText('8 个类别 · 39 个条目')
     const devices = await items(base, 'device_type')
     expect(devices.find(row => row.key === 'traffic_light').enabled).toBe(false)
     await record(info, '独立装配回读', { categories: await data(base, api), devices })

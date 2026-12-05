@@ -3,10 +3,64 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { PointConfigurationError } from './physical-points.js'
+import {
+  builtinPhysicalDictionaries, dictionariesService, fixedPhysicalDictionaryKeys, physicalDictionaryCodes,
+  physicalDictionariesResource, type PhysicalDictionarySnapshot,
+} from './dictionaries-contract.js'
 import { HttpDomainError } from './domain-error.js'
-import { registerProtectedHandler, allowOrigin } from './web-resource.js'
+import { registerProtectedHandler, registerProtectedResource, allowOrigin } from './web-resource.js'
 import type { PluginDiagnosticEvent, PluginDetailJson } from './plugin-detail-contract.js'
 import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
+
+async function physicalDictionaries(ctx: Context): Promise<PhysicalDictionarySnapshot> {
+  const service = ctx.get(dictionariesService, false)
+  if (!service) return builtinPhysicalDictionaries
+  try {
+    const categories = await Promise.all(physicalDictionaryCodes.map(async code => {
+      const fixed = fixedPhysicalDictionaryKeys(code)
+      const items = await service.listItems(code, { enabledOnly: true })
+      const options = items
+        .filter(item => item.enabled && (!fixed.length || fixed.includes(item.key)))
+        .map(({ key, label }) => ({ key, label, fromDictionary: true }))
+      const selected = new Set(options.map(item => item.key))
+      return [code, [...options, ...builtinPhysicalDictionaries.categories[code].filter(item => !selected.has(item.key))]]
+    }))
+    if (ctx.get(dictionariesService, false) === service) {
+      return { source: 'dictionaries', categories: Object.fromEntries(categories) as PhysicalDictionarySnapshot['categories'] }
+    }
+  } catch {
+    // The presentation vocabulary is optional, including while storage is unavailable.
+  }
+  return builtinPhysicalDictionaries
+}
+
+const physicalDictionaryRoutes = new WeakMap<Context, Promise<void>>()
+
+/** An open workbench can keep reading the vocabulary while its own plugin is stopped or reloaded. */
+export function ensurePhysicalDictionaryRoute(ctx: Context): Promise<void> {
+  const root = ctx.root
+  const existing = physicalDictionaryRoutes.get(root)
+  if (existing) return existing
+  const path = '/twin/api' + physicalDictionariesResource
+  const fiber = root.inject(['webServer'], scope => {
+    scope.effect(() => registerProtectedResource(scope, path, async request => {
+      const headers = { 'cache-control': 'no-store' }
+      if (request.method !== 'GET') {
+        return Response.json({ code: 405, data: null, message: '只支持读取点位词表。' },
+          { status: 405, headers: { ...headers, allow: 'GET' } })
+      }
+      return Response.json({ code: 0, data: await physicalDictionaries(scope), message: 'ok' }, { headers })
+    }))
+  })
+  const ready = fiber.await().then(() => undefined, async error => {
+    physicalDictionaryRoutes.delete(root)
+    await fiber.dispose()
+    throw error
+  })
+  physicalDictionaryRoutes.set(root, ready)
+  return ready
+}
+
 export function storageFor(plugin: string, config: { stateFile?: string; storageConfigFile?: string }, root?: object) {
   return {
     ...config,

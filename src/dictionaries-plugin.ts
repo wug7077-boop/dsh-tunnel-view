@@ -191,7 +191,7 @@ Promise<DictionariesService> {
   }
 }
 
-/** 可选装配的数据字典插件：独立存储种子字典，向装配管理提供对象类型候选。 */
+/** 可选装配的数据字典插件：独立存储词表，供装配管理与物理工作台读取。 */
 export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(dictionariesService, false)) throw new Error('数据字典插件已在当前作用域装配，请勿重复挂载。')
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')

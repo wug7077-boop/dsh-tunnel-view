@@ -14,11 +14,11 @@
 | 可选业务插件 | `dsh-tunnel-view/vegetation` | 管理预设和逐面绑定，通过只读服务 `tunnelSceneVegetation` 和受保护的 `/twin/api/vegetation` 向正式场景供数。依赖 WebServer，按工程资产或独立地形的来源、模型和版本返回已绑定的面及预设。默认加载随包的全线纵览多模型快照。[输入及独立装配](../../fixtures/vegetation/README.md) |
 | 独立渲染插件 | `dsh-seedthree-renderer` | 依赖 WebServer，提供 `seedThreeRenderer.describe()` 和按发行版本定位的浏览器模块与贴图。[边界与部署矩阵](../adr/0001-seedthree-renderer.md) |
 | 可选业务插件 | `dsh-tunnel-view/scene-verification` | 提供验证大屏、验证容器、运行记录和回执。依赖 `webServer`，按需向环境服务注册引用守卫。[验证入口](../../src/scene-verification-plugin.ts) |
-| 设备联动与来源 | `dsh-tunnel-view/data-sources`、`device-linkage`、`device-gateway`、`device-simulator` | 四者仅需 webServer。`data-sources` 发布 tunnelDataSources 并托管采集会话。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
+| 设备联动与来源 | `dsh-tunnel-view/data-sources`、`device-linkage`、`device-gateway`、`device-simulator` | 四者仅需 webServer。`data-sources` 发布 tunnelDataSources 并托管采集会话。数据源、模拟器和设备联动可选读取点位词表。生产默认使用网关。见[设备联动接口](../../README.md#装配设备实时联动)。 |
 | 业务插件 | `dsh-tunnel-view/assets` | 管理元模型、模型、Mesh、空间、摆放和业务绑定，提供 `tunnelSceneAssets`、`tunnelEngineeringObjects` 与 `tunnelEngineeringBusiness`。可选读取 `tunnelDictionaries`，把启用的字典条目并入业务对象类型候选。可在 profile 独立装配。[资产入口](../../src/management-plugin.ts) |
 | 业务插件 | `dsh-tunnel-view/formal-scene` | 管理正式容器、空间绑定、全线大屏和作业三屏，支持 `catalogFile` 外置容器目录并发布 `tunnelFormalContainerDirectory`。必须有 `webServer` 和 `tunnelSceneAssets`，按需接入地形、环境和 DSH 工具服务。[正式场景入口](../../src/formal-scene-plugin.ts) |
 | 可选业务插件 | `dsh-tunnel-view/dialogue-workbench` | 依赖 `webServer`，管理会话能力目录、用例版本、回归集及运行证据。按 profile 显式装配。[工作台入口](../../src/dialogue-workbench-plugin.ts) |
-| 可选业务插件 | `dsh-tunnel-view/dictionaries` | 维护字典类别与条目，内置顶层类型、设备类型和设施与构件类型的种子。依赖 `webServer`，提供 `tunnelDictionaries` 与受保护的 `/twin/api/dictionaries`。按 profile 显式装配，可独立启停。[字典入口](../../src/dictionaries-plugin.ts) |
+| 可选业务插件 | `dsh-tunnel-view/dictionaries` | 维护装配类型和物理点位词表等八个内置类别。依赖 `webServer`，提供 `tunnelDictionaries` 与受保护的 `/twin/api/dictionaries`。按 profile 显式装配，可独立启停。[字典入口](../../src/dictionaries-plugin.ts) |
 | 系统管理插件 | `dsh-tunnel-view/plugin-manager` | 依赖 `webServer`，在「系统管理」下查看本仓插件并在当前实例启停。主包 bundle 默认装配，显式 Profile 可独立配置。[管理入口](../../src/plugin-manager-plugin.ts) |
 | 可选系统插件 | `dsh-tunnel-view/storage-profiles` | 依赖 `webServer`，在「插件管理 → 数据源管理 → 配置」维护本地与远程 PostgreSQL/MinIO 命名数据源，支持预检热切、顶栏环境徽章、双库对账与本地↔远程双向同步。[入口](../../src/storage-profiles-plugin.ts) |
 | 普通包导出 | `dsh-tunnel-view/scene-assets-contract` | 提供空间目录和场景资产查询契约。 |
@@ -50,7 +50,7 @@
 | 资产与空间 | 管理元模型、模型、版本、Mesh、空间节点和摆放实例。通过内部 `Catalog` 读写配置的目录和对象存储，空间定位复用线路快照。[资产入口](../../src/management/index.ts) · [空间](../../src/management/spaces.ts) · [存储](../../src/management/storage.ts) |
 | 正式与验证场景 | 正式大屏根据容器空间绑定，通过 `tunnelSceneAssets` 读取定位后的工程摆放和模型资源，通过 `tunnelSceneSlotContributors` 汇总四类能力的槽位贡献。验证大屏通过 `tunnelSceneStageCatalog` 读取布局和容器，验证运行固定基线并记录回执。两者可以消费环境服务。[正式场景](../../src/formal-scene.ts) · [验证大屏](../../src/scene-stage.ts) · [验证运行](../../src/scene-verification.ts) |
 | 环境预设管理 | 环境插件按需注册管理接口、插件配置面板与正式容器插槽。正式绑定保存在环境插件独立表中；验证绑定经在线或离线提供方检查。[预设管理](../../src/environment-preset-admin.ts) |
-| 数据字典 | 独立保存类别与条目，经只读服务 `tunnelDictionaries` 向资产提供启用的摆放对象类型。资产可选读取，字典未装配或停用时退回自身类型表。[字典存储](../../src/dictionaries-store.ts) · [类型目录](../../src/management/engineering-business.ts) |
+| 数据字典 | 独立保存类别与条目。资产可选读取摆放对象类型，物理工作台经共享只读接口可选读取点位词表。字典未装配或停用时，资产退回自身类型表，物理工作台使用内置文案。[字典存储](../../src/dictionaries-store.ts) · [点位词表接口](#数据字典插件) |
 | 视口交互 | 通过 `tunnelFormalContainerDirectory` 获取在线正式容器摘要，通过 `tunnelSceneAssets.listModelDirectory()` 和 `tunnelEngineeringObjects` 获取策略候选。正式场景通过槽位贡献取得交互快照，资产几何为每次摆放保留 `metaModelId`、`isDecorative` 和 `spaceId`。[插件入口](../../src/viewport-interaction-plugin.ts) |
 
 ## 插件管理装配
@@ -126,7 +126,7 @@
 
 `stateFile` 是本地 JSON 数据文件的绝对路径，省略时取 `$DSH_HOME/data/dictionaries.json`，测试可用 `:memory:`。指定 `storageConfigFile` 时改用 PostgreSQL：该文件是含 `databaseUrl` 的 JSON，数据保存在 `tunnel_view.dictionaries` 和 `tunnel_view.dictionary_items` 两张独立表，不进入目录的 JSONB，也不使用目录的咨询锁；表已存在时直接复用，否则需要建表权限。多个独立 profile 应各自指定数据文件或数据库。
 
-启动时按种子补齐缺失的内置类别与条目，不覆盖已保存的名称、排序和启停。内置类别 `assembly_type`（顶层类型）、`device_type`（设备类型）和 `structure_type`（设施与构件类型）不可删除；内置条目可停用、改名和调序，不可删除。
+启动时按种子补齐缺失的内置类别与条目，保留已有名称、排序和启停。旧库会自动补齐 5 类点位词表。PostgreSQL 表预建后，冷启动补种仅需 SELECT 与 INSERT 权限。所有内置类别与条目均不可删除。`point_value_type`、`point_access_mode` 和 `point_quality` 的固定协议条目始终启用，可改显示名称与排序。其余内置条目可停用、改名和调序。
 
 | 接口（相对 `/twin/api/dictionaries`） | 用途 |
 | --- | --- |
@@ -141,6 +141,8 @@
 服务 `tunnelDictionaries` 提供 `listCategories()`、`listItems(code, { enabledOnly })`、`listPlacementObjectTypes({ enabledOnly })` 和 `subscribe(listener)`。`listPlacementObjectTypes` 返回设备类型与设施与构件类型的条目，默认只含启用的；字典变更后通知订阅者。 [契约源码](../../src/dictionaries-contract.ts)
 
 资产插件经 `ctx.inject` 可选订阅该服务。`GET /twin/api/business-objects/types` 先为每个启用的条目按名称取或建一条类型行并标记 `source: "dictionary"`，再并入名称不属于任何字典条目的自定义类型，类型 `id` 因此稳定；与字典条目同名的类型不能再经 `POST /types` 新增。字典变更会触发业务目录变更事件，已打开的装配管理页随之刷新候选。停用的条目退出新候选，已定型的摆放和业务实例按原类型行解析。字典未装配或被停用时，资产退回自身的类型表，不报错；此时分不出类型行的来源，启用过后又停用的条目也已同步过类型行，会随自身类型表一并出现在候选中，字典恢复在线后退出。 [页面用法](../../README.md#数据字典)
+
+数据源管理、设备模拟台和设备联动共用受保护的 `GET /twin/api/physical-dictionaries`。任一工作台首次装配时在宿主作用域登记接口，工作台插件启停或切库期间已打开的页面仍可读取。接口每次查找可选服务 `tunnelDictionaries`，以 HTTP 200 返回 `data.source`（`dictionaries` 或 `builtin`）及 `data.categories`。类别下的 `{ key, label, fromDictionary }` 按字典排序提供启用条目，缺失的内置标签补入默认值。字典离线或读取失败时整份词表使用默认值。工作台挂载后读取一次聚合接口，页面可见期间每 5 秒核对变更，收到存储数据源变更通知后立即重读。字典服务在线时，模拟台从启用条目提供标准点位快捷选项。协议校验、控件类型和 3D 动作继续使用各自固定键。
 
 ## 植被配置插件
 

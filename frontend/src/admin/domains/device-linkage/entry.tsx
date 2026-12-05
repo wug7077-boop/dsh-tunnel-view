@@ -1,6 +1,5 @@
-import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { mount } from '@shared/physical/workbench'
 import { BindingEditor } from './BindingEditor'
 import Roles from './Roles'
 import { inventoryLookup } from './inventory'
@@ -321,9 +320,4 @@ function App() {
     </div>
   )
 }
-const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-createRoot(document.getElementById('device-linkage-root')!).render(
-  <QueryClientProvider client={client}>
-    <App />
-  </QueryClientProvider>,
-)
+mount('device-linkage-root', <App />)
