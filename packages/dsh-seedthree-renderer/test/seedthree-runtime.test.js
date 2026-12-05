@@ -289,6 +289,73 @@ test('TypedArray CSR 紧凑空间哈希支持负坐标、多面重叠、峭壁�
   assert.ok(queryMs < 1500, `1000 次采样耗时应低于 1.5s，实际 ${queryMs.toFixed(1)} ms`)
 })
 
+test('TypedArray CSR 保护跨越 2^31 单元边界、过滤更近共线退化面、支持多次哈希扩容及重入采样', () => {
+  // 1) 跨越 2^31 单元边界（cellSize=1，高度 7）不得因 Int32 按位截断丢失采样。
+  const bigShift = 2147483647.5
+  const shiftGeo = new THREE.BufferGeometry()
+  shiftGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, 7, 0,  4, 7, 0,  0, 7, 4,
+  ], 3))
+  const shiftMesh = new THREE.Mesh(shiftGeo, new THREE.MeshBasicMaterial())
+  shiftMesh.position.set(bigShift, 0, bigShift)
+  const shiftSamplers = runtime.createTerrainSamplers(shiftMesh, 1)
+  assert.ok(Math.abs(shiftSamplers.heightAt(bigShift + 1, bigShift + 1) - 7) < 1e-6)
+  assert.ok(Math.abs(shiftSamplers.surfaceAt(bigShift + 1, bigShift + 1).y - 7) < 1e-6)
+  assert.equal(shiftSamplers.heightAt(0, 0), null)
+
+  // 2) 更近的共线退化三角形不得压掉后续有效垂直峭壁。
+  const cliffGeo = new THREE.BufferGeometry()
+  cliffGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+    // 共线退化三角形：离探测点 (10.1, *, 2) 极近（x=10.1），面积为 0
+    10.1, 0, 2,  10.1, 5, 2,  10.1, 10, 2,
+    // 有效垂直峭壁：稍远（x=12），法线沿 X 轴
+    12, 0, 0,  12, 0, 10,  12, 10, 0,
+  ], 3))
+  const cliffMesh = new THREE.Mesh(cliffGeo, new THREE.MeshBasicMaterial())
+  const cliffSamplers = runtime.createTerrainSamplers(cliffMesh, 20)
+  const hit = cliffSamplers.surfaceAt(10.1, 2)
+  assert.ok(hit !== null, '共线退化面后方的有效峭壁应正常命中')
+  assert.ok(Math.abs(hit.x - 12) < 1e-6)
+  assert.ok(Math.abs(hit.nx) > 0.99)
+
+  // 3) 触发多次 growTable() 扩容（100 个分散三角形跨越 >2000 独立单元，远超初始容量 128）。
+  const count = 200
+  const spreadPos = new Float32Array(count * 9)
+  for (let i = 0; i < count; i++) {
+    const ox = i * 25
+    const oz = (i % 10) * 25
+    const off = i * 9
+    spreadPos[off] = ox; spreadPos[off + 1] = i + 1; spreadPos[off + 2] = oz
+    spreadPos[off + 3] = ox + 5; spreadPos[off + 4] = i + 1; spreadPos[off + 5] = oz
+    spreadPos[off + 6] = ox; spreadPos[off + 7] = i + 1; spreadPos[off + 8] = oz + 5
+  }
+  const spreadGeo = new THREE.BufferGeometry()
+  spreadGeo.setAttribute('position', new THREE.BufferAttribute(spreadPos, 3))
+  const spreadMesh = new THREE.Mesh(spreadGeo, new THREE.MeshBasicMaterial())
+  const spreadSamplers = runtime.createTerrainSamplers(spreadMesh, 1)
+  for (let i = 0; i < count; i++) {
+    const ox = i * 25 + 1
+    const oz = (i % 10) * 25 + 1
+    assert.ok(Math.abs(spreadSamplers.heightAt(ox, oz) - (i + 1)) < 1e-9)
+  }
+
+  // 4) deform 回调重入 heightAt/surfaceAt 时不得破坏外层临时向量。
+  const flatGeo = new THREE.BufferGeometry()
+  flatGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 3, 0, 10, 3, 0, 0, 3, 10], 3))
+  const flatMesh = new THREE.Mesh(flatGeo, new THREE.MeshBasicMaterial())
+  let nested = false
+  let innerY = null
+  const reentrant = runtime.createTerrainSamplers(flatMesh, 20, p => {
+    if (!nested) {
+      nested = true
+      innerY = reentrant.heightAt(2, 2)
+    }
+    p.y += 1
+  })
+  assert.equal(reentrant.heightAt(1, 1), 4)
+  assert.equal(innerY, 4)
+})
+
 test('多 primitive 绑定只命中对应发布面，保留停用预设并诊断缺失', () => {
   const root = new THREE.Group(), group = new THREE.Group()
   const meshes = [new THREE.Mesh(), new THREE.Mesh()]

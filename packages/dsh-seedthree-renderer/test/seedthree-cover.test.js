@@ -413,8 +413,11 @@ test('异步地表材质使用给定目录，归还中途卸载与正常卸载�
   }
 })
 
-test('地质地表着色器粗糙度不再错误除以 255，且草地法线在数组降级时仍生效', async t => {
-  t.mock.method(InternalThree.TextureLoader.prototype, 'loadAsync', async () => new InternalThree.Texture())
+test('地质地表降级时编译掉 sampler2DArray 并为缺失草地法线绑定中性法线占位图', async t => {
+  t.mock.method(InternalThree.TextureLoader.prototype, 'loadAsync', async url => {
+    if (String(url).endsWith('grass_albedo.webp')) return new InternalThree.Texture()
+    throw new Error('404')
+  })
   const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
     capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
   const preset = { id: 'ground-temperate', name: '温带', type: 'ground', config: { biome: 'temperate' } }
@@ -430,9 +433,11 @@ test('地质地表着色器粗糙度不再错误除以 255，且草地法线在�
       fragmentShader: '#include <common>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <roughnessmap_fragment>',
     }
     mesh.material.onBeforeCompile(shader)
-    assert.ok(!shader.fragmentShader.includes('/ 255.0'), 'sampler2DArray 返回已归一化值，不得再除以 255.0')
-    assert.ok(shader.fragmentShader.includes('clamp( c0.a * w0 + c1.a * w1 + c2.a * w2, 0.0, 1.0 )'))
-    assert.ok(shader.fragmentShader.includes('vec3 gMapN = texture( uGrassNormal, gGrassUv ).rgb;'))
+    assert.ok(!shader.fragmentShader.includes('sampler2DArray'), '降级态不得残留未绑定的 sampler2DArray 声明')
+    assert.equal(shader.uniforms.uGrassNormal.value, mesh.material.normalMap, '缺草地法线时应绑定中性法线占位图而非白图')
+    assert.deepEqual(Array.from(shader.uniforms.uGrassNormal.value.image.data), [128, 128, 255, 255])
+    assert.ok(mesh.material.userData.seedthreeOwnedTextures.includes(mesh.material.normalMap))
+    assert.equal(mesh.material.customProgramCacheKey(), 'ground-terrain-fallback-v1')
   } finally {
     cover.dispose()
   }
@@ -751,4 +756,59 @@ test('正式视口发布的共享远影快照按 renderer 隔离抵达五类树�
   hostFallback.dispose()
   freshAtlas.dispose()
   nonCompare.dispose()
+})
+
+test('地质地表数组完整态粗糙度不再错误除以 255 且与降级态隔离程序缓存键', async t => {
+  const prevDoc = globalThis.document
+  globalThis.document = {
+    createElement() {
+      return {
+        width: 0,
+        height: 0,
+        getContext() {
+          return {
+            clearRect() {},
+            drawImage() {},
+            getImageData(_x, _y, w, h) {
+              const data = new Uint8ClampedArray(w * h * 4)
+              data.fill(180)
+              return { data, width: w, height: h }
+            },
+          }
+        },
+      }
+    },
+  }
+  t.mock.method(InternalThree.TextureLoader.prototype, 'loadAsync', async () => {
+    const tex = new InternalThree.Texture()
+    tex.image = { width: 8, height: 8 }
+    return tex
+  })
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const preset = { id: 'ground-temperate', name: '温带', type: 'ground', config: { biome: 'temperate' } }
+  const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), new InternalThree.MeshStandardMaterial())
+  const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, textureRoot: '/textures/', presetId: 'veg',
+    surfacePreset: preset, config: { enabled: true, trees: { enabled: false }, surface: { presetId: preset.id } } })
+  try {
+    await setImmediate()
+    assert.equal(mesh.material.name, 'GroundTerrainMaterial')
+    const shader = {
+      uniforms: {},
+      vertexShader: '#include <uv_pars_vertex>\n#include <uv_vertex>',
+      fragmentShader: '#include <common>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <roughnessmap_fragment>',
+    }
+    mesh.material.onBeforeCompile(shader)
+    assert.ok(shader.fragmentShader.includes('sampler2DArray uAlbedoArray'))
+    assert.ok(!shader.fragmentShader.includes('/ 255.0'), 'sampler2DArray 返回已归一化值，不得再除以 255.0')
+    assert.ok(shader.fragmentShader.includes('clamp( c0.a * w0 + c1.a * w1 + c2.a * w2, 0.0, 1.0 )'))
+    assert.ok(shader.fragmentShader.includes('vec3 gMapN = texture( uGrassNormal, gGrassUv ).rgb;'))
+    assert.ok(shader.uniforms.uAlbedoArray?.value)
+    assert.ok(shader.uniforms.uNormalArray?.value)
+    assert.equal(mesh.material.customProgramCacheKey(), 'ground-terrain-arrays-v1')
+  } finally {
+    cover.dispose()
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+  }
 })

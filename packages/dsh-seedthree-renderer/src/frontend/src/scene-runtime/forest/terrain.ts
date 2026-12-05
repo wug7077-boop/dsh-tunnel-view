@@ -106,10 +106,21 @@ export function filterHeightByAltitude(heightAt: HeightAt, minAltitude?: number 
  * 扁平紧凑三角形空间哈希网格（TypedArray 开放寻址 + CSR 连续索引）：
  * heightAt / surfaceAt 统一从它采样（构建一次，两者复用），全路径零 JS 对象与字符串键。
  */
+/** 有符号 Int32 安全单元范围（留出 1 位余量，防止 cellX++ 溢出翻转） */
+const MAX_SAFE_CELL = 0x3fffffff
+const MIN_SAFE_CELL = -0x40000000
+/** 开放寻址哈希表最大容量（2^28，规避有符号左移翻转） */
+const MAX_HASH_CAP = 1 << 28
+/** CSR 偏移上限（slotStart 为 Int32Array，合法下标 ≤ 2^31 - 1） */
+const MAX_CSR_REFS = 0x7fffffff
+
 interface TriangleGrid {
   mesh: THREE.Mesh
   cellSize: number
   invCellSize: number
+  /** 局部网格原点（世界 XZ），确保大坐标平移（如跨越 2^31 单元）不触发 Int32 截断翻转 */
+  originX: number
+  originZ: number
   worldMatrix: THREE.Matrix4
   instanceVersion: number
   instanceCount: number
@@ -159,7 +170,7 @@ function currentTriangleGrid(t: TriangleGrid): TriangleGrid {
 
 function nextPow2(n: number): number {
   let p = 1
-  while (p < n) p <<= 1
+  while (p < n && p < MAX_HASH_CAP) p *= 2
   return p
 }
 
@@ -225,6 +236,8 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
       mesh,
       cellSize,
       invCellSize,
+      originX: 0,
+      originZ: 0,
       worldMatrix: mesh.matrixWorld.clone(),
       instanceVersion: instanced.isInstancedMesh ? instanced.instanceMatrix.version : -1,
       instanceCount: instanced.isInstancedMesh ? instanced.count : 1,
@@ -266,7 +279,10 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
   let totalRefs = 0
 
   function growTable() {
-    const nextCap = cap << 1
+    if (cap >= MAX_HASH_CAP) {
+      throw new RangeError('terrain spatial hash capacity exceeded')
+    }
+    const nextCap = cap * 2
     const nextMask = nextCap - 1
     const nextX = new Int32Array(nextCap)
     const nextZ = new Int32Array(nextCap)
@@ -289,6 +305,10 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
     slotCount = nextCount
   }
 
+  let originX = 0
+  let originZ = 0
+  let hasOrigin = false
+
   // Pass 1：每个顶点按实例仅变换一次 XZ，并统计所有 cell 的三角形引用次数。
   for (let instIdx = 0; instIdx < instCount; instIdx++) {
     const mo = instIdx * 16
@@ -302,8 +322,15 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
         const px = position.getX(i)
         const py = position.getY(i)
         const pz = position.getZ(i)
-        worldX[i] = m0 * px + m4 * py + m8 * pz + m12
-        worldZ[i] = m2 * px + m6 * py + m10 * pz + m14
+        const wx = m0 * px + m4 * py + m8 * pz + m12
+        const wz = m2 * px + m6 * py + m10 * pz + m14
+        worldX[i] = wx
+        worldZ[i] = wz
+        if (!hasOrigin && Number.isFinite(wx) && Number.isFinite(wz)) {
+          originX = Math.floor(wx * invCellSize) * cellSize
+          originZ = Math.floor(wz * invCellSize) * cellSize
+          hasOrigin = true
+        }
       }
     } else {
       for (let i = 0; i < vertexCount; i++) {
@@ -311,8 +338,15 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
         const py = position.getY(i)
         const pz = position.getZ(i)
         const invW = 1 / (m3 * px + m7 * py + m11 * pz + m15)
-        worldX[i] = (m0 * px + m4 * py + m8 * pz + m12) * invW
-        worldZ[i] = (m2 * px + m6 * py + m10 * pz + m14) * invW
+        const wx = (m0 * px + m4 * py + m8 * pz + m12) * invW
+        const wz = (m2 * px + m6 * py + m10 * pz + m14) * invW
+        worldX[i] = wx
+        worldZ[i] = wz
+        if (!hasOrigin && Number.isFinite(wx) && Number.isFinite(wz)) {
+          originX = Math.floor(wx * invCellSize) * cellSize
+          originZ = Math.floor(wz * invCellSize) * cellSize
+          hasOrigin = true
+        }
       }
     }
 
@@ -330,11 +364,14 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
       const minZ = az < bz ? (az < czv ? az : czv) : (bz < czv ? bz : czv)
       const maxZ = az > bz ? (az > czv ? az : czv) : (bz > czv ? bz : czv)
 
-      const minCX = Math.floor(minX * invCellSize)
-      const maxCX = Math.floor(maxX * invCellSize)
-      const minCZ = Math.floor(minZ * invCellSize)
-      const maxCZ = Math.floor(maxZ * invCellSize)
-      if (!Number.isFinite(minCX) || !Number.isFinite(maxCX) || !Number.isFinite(minCZ) || !Number.isFinite(maxCZ)) {
+      const minCX = Math.floor((minX - originX) * invCellSize)
+      const maxCX = Math.floor((maxX - originX) * invCellSize)
+      const minCZ = Math.floor((minZ - originZ) * invCellSize)
+      const maxCZ = Math.floor((maxZ - originZ) * invCellSize)
+      if (
+        !Number.isFinite(minCX) || !Number.isFinite(maxCX) || !Number.isFinite(minCZ) || !Number.isFinite(maxCZ) ||
+        minCX < MIN_SAFE_CELL || maxCX > MAX_SAFE_CELL || minCZ < MIN_SAFE_CELL || maxCZ > MAX_SAFE_CELL
+      ) {
         continue
       }
       const g = triBase + t
@@ -359,7 +396,7 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
               slotZ[slot] = cellZ
               slotCount[slot] = 1
               occupied++
-              if ((occupied << 1) >= cap) growTable()
+              if (occupied * 2 >= cap) growTable()
               break
             }
             if (slotX[slot] === cellX && slotZ[slot] === cellZ) {
@@ -369,6 +406,9 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
             slot = (slot + 1) & mask
           }
           totalRefs++
+          if (totalRefs > MAX_CSR_REFS) {
+            throw new RangeError('terrain spatial CSR reference count exceeded Int32 limit')
+          }
         }
       }
     }
@@ -421,6 +461,8 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
     mesh,
     cellSize,
     invCellSize,
+    originX,
+    originZ,
     worldMatrix: mesh.matrixWorld.clone(),
     instanceVersion: instanced.isInstancedMesh ? instanced.instanceMatrix.version : -1,
     instanceCount: instanced.isInstancedMesh ? instanced.count : 1,
@@ -454,10 +496,11 @@ export function createTerrainHeightSampler(mesh: THREE.Mesh, cellSize = 50, defo
 function heightSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): HeightAt {
   const m = t.mesh
 
-  // 采样期复用的世界坐标临时量（heightAt 热路径：零对象分配）
-  const wa = new THREE.Vector3()
-  const wb = new THREE.Vector3()
-  const wc = new THREE.Vector3()
+  // 采样期复用的世界坐标临时量（非重入热路径零分配；若 deform 回调重入则自动隔离）
+  const sharedA = new THREE.Vector3()
+  const sharedB = new THREE.Vector3()
+  const sharedC = new THREE.Vector3()
+  let activeCalls = 0
 
   return function heightAt(x: number, z: number): number | null {
     // TerrainBendGeometrySession 首次弯曲会将 mesh.geometry 换成写时复制副本；
@@ -465,41 +508,57 @@ function heightSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): He
     const position = m.geometry.getAttribute('position')
     if (!position) return null
     const grid = currentTriangleGrid(t)
-    const cx = Math.floor(x * grid.invCellSize) | 0
-    const cz = Math.floor(z * grid.invCellSize) | 0
-    const slot = lookupSlot(grid, cx, cz)
+    const rawCX = Math.floor((x - grid.originX) * grid.invCellSize)
+    const rawCZ = Math.floor((z - grid.originZ) * grid.invCellSize)
+    if (
+      !Number.isFinite(rawCX) || !Number.isFinite(rawCZ) ||
+      rawCX < MIN_SAFE_CELL || rawCX > MAX_SAFE_CELL ||
+      rawCZ < MIN_SAFE_CELL || rawCZ > MAX_SAFE_CELL
+    ) {
+      return null
+    }
+    const slot = lookupSlot(grid, rawCX | 0, rawCZ | 0)
     if (slot === -1) return null
 
-    const start = grid.slotStart[slot]
-    const end = grid.slotEnd[slot]
-    const { triVerts, entryTri, entryMatOffset, matrices } = grid
-    const epsilon = 1e-7
-    let highest: number | null = null
+    const reentrant = activeCalls > 0
+    const wa = reentrant ? new THREE.Vector3() : sharedA
+    const wb = reentrant ? new THREE.Vector3() : sharedB
+    const wc = reentrant ? new THREE.Vector3() : sharedC
+    activeCalls++
+    try {
+      const start = grid.slotStart[slot]
+      const end = grid.slotEnd[slot]
+      const { triVerts, entryTri, entryMatOffset, matrices } = grid
+      const epsilon = 1e-7
+      let highest: number | null = null
 
-    for (let p = start; p < end; p++) {
-      const t3 = entryTri[p]
-      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
-      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
-      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
-      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
-      if (deform) {
-        deform(wa)
-        deform(wb)
-        deform(wc)
+      for (let p = start; p < end; p++) {
+        const t3 = entryTri[p]
+        const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+        readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+        readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+        readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+        if (deform) {
+          deform(wa)
+          deform(wb)
+          deform(wc)
+        }
+        const ax = wa.x, ay = wa.y, az = wa.z
+        const bx = wb.x, by = wb.y, bz = wb.z
+        const cxv = wc.x, cy = wc.y, czv = wc.z
+        const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
+        if (Math.abs(denominator) < epsilon) continue
+        const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
+        const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
+        const weightC = 1 - weightA - weightB
+        if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
+        const y = weightA * ay + weightB * by + weightC * cy
+        if (highest === null || y > highest) highest = y
       }
-      const ax = wa.x, ay = wa.y, az = wa.z
-      const bx = wb.x, by = wb.y, bz = wb.z
-      const cxv = wc.x, cy = wc.y, czv = wc.z
-      const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
-      if (Math.abs(denominator) < epsilon) continue
-      const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
-      const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
-      const weightC = 1 - weightA - weightB
-      if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
-      const y = weightA * ay + weightB * by + weightC * cy
-      if (highest === null || y > highest) highest = y
+      return highest
+    } finally {
+      activeCalls--
     }
-    return highest
   }
 }
 
@@ -537,14 +596,7 @@ function triangleNormal(
   return { nx, ny, nz }
 }
 
-const _ab = new THREE.Vector3()
-const _ac = new THREE.Vector3()
-const _ap = new THREE.Vector3()
-const _bp = new THREE.Vector3()
-const _cp = new THREE.Vector3()
-const _bc = new THREE.Vector3()
-
-/** 点到三角形最近点（Real-Time Collision Detection, Ericson ClosestPtPointTriangle；零分配写入 out） */
+/** 点到三角形最近点（Real-Time Collision Detection, Ericson ClosestPtPointTriangle；纯标量局部运算，零分配且天然可重入） */
 function closestPointOnTriangleInto(
   p: THREE.Vector3,
   a: THREE.Vector3,
@@ -552,46 +604,45 @@ function closestPointOnTriangleInto(
   c: THREE.Vector3,
   out: THREE.Vector3,
 ): THREE.Vector3 {
-  _ab.subVectors(b, a)
-  _ac.subVectors(c, a)
-  _ap.subVectors(p, a)
-  const d1 = _ab.dot(_ap)
-  const d2 = _ac.dot(_ap)
+  const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+  const acx = c.x - a.x, acy = c.y - a.y, acz = c.z - a.z
+  const apx = p.x - a.x, apy = p.y - a.y, apz = p.z - a.z
+  const d1 = abx * apx + aby * apy + abz * apz
+  const d2 = acx * apx + acy * apy + acz * apz
   if (d1 <= 0 && d2 <= 0) return out.copy(a)
 
-  _bp.subVectors(p, b)
-  const d3 = _ab.dot(_bp)
-  const d4 = _ac.dot(_bp)
+  const bpx = p.x - b.x, bpy = p.y - b.y, bpz = p.z - b.z
+  const d3 = abx * bpx + aby * bpy + abz * bpz
+  const d4 = acx * bpx + acy * bpy + acz * bpz
   if (d3 >= 0 && d4 <= d3) return out.copy(b)
 
   const vc = d1 * d4 - d3 * d2
   if (vc <= 0 && d1 >= 0 && d3 <= 0) {
     const v = d1 / (d1 - d3)
-    return out.copy(a).addScaledVector(_ab, v)
+    return out.set(a.x + abx * v, a.y + aby * v, a.z + abz * v)
   }
 
-  _cp.subVectors(p, c)
-  const d5 = _ab.dot(_cp)
-  const d6 = _ac.dot(_cp)
+  const cpx = p.x - c.x, cpy = p.y - c.y, cpz = p.z - c.z
+  const d5 = abx * cpx + aby * cpy + abz * cpz
+  const d6 = acx * cpx + acy * cpy + acz * cpz
   if (d6 >= 0 && d5 <= d6) return out.copy(c)
 
   const vb = d5 * d2 - d1 * d6
   if (vb <= 0 && d2 >= 0 && d6 <= 0) {
     const w = d2 / (d2 - d6)
-    return out.copy(a).addScaledVector(_ac, w)
+    return out.set(a.x + acx * w, a.y + acy * w, a.z + acz * w)
   }
 
   const va = d3 * d6 - d5 * d4
   if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
     const w = (d4 - d3) / (d4 - d3 + (d5 - d6))
-    _bc.subVectors(c, b)
-    return out.copy(b).addScaledVector(_bc, w)
+    return out.set(b.x + (c.x - b.x) * w, b.y + (c.y - b.y) * w, b.z + (c.z - b.z) * w)
   }
 
   const denom = 1 / (va + vb + vc)
   const v = vb * denom
   const w = vc * denom
-  return out.copy(a).addScaledVector(_ab, v).addScaledVector(_ac, w)
+  return out.set(a.x + abx * v + acx * w, a.y + aby * v + acy * w, a.z + abz * v + acz * w)
 }
 
 /**
@@ -608,84 +659,102 @@ export function createTerrainSurfaceSampler(mesh: THREE.Mesh, cellSize = 50, def
 function surfaceSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): SurfaceAt {
   const m = t.mesh
 
-  const wa = new THREE.Vector3()
-  const wb = new THREE.Vector3()
-  const wc = new THREE.Vector3()
-  const probe = new THREE.Vector3()
-  const closest = new THREE.Vector3()
+  const sharedA = new THREE.Vector3()
+  const sharedB = new THREE.Vector3()
+  const sharedC = new THREE.Vector3()
+  const sharedProbe = new THREE.Vector3()
+  const sharedClosest = new THREE.Vector3()
+  let activeCalls = 0
 
   return function surfaceAt(x: number, z: number): SurfaceSample | null {
     const position = m.geometry.getAttribute('position')
     if (!position) return null
     const grid = currentTriangleGrid(t)
-    const cx = Math.floor(x * grid.invCellSize) | 0
-    const cz = Math.floor(z * grid.invCellSize) | 0
-    const slot = lookupSlot(grid, cx, cz)
+    const rawCX = Math.floor((x - grid.originX) * grid.invCellSize)
+    const rawCZ = Math.floor((z - grid.originZ) * grid.invCellSize)
+    if (
+      !Number.isFinite(rawCX) || !Number.isFinite(rawCZ) ||
+      rawCX < MIN_SAFE_CELL || rawCX > MAX_SAFE_CELL ||
+      rawCZ < MIN_SAFE_CELL || rawCZ > MAX_SAFE_CELL
+    ) {
+      return null
+    }
+    const slot = lookupSlot(grid, rawCX | 0, rawCZ | 0)
     if (slot === -1) return null
 
-    const start = grid.slotStart[slot]
-    const end = grid.slotEnd[slot]
-    const { triVerts, entryTri, entryMatOffset, matrices } = grid
-    const epsilon = 1e-7
+    const reentrant = activeCalls > 0
+    const wa = reentrant ? new THREE.Vector3() : sharedA
+    const wb = reentrant ? new THREE.Vector3() : sharedB
+    const wc = reentrant ? new THREE.Vector3() : sharedC
+    const probe = reentrant ? new THREE.Vector3() : sharedProbe
+    const closest = reentrant ? new THREE.Vector3() : sharedClosest
+    activeCalls++
+    try {
+      const start = grid.slotStart[slot]
+      const end = grid.slotEnd[slot]
+      const { triVerts, entryTri, entryMatOffset, matrices } = grid
+      const epsilon = 1e-7
 
-    // 1) 平面 pass：重心插值（水平/缓坡面）。同一 XZ 上有顶/底面时取最高
-    //    表面，避免封闭地形的 y=0 底板因索引在前而被 SeedThree 当作地表。
-    let highest: SurfaceSample | null = null
-    for (let p = start; p < end; p++) {
-      const t3 = entryTri[p]
-      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
-      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
-      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
-      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
-      if (deform) {
-        deform(wa)
-        deform(wb)
-        deform(wc)
+      // 1) 平面 pass：重心插值（水平/缓坡面）。同一 XZ 上有顶/底面时取最高
+      //    表面，避免封闭地形的 y=0 底板因索引在前而被 SeedThree 当作地表。
+      let highest: SurfaceSample | null = null
+      for (let p = start; p < end; p++) {
+        const t3 = entryTri[p]
+        const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+        readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+        readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+        readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+        if (deform) {
+          deform(wa)
+          deform(wb)
+          deform(wc)
+        }
+        const ax = wa.x, ay = wa.y, az = wa.z
+        const bx = wb.x, by = wb.y, bz = wb.z
+        const cxv = wc.x, cy = wc.y, czv = wc.z
+        const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
+        if (Math.abs(denominator) < epsilon) continue
+        const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
+        const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
+        const weightC = 1 - weightA - weightB
+        if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
+        const y = weightA * ay + weightB * by + weightC * cy
+        const n = triangleNormal(ax, ay, az, bx, by, bz, cxv, cy, czv)
+        if (!n) continue
+        if (highest === null || y > highest.y) {
+          highest = { x, y, z, nx: n.nx, ny: n.ny, nz: n.nz }
+        }
       }
-      const ax = wa.x, ay = wa.y, az = wa.z
-      const bx = wb.x, by = wb.y, bz = wb.z
-      const cxv = wc.x, cy = wc.y, czv = wc.z
-      const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
-      if (Math.abs(denominator) < epsilon) continue
-      const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
-      const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
-      const weightC = 1 - weightA - weightB
-      if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
-      const y = weightA * ay + weightB * by + weightC * cy
-      const n = triangleNormal(ax, ay, az, bx, by, bz, cxv, cy, czv)
-      if (!n) continue
-      if (highest === null || y > highest.y) {
-        highest = { x, y, z, nx: n.nx, ny: n.ny, nz: n.nz }
-      }
-    }
-    if (highest) return highest
+      if (highest) return highest
 
-    // 2) 最近点 pass：仅当平面 pass 全未命中（近垂直/垂直面，或落在三角形间隙）——
-    //    对候选三角形求 (x, midY, z) 的最近表面点 + 法线，取距离最近者。
-    let best: SurfaceSample | null = null
-    let bestDist = Infinity
-    for (let p = start; p < end; p++) {
-      const t3 = entryTri[p]
-      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
-      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
-      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
-      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
-      if (deform) {
-        deform(wa)
-        deform(wb)
-        deform(wc)
-      }
-      const midY = (wa.y + wb.y + wc.y) / 3
-      probe.set(x, midY, z)
-      closestPointOnTriangleInto(probe, wa, wb, wc, closest)
-      const d = probe.distanceToSquared(closest)
-      if (d < bestDist) {
-        bestDist = d
+      // 2) 最近点 pass：仅当平面 pass 全未命中（近垂直/垂直面，或落在三角形间隙）——
+      //    先验证候选三角形存在有效法线再收紧 bestDist，防止近距离共线退化面压掉后续有效峭壁。
+      let best: SurfaceSample | null = null
+      let bestDist = Infinity
+      for (let p = start; p < end; p++) {
+        const t3 = entryTri[p]
+        const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+        readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+        readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+        readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+        if (deform) {
+          deform(wa)
+          deform(wb)
+          deform(wc)
+        }
+        const midY = (wa.y + wb.y + wc.y) / 3
+        probe.set(x, midY, z)
+        closestPointOnTriangleInto(probe, wa, wb, wc, closest)
+        const d = probe.distanceToSquared(closest)
+        if (d >= bestDist) continue
         const n = triangleNormal(wa.x, wa.y, wa.z, wb.x, wb.y, wb.z, wc.x, wc.y, wc.z)
         if (!n) continue
+        bestDist = d
         best = { x: closest.x, y: closest.y, z: closest.z, nx: n.nx, ny: n.ny, nz: n.nz }
       }
+      return best
+    } finally {
+      activeCalls--
     }
-    return best
   }
 }
