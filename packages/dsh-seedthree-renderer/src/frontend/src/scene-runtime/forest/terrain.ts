@@ -4,6 +4,10 @@
  * 相比每次 Raycaster 遍历整张网格，高密度森林采样只检查当前格的少量三角形。
  * 孪生台 L0 的树/草/灌木贴地的统一高度来源。
  *
+ * 空间索引结构：采用 TypedArray 开放寻址空间哈希表 + CSR 扁平连续数组（零 JS 对象/字符串键），
+ * 相比 Map<string, Triangle[]> 在 30 万面以上大地形中大幅降低堆内存与 GC 停顿，
+ * 构建与采样热路径均零临时对象分配。
+ *
  * 实时采样语义：网格只登记三角形「顶点索引」，heightAt 调用时实时从
  * position attribute 读当前坐标再插值——而非构建时快照坐标。L0 地形弯曲（applyBend）
  * 直接改 geometry.position（needsUpdate → version++），快照版采样器会永远停留在旧表面，
@@ -98,23 +102,32 @@ export function filterHeightByAltitude(heightAt: HeightAt, minAltitude?: number 
   }
 }
 
-interface Triangle {
-  /** 三个顶点的 position attribute 索引（实时读几何，不快照坐标） */
-  ia: number
-  ib: number
-  ic: number
-  /** 当前已安装实例的世界矩阵（普通 Mesh 只有一份）。 */
-  matrix: THREE.Matrix4
-}
-
-/** 共享三角形网格：heightAt / surfaceAt 统一从它采样（构建一次，两者复用） */
+/**
+ * 扁平紧凑三角形空间哈希网格（TypedArray 开放寻址 + CSR 连续索引）：
+ * heightAt / surfaceAt 统一从它采样（构建一次，两者复用），全路径零 JS 对象与字符串键。
+ */
 interface TriangleGrid {
   mesh: THREE.Mesh
   cellSize: number
-  grid: Map<string, Triangle[]>
+  invCellSize: number
   worldMatrix: THREE.Matrix4
   instanceVersion: number
   instanceCount: number
+  /** 所有实例的 4×4 世界矩阵按列主序平铺（长度 = matricesCount × 16） */
+  matrices: Float64Array
+  /** 三角形顶点下标平铺（长度 = triangleCount × 3：[ia, ib, ic, ...]） */
+  triVerts: Uint32Array
+  /** 开放寻址哈希表掩码（capacity - 1，capacity 恒为 2 的幂） */
+  tableMask: number
+  slotX: Int32Array
+  slotZ: Int32Array
+  /** -1 表示空槽位；>= 0 表示该格在 entryTri 中的起始下标 */
+  slotStart: Int32Array
+  slotEnd: Uint32Array
+  /** CSR 连续索引：存 triIndex * 3，直接寻址 triVerts */
+  entryTri: Uint32Array
+  /** 多实例时存 instanceIndex * 16，直接寻址 matrices；单实例时为 null */
+  entryMatOffset: Uint32Array | null
 }
 
 export function terrainWorldMatrices(mesh: Pick<THREE.Mesh, 'matrixWorld'>): THREE.Matrix4[] {
@@ -144,14 +157,50 @@ function currentTriangleGrid(t: TriangleGrid): TriangleGrid {
   return t
 }
 
-/** 投影网格 cell 键（heightAt / surfaceAt 共用） */
-function cellKey(cellX: number, cellZ: number): string {
-  return `${cellX},${cellZ}`
+function nextPow2(n: number): number {
+  let p = 1
+  while (p < n) p <<= 1
+  return p
+}
+
+function hashCell(cx: number, cz: number, mask: number): number {
+  return ((Math.imul(cx, 73856093) ^ Math.imul(cz, 19349663)) >>> 0) & mask
+}
+
+function lookupSlot(grid: TriangleGrid, cx: number, cz: number): number {
+  const { tableMask, slotX, slotZ, slotStart } = grid
+  let slot = hashCell(cx, cz, tableMask)
+  while (true) {
+    const start = slotStart[slot]
+    if (start === -1) return -1
+    if (slotX[slot] === cx && slotZ[slot] === cz) return slot
+    slot = (slot + 1) & tableMask
+  }
+}
+
+/** 将 position attribute 的顶点 i 按平铺列主序矩阵变换写入 out（语义等同 fromBufferAttribute + applyMatrix4）。 */
+function readWorldVertex(
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  vertexIndex: number,
+  matrices: Float64Array,
+  matOffset: number,
+  out: THREE.Vector3,
+): void {
+  const px = position.getX(vertexIndex)
+  const py = position.getY(vertexIndex)
+  const pz = position.getZ(vertexIndex)
+  const w = 1 / (matrices[matOffset + 3] * px + matrices[matOffset + 7] * py + matrices[matOffset + 11] * pz + matrices[matOffset + 15])
+  out.x = (matrices[matOffset] * px + matrices[matOffset + 4] * py + matrices[matOffset + 8] * pz + matrices[matOffset + 12]) * w
+  out.y = (matrices[matOffset + 1] * px + matrices[matOffset + 5] * py + matrices[matOffset + 9] * pz + matrices[matOffset + 13]) * w
+  out.z = (matrices[matOffset + 2] * px + matrices[matOffset + 6] * py + matrices[matOffset + 10] * pz + matrices[matOffset + 14]) * w
 }
 
 /**
  * 从地形 mesh 登记三角形到 XZ 投影网格（heightAt / surfaceAt 共享底层）。
- * cell 归属按顶点 X/Z 划分（弯曲只动 Y → 映射稳定）。
+ * 两遍紧凑 CSR 构建：
+ *   Pass 1 — 按实例批量变换顶点 XZ（每个顶点只算一次），统计每个 cell 的三角形数；
+ *   Prefix — 一次前缀和分配精确 CSR 区间；
+ *   Pass 2 — 将 (triVertOffset, matOffset) 填入连续 TypedArray。
  */
 function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
   if (!(cellSize > 0)) throw new Error('terrain cellSize must be positive')
@@ -160,47 +209,230 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
   const index = mesh.geometry.index
   if (!position) throw new Error('terrain geometry has no position attribute')
 
-  const triangleCount = index ? index.count / 3 : position.count / 3
-  const grid = new Map<string, Triangle[]>()
-  const v = new THREE.Vector3()
-  // 顶点世界坐标（仅用于划分 cell：X/Z 在弯曲下不变，几何后续只动 Y 不影响归属）
-  const worldVertex = (i: number, matrix: THREE.Matrix4): { x: number; z: number } => {
-    v.fromBufferAttribute(position, i).applyMatrix4(matrix)
-    return { x: v.x, z: v.z }
+  const instanced = mesh as THREE.InstancedMesh
+  const worldMatrices = terrainWorldMatrices(mesh)
+  const instCount = worldMatrices.length
+  const triangleCount = Math.floor((index ? index.count : position.count) / 3)
+  const invCellSize = 1 / cellSize
+
+  const flatMatrices = new Float64Array(instCount * 16)
+  for (let i = 0; i < instCount; i++) {
+    flatMatrices.set(worldMatrices[i].elements, i * 16)
   }
 
-  for (const matrix of terrainWorldMatrices(mesh)) {
-    for (let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++) {
-      const vertexOffset = triangleIndex * 3
-      const ia = index ? index.getX(vertexOffset) : vertexOffset
-      const ib = index ? index.getX(vertexOffset + 1) : vertexOffset + 1
-      const ic = index ? index.getX(vertexOffset + 2) : vertexOffset + 2
-      const a = worldVertex(ia, matrix)
-      const b = worldVertex(ib, matrix)
-      const c = worldVertex(ic, matrix)
+  if (triangleCount === 0 || instCount === 0) {
+    return {
+      mesh,
+      cellSize,
+      invCellSize,
+      worldMatrix: mesh.matrixWorld.clone(),
+      instanceVersion: instanced.isInstancedMesh ? instanced.instanceMatrix.version : -1,
+      instanceCount: instanced.isInstancedMesh ? instanced.count : 1,
+      matrices: flatMatrices,
+      triVerts: new Uint32Array(0),
+      tableMask: 0,
+      slotX: new Int32Array(1),
+      slotZ: new Int32Array(1),
+      slotStart: new Int32Array(1).fill(-1),
+      slotEnd: new Uint32Array(1),
+      entryTri: new Uint32Array(0),
+      entryMatOffset: null,
+    }
+  }
 
-      const minCellX = Math.floor(Math.min(a.x, b.x, c.x) / cellSize)
-      const maxCellX = Math.floor(Math.max(a.x, b.x, c.x) / cellSize)
-      const minCellZ = Math.floor(Math.min(a.z, b.z, c.z) / cellSize)
-      const maxCellZ = Math.floor(Math.max(a.z, b.z, c.z) / cellSize)
-      for (let cellX = minCellX; cellX <= maxCellX; cellX++) {
-        for (let cellZ = minCellZ; cellZ <= maxCellZ; cellZ++) {
-          const key = cellKey(cellX, cellZ)
-          if (!grid.has(key)) grid.set(key, [])
-          grid.get(key)!.push({ ia, ib, ic, matrix })
+  // 顶点索引只读取一次，供 Pass 1/Pass 2 与后续实时采样共同复用。
+  const triVerts = new Uint32Array(triangleCount * 3)
+  if (index) {
+    for (let k = 0; k < triVerts.length; k++) triVerts[k] = index.getX(k)
+  } else {
+    for (let k = 0; k < triVerts.length; k++) triVerts[k] = k
+  }
+
+  const totalTris = triangleCount * instCount
+  const bounds = new Int32Array(totalTris * 4)
+  const validTri = new Uint8Array(totalTris)
+
+  const vertexCount = position.count
+  const worldX = new Float64Array(vertexCount)
+  const worldZ = new Float64Array(vertexCount)
+
+  // 动态开放寻址计数表（负载因子严格 ≤ 0.5；slotCount === 0 表示空槽位）。
+  let cap = nextPow2(Math.max(64, Math.min(totalTris, 16384)))
+  let mask = cap - 1
+  let slotX = new Int32Array(cap)
+  let slotZ = new Int32Array(cap)
+  let slotCount = new Uint32Array(cap)
+  let occupied = 0
+  let totalRefs = 0
+
+  function growTable() {
+    const nextCap = cap << 1
+    const nextMask = nextCap - 1
+    const nextX = new Int32Array(nextCap)
+    const nextZ = new Int32Array(nextCap)
+    const nextCount = new Uint32Array(nextCap)
+    for (let s = 0; s < cap; s++) {
+      const c = slotCount[s]
+      if (c === 0) continue
+      const cx = slotX[s]
+      const cz = slotZ[s]
+      let dst = hashCell(cx, cz, nextMask)
+      while (nextCount[dst] !== 0) dst = (dst + 1) & nextMask
+      nextX[dst] = cx
+      nextZ[dst] = cz
+      nextCount[dst] = c
+    }
+    cap = nextCap
+    mask = nextMask
+    slotX = nextX
+    slotZ = nextZ
+    slotCount = nextCount
+  }
+
+  // Pass 1：每个顶点按实例仅变换一次 XZ，并统计所有 cell 的三角形引用次数。
+  for (let instIdx = 0; instIdx < instCount; instIdx++) {
+    const mo = instIdx * 16
+    const m0 = flatMatrices[mo], m4 = flatMatrices[mo + 4], m8 = flatMatrices[mo + 8], m12 = flatMatrices[mo + 12]
+    const m2 = flatMatrices[mo + 2], m6 = flatMatrices[mo + 6], m10 = flatMatrices[mo + 10], m14 = flatMatrices[mo + 14]
+    const m3 = flatMatrices[mo + 3], m7 = flatMatrices[mo + 7], m11 = flatMatrices[mo + 11], m15 = flatMatrices[mo + 15]
+    const isAffine = m3 === 0 && m7 === 0 && m11 === 0 && m15 === 1
+
+    if (isAffine) {
+      for (let i = 0; i < vertexCount; i++) {
+        const px = position.getX(i)
+        const py = position.getY(i)
+        const pz = position.getZ(i)
+        worldX[i] = m0 * px + m4 * py + m8 * pz + m12
+        worldZ[i] = m2 * px + m6 * py + m10 * pz + m14
+      }
+    } else {
+      for (let i = 0; i < vertexCount; i++) {
+        const px = position.getX(i)
+        const py = position.getY(i)
+        const pz = position.getZ(i)
+        const invW = 1 / (m3 * px + m7 * py + m11 * pz + m15)
+        worldX[i] = (m0 * px + m4 * py + m8 * pz + m12) * invW
+        worldZ[i] = (m2 * px + m6 * py + m10 * pz + m14) * invW
+      }
+    }
+
+    const triBase = instIdx * triangleCount
+    for (let t = 0; t < triangleCount; t++) {
+      const t3 = t * 3
+      const ia = triVerts[t3]
+      const ib = triVerts[t3 + 1]
+      const ic = triVerts[t3 + 2]
+      const ax = worldX[ia], bx = worldX[ib], cxv = worldX[ic]
+      const az = worldZ[ia], bz = worldZ[ib], czv = worldZ[ic]
+
+      const minX = ax < bx ? (ax < cxv ? ax : cxv) : (bx < cxv ? bx : cxv)
+      const maxX = ax > bx ? (ax > cxv ? ax : cxv) : (bx > cxv ? bx : cxv)
+      const minZ = az < bz ? (az < czv ? az : czv) : (bz < czv ? bz : czv)
+      const maxZ = az > bz ? (az > czv ? az : czv) : (bz > czv ? bz : czv)
+
+      const minCX = Math.floor(minX * invCellSize)
+      const maxCX = Math.floor(maxX * invCellSize)
+      const minCZ = Math.floor(minZ * invCellSize)
+      const maxCZ = Math.floor(maxZ * invCellSize)
+      if (!Number.isFinite(minCX) || !Number.isFinite(maxCX) || !Number.isFinite(minCZ) || !Number.isFinite(maxCZ)) {
+        continue
+      }
+      const g = triBase + t
+      const g4 = g * 4
+      const minCXi = minCX | 0
+      const maxCXi = maxCX | 0
+      const minCZi = minCZ | 0
+      const maxCZi = maxCZ | 0
+      bounds[g4] = minCXi
+      bounds[g4 + 1] = maxCXi
+      bounds[g4 + 2] = minCZi
+      bounds[g4 + 3] = maxCZi
+      validTri[g] = 1
+
+      for (let cellX = minCXi; cellX <= maxCXi; cellX++) {
+        for (let cellZ = minCZi; cellZ <= maxCZi; cellZ++) {
+          let slot = hashCell(cellX, cellZ, mask)
+          while (true) {
+            const count = slotCount[slot]
+            if (count === 0) {
+              slotX[slot] = cellX
+              slotZ[slot] = cellZ
+              slotCount[slot] = 1
+              occupied++
+              if ((occupied << 1) >= cap) growTable()
+              break
+            }
+            if (slotX[slot] === cellX && slotZ[slot] === cellZ) {
+              slotCount[slot] = count + 1
+              break
+            }
+            slot = (slot + 1) & mask
+          }
+          totalRefs++
         }
       }
     }
   }
 
-  const instanced = mesh as THREE.InstancedMesh
+  // Prefix sum：构建 CSR 区间 [slotStart[s], slotEnd[s])。
+  const slotStart = new Int32Array(cap).fill(-1)
+  const slotEnd = new Uint32Array(cap)
+  const writeCursor = new Uint32Array(cap)
+  let offset = 0
+  for (let s = 0; s < cap; s++) {
+    const count = slotCount[s]
+    if (count === 0) continue
+    slotStart[s] = offset
+    writeCursor[s] = offset
+    offset += count
+    slotEnd[s] = offset
+  }
+
+  // Pass 2：写入连续 CSR 索引表。
+  const entryTri = new Uint32Array(totalRefs)
+  const entryMatOffset = instCount > 1 ? new Uint32Array(totalRefs) : null
+  for (let instIdx = 0; instIdx < instCount; instIdx++) {
+    const triBase = instIdx * triangleCount
+    const matOffset = instIdx * 16
+    for (let t = 0; t < triangleCount; t++) {
+      const g = triBase + t
+      if (!validTri[g]) continue
+      const g4 = g * 4
+      const minCXi = bounds[g4]
+      const maxCXi = bounds[g4 + 1]
+      const minCZi = bounds[g4 + 2]
+      const maxCZi = bounds[g4 + 3]
+      const t3 = t * 3
+      for (let cellX = minCXi; cellX <= maxCXi; cellX++) {
+        for (let cellZ = minCZi; cellZ <= maxCZi; cellZ++) {
+          let slot = hashCell(cellX, cellZ, mask)
+          while (slotX[slot] !== cellX || slotZ[slot] !== cellZ || slotStart[slot] === -1) {
+            slot = (slot + 1) & mask
+          }
+          const dst = writeCursor[slot]++
+          entryTri[dst] = t3
+          if (entryMatOffset) entryMatOffset[dst] = matOffset
+        }
+      }
+    }
+  }
+
   return {
     mesh,
     cellSize,
-    grid,
+    invCellSize,
     worldMatrix: mesh.matrixWorld.clone(),
     instanceVersion: instanced.isInstancedMesh ? instanced.instanceMatrix.version : -1,
     instanceCount: instanced.isInstancedMesh ? instanced.count : 1,
+    matrices: flatMatrices,
+    triVerts,
+    tableMask: mask,
+    slotX,
+    slotZ,
+    slotStart,
+    slotEnd,
+    entryTri,
+    entryMatOffset,
   }
 }
 
@@ -220,9 +452,9 @@ export function createTerrainHeightSampler(mesh: THREE.Mesh, cellSize = 50, defo
 }
 
 function heightSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): HeightAt {
-  const { cellSize: cs, mesh: m } = t
+  const m = t.mesh
 
-  // 采样期复用的世界坐标临时量（heightAt 热路径：实时读 position + 矩阵变换）
+  // 采样期复用的世界坐标临时量（heightAt 热路径：零对象分配）
   const wa = new THREE.Vector3()
   const wb = new THREE.Vector3()
   const wc = new THREE.Vector3()
@@ -232,33 +464,36 @@ function heightSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): He
     // 采样必须取当前 attribute，不能闭包持有弯曲前源 geometry 的 position。
     const position = m.geometry.getAttribute('position')
     if (!position) return null
-    const candidates = currentTriangleGrid(t).grid.get(
-      cellKey(Math.floor(x / cs), Math.floor(z / cs)),
-    )
-    if (!candidates) return null
+    const grid = currentTriangleGrid(t)
+    const cx = Math.floor(x * grid.invCellSize) | 0
+    const cz = Math.floor(z * grid.invCellSize) | 0
+    const slot = lookupSlot(grid, cx, cz)
+    if (slot === -1) return null
+
+    const start = grid.slotStart[slot]
+    const end = grid.slotEnd[slot]
+    const { triVerts, entryTri, entryMatOffset, matrices } = grid
     const epsilon = 1e-7
     let highest: number | null = null
 
-    for (const triangle of candidates) {
-      wa.fromBufferAttribute(position, triangle.ia).applyMatrix4(triangle.matrix)
-      wb.fromBufferAttribute(position, triangle.ib).applyMatrix4(triangle.matrix)
-      wc.fromBufferAttribute(position, triangle.ic).applyMatrix4(triangle.matrix)
-      deform?.(wa)
-      deform?.(wb)
-      deform?.(wc)
-      const ax = wa.x
-      const ay = wa.y
-      const az = wa.z
-      const bx = wb.x
-      const by = wb.y
-      const bz = wb.z
-      const cx = wc.x
-      const cy = wc.y
-      const cz = wc.z
-      const denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    for (let p = start; p < end; p++) {
+      const t3 = entryTri[p]
+      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+      if (deform) {
+        deform(wa)
+        deform(wb)
+        deform(wc)
+      }
+      const ax = wa.x, ay = wa.y, az = wa.z
+      const bx = wb.x, by = wb.y, bz = wb.z
+      const cxv = wc.x, cy = wc.y, czv = wc.z
+      const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
       if (Math.abs(denominator) < epsilon) continue
-      const weightA = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator
-      const weightB = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator
+      const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
+      const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
       const weightC = 1 - weightA - weightB
       if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
       const y = weightA * ay + weightB * by + weightC * cy
@@ -302,52 +537,61 @@ function triangleNormal(
   return { nx, ny, nz }
 }
 
-/** 点到三角形最近点（Real-Time Collision Detection, Ericson ClosestPtPointTriangle） */
-function closestPointOnTriangle(
+const _ab = new THREE.Vector3()
+const _ac = new THREE.Vector3()
+const _ap = new THREE.Vector3()
+const _bp = new THREE.Vector3()
+const _cp = new THREE.Vector3()
+const _bc = new THREE.Vector3()
+
+/** 点到三角形最近点（Real-Time Collision Detection, Ericson ClosestPtPointTriangle；零分配写入 out） */
+function closestPointOnTriangleInto(
   p: THREE.Vector3,
   a: THREE.Vector3,
   b: THREE.Vector3,
   c: THREE.Vector3,
+  out: THREE.Vector3,
 ): THREE.Vector3 {
-  const ab = b.clone().sub(a)
-  const ac = c.clone().sub(a)
-  const ap = p.clone().sub(a)
-  const d1 = ab.dot(ap)
-  const d2 = ac.dot(ap)
-  if (d1 <= 0 && d2 <= 0) return a.clone()
+  _ab.subVectors(b, a)
+  _ac.subVectors(c, a)
+  _ap.subVectors(p, a)
+  const d1 = _ab.dot(_ap)
+  const d2 = _ac.dot(_ap)
+  if (d1 <= 0 && d2 <= 0) return out.copy(a)
 
-  const bp = p.clone().sub(b)
-  const d3 = ab.dot(bp)
-  const d4 = ac.dot(bp)
-  if (d3 >= 0 && d4 <= d3) return b.clone()
+  _bp.subVectors(p, b)
+  const d3 = _ab.dot(_bp)
+  const d4 = _ac.dot(_bp)
+  if (d3 >= 0 && d4 <= d3) return out.copy(b)
 
   const vc = d1 * d4 - d3 * d2
   if (vc <= 0 && d1 >= 0 && d3 <= 0) {
     const v = d1 / (d1 - d3)
-    return a.clone().addScaledVector(ab, v)
+    return out.copy(a).addScaledVector(_ab, v)
   }
 
-  const cp = p.clone().sub(c)
-  const d5 = ab.dot(cp)
-  const d6 = ac.dot(cp)
-  if (d6 >= 0 && d5 <= d6) return c.clone()
+  _cp.subVectors(p, c)
+  const d5 = _ab.dot(_cp)
+  const d6 = _ac.dot(_cp)
+  if (d6 >= 0 && d5 <= d6) return out.copy(c)
 
   const vb = d5 * d2 - d1 * d6
   if (vb <= 0 && d2 >= 0 && d6 <= 0) {
     const w = d2 / (d2 - d6)
-    return a.clone().addScaledVector(ac, w)
+    return out.copy(a).addScaledVector(_ac, w)
   }
 
   const va = d3 * d6 - d5 * d4
   if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
     const w = (d4 - d3) / (d4 - d3 + (d5 - d6))
-    return b.clone().addScaledVector(c.clone().sub(b), w)
+    _bc.subVectors(c, b)
+    return out.copy(b).addScaledVector(_bc, w)
   }
 
   const denom = 1 / (va + vb + vc)
   const v = vb * denom
   const w = vc * denom
-  return a.clone().addScaledVector(ab, v).addScaledVector(ac, w)
+  return out.copy(a).addScaledVector(_ab, v).addScaledVector(_ac, w)
 }
 
 /**
@@ -362,49 +606,53 @@ export function createTerrainSurfaceSampler(mesh: THREE.Mesh, cellSize = 50, def
 }
 
 function surfaceSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): SurfaceAt {
-  const { cellSize: cs, mesh: m } = t
+  const m = t.mesh
 
   const wa = new THREE.Vector3()
   const wb = new THREE.Vector3()
   const wc = new THREE.Vector3()
   const probe = new THREE.Vector3()
+  const closest = new THREE.Vector3()
 
   return function surfaceAt(x: number, z: number): SurfaceSample | null {
     const position = m.geometry.getAttribute('position')
     if (!position) return null
-    const candidates = currentTriangleGrid(t).grid.get(
-      cellKey(Math.floor(x / cs), Math.floor(z / cs)),
-    )
-    if (!candidates) return null
+    const grid = currentTriangleGrid(t)
+    const cx = Math.floor(x * grid.invCellSize) | 0
+    const cz = Math.floor(z * grid.invCellSize) | 0
+    const slot = lookupSlot(grid, cx, cz)
+    if (slot === -1) return null
+
+    const start = grid.slotStart[slot]
+    const end = grid.slotEnd[slot]
+    const { triVerts, entryTri, entryMatOffset, matrices } = grid
     const epsilon = 1e-7
 
     // 1) 平面 pass：重心插值（水平/缓坡面）。同一 XZ 上有顶/底面时取最高
     //    表面，避免封闭地形的 y=0 底板因索引在前而被 SeedThree 当作地表。
     let highest: SurfaceSample | null = null
-    for (const triangle of candidates) {
-      wa.fromBufferAttribute(position, triangle.ia).applyMatrix4(triangle.matrix)
-      wb.fromBufferAttribute(position, triangle.ib).applyMatrix4(triangle.matrix)
-      wc.fromBufferAttribute(position, triangle.ic).applyMatrix4(triangle.matrix)
-      deform?.(wa)
-      deform?.(wb)
-      deform?.(wc)
-      const ax = wa.x,
-        ay = wa.y,
-        az = wa.z
-      const bx = wb.x,
-        by = wb.y,
-        bz = wb.z
-      const cx = wc.x,
-        cy = wc.y,
-        cz = wc.z
-      const denominator = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    for (let p = start; p < end; p++) {
+      const t3 = entryTri[p]
+      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+      if (deform) {
+        deform(wa)
+        deform(wb)
+        deform(wc)
+      }
+      const ax = wa.x, ay = wa.y, az = wa.z
+      const bx = wb.x, by = wb.y, bz = wb.z
+      const cxv = wc.x, cy = wc.y, czv = wc.z
+      const denominator = (bz - czv) * (ax - cxv) + (cxv - bx) * (az - czv)
       if (Math.abs(denominator) < epsilon) continue
-      const weightA = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator
-      const weightB = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator
+      const weightA = ((bz - czv) * (x - cxv) + (cxv - bx) * (z - czv)) / denominator
+      const weightB = ((czv - az) * (x - cxv) + (ax - cxv) * (z - czv)) / denominator
       const weightC = 1 - weightA - weightB
       if (weightA < -epsilon || weightB < -epsilon || weightC < -epsilon) continue
       const y = weightA * ay + weightB * by + weightC * cy
-      const n = triangleNormal(ax, ay, az, bx, by, bz, cx, cy, cz)
+      const n = triangleNormal(ax, ay, az, bx, by, bz, cxv, cy, czv)
       if (!n) continue
       if (highest === null || y > highest.y) {
         highest = { x, y, z, nx: n.nx, ny: n.ny, nz: n.nz }
@@ -416,16 +664,20 @@ function surfaceSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): S
     //    对候选三角形求 (x, midY, z) 的最近表面点 + 法线，取距离最近者。
     let best: SurfaceSample | null = null
     let bestDist = Infinity
-    for (const triangle of candidates) {
-      wa.fromBufferAttribute(position, triangle.ia).applyMatrix4(triangle.matrix)
-      wb.fromBufferAttribute(position, triangle.ib).applyMatrix4(triangle.matrix)
-      wc.fromBufferAttribute(position, triangle.ic).applyMatrix4(triangle.matrix)
-      deform?.(wa)
-      deform?.(wb)
-      deform?.(wc)
+    for (let p = start; p < end; p++) {
+      const t3 = entryTri[p]
+      const matOffset = entryMatOffset ? entryMatOffset[p] : 0
+      readWorldVertex(position, triVerts[t3], matrices, matOffset, wa)
+      readWorldVertex(position, triVerts[t3 + 1], matrices, matOffset, wb)
+      readWorldVertex(position, triVerts[t3 + 2], matrices, matOffset, wc)
+      if (deform) {
+        deform(wa)
+        deform(wb)
+        deform(wc)
+      }
       const midY = (wa.y + wb.y + wc.y) / 3
       probe.set(x, midY, z)
-      const closest = closestPointOnTriangle(probe, wa, wb, wc)
+      closestPointOnTriangleInto(probe, wa, wb, wc, closest)
       const d = probe.distanceToSquared(closest)
       if (d < bestDist) {
         bestDist = d
