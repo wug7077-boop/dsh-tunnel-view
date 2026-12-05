@@ -194,7 +194,7 @@ test('matched overview removes exactly the approved model/placement pairs and on
   assert.throws(() => matchedPlacementManifest(spec), /approved/)
 })
 
-test('bridge replay requires an observed position for every matched member and preserves the source snapshot', async () => {
+test('legacy cross-check requires every member to match the observed identity and position', async () => {
   const { matchedPlacementManifest } = await import('../scripts/verify/verify-seedthree-performance-match.mjs')
   const regular = Array.from({ length: 3667 }, (_, i) => ({
     modelId: i + 20,
@@ -202,13 +202,11 @@ test('bridge replay requires an observed position for every matched member and p
     position: [i, 0, 0],
     assetKey: 'a',
   }))
-  const bridges = [9770, 9773].map((modelId) => ({
-    modelId,
-    versionId: modelId + 10,
-    tagId: 14259,
-    position: [0, 105, 120],
-    assetKey: 'a',
-  }))
+  // 正式目录按旧运行时定位所用的最具体标签记录两座桥，与旧运行时的观察值逐项相同。
+  const bridges = [
+    { modelId: 9770, versionId: 9780, tagId: 14260, position: [-30.125, 105, 320], assetKey: 'a' },
+    { modelId: 9773, versionId: 9783, tagId: 14261, position: [30.125, 105, 320], assetKey: 'a' },
+  ]
   const extra = [
     [1001874, 1001871],
     [1001875, 1001871],
@@ -229,12 +227,11 @@ test('bridge replay requires an observed position for every matched member and p
   const primary = matchedPlacementManifest(spec)
   const cross = matchedPlacementManifest(spec, old)
   assert.equal(cross.before, primary.before)
-  assert.notEqual(cross.after, primary.after)
-  assert.equal(cross.bridgeReplay.length, 2)
-  assert.deepEqual(
-    bridges.map((r) => r.tagId),
-    [14259, 14259],
-  )
-  old[0] = [old[0][0], [12, 0, 0]]
-  assert.throws(() => matchedPlacementManifest(spec, old), /differs after bridge replay/)
+  assert.equal(cross.after, primary.after)
+  const moved = [...old]
+  moved[0] = [moved[0][0], [12, 0, 0]]
+  assert.throws(() => matchedPlacementManifest(spec, moved), /Legacy position differs: 20\b/)
+  // 目录退回两座桥共用父标签的位置时，交叉核验必须报出这座桥。
+  spec.slots[0].geometries[3667] = { ...bridges[0], tagId: 14259, position: [0, 105, 120] }
+  assert.throws(() => matchedPlacementManifest(spec, old), /Legacy position differs: 9770\b/)
 })

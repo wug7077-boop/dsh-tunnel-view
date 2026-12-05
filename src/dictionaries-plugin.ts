@@ -151,7 +151,11 @@ Promise<DictionariesService> {
   })
   const connectionString = storageFile ? await databaseUrlOf(storageFile) : undefined
   const store = openDictionaryStore(config.stateFile, connectionString)
-  ctx.effect(() => () => { void store.close() })
+  const lifetime = new AbortController()
+  ctx.effect(() => () => {
+    lifetime.abort()
+    void store.close()
+  })
   await store.init()
   const listeners = new Set<() => void>()
   ctx.effect(() => () => listeners.clear())
@@ -181,8 +185,13 @@ Promise<DictionariesService> {
     }
   }, 'prefix'))
   return {
+    signal: lifetime.signal,
     listCategories: () => store.categories(),
-    listItems: (code, options) => store.items(code, options?.enabledOnly === true),
+    listItems: (code, options) => store.items(code, options?.enabledOnly === true,
+      options?.timeoutMs !== undefined || options?.signal ? {
+        timeoutMs: options.timeoutMs,
+        signal: options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal,
+      } : undefined),
     listPlacementObjectTypes: options => store.placementObjectTypes(options?.enabledOnly !== false),
     subscribe(listener) {
       listeners.add(listener)
@@ -191,7 +200,7 @@ Promise<DictionariesService> {
   }
 }
 
-/** 可选装配的数据字典插件：独立存储种子字典，向装配管理提供对象类型候选。 */
+/** 可选装配的数据字典插件：独立存储词表，供装配管理与物理工作台读取。 */
 export async function apply(ctx: Context, config?: Config): Promise<void> {
   if (ctx.get(dictionariesService, false)) throw new Error('数据字典插件已在当前作用域装配，请勿重复挂载。')
   const home = process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')

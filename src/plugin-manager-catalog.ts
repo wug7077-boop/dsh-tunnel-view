@@ -113,19 +113,19 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   },
   {
     id: 'data-sources', name: '设备数据源', entry: 'dsh-tunnel-view/data-sources', runtimeName: 'dsh-tunnel-data-sources', layer: '可选',
-    summary: '统一设备源、采集会话与物理点位目录。', services: ['tunnelDataSources','tunnelDeviceDrivers'], required: ['webServer'], optional: [],
-    pages: [{ title: '数据源管理', path: '/twin/data-sources' }], api: ['/twin/api/data-sources'], configuration: '独立源台账与目录仓储。', bootstrap: true,
+    summary: '统一设备源、采集会话与物理点位目录。', services: ['tunnelDataSources','tunnelDeviceDrivers'], required: ['webServer'], optional: ['tunnelDictionaries'],
+    pages: [{ title: '数据源管理', path: '/twin/data-sources' }], api: ['/twin/api/data-sources', '/twin/api/physical-dictionaries'], configuration: '独立源台账与目录仓储。', bootstrap: true,
   },
   {
     id: 'device-linkage', name: '设备联动', entry: 'dsh-tunnel-view/device-linkage', runtimeName: 'dsh-tunnel-device-linkage', layer: '可选',
     summary: '动作映射、设备绑定、设备执行回执与正式场景投影。',
-    services: [], required: ['webServer'], optional: ['tunnelDataSources', 'tunnelEngineeringBusiness', 'tunnelEngineeringObjects', 'tunnelSceneAssets', 'tunnelFormalContainerDirectory'],
-    pages: [{ title: '设备联动', path: '/twin/device-linkage' }], api: ['/twin/api/device-runtime'], configuration: '独立设备仓储、遥测过期与命令等待时限。', bootstrap: true,
+    services: [], required: ['webServer'], optional: ['tunnelDataSources', 'tunnelEngineeringBusiness', 'tunnelEngineeringObjects', 'tunnelSceneAssets', 'tunnelFormalContainerDirectory', 'tunnelDictionaries'],
+    pages: [{ title: '设备联动', path: '/twin/device-linkage' }], api: ['/twin/api/device-runtime', '/twin/api/physical-dictionaries'], configuration: '独立设备仓储、遥测过期与命令等待时限。', bootstrap: true,
   },
   {
     id: 'device-simulator', name: '设备模拟源', entry: 'dsh-tunnel-view/device-simulator', runtimeName: 'dsh-tunnel-device-simulator', layer: '可选',
-    summary: '模拟测点、网关受理与延迟设备执行回执。', services: [], required: ['webServer'], optional: ['tunnelDataSources'],
-    pages: [{ title: '设备模拟台', path: '/twin/device-simulator' }], api: ['/twin/api/device-simulator'], configuration: '模拟场景、设备种子与采样周期。', bootstrap: true,
+    summary: '模拟测点、网关受理与延迟设备执行回执。', services: [], required: ['webServer'], optional: ['tunnelDataSources', 'tunnelDictionaries'],
+    pages: [{ title: '设备模拟台', path: '/twin/device-simulator' }], api: ['/twin/api/device-simulator', '/twin/api/physical-dictionaries'], configuration: '模拟场景、设备种子与采样周期。', bootstrap: true,
   },
   {
     id: 'device-gateway', name: '平台网关', entry: 'dsh-tunnel-view/device-gateway', runtimeName: 'dsh-tunnel-device-gateway', layer: '可选',
@@ -163,7 +163,7 @@ export const pluginDirectory: readonly PluginDefinition[] = [
   {
     id: 'dictionaries', name: '数据字典', entry: 'dsh-tunnel-view/dictionaries',
     runtimeName: 'dsh-tunnel-dictionaries', layer: '可选',
-    summary: '维护装配与业务对象使用的字典类别和条目，启用条目同步为业务对象类型候选。',
+    summary: '维护装配业务对象类型与物理工作台的点位词表。',
     services: ['tunnelDictionaries'], required: ['webServer'], optional: [],
     pages: [{ title: '数据字典', path: '/twin/dictionaries' }], api: ['/twin/api/dictionaries'],
     configuration: 'stateFile 指定本地 JSON 数据文件；storageConfigFile 指向含 databaseUrl 的配置时改用 PostgreSQL 独立表。',

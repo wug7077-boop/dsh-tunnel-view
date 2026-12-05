@@ -473,7 +473,9 @@ test('数据源 CRUD、凭据脱敏、预检切库、二次确认、热重载业
   assert.equal(getActiveStorageOverride(ctx.root)?.profileId, 'local-sqlite')
 
   // 通过插件管理停用会连接真实 PG 的插件（同时验证热重载后插件管理仍可正常启停它们），保留 probePlugin 验证成功切到远程库与顶栏警示徽章
-  assert.equal((await request('/twin/api/plugins/dictionaries/disable', { method: 'POST' })).status, 200)
+  const disableDictionaries = '/twin/api/plugins/dictionaries/disable'
+  assert.equal((await request(disableDictionaries, { method: 'POST' })).status, 409)
+  assert.equal((await request(disableDictionaries + '?impact=device-simulator%3Aoptional', { method: 'POST' })).status, 200)
   assert.equal((await request('/twin/api/plugins/image-adjustments/disable', { method: 'POST' })).status, 200)
   const switchedRemote = await api('/switch', { method: 'POST', body: { profileId: 'ecs-remote', confirmRemote: true } })
   assert.equal(switchedRemote.data.activeProfileId, 'ecs-remote')

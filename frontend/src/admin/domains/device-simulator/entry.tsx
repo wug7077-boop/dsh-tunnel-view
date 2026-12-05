@@ -10,21 +10,15 @@ import {
   Modal,
   PhysicalName,
   Section,
-  accessLabels,
-  formatPointValue,
   message,
   mount,
   mutate,
-  pointTypeLabel,
-  qualities,
-  qualityLabels,
   queryString,
-  typeLabels,
-  types,
   useEvents,
   useRows,
   type Source,
 } from '@shared/physical/workbench'
+import { usePhysicalDictionaries } from '@shared/physical/dictionaries'
 const base = '/device-simulator/'
 const receipts = { success: '成功', failure: '失败', delayed: '延迟', late: '晚到', drop: '丢回执' }
 const scenarios = {
@@ -41,6 +35,18 @@ type Device = DeviceSample & {
   subscriptions: number
 }
 type Def = PointDefinition & { revision: number }
+const recommendedPoints = new Map<string, { type: Def['type']; unit?: string; enumValues?: string[] }>([
+  ['running', { type: 'boolean' }],
+  ['direction', { type: 'enum', enumValues: ['forward', 'reverse'] }],
+  ['rpm', { type: 'number', unit: 'rpm' }],
+  ['fault', { type: 'boolean' }],
+  ['mode', { type: 'enum', enumValues: ['forward', 'prohibited', 'reverse', 'off'] }],
+  ['bearing_temp', { type: 'number', unit: '°C' }],
+  ['motor_current', { type: 'number', unit: 'A' }],
+  ['power_voltage', { type: 'number', unit: 'V' }],
+  ['coPpm', { type: 'number', unit: 'ppm' }],
+])
+const defaultInitialValue = (type: Def['type']) => type === 'number' ? '0' : type === 'boolean' ? 'false' : ''
 type Log = {
   sourceId: string
   externalDeviceKey: string
@@ -108,11 +114,38 @@ function PointForm({
   save: (data: object) => Promise<void>
 }) {
   const previousWave = definition?.fluctuation
+  const defaultWaveRange = { min: '0', max: '100', step: '1' }
+  const { accessModes, standardPoints, types } = usePhysicalDictionaries()
   const [type, setType] = useState<Def['type']>(definition?.type ?? 'number'),
+    [pointKey, setPointKey] = useState(definition?.pointKey ?? ''),
+    [pointName, setPointName] = useState(definition?.name ?? ''),
+    [unit, setUnit] = useState(definition?.unit ?? ''),
+    [unitEdited, setUnitEdited] = useState(false),
+    [initial, setInitial] = useState(String(definition?.initialValue ?? defaultInitialValue(definition?.type ?? 'number'))),
+    [numberDraft, setNumberDraft] = useState<string | null>(null),
     [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false),
+    [waveRange, setWaveRange] = useState(previousWave
+      ? { min: String(previousWave.min), max: String(previousWave.max), step: String(previousWave.step) }
+      : defaultWaveRange),
     [enumItems, setEnumItems] = useState(
       definition?.enumValues?.map((value) => ({ value, allowEmpty: value === '' })) ?? [{ value: '', allowEmpty: false }],
     )
+  function chooseStandard(key: string) {
+    const option = standardPoints.find(item => item.key === key)
+    if (!option) return
+    setPointKey(option.key)
+    setPointName(option.label)
+    const recommended = recommendedPoints.get(key)
+    const nextType = recommended?.type ?? 'number'
+    setType(nextType)
+    if (!unitEdited) setUnit(recommended?.unit ?? '')
+    setInitial(recommended?.enumValues?.[0] ?? defaultInitialValue(nextType))
+    setEnumItems(recommended?.enumValues?.map(value => ({ value, allowEmpty: false })) ?? [{ value: '', allowEmpty: false }])
+  }
+  function editInitial(value: string) {
+    if (type === 'number') setNumberDraft(value)
+    else setInitial(value)
+  }
   return (
     <Modal
       title={definition ? '编辑点位' : '新增点位'}
@@ -139,34 +172,48 @@ function PointForm({
           enumValues: type === 'enum' ? enumValues : undefined,
           fluctuation:
             wave && type === 'number'
-              ? { min: Number(f.get('min')), max: Number(f.get('max')), step: Number(f.get('step')) }
+              ? { min: Number(waveRange.min), max: Number(waveRange.max), step: Number(waveRange.step) }
               : previousWave && { ...previousWave, enabled: false },
           expectRevision: definition?.revision ?? 0,
         })
       }}
     >
+      {!definition && (
+        <Field label="从标准点位词典快捷选用">
+          <select defaultValue="" onChange={(e) => chooseStandard(e.target.value)}>
+            <option value="">选择标准点位</option>
+            {standardPoints.map(({ key, label }) => <option key={key} value={key}>{key} · {label}</option>)}
+          </select>
+        </Field>
+      )}
       <Field label="点位键名">
-        <input name="pointKey" required defaultValue={definition?.pointKey} readOnly={!!definition} />
+        <input name="pointKey" required value={pointKey} onChange={(e) => setPointKey(e.target.value)} readOnly={!!definition} />
       </Field>
       <Field label="点位名称">
-        <input name="name" required defaultValue={definition?.name} />
+        <input name="name" required value={pointName} onChange={(e) => setPointName(e.target.value)} />
       </Field>
       <Field label="点位类型">
-        <select value={type} disabled={!!definition} onChange={(e) => setType(e.target.value as Def['type'])}>
-          {types.map((t) => (
-            <option key={t} value={t}>
-              {typeLabels[t]} ({t})
+        <select value={type} disabled={!!definition} onChange={(e) => {
+          const next = e.target.value as Def['type']
+          setType(next)
+          setInitial(defaultInitialValue(next))
+        }}>
+          {types.map(({ key, label }) => (
+            <option key={key} value={key}>
+              {label} ({key})
             </option>
           ))}
         </select>
       </Field>
       <Field label="单位">
-        <input name="unit" defaultValue={definition?.unit} />
+        <input name="unit" value={unit} onChange={(e) => {
+          setUnit(e.target.value)
+          setUnitEdited(true)
+        }} />
       </Field>
       <Field label="访问权限">
-        <select name="access" defaultValue={definition?.access}>
-          <option value="ro">{accessLabels.ro.full}</option>
-          <option value="rw">{accessLabels.rw.full}</option>
+        <select name="access" defaultValue={definition?.access ?? 'ro'}>
+          {accessModes.map(({ key, full }) => <option key={key} value={key}>{full}</option>)}
         </select>
       </Field>
       {type === 'enum' && (
@@ -201,18 +248,18 @@ function PointForm({
       )}
       <Field label="初始值">
         {type === 'boolean' ? (
-          <select name="initialValue" defaultValue={String(definition?.initialValue ?? false)}>
+          <select name="initialValue" value={initial} onChange={(e) => editInitial(e.target.value)}>
             <option value="false">关闭 (false)</option>
             <option value="true">开启 (true)</option>
           </select>
         ) : (
           <input
-            key={type}
             name="initialValue"
             type={type === 'number' ? 'number' : 'text'}
             step="any"
             required={type === 'number'}
-            defaultValue={String(definition?.initialValue ?? (type === 'number' ? 0 : ''))}
+            value={type === 'number' ? numberDraft ?? initial : initial}
+            onChange={(e) => editInitial(e.target.value)}
           />
         )}
       </Field>
@@ -230,7 +277,11 @@ function PointForm({
                   name={k}
                   step="any"
                   required
-                  defaultValue={previousWave?.[k] ?? [0, 100, 1][i]}
+                  value={waveRange[k]}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setWaveRange(range => ({ ...range, [k]: value }))
+                  }}
                 />
               </Field>
             ))}
@@ -254,6 +305,9 @@ function PointRow({
   remove: () => void
   fluctuate: () => void
 }) {
+  const { accessLabel, formatPointValue, pointName, pointTypeLabel, qualities } = usePhysicalDictionaries()
+  const name = pointName(def.name, def.pointKey)
+  const access = accessLabel(def.access)
   const value = point?.value ?? def.initialValue,
     quality = point?.quality ?? 'stale'
   const [draft, setDraft] = useState<string | null>(null)
@@ -268,9 +322,9 @@ function PointRow({
     <tr>
       <td data-label="物理点位">
         <div>
-          <PhysicalName name={def.name} identifier={def.pointKey} />
+          <PhysicalName name={name} identifier={def.pointKey} />
           <small>
-            {pointTypeLabel(def)} · <span title={accessLabels[def.access].full}>{accessLabels[def.access].label}</span>
+            {pointTypeLabel(def)} · <span title={access.full}>{access.label}</span>
           </small>
         </div>
       </td>
@@ -279,7 +333,7 @@ function PointRow({
           {def.type === 'boolean' ? (
             <label className="check">
               <input
-                aria-label={def.name + '输出'}
+                aria-label={name + '输出'}
                 type="checkbox"
                 checked={value === true}
                 onChange={(e) => write(e.target.checked, quality)}
@@ -299,7 +353,7 @@ function PointRow({
               {def.type === 'number' && (
                 <input
                   type="range"
-                  aria-label={def.name + '滑块'}
+                  aria-label={name + '滑块'}
                   min={def.fluctuation?.min ?? Math.min(0, Number(value))}
                   max={def.fluctuation?.max ?? Math.max(100, Number(value))}
                   step={def.fluctuation?.step ?? 'any'}
@@ -309,7 +363,7 @@ function PointRow({
               )}
               <div className="measurement">
                 <input
-                  aria-label={def.name + '输出'}
+                  aria-label={name + '输出'}
                   type={def.type === 'number' ? 'number' : 'text'}
                   step="any"
                   value={draft ?? String(value ?? '')}
@@ -326,9 +380,9 @@ function PointRow({
         </div>
       </td>
       <td data-label="质量">
-        <select aria-label={def.name + '质量'} value={quality} onChange={(e) => write(value, e.target.value)}>
-          {qualities.map((q) => (
-            <option key={q} value={q}>{qualityLabels[q]}</option>
+        <select aria-label={name + '质量'} value={quality} onChange={(e) => write(value, e.target.value)}>
+          {qualities.map(({ key, label }) => (
+            <option key={key} value={key}>{label}</option>
           ))}
         </select>
       </td>
@@ -336,7 +390,7 @@ function PointRow({
         {def.type === 'number' ? (
           <label className="check">
             <input
-              aria-label={def.name + '自动波动'}
+              aria-label={name + '自动波动'}
               type="checkbox"
               checked={!!def.fluctuation && def.fluctuation.enabled !== false}
               onChange={fluctuate}

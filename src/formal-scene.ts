@@ -35,7 +35,9 @@ function containerQuery(catalog: FormalCatalog, container: FormalCatalog['contai
     requiredAncestorId: subject?.kind === 'segment' ? Number(subject.id) : undefined,
     legacyComponentId: subject?.kind === 'component' ? Number(subject.id) : undefined,
     legacyAssets: !original || subject ? [] : catalog.legacyAssets.filter(item =>
-      originalSources.includes(item.tagId) && !legacyTerrain.has(item.modelId)),
+      // 历史资产按定位所用的最具体标签记录，模型另挂在容器引用的祖先标签下时由旧空间链带入。
+      (originalSources.includes(item.tagId) || item.legacySpacePath?.some(id => originalSources.includes(id))) &&
+      !legacyTerrain.has(item.modelId)),
   }
   return { subject, query }
 }

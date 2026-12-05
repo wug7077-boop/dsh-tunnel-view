@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import pg from 'pg'
 import * as assets from 'dsh-tunnel-view/assets'
@@ -12,6 +13,11 @@ import { dictionariesPath, dictionariesService } from 'dsh-tunnel-view/dictionar
 import { engineeringBusinessService } from 'dsh-tunnel-view/engineering-objects-contract'
 
 const business = '/twin/api/business-objects'
+const pointCategories = [
+  ['point_value_type', '点位数据类型', 4], ['point_access_mode', '点位访问权限', 2], ['point_quality', '点位数据质量', 3],
+  ['device_point_name', '标准设备点位名称', 9], ['device_enum_label', '常用点位枚举值', 6],
+]
+const pointCounts = pointCategories.map(([code, , count]) => [code, count, count])
 
 async function start(t, config) {
   const directory = await mkdtemp(join(tmpdir(), 'tunnel-dictionaries-'))
@@ -113,6 +119,7 @@ test('内置字典按种子幂等落盘，类别与条目增删改查遵守编�
     ['assembly_type', '顶层类型', true, 2, 2, 1],
     ['device_type', '设备类型', true, 6, 6, 1],
     ['structure_type', '设施与构件类型', true, 7, 7, 1],
+    ...pointCategories.map(([code, name, count]) => [code, name, true, count, count, 1]),
   ])
   const devices = await first.request('/device_type/items')
   assert.deepEqual(devices.map(item => [item.key, item.label, item.sortOrder, item.enabled, item.isBuiltin]), [
@@ -126,8 +133,10 @@ test('内置字典按种子幂等落盘，类别与条目增删改查遵守编�
 
   let notified = 0
   const service = first.ctx.get(dictionariesService)
-  assert.deepEqual((await service.listCategories()).map(row => row.code), ['assembly_type', 'device_type', 'structure_type'])
-  assert.deepEqual((await service.listPlacementObjectTypes()).map(row => row.label).slice(0, 2), ['射流风机', '灯具'])
+  assert.deepEqual((await service.listCategories()).map(row => row.code), categories.map(row => row.code))
+  const placementTypes = await service.listPlacementObjectTypes()
+  assert.equal(placementTypes.length, 13)
+  assert.deepEqual(placementTypes.map(row => row.label).slice(0, 2), ['射流风机', '灯具'])
   const unsubscribe = service.subscribe(() => { notified++ })
 
   const created = await first.request('', 'POST', { code: 'inspection_result', name: '巡检结果', remark: '日常巡检结论' })
@@ -163,6 +172,18 @@ test('内置字典按种子幂等落盘，类别与条目增删改查遵守编�
   assert.ok((await service.listPlacementObjectTypes({ enabledOnly: false })).some(row => row.key === 'traffic_light' && !row.enabled))
   await first.request('/' + categories[0].id, 'DELETE', { expectRevision: 1 }, 400)
 
+  const qualityCategory = categories.find(row => row.code === 'point_quality')
+  await first.request('/' + qualityCategory.id, 'DELETE', { expectRevision: 1 }, 400)
+  const [good] = await first.request('/point_quality/items')
+  assert.deepEqual([good.key, good.label, good.isBuiltin], ['good', '正常', true])
+  await first.request('/point_quality/items/' + good.id, 'PUT',
+    { label: '通信正常', sortOrder: 25, enabled: false, expectRevision: 1 }, 400)
+  await first.request('/point_quality/items/' + good.id, 'DELETE', { expectRevision: 1 }, 400)
+  await first.request('/point_quality/items/' + good.id, 'PUT',
+    { label: '通信正常', sortOrder: 25, enabled: true, expectRevision: 1 })
+  const points = await first.request('/device_point_name/items')
+  assert.equal(points.find(row => row.key === 'coPpm').label, 'CO 浓度')
+
   const removed = await first.request('/inspection_result/items/' + item.id, 'DELETE', { expectRevision: 2 })
   assert.equal(removed, null)
   await first.request('/' + created.id, 'DELETE', { expectRevision: 2 })
@@ -189,17 +210,49 @@ test('内置字典按种子幂等落盘，类别与条目增删改查遵守编�
   const second = await start(t, { stateFile })
   const restarted = await second.request('')
   assert.deepEqual(restarted.map(row => [row.code, row.itemCount, row.enabledItemCount]), [
-    ['assembly_type', 2, 2], ['device_type', 6, 5], ['structure_type', 7, 7], ['inspection_result', 0, 0],
+    ['assembly_type', 2, 2], ['device_type', 6, 5], ['structure_type', 7, 7], ...pointCounts, ['inspection_result', 0, 0],
   ])
   const lighting = (await second.request('/device_type/items')).find(row => row.key === 'lighting')
   assert.equal(lighting.label, '照明灯具')
   assert.equal((await second.request('/device_type/items')).find(row => row.key === 'traffic_light').enabled, false)
+  assert.deepEqual((await second.request('/point_quality/items')).map(row => [row.key, row.label, row.sortOrder]), [
+    ['bad', '异常', 20], ['good', '通信正常', 25], ['stale', '过期', 30],
+  ])
 
   const page = await second.routes.get('/twin/dictionaries').resource(new Request('http://localhost/twin/dictionaries'))
   const html = await page.text()
   assert.match(html, /<h1>数据字典<\/h1>/)
   assert.doesNotMatch(html, /\{\{admin-(?:title|menu)\}\}/)
   assert.match(html, /\/twin\/dictionaries\/assets\/dictionaries\.js/)
+})
+
+test('旧 JSON 库原有 3 类 15 条的编辑原样保留，冷启动只补点位词表缺项', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tunnel-dictionaries-legacy-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const stateFile = join(directory, 'dictionaries.json')
+  const first = await start(t, { stateFile })
+  const categories = await first.request('')
+  const device = categories.find(row => row.code === 'device_type')
+  const [fan] = await first.request('/device_type/items')
+  await first.request('/' + device.id, 'PUT', { name: '项目设备', remark: '项目分类', expectRevision: device.revision })
+  await first.request('/device_type/items/' + fan.id, 'PUT',
+    { label: '项目风机', sortOrder: 99, enabled: false, expectRevision: fan.revision })
+  await first.plugin.dispose()
+
+  const saved = JSON.parse(await readFile(stateFile, 'utf8'))
+  const oldCategories = saved.categories.slice(0, 3)
+  const oldItems = saved.items.filter(row => oldCategories.some(category => category.id === row.categoryId))
+  await writeFile(stateFile, JSON.stringify({
+    schemaVersion: 1, nextCategoryId: 4, nextItemId: 16, categories: oldCategories, items: oldItems,
+  }))
+  assert.equal(oldItems.length, 15)
+
+  const second = await start(t, { stateFile })
+  const migrated = JSON.parse(await readFile(stateFile, 'utf8'))
+  assert.deepEqual(migrated.categories.slice(0, 3), oldCategories)
+  assert.deepEqual(migrated.items.slice(0, 15), oldItems)
+  assert.equal(migrated.items.length, 39)
+  assert.deepEqual((await second.request('')).slice(3).map(row => [row.code, row.itemCount, row.enabledItemCount]), pointCounts)
 })
 
 test('字典在线时业务对象类型目录合并启用条目并保持稳定 id，字典卸载后自动降级', async t => {
@@ -263,9 +316,10 @@ test('字典在线时业务对象类型目录合并启用条目并保持稳定 i
 })
 
 const databaseUrl = process.env.TUNNEL_TEST_POSTGRES_URL
-test('PostgreSQL 使用独立字典表，预建表时直接复用并保持行级乐观锁', { skip: !databaseUrl }, async t => {
+test('PostgreSQL 旧字典库以 SELECT/INSERT 权限补种，保留项目编辑及行级乐观锁', { skip: !databaseUrl }, async t => {
   const admin = new pg.Pool({ connectionString: databaseUrl })
   const name = 'dsh_dictionaries_test_' + process.pid
+  const runtimeRole = name + '_runtime'
   await admin.query('CREATE DATABASE ' + name)
   const url = new URL(databaseUrl)
   url.pathname = '/' + name
@@ -274,9 +328,12 @@ test('PostgreSQL 使用独立字典表，预建表时直接复用并保持行级
   t.after(async () => {
     await Promise.all(plugins.map(plugin => plugin.dispose()))
     await database.end()
-    try { await admin.query('DROP DATABASE ' + name) } finally { await admin.end() }
+    try {
+      await admin.query('DROP DATABASE ' + name)
+      await admin.query('DROP ROLE IF EXISTS ' + runtimeRole)
+    } finally { await admin.end() }
   })
-  // 预建同名表：存储初始化应识别并跳过 CREATE TABLE，不要求建表权限。
+  await admin.query(`CREATE ROLE ${runtimeRole} LOGIN PASSWORD 'test-dictionaries-runtime'`)
   await database.query(`CREATE SCHEMA tunnel_view;
     CREATE TABLE tunnel_view.dictionaries (
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -296,17 +353,61 @@ test('PostgreSQL 使用独立字典表，预建表时直接复用并保持行级
       is_builtin boolean NOT NULL DEFAULT false,
       revision bigint NOT NULL DEFAULT 1,
       CONSTRAINT dictionary_items_key_unique UNIQUE (dictionary_id, key)
-    )`)
+    );
+    INSERT INTO tunnel_view.dictionaries (code, name, remark, is_builtin, revision) VALUES
+      ('assembly_type', '顶层类型', '', true, 1), ('device_type', '项目设备', '项目分类', true, 3),
+      ('structure_type', '设施与构件类型', '', true, 1);
+    INSERT INTO tunnel_view.dictionary_items (dictionary_id, key, label, sort_order, enabled, is_builtin, revision)
+      SELECT d.id, i.key, i.label, i.sort_order, i.key <> 'jet_fan', true, 3
+      FROM tunnel_view.dictionaries d JOIN (VALUES
+        ('assembly_type', 'device', '设备', 10), ('assembly_type', 'structure', '构件', 20),
+        ('device_type', 'jet_fan', '项目风机', 99), ('device_type', 'lighting', '灯具', 20),
+        ('device_type', 'controller', '控制器', 30), ('device_type', 'co_sensor', 'CO传感器', 40),
+        ('device_type', 'lane_indicator', '车道指示器', 50), ('device_type', 'traffic_light', '交通信号灯', 60),
+        ('structure_type', 'exit_sign', '疏散指示牌', 10), ('structure_type', 'speed_sign', '限速标志', 20),
+        ('structure_type', 'guardrail', '护栏', 30), ('structure_type', 'fire_hydrant', '消防栓', 40),
+        ('structure_type', 'emergency_phone', '紧急电话', 50), ('structure_type', 'vms_board', '可变情报板', 60),
+        ('structure_type', 'inspection_door', '检修门', 70)
+      ) AS i(code, key, label, sort_order) ON d.code = i.code;
+    GRANT USAGE ON SCHEMA tunnel_view TO ${runtimeRole};
+    GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA tunnel_view TO ${runtimeRole}`)
+  const originalCategories = (await database.query('SELECT * FROM tunnel_view.dictionaries ORDER BY id')).rows
+  const originalItems = (await database.query('SELECT * FROM tunnel_view.dictionary_items ORDER BY id')).rows
+  assert.equal(originalItems.length, 15)
   const directory = await mkdtemp(join(tmpdir(), 'tunnel-dictionaries-pg-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const storageConfigFile = join(directory, 'storage.json')
-  await writeFile(storageConfigFile, JSON.stringify({ databaseUrl: url.href }))
-  const first = await start(t, { stateFile: join(directory, 'unused.json'), storageConfigFile })
+  const runtimeUrl = new URL(url)
+  runtimeUrl.username = runtimeRole
+  runtimeUrl.password = 'test-dictionaries-runtime'
+  await writeFile(storageConfigFile, JSON.stringify({ databaseUrl: runtimeUrl.href }))
+  const locker = await database.connect()
+  let first
+  try {
+    await locker.query('BEGIN')
+    await locker.query('LOCK TABLE tunnel_view.dictionaries IN SHARE MODE')
+    const unlock = delay(3100).then(() => locker.query('ROLLBACK'))
+    try {
+      first = await start(t, { stateFile: join(directory, 'unused.json'), storageConfigFile })
+    } finally {
+      await unlock
+    }
+  } finally {
+    locker.release(true)
+  }
   plugins.push(first.plugin)
   const categories = await first.request('')
-  assert.deepEqual(categories.map(row => [row.code, row.itemCount]), [
-    ['assembly_type', 2], ['device_type', 6], ['structure_type', 7],
+  assert.deepEqual(categories.map(row => [row.code, row.itemCount, row.enabledItemCount]), [
+    ['assembly_type', 2, 2], ['device_type', 6, 5], ['structure_type', 7, 7], ...pointCounts,
   ])
+  assert.deepEqual((await database.query('SELECT * FROM tunnel_view.dictionaries WHERE id <= 3 ORDER BY id')).rows, originalCategories)
+  assert.deepEqual((await database.query('SELECT * FROM tunnel_view.dictionary_items WHERE dictionary_id <= 3 ORDER BY id')).rows, originalItems)
+  await database.query(`GRANT UPDATE, DELETE ON ALL TABLES IN SCHEMA tunnel_view TO ${runtimeRole}`)
+  const good = (await first.request('/point_quality/items')).find(row => row.key === 'good')
+  const updateGood = { label: '通信正常', sortOrder: 30, enabled: true, expectRevision: good.revision }
+  await first.request('/point_quality/items/' + good.id, 'PUT', { ...updateGood, enabled: false }, 400)
+  await first.request('/point_quality/items/' + good.id, 'DELETE', { expectRevision: good.revision }, 400)
+  await first.request('/point_quality/items/' + good.id, 'PUT', updateGood)
   const created = await first.request('', 'POST', { code: 'inspection_result', name: '巡检结果' })
   const item = await first.request('/inspection_result/items', 'POST', { key: 'pass', label: '通过' })
   const concurrent = await Promise.all([1, 2].map(() => first.exchange('/' + created.id, 'PUT',
@@ -320,8 +421,9 @@ test('PostgreSQL 使用独立字典表，预建表时直接复用并保持行级
   plugins.push(second.plugin)
   const restarted = await second.request('')
   assert.deepEqual(restarted.map(row => [row.code, row.itemCount, row.enabledItemCount]), [
-    ['assembly_type', 2, 2], ['device_type', 6, 6], ['structure_type', 7, 7], ['inspection_result', 1, 0],
+    ['assembly_type', 2, 2], ['device_type', 6, 5], ['structure_type', 7, 7], ...pointCounts, ['inspection_result', 1, 0],
   ])
   assert.equal((await second.request('/inspection_result/items')).find(row => row.key === 'pass').label, '合格')
-  assert.equal((await database.query('SELECT count(*)::int AS count FROM tunnel_view.dictionaries')).rows[0].count, 4)
+  assert.equal((await second.request('/point_quality/items')).find(row => row.key === 'good').label, '通信正常')
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM tunnel_view.dictionaries')).rows[0].count, 9)
 })
