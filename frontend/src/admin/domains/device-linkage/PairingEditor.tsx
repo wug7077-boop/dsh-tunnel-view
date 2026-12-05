@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { CatalogPoint, DeviceEndpoint } from '../../../../../src/device-runtime-contract'
+import type { DeviceEndpoint } from '../../../../../src/device-runtime-contract'
 import {
   legacyPairing,
   matchesPhysicalPoint,
@@ -7,7 +7,7 @@ import {
   type BusinessPoint,
   type Pairing,
 } from '../../../../../src/device-binding-rules'
-import { queryString, types, useRows, useRaw, message } from '@shared/physical/workbench'
+import { formatPointValue, message, nameWithKey, typeLabels, types, usePhysicalCatalog, useRaw } from '@shared/physical/workbench'
 
 const slots = {
   rotate: ['radPerSec', 'number', '旋转'],
@@ -32,8 +32,13 @@ export default function PairingEditor({
     sourceId: endpoint.sourceInstanceId,
     externalDeviceKey: endpoint.externalDeviceKey,
   }
-  const defs = useRows<CatalogPoint>('/data-sources/points' + queryString(address))
-  const raw = useRaw(open ? address : undefined)
+  const { devices, device, points: defs } = usePhysicalCatalog(address)
+  const raw = useRaw(open ? address : undefined, () => {
+    void devices.refetch()
+    void defs.refetch()
+  })
+  const driverLabel = { simulator: '模拟', gateway: '网关' }[address.driverKind] ?? address.driverKind
+  const deviceName = `${device?.name ?? address.externalDeviceKey}（${driverLabel}）`
   const directory = (defs.data ?? []).filter((d) => !d.retired)
   const pairs = config ?? legacyPairing(profile, endpoint.pointMap, directory),
     points = pairs.pointBindings,
@@ -123,7 +128,7 @@ export default function PairingEditor({
                     <input value={p.label} onChange={(e) => editPoint(i, { label: e.target.value })} />
                   </label>
                   <label>
-                    物理点位
+                  物理点位
                     <select
                       value={p.physicalKey}
                       onChange={(e) => editPoint(i, { physicalKey: e.target.value })}
@@ -134,7 +139,7 @@ export default function PairingEditor({
                       )}
                       {directory.map((d) => (
                         <option key={d.pointKey} value={d.pointKey}>
-                          {d.name} · {d.pointKey}
+                          {deviceName} · {nameWithKey(d.name, d.pointKey)}
                         </option>
                       ))}
                     </select>
@@ -146,7 +151,7 @@ export default function PairingEditor({
                       onChange={(e) => editPoint(i, { type: e.target.value, map: undefined })}
                     >
                       {types.map((t) => (
-                        <option key={t}>{t}</option>
+                        <option key={t} value={t}>{typeLabels[t]} ({t})</option>
                       ))}
                     </select>
                   </label>
@@ -216,15 +221,15 @@ export default function PairingEditor({
                         })
                       return (
                         <label key={v}>
-                          {v} 映射为
+                          {formatPointValue(def, v)} 映射为
                           {p.type === 'boolean' ? (
                             <select
                               value={String(map.values[v] ?? '')}
                               onChange={(e) => update(e.target.value)}
                             >
                               <option value="">选择</option>
-                              <option>true</option>
-                              <option>false</option>
+                              <option value="true">开启</option>
+                              <option value="false">关闭</option>
                             </select>
                           ) : (
                             <input
@@ -239,7 +244,7 @@ export default function PairingEditor({
                 </div>
                 <div className="between">
                   <small>
-                    原始 {String(value ?? '—')} → 转换 {String(mapped ?? '—')} {p.unit}
+                    原始 {def ? formatPointValue(def, value) : String(value ?? '—')} → 转换 {String(mapped ?? '—')} {p.unit}
                   </small>
                   <button
                     onClick={() => {

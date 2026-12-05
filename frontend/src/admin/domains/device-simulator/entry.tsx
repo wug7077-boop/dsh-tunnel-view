@@ -7,11 +7,18 @@ import {
   Badge,
   Field,
   Modal,
+  PhysicalName,
   Section,
+  accessLabels,
+  formatPointValue,
   message,
   mount,
   mutate,
+  pointTypeLabel,
+  qualities,
+  qualityLabels,
   queryString,
+  typeLabels,
   types,
   useEvents,
   useRows,
@@ -41,76 +48,132 @@ type Log = {
   request?: string
   ts: number
 }
-function PointForm({ close, save }: { close: () => void; save: (data: object) => Promise<void> }) {
-  const [type, setType] = useState<Def['type']>('number'),
-    [wave, setWave] = useState(false)
+type ConsoleForm =
+  | { kind: 'device'; device?: Device }
+  | { kind: 'point'; externalDeviceKey: string; definition?: Def }
+
+function DeviceForm({
+  device,
+  close,
+  save,
+}: {
+  device?: Device
+  close: () => void
+  save: (externalDeviceKey: string, data: object) => Promise<void>
+}) {
   return (
     <Modal
-      title="新增点位"
+      title={device ? '编辑设备' : '新建虚拟设备'}
+      close={close}
+      submit={(f) =>
+        save(String(f.get('externalDeviceKey')), {
+          name: String(f.get('name')).trim(),
+          ...(device ? { expectRevision: device.revision } : { template: f.get('template') }),
+        })
+      }
+    >
+      <Field label="设备键">
+        <input
+          name="externalDeviceKey"
+          required
+          defaultValue={device?.externalDeviceKey}
+          readOnly={!!device}
+          placeholder="fan-k100"
+        />
+      </Field>
+      <Field label="设备名称">
+        <input name="name" required defaultValue={device?.name} placeholder="左洞 K1+100 轴流风机" />
+      </Field>
+      {!device && (
+        <Field label="初始化模板">
+          <select name="template">
+            <option value="">空白自定义设备</option>
+            <option value="jet_fan">射流风机</option>
+            <option value="lane_indicator">车道指示器</option>
+            <option value="co_sensor">CO 传感器</option>
+          </select>
+        </Field>
+      )}
+    </Modal>
+  )
+}
+function PointForm({
+  definition,
+  close,
+  save,
+}: {
+  definition?: Def
+  close: () => void
+  save: (data: object) => Promise<void>
+}) {
+  const previousWave = definition?.fluctuation
+  const previousEnums = definition?.enumValues?.join(', ') ?? ''
+  const [type, setType] = useState<Def['type']>(definition?.type ?? 'number'),
+    [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false)
+  return (
+    <Modal
+      title={definition ? '编辑点位' : '新增点位'}
       close={close}
       submit={async (f) => {
         const get = (k: string) => String(f.get(k) ?? '')
         const initial = get('initialValue')
+        const enumInput = get('enumValues')
+        const enumValues = enumInput === previousEnums
+          ? definition?.enumValues
+          : enumInput.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+        if (type === 'enum' && !enumValues?.includes(initial)) throw new Error('初始值须包含在枚举集中。')
         await save({
           pointKey: get('pointKey'),
-          name: get('name'),
+          name: get('name').trim(),
           type,
           unit: get('unit'),
           access: get('access'),
           initialValue:
             type === 'number' ? Number(initial) : type === 'boolean' ? initial === 'true' : initial,
-          ...(type === 'enum'
-            ? {
-                enumValues: get('enumValues')
-                  .split(/[,，]/)
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              }
-            : {}),
-          ...(type === 'number' && wave
-            ? {
-                fluctuation: {
-                  min: Number(f.get('min')),
-                  max: Number(f.get('max')),
-                  step: Number(f.get('step')),
-                },
-              }
-            : {}),
+          quality: definition?.quality,
+          enumValues: type === 'enum' ? enumValues : undefined,
+          fluctuation:
+            wave && type === 'number'
+              ? { min: Number(f.get('min')), max: Number(f.get('max')), step: Number(f.get('step')) }
+              : previousWave && { ...previousWave, enabled: false },
+          expectRevision: definition?.revision ?? 0,
         })
       }}
     >
       <Field label="点位键名">
-        <input name="pointKey" required />
+        <input name="pointKey" required defaultValue={definition?.pointKey} readOnly={!!definition} />
       </Field>
       <Field label="点位名称">
-        <input name="name" required />
+        <input name="name" required defaultValue={definition?.name} />
       </Field>
       <Field label="点位类型">
-        <select value={type} onChange={(e) => setType(e.target.value)}>
+        <select value={type} disabled={!!definition} onChange={(e) => setType(e.target.value as Def['type'])}>
           {types.map((t) => (
-            <option key={t}>{t}</option>
+            <option key={t} value={t}>
+              {typeLabels[t]} ({t})
+            </option>
           ))}
         </select>
       </Field>
       <Field label="单位">
-        <input name="unit" />
+        <input name="unit" defaultValue={definition?.unit} />
       </Field>
       <Field label="访问权限">
-        <select name="access">
-          <option value="ro">RO</option>
-          <option value="rw">RW</option>
+        <select name="access" defaultValue={definition?.access}>
+          <option value="ro">{accessLabels.ro.full}</option>
+          <option value="rw">{accessLabels.rw.full}</option>
         </select>
       </Field>
       {type === 'enum' && (
         <Field label="枚举集（逗号分隔）">
-          <input required name="enumValues" />
+          <input required name="enumValues" defaultValue={previousEnums} />
         </Field>
       )}
       <Field label="初始值">
         {type === 'boolean' ? (
-          <select name="initialValue">
-            <option>false</option>
-            <option>true</option>
+          <select name="initialValue" defaultValue={String(definition?.initialValue ?? false)}>
+            <option value="false">关闭 (false)</option>
+            <option value="true">开启 (true)</option>
           </select>
         ) : (
           <input
@@ -118,20 +181,27 @@ function PointForm({ close, save }: { close: () => void; save: (data: object) =>
             name="initialValue"
             type={type === 'number' ? 'number' : 'text'}
             step="any"
-            required={type !== 'string'}
-            defaultValue={type === 'number' ? '0' : ''}
+            required={type === 'number'}
+            defaultValue={String(definition?.initialValue ?? (type === 'number' ? 0 : ''))}
           />
         )}
       </Field>
       {type === 'number' && (
         <>
-          <label>
-            <input type="checkbox" checked={wave} onChange={(e) => setWave(e.target.checked)} /> 自动波动
+          <label className="check">
+            <input type="checkbox" checked={wave} onChange={(e) => setWave(e.target.checked)} />
+            <span>自动波动</span>
           </label>
           {wave &&
             (['min', 'max', 'step'] as const).map((k, i) => (
               <Field key={k} label={['最小值', '最大值', '步长'][i]}>
-                <input type="number" name={k} step="any" required defaultValue={[0, 100, 1][i]} />
+                <input
+                  type="number"
+                  name={k}
+                  step="any"
+                  required
+                  defaultValue={previousWave?.[k] ?? [0, 100, 1][i]}
+                />
               </Field>
             ))}
         </>
@@ -143,12 +213,14 @@ function PointRow({
   def,
   point,
   write,
+  edit,
   remove,
   fluctuate,
 }: {
   def: Def
   point?: Point
   write: (v: unknown, q: string) => Promise<void>
+  edit: () => void
   remove: () => void
   fluctuate: () => void
 }) {
@@ -165,29 +237,30 @@ function PointRow({
   return (
     <tr>
       <td data-label="物理点位">
-        <strong>{def.name}</strong>
-        <code>{def.pointKey}</code>
-        <small>
-          {def.type} {def.unit} · {def.access.toUpperCase()}
-        </small>
+        <div>
+          <PhysicalName name={def.name} identifier={def.pointKey} />
+          <small>
+            {pointTypeLabel(def)} · <span title={accessLabels[def.access].full}>{accessLabels[def.access].label}</span>
+          </small>
+        </div>
       </td>
       <td data-label="输出值">
         <div className="controls">
           {def.type === 'boolean' ? (
-            <label>
+            <label className="check">
               <input
                 aria-label={def.name + '输出'}
                 type="checkbox"
                 checked={value === true}
                 onChange={(e) => write(e.target.checked, quality)}
-              />{' '}
-              {String(value)}
+              />
+              <span>{formatPointValue(def, value)}</span>
             </label>
           ) : def.type === 'enum' ? (
             <div className="segment">
               {def.enumValues?.map((v) => (
                 <button key={v} aria-pressed={v === value} onClick={() => write(v, quality)}>
-                  {v}
+                  {formatPointValue(def, v)}
                 </button>
               ))}
             </div>
@@ -204,47 +277,51 @@ function PointRow({
                   onChange={(e) => write(Number(e.target.value), quality)}
                 />
               )}
-              <input
-                aria-label={def.name + '输出'}
-                type={def.type === 'number' ? 'number' : 'text'}
-                step="any"
-                value={draft ?? String(value ?? '')}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={apply}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
-                }}
-              />
+              <div className="measurement">
+                <input
+                  aria-label={def.name + '输出'}
+                  type={def.type === 'number' ? 'number' : 'text'}
+                  step="any"
+                  value={draft ?? String(value ?? '')}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onBlur={apply}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                />
+                {def.type === 'number' && def.unit && <small>{def.unit}</small>}
+              </div>
             </>
           )}
         </div>
       </td>
       <td data-label="质量">
         <select aria-label={def.name + '质量'} value={quality} onChange={(e) => write(value, e.target.value)}>
-          {['good', 'bad', 'stale'].map((q) => (
-            <option key={q}>{q}</option>
+          {qualities.map((q) => (
+            <option key={q} value={q}>{qualityLabels[q]}</option>
           ))}
         </select>
       </td>
       <td data-label="自动波动">
         {def.type === 'number' ? (
-          <label>
+          <label className="check">
             <input
               aria-label={def.name + '自动波动'}
               type="checkbox"
               checked={!!def.fluctuation && def.fluctuation.enabled !== false}
               onChange={fluctuate}
-            />{' '}
-            波动
+            />
+            <span>波动</span>
           </label>
         ) : (
           '—'
         )}
       </td>
       <td data-label="操作">
-        <button className="danger" onClick={remove}>
-          删除点位
-        </button>
+        <div className="row">
+          <button onClick={edit}>编辑</button>
+          <button className="danger" onClick={remove}>删除点位</button>
+        </div>
       </td>
     </tr>
   )
@@ -357,7 +434,7 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
     devices = useRows<Device>(base + 'devices' + q),
     logs = useRows<Log>(base + 'command-log' + q)
   const [chosen, choose] = useState(''),
-    [form, setForm] = useState(''),
+    [form, setForm] = useState<ConsoleForm>(),
     [samples, setSamples] = useState<Record<string, DeviceSample>>({})
   const dev = devices.data?.find((d) => d.externalDeviceKey === chosen) ?? devices.data?.[0],
     externalDeviceKey = dev?.externalDeviceKey ?? ''
@@ -421,8 +498,7 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
                 className={'item ' + (dev === d ? 'selected' : '')}
                 onClick={() => choose(d.externalDeviceKey)}
               >
-                <strong>{d.name}</strong>
-                <code>{d.externalDeviceKey}</code>
+                <PhysicalName name={d.name} identifier={d.externalDeviceKey} />
                 <Badge online={samples[d.externalDeviceKey]?.online ?? d.online} />
                 <small>
                   {Object.keys((samples[d.externalDeviceKey] ?? d).points).length} 个点位 · {d.subscriptions}{' '}
@@ -432,7 +508,7 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
             ))}
           </div>
           <div className="pad">
-            <button onClick={() => setForm('device')}>＋ 新建虚拟设备</button>
+            <button onClick={() => setForm({ kind: 'device' })}>＋ 新建虚拟设备</button>
           </div>
         </Section>
         <div className="stack">
@@ -443,26 +519,29 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
                   <span>
                     <code>{externalDeviceKey}</code> · r{dev.revision}
                   </span>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!!sample?.online}
-                      onChange={(e) => io({ online: e.target.checked })}
-                    />{' '}
-                    整机在线
-                  </label>
-                  <button
-                    className="danger"
-                    onClick={() =>
-                      remove(dev.name, () => act('devices', 'delete', { expectRevision: dev.revision }))
-                    }
-                  >
-                    删除设备
-                  </button>
+                  <div className="row">
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={!!sample?.online}
+                        onChange={(e) => io({ online: e.target.checked })}
+                      />
+                      <span>整机在线</span>
+                    </label>
+                    <button onClick={() => setForm({ kind: 'device', device: dev })}>编辑设备</button>
+                    <button
+                      className="danger"
+                      onClick={() =>
+                        remove(dev.name, () => act('devices', 'delete', { expectRevision: dev.revision }))
+                      }
+                    >
+                      删除设备
+                    </button>
+                  </div>
                 </div>
                 <div className="line">
                   <h3>实时输出点位</h3>
-                  <button onClick={() => setForm('point')}>＋ 新增点位</button>
+                  <button onClick={() => setForm({ kind: 'point', externalDeviceKey })}>＋ 新增点位</button>
                 </div>
                 <table className="table">
                   <thead>
@@ -479,6 +558,7 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
                         def={d}
                         point={sample?.points[d.pointKey]}
                         write={(value, quality) => io({ pointKey: d.pointKey, value, quality })}
+                        edit={() => setForm({ kind: 'point', externalDeviceKey, definition: d })}
                         remove={() =>
                           remove(d.name, () =>
                             act('point-definitions', 'delete', {
@@ -518,7 +598,8 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
                   .reverse()
                   .map((e, i) => (
                     <div className="entry" key={i}>
-                      <time>{new Date(e.ts).toLocaleTimeString()}</time> · {e.externalDeviceKey} ·{' '}
+                      <time>{new Date(e.ts).toLocaleTimeString()}</time> · <strong>{dev?.name}</strong>{' '}
+                      <span className="identifier num">{e.externalDeviceKey}</span> ·{' '}
                       {phases[e.phase] ?? e.phase} {e.request}
                       <p>
                         <code>{e.commandId}</code>
@@ -532,40 +613,25 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
           </Section>
         </div>
       </div>
-      {form === 'device' && (
-        <Modal
-          title="新建虚拟设备"
-          close={() => setForm('')}
-          submit={async (f) => {
-            const key = String(f.get('externalDeviceKey'))
-            await act('devices', 'post', {
-              externalDeviceKey: key,
-              name: f.get('name'),
-              template: f.get('template'),
-            })
+      {form?.kind === 'device' && (
+        <DeviceForm
+          device={form.device}
+          close={() => setForm(undefined)}
+          save={async (key, data) => {
+            await act('devices', form.device ? 'put' : 'post', { ...data, externalDeviceKey: key })
             choose(key)
+            report('已保存设备')
           }}
-        >
-          <Field label="设备键">
-            <input name="externalDeviceKey" required />
-          </Field>
-          <Field label="设备名称">
-            <input name="name" required />
-          </Field>
-          <Field label="初始化模板">
-            <select name="template">
-              <option value="">空白自定义设备</option>
-              <option value="jet_fan">射流风机</option>
-              <option value="lane_indicator">车道指示器</option>
-              <option value="co_sensor">CO 传感器</option>
-            </select>
-          </Field>
-        </Modal>
+        />
       )}
-      {form === 'point' && dev && (
+      {form?.kind === 'point' && (
         <PointForm
-          close={() => setForm('')}
-          save={(data) => act('point-definitions', 'put', { ...data, expectRevision: 0 })}
+          definition={form.definition}
+          close={() => setForm(undefined)}
+          save={async (data) => {
+            await act('point-definitions', 'put', { ...data, externalDeviceKey: form.externalDeviceKey })
+            report('已保存点位')
+          }}
         />
       )}
     </>

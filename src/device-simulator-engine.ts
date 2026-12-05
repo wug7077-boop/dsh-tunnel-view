@@ -128,7 +128,14 @@ export class SimulatedDeviceAdapter {
     if (!deviceTemplate(device.profileKey)) return { deviceId: id, seq: device.seq, ts: this.clock() }
     if (!(deviceTemplate(device.profileKey)!.actions as readonly string[]).includes(command.action))
       throw new HttpDomainError(400, '设备不支持此动作。')
-    if (device.profileKey === 'lane_indicator') return this.update(id, { mode: command.action })
+    if (device.profileKey === 'lane_indicator') {
+      const mode = this.definitions.get(id)?.get('mode')
+      const canonical = command.action === 'green_arrow' ? 'forward' : command.action === 'red_cross' ? 'prohibited' : undefined
+      const action = mode && canonical && !matchesPoint(mode, command.action) && matchesPoint(mode, canonical)
+        ? canonical
+        : command.action
+      return this.update(id, { mode: action })
+    }
     const rpm = command.rpm ?? 900
     if (!validValue('nonnegative-number', rpm)) throw new HttpDomainError(400, '转速无效。')
     const running = command.action !== 'stop'

@@ -49,6 +49,7 @@ export interface SourceAdapter {
 export interface Reference extends PhysicalAddress {
   pointKeys: string[]
   businessId: string
+  businessName?: string
   bindingId: string
 }
 export interface DeviceEndpoint {
@@ -133,7 +134,7 @@ export interface DataSources extends DeviceDrivers {
   registerReferenceContributor(contributor: ReferenceContributor): () => void
   snapshot(): RawState[]
   subscribe(
-    listener: (event: { type: 'sample' | 'reset'; kind: string; sourceId?: string; message?: DriverMessage }) => void,
+    listener: (event: { type: 'sample' | 'reset' | 'directory'; kind: string; sourceId?: string; message?: DriverMessage }) => void,
   ): () => void
   watch(kind: string, address: DriverAddress, listener: (event: DriverMessage) => void): DriverSession
   changing(kind: string, id: string): boolean

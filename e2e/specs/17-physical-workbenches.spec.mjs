@@ -7,6 +7,26 @@ import { openBoard, markCanvases } from '../harness/boards.mjs'
 
 test.use({ actionTimeout: 15000 })
 
+async function checkCheckboxAlignment(scope, minimum) {
+  const checks = await scope.locator('label.check').evaluateAll((labels) => labels.map((label) => {
+    const checkbox = label.querySelector('input[type=checkbox]').getBoundingClientRect()
+    const span = label.querySelector('span')
+    const text = span.getBoundingClientRect()
+    const midpoint = (rect) => rect.top + rect.height / 2
+    return {
+      name: span.textContent,
+      inline: checkbox.right < text.left && Math.abs(midpoint(checkbox) - midpoint(text)) <= 1,
+      singleLine: text.height <= parseFloat(getComputedStyle(span).lineHeight) + 1,
+    }
+  }))
+  expect(checks.length).toBeGreaterThanOrEqual(minimum)
+  for (const check of checks) {
+    expect(check.inline, check.name).toBe(true)
+    expect(check.singleLine, check.name).toBe(true)
+  }
+  return checks
+}
+
 async function compare(browser, page, slug, info) {
   const proto = await browser.newPage(),
     errors = []
@@ -64,7 +84,13 @@ async function compare(browser, page, slug, info) {
       const [a, b] = metrics
       for (const k of ['split', 'heading', 'card', 'ink']) expect(a[k], k).toEqual(b[k])
       if (width === 1440) expect(b.gap).toBe(a.gap)
-      await record(info, slug + '-geometry-' + width, { prototype: a, packed: b, width, height })
+      const simulator = slug === 'device-simulator'
+      const checkboxes = simulator ? await checkCheckboxAlignment(page, 5) : []
+      await page.getByRole('button', { name: simulator ? '＋ 新增点位' : '编辑连接配置' }).click()
+      const dialog = page.getByRole('dialog')
+      checkboxes.push(...await checkCheckboxAlignment(dialog, 1))
+      await dialog.getByRole('button', { name: '取消' }).click()
+      await record(info, slug + '-geometry-' + width, { prototype: a, packed: b, width, height, checkboxes })
     }
     expect(errors).toEqual([])
   } finally {
@@ -80,8 +106,11 @@ async function addPoint(page, key, name, type, value, unit = '') {
   await d.getByLabel('点位类型').selectOption(type)
   await d.getByLabel('单位', { exact: true }).fill(unit)
   if (type === 'enum') await d.getByLabel('枚举集（逗号分隔）').fill('idle,active')
-  if (type === 'boolean') await d.getByLabel('初始值').selectOption(value)
-  else await d.getByLabel('初始值').fill(value)
+  if (type === 'boolean') {
+    await expect(d.getByRole('option', { name: '关闭 (false)' })).toHaveAttribute('value', 'false')
+    await expect(d.getByRole('option', { name: '开启 (true)' })).toHaveAttribute('value', 'true')
+    await d.getByLabel('初始值').selectOption(value)
+  } else await d.getByLabel('初始值').fill(value)
   await d.getByRole('button', { name: '保存' }).click()
   await expect(d).toHaveCount(0)
 }
@@ -178,11 +207,59 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await d.getByLabel('设备名称').fill('通风监测探头')
     await d.getByRole('button', { name: '保存' }).click()
     await addPoint(page, 'temp', '温度', 'number', '20', '°C')
-    await addPoint(page, 'co', '一氧化碳', 'number', '0', 'ppm')
+    await addPoint(page, 'co', '一氧化碳', 'number', '0', 'mg/m³')
     await addPoint(page, 'enabled', '灯面', 'boolean', 'true')
     await addPoint(page, 'alarm', '告警', 'boolean', 'false')
     await addPoint(page, 'mode', '运行模式', 'enum', 'idle')
     await addPoint(page, 'note', '备注', 'string', '正常')
+    const directory = await context.newPage()
+    const updatedDeviceName = '左洞 K1+100 通风监测探头'
+    const updatedPointName = '一氧化碳浓度'
+    try {
+      await directory.goto(baseURL + '/twin/data-sources')
+      await directory.getByRole('button', { name: /模拟 I\/O 验收/ }).click()
+      const summary = directory.locator('.physical summary').filter({ hasText: '通风监测探头' })
+      await summary.click()
+      await expect(directory.getByRole('row').filter({ hasText: '一氧化碳' })).toContainText('数值 · mg/m³')
+      await page.getByRole('button', { name: '编辑设备', exact: true }).click()
+      await expect(d.getByLabel('设备键')).toHaveJSProperty('readOnly', true)
+      await expect(d.getByLabel('设备键')).toHaveValue('probe')
+      await d.getByLabel('设备名称').fill(updatedDeviceName)
+      const savedDevice = page.waitForResponse(
+        (r) => r.url().endsWith('/device-simulator/devices') && r.request().method() === 'PUT',
+      )
+      await d.getByRole('button', { name: '保存', exact: true }).click()
+      expect((await savedDevice).request().postDataJSON()).toMatchObject({ expectRevision: 1, name: updatedDeviceName })
+      await expect(page.getByRole('heading', { name: updatedDeviceName })).toBeVisible()
+      await expect(summary).toContainText(updatedDeviceName)
+
+      await page.getByRole('row').filter({ hasText: '一氧化碳' }).getByRole('button', { name: '编辑', exact: true }).click()
+      await expect(d.getByLabel('点位键名')).toHaveJSProperty('readOnly', true)
+      await expect(d.getByLabel('点位类型')).toBeDisabled()
+      await expect(d.getByRole('option', { name: '数值 (number)' })).toHaveAttribute('value', 'number')
+      await d.getByLabel('点位名称').fill(updatedPointName)
+      await d.getByLabel('单位', { exact: true }).fill('ppm')
+      await d.getByLabel('访问权限').selectOption({ label: '读写 (RW)' })
+      const savedPoint = page.waitForResponse(
+        (r) => r.url().endsWith('/device-simulator/point-definitions') && r.request().method() === 'PUT',
+      )
+      await d.getByRole('button', { name: '保存', exact: true }).click()
+      expect((await savedPoint).request().postDataJSON()).toMatchObject({
+        expectRevision: 1, name: updatedPointName, unit: 'ppm', access: 'rw',
+      })
+      await expect(page.getByLabel(updatedPointName + '输出')).toBeVisible()
+      const row = directory.getByRole('row').filter({ hasText: updatedPointName })
+      await expect(row).toContainText('数值 · ppm')
+      await expect(row.getByTitle('读写 (RW)')).toHaveText('读写')
+      await expect(row.locator('.quality-good')).toHaveText('正常')
+    } finally {
+      await directory.close()
+    }
+    await page.getByRole('row').filter({ hasText: '运行模式' }).getByRole('button', { name: '编辑', exact: true }).click()
+    await d.getByLabel('枚举集（逗号分隔）').fill('idle,active,off')
+    await d.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(d).toHaveCount(0)
+    await expect(page.getByRole('row').filter({ hasText: '运行模式' }).getByRole('button', { name: '关闭' })).toBeVisible()
     await page.getByRole('button', { name: 'active', exact: true }).click()
     await expect(page.getByRole('button', { name: 'active', exact: true })).toHaveAttribute(
       'aria-pressed',
@@ -205,6 +282,7 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await expect(page.getByLabel('温度自动波动')).not.toBeChecked()
     await page.getByRole('button', { name: '批量故障' }).click()
     await expect(page.getByLabel('温度质量')).toHaveValue('bad')
+    await expect(page.getByLabel('温度质量').locator('option:checked')).toHaveText('异常')
     await page.getByRole('button', { name: '批量离线' }).click()
     await expect(page.getByLabel('整机在线')).not.toBeChecked()
     await page.getByRole('button', { name: '恢复正常' }).click()
@@ -316,12 +394,12 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await page.getByLabel('温度输出').fill('24')
     await page.getByLabel('温度输出').press('Enter')
     await page.getByRole('button', { name: '应急排烟' }).click()
-    await expect(page.getByLabel('一氧化碳输出')).toHaveValue('150')
+    await expect(page.getByLabel(updatedPointName + '输出')).toHaveValue('150')
     await compare(browser, page, 'device-simulator', info)
     await page.goto('/twin/data-sources')
     await page.getByRole('button', { name: /模拟 I\/O 验收/ }).click()
-    await page.getByText('通风监测探头', { exact: false }).last().click()
-    await expect(page.getByRole('row').filter({ hasText: '一氧化碳' })).toContainText('150')
+    await page.locator('.physical summary').filter({ hasText: updatedDeviceName }).click()
+    await expect(page.getByRole('row').filter({ hasText: updatedPointName })).toContainText('150 ppm')
     await compare(browser, page, 'data-sources', info)
     const legacy = await call(baseURL, '/twin/device-runtime', { redirect: 'manual' })
     expect(legacy.status).toBe(302)
@@ -354,6 +432,11 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       await row.getByLabel('业务键').fill(key)
       await row.getByLabel('显示名').fill(label)
       await row.getByLabel('物理点位').selectOption(physical)
+      if (physical === 'co') {
+        await expect(row.getByLabel('物理点位').locator('option:checked')).toHaveText(
+          updatedDeviceName + '（模拟） · ' + updatedPointName + ' (co)',
+        )
+      }
       await row.getByLabel('业务类型').selectOption(type)
       await row.getByLabel('单位', { exact: true }).fill(unit)
       if (key === 'tempC') {
@@ -364,6 +447,7 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await page.getByRole('button', { name: '保存绑定', exact: true }).click()
     await expect(page.locator('.points tbody')).toContainText('48 °C')
     await expect(page.locator('.points tbody')).toContainText('150 ppm')
+    await expect(page.locator('.points tbody')).toContainText(updatedPointName + ' (co)')
     const model = await req('/twin/api/device-runtime/module-snapshot?metaModelId=' + metaId)
     const primitive = model.published.primitives[0]
     const role = 'housing'
@@ -406,13 +490,15 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await expect(card).toContainText('CO 监测')
     const sim = await context.newPage()
     await sim.goto(baseURL + '/twin/device-simulator?sourceId=console')
-    await sim.getByLabel('一氧化碳输出').fill('61')
-    await sim.getByLabel('一氧化碳输出').press('Enter')
+    await sim.getByLabel(updatedPointName + '输出').fill('61')
+    await sim.getByLabel(updatedPointName + '输出').press('Enter')
     await expect(card).toContainText('61 ppm', { timeout: 12000 })
     await page.goto('/twin/data-sources')
     await page.getByRole('button', { name: /模拟 I\/O 验收/ }).click()
     await page.locator('.physical details summary').click()
-    await expect(page.getByRole('row').filter({ hasText: '一氧化碳' }).getByRole('link')).toHaveAttribute(
+    const bindingReference = page.getByRole('row').filter({ hasText: updatedPointName }).getByRole('link')
+    await expect(bindingReference).toHaveText(`监测探头 (#${instanceId})`)
+    await expect(bindingReference).toHaveAttribute(
       'href',
       '/twin/device-linkage?businessId=' + instanceId,
     )

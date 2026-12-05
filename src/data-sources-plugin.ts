@@ -198,7 +198,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       if (state.pending !== pending) clearTimeout(timer)
     }
   }
-  function notify(type: 'sample' | 'reset', kind: string, sourceId?: string, message?: DriverMessage) {
+  function notify(type: 'sample' | 'reset' | 'directory', kind: string, sourceId?: string, message?: DriverMessage) {
     for (const listener of listeners) listener({ type, kind, sourceId, message })
   }
   function reset(kind: string, id?: string) {
@@ -381,6 +381,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           log('设备采集不可用 ' + kind + ' ' + id, 'warn')
         }
       }
+      notify('directory', kind, id)
     },
     async referencingEndpoints(kind, id) {
       return (await Promise.all([...contributors].map(c => c.referencingEndpoints?.(kind, id) ?? []))).flat()
