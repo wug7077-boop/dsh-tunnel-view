@@ -275,7 +275,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 用当前正式模型复验时，可在运行命令后加 `--scene-snapshot /path/to/snapshot.json`。清单的 `seed` 标识本次模型与空间绑定快照，`entries` 是装配该快照的 Cordis 业务插件条目。把已发布的 GLB、资产目录、线路快照和空间绑定复制到独立数据目录，配置资产插件读取该目录，并装配正式场景和渲染器。工作台的 `seed` 填清单中的标识，运行结果会记录它。省略清单时使用默认的最小测试种子。
 
-[工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组与历史失败项的入口分别是 `POST /suite/run` 和 `POST /runs/:id/retry-failed`。比较使用 `GET /runs/:id/compare?caseId=…`。
+[工作台页面](../../README.md#会话能力与用例复跑)使用同源受保护的 `/twin/api/dialogue-workbench`。读接口包含 `/catalog`、`/targets`、`/cases`、`/cases/:id`、`/suite` 与 `/runs/:id`；批次历史从 `/runs` 查询。`POST /cases` 新建草稿，`PUT /cases/:id` 带 `expectRevision` 保存后续版本。`POST /cases/:id/versions/:revision/run` 试跑，`POST /cases/:id/versions/:revision/publish` 将通过试跑的版本加入回归集。整组运行有两个入口：同步的 `POST /suite/run`，以及异步任务 `POST /suite/jobs`（运行前校验与同步入口相同；返回 202 与 `{ job }`，已有任务运行时返回 409 并在 `data.job` 附带该任务）。任务进度用 `GET /suite/jobs/:jobId` 轮询，只保留最近一个任务；`POST /suite/jobs/:jobId/cancel` 幂等，取消在两条用例之间生效，已执行的结果落盘为 `status: 'cancelled'` 并带 `error` 说明的运行记录。任务只保存在内存中，插件停用时中止且不落盘。历史失败项的入口是 `POST /runs/:id/retry-failed`，可带 `mode`：缺省 `original` 按原失败批次记录的版本复跑，返回 `{ run }`；`latest-suite` 按失败用例当前入组且未归档的版本复跑，返回 `{ run, skippedCaseIds }`，全部被跳过时返回 409。比较使用 `GET /runs/:id/compare?caseId=…`。
 
 ## 视口内核与扩展
 
@@ -417,7 +417,7 @@ RETURNING revision, body
 
 联动编辑器从活动端点的物理目录选择业务点位。每一行可设单位、状态必需项、数值缩放或枚举转换；动作槽支持旋转、可见性和故障高亮。纯监测点进入热态与装配卡。
 
-核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
+核心插件在场景运维登记 `/twin/device-linkage`。台账使用 summary SSE，单台工作区使用 detail SSE。设备、端点、绑定、角色配置与命令共享受保护的 `/twin/api/device-runtime` 前缀（`GET /commands?bindingId=…` 返回该绑定在途或保留期内最近一条 `outcome-unknown` 回执供页面刷新恢复）。模型确认前以 `GET /module-snapshot?metaModelId=…` 读取当前发布版本。
 模拟源和平台网关的兼容配置面板共用统一台账。网关仅接受凭据引用，读取时遮罩。种子首次导入模拟器定义表。手动注册的设备与点位定义同样持久化。删除仍被端点引用的源会返回 409，并列出需解绑或改指的端点。
 装配管理通过中性业务详情贡献接口读取只读卡片。卸载核心插件会释放页面、菜单、贡献与正式视口扩展。
 

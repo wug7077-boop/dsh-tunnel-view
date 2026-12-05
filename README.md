@@ -596,7 +596,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | `/twin/api/device-runtime/{devices,endpoints,bindings,role-maps}` | GET 列表，PUT 保存完整行，DELETE 传入 id、expectRevision。绑定可按 businessId、placementId 筛选 |
 | `/twin/api/device-runtime/role-maps/confirm` | POST 提交 id、expectRevision、人工预览的 sha256 与 moduleRevision |
 | `/twin/api/device-runtime/{snapshot,stream}` | GET 接受 view=summary 与可选 type、view=detail 与 bindingId、view=scene 与 layoutId 或 containerId 和 generation。流首包 snapshot 包含 bootId、seq，后续 patch、removed、reset 和 heartbeat |
-| `/twin/api/device-runtime/commands` | POST 携带 bindingId、快照 fingerprint、clientRequestId、action 与可选 rpm，收到 202 后按 queryUrl 查询 |
+| `/twin/api/device-runtime/commands` | POST 携带 bindingId、快照 fingerprint、clientRequestId、action 与可选 rpm，收到 202 后按 queryUrl 查询；GET 携带 bindingId 返回该绑定在途或保留期内最近一条 outcome-unknown 回执 |
 | `/twin/api/device-runtime/commands/{commandId}` | GET 返回设备执行进度，超时或断连为 outcome-unknown。晚到回执可更新为 late-executed 或 late-failed |
 | `/twin/api/device-simulator/sources` | GET、PUT、DELETE 管理独立修订模拟场景。scenario.devices 是种子列表，receipt 可取 success、failure、delayed、late、drop，gatewayAcceptance 与 delayMs 可单独配置；删除仍被端点引用的来源返回 409 并列出受影响端点 |
 | `/twin/api/device-simulator/{devices,points}` | GET devices 按 sourceInstanceId 查询，POST devices 注册设备，PUT devices 按 expectRevision 编辑设备（可仅提交新名称），POST points 修改测点或 online |
