@@ -6,6 +6,8 @@ export interface SceneAssetInput {
   modelId: number
   position: SceneVector
   rotation: SceneVector
+  /** `tagId` 是旧运行时定位所用的最具体标签；模型同时挂在容器引用的祖先标签下时，记自根到直接父级的旧空间链（不含自身）。 */
+  legacySpacePath?: number[]
 }
 
 /** 容器的资产选择：沿用原场景范围或改选空间节点，再叠加排除与追加规则；各数组都是不重复的正整数编号。 */
