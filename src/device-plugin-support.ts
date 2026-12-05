@@ -15,7 +15,9 @@ import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
 async function physicalDictionaries(ctx: Context, requestSignal: AbortSignal): Promise<PhysicalDictionarySnapshot> {
   const service = ctx.get(dictionariesService, false)
   if (!service) return builtinPhysicalDictionaries
-  const signals = [requestSignal, AbortSignal.timeout(2500)]
+  const timeoutMs = 2500
+  const readGroup = new AbortController()
+  const signals = [requestSignal, AbortSignal.timeout(timeoutMs), readGroup.signal]
   if (service.signal) signals.push(service.signal)
   const signal = AbortSignal.any(signals)
   if (signal.aborted) return builtinPhysicalDictionaries
@@ -27,7 +29,7 @@ async function physicalDictionaries(ctx: Context, requestSignal: AbortSignal): P
   try {
     const reads = Promise.all(physicalDictionaryCodes.map(async code => {
       const fixed = fixedPhysicalDictionaryKeys(code)
-      const items = await service.listItems(code, { enabledOnly: true })
+      const items = await service.listItems(code, { enabledOnly: true, timeoutMs, signal })
       const options = items
         .filter(item => item.enabled && (!fixed.length || fixed.includes(item.key)))
         .map(({ key, label }) => ({ key, label, fromDictionary: true }))
@@ -42,6 +44,7 @@ async function physicalDictionaries(ctx: Context, requestSignal: AbortSignal): P
     // The presentation vocabulary is optional, including while storage is unavailable.
   } finally {
     signal.removeEventListener('abort', fallback)
+    readGroup.abort()
   }
   return builtinPhysicalDictionaries
 }

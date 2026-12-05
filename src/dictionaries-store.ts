@@ -5,7 +5,7 @@ import { HttpDomainError } from './domain-error.js'
 import { replaceSceneJson, serializeFileWrite } from './scene-config-write.js'
 import {
   fixedPhysicalDictionaryKeys, physicalDictionaryCodes, physicalDictionaryDefaults,
-  type DictionaryCategory, type DictionaryItem, type PhysicalDictionaryCode, type PlacementObjectType,
+  type DictionaryCategory, type DictionaryItem, type DictionaryReadOptions, type PhysicalDictionaryCode, type PlacementObjectType,
 } from './dictionaries-contract.js'
 
 interface StoredCategory {
@@ -48,7 +48,7 @@ export interface DictionaryStore {
   createCategory(input: CategoryCreateInput): Promise<DictionaryCategory>
   updateCategory(id: number, input: CategoryUpdateInput): Promise<DictionaryCategory>
   deleteCategory(id: number, expectRevision: number): Promise<void>
-  items(code: string, enabledOnly: boolean): Promise<DictionaryItem[]>
+  items(code: string, enabledOnly: boolean, read?: DictionaryReadOptions): Promise<DictionaryItem[]>
   createItem(code: string, input: ItemCreateInput): Promise<DictionaryItem>
   updateItem(code: string, id: number, input: ItemUpdateInput): Promise<DictionaryItem>
   deleteItem(code: string, id: number, expectRevision: number): Promise<void>
@@ -265,23 +265,38 @@ function localStore(stateFile: string): DictionaryStore {
 }
 
 function postgresStore(connectionString: string): DictionaryStore {
-  const pool = new pg.Pool({
-    connectionString, max: 4, connectionTimeoutMillis: 3000,
-    statement_timeout: 2500, query_timeout: 3500,
-  })
+  const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 3000 })
   pool.on('error', () => {})
-  async function inTransaction<T>(operation: (transaction: PoolClient) => Promise<T>) {
+  async function inTransaction<T>(
+    operation: (transaction: PoolClient) => Promise<T>, read?: DictionaryReadOptions,
+  ) {
+    const { timeoutMs, signal } = read ?? {}
+    if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647))
+      throw new RangeError('字典查询时限无效。')
+    signal?.throwIfAborted()
     const transaction = await pool.connect()
+    let released = false
+    const cancel = () => {
+      released = true
+      transaction.release(true)
+    }
+    signal?.addEventListener('abort', cancel, { once: true })
     try {
-      await transaction.query('BEGIN')
+      signal?.throwIfAborted()
+      await transaction.query(read ? 'BEGIN READ ONLY' : 'BEGIN')
+      // The timeout applies inside this transaction, including when the URL disables it.
+      if (timeoutMs !== undefined) await transaction.query(`SET LOCAL statement_timeout = ${timeoutMs}`)
+      signal?.throwIfAborted()
       const value = await operation(transaction)
+      signal?.throwIfAborted()
       await transaction.query('COMMIT')
       return value
     } catch (error) {
-      await transaction.query('ROLLBACK').catch(() => undefined)
+      if (!released) await transaction.query('ROLLBACK').catch(() => undefined)
       throw error
     } finally {
-      transaction.release()
+      signal?.removeEventListener('abort', cancel)
+      if (!released) transaction.release()
     }
   }
   const itemWire = (row: Record<string, unknown>): DictionaryItem => ({
@@ -372,11 +387,15 @@ function postgresStore(connectionString: string): DictionaryStore {
         await transaction.query('DELETE FROM tunnel_view.dictionaries WHERE id = $1', [id])
       })
     },
-    async items(code, enabledOnly) {
-      const id = await categoryByCode(code)
-      const { rows } = await pool.query(`SELECT * FROM tunnel_view.dictionary_items
-        WHERE dictionary_id = $1 ${enabledOnly ? 'AND enabled' : ''} ORDER BY sort_order, id`, [id])
-      return rows.map(itemWire)
+    async items(code, enabledOnly, read) {
+      const queryItems = async (client: PoolClient | typeof pool) => {
+        const id = await categoryByCode(code, client)
+        read?.signal?.throwIfAborted()
+        const { rows } = await client.query(`SELECT * FROM tunnel_view.dictionary_items
+          WHERE dictionary_id = $1 ${enabledOnly ? 'AND enabled' : ''} ORDER BY sort_order, id`, [id])
+        return rows.map(itemWire)
+      }
+      return read ? inTransaction(queryItems, read) : queryItems(pool)
     },
     async createItem(code, input) {
       const id = await categoryByCode(code)

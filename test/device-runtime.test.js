@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -319,14 +319,22 @@ test('三个物理工作台共用点位词表，字典或工作台卸载时仍�
 })
 
 test('卸载字典时，被 PostgreSQL 锁阻塞的词表请求立即降级，旧连接限时回收', { skip: !databaseUrl, timeout: 15000 }, async t => {
-  const { api, install } = await fixture(t, { simulatorOnly: true })
+  const { api, ctx, install } = await fixture(t, { simulatorOnly: true })
   const { database, config } = await postgresFixture(t)
   await database.query('CREATE SCHEMA tunnel_view')
+  const storage = JSON.parse(await readFile(config.storageConfigFile, 'utf8'))
+  const settings = new URL(storage.databaseUrl)
+  settings.searchParams.set('statement_timeout', '0')
+  settings.searchParams.set('query_timeout', '60000')
+  await writeFile(config.storageConfigFile, JSON.stringify({ ...storage, databaseUrl: settings.href }))
   const fiber = await install(dictionaries, config)
   const locker = await database.connect()
   try {
     await locker.query('BEGIN')
     await locker.query('LOCK TABLE tunnel_view.dictionary_items IN ACCESS EXCLUSIVE MODE')
+    const service = ctx.get(dictionariesService)
+    await assert.rejects(service.listItems('point_quality', { enabledOnly: true, timeoutMs: 200 }),
+      { code: '57014' })
     const reading = api('/twin/api' + physicalDictionariesResource)
     const blocked = async () => (await database.query(`
       SELECT pid FROM pg_stat_activity
@@ -338,7 +346,7 @@ test('卸载字典时，被 PostgreSQL 锁阻塞的词表请求立即降级，�
     assert.equal((await reading).source, 'builtin')
     assert.ok(performance.now() - started < 1500, '只读词表应随卸载立即返回默认值')
     // 保持锁不释放，确认旧连接自身在限时内退出。
-    for (let attempt = 0; attempt < 70; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       const { rows } = await database.query('SELECT pid FROM pg_stat_activity WHERE pid = ANY($1::int[])',
         [pending.map(row => row.pid)])
       if (!rows.length) return

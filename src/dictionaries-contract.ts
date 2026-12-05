@@ -90,12 +90,18 @@ export interface PlacementObjectType {
   enabled: boolean
 }
 
+export interface DictionaryReadOptions {
+  enabledOnly?: boolean
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
 export interface DictionariesService {
   /** Aborted when this instance stops serving dictionary data. */
   readonly signal?: AbortSignal
   listCategories(): Promise<DictionaryCategory[]>
   /** 条目按 sortOrder、id 升序；enabledOnly 只返回启用条目。 */
-  listItems(code: string, options?: { enabledOnly?: boolean }): Promise<DictionaryItem[]>
+  listItems(code: string, options?: DictionaryReadOptions): Promise<DictionaryItem[]>
   /**
    * 设备类型与设施构件类型的条目，默认只含启用项。
    * 传入 enabledOnly: false 时连同停用项一起返回，供调用方识别字典来源。

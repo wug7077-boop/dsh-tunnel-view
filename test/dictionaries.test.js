@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import pg from 'pg'
 import * as assets from 'dsh-tunnel-view/assets'
@@ -380,7 +381,20 @@ test('PostgreSQL 旧字典库以 SELECT/INSERT 权限补种，保留项目编辑
   runtimeUrl.username = runtimeRole
   runtimeUrl.password = 'test-dictionaries-runtime'
   await writeFile(storageConfigFile, JSON.stringify({ databaseUrl: runtimeUrl.href }))
-  const first = await start(t, { stateFile: join(directory, 'unused.json'), storageConfigFile })
+  const locker = await database.connect()
+  let first
+  try {
+    await locker.query('BEGIN')
+    await locker.query('LOCK TABLE tunnel_view.dictionaries IN SHARE MODE')
+    const unlock = delay(3100).then(() => locker.query('ROLLBACK'))
+    try {
+      first = await start(t, { stateFile: join(directory, 'unused.json'), storageConfigFile })
+    } finally {
+      await unlock
+    }
+  } finally {
+    locker.release(true)
+  }
   plugins.push(first.plugin)
   const categories = await first.request('')
   assert.deepEqual(categories.map(row => [row.code, row.itemCount, row.enabledItemCount]), [

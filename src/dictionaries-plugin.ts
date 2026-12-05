@@ -187,7 +187,11 @@ Promise<DictionariesService> {
   return {
     signal: lifetime.signal,
     listCategories: () => store.categories(),
-    listItems: (code, options) => store.items(code, options?.enabledOnly === true),
+    listItems: (code, options) => store.items(code, options?.enabledOnly === true,
+      options?.timeoutMs !== undefined || options?.signal ? {
+        timeoutMs: options.timeoutMs,
+        signal: options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal,
+      } : undefined),
     listPlacementObjectTypes: options => store.placementObjectTypes(options?.enabledOnly !== false),
     subscribe(listener) {
       listeners.add(listener)
