@@ -13,6 +13,15 @@ export const BASISU_EXTENSION = 'KHR_texture_basisu'
 const dracoLoaders = new Map()
 const rendererKtx2Loaders = new WeakMap()
 
+const ktx2CapabilityExtensions = [
+  'WEBGL_compressed_texture_astc',
+  'EXT_texture_compression_bptc',
+  'WEBGL_compressed_texture_etc',
+  'WEBGL_compressed_texture_etc1',
+  'WEBGL_compressed_texture_s3tc',
+  'WEBGL_compressed_texture_pvrtc',
+]
+
 function defaultDecoderUrl(relativePath) {
   return new URL(relativePath, import.meta.url).href
 }
@@ -49,62 +58,116 @@ export function needsCompressedDecoders(extensions) {
     || extensions.has(BASISU_EXTENSION)
 }
 
-function getDracoLoader(path) {
-  let loader = dracoLoaders.get(path)
-  if (!loader) {
-    loader = new DRACOLoader()
-    loader.setDecoderPath(path)
-    loader.setDecoderConfig({ type: 'wasm' })
-    dracoLoaders.set(path, loader)
-  }
-  return loader
-}
-
 function canDetectRendererSupport(renderer) {
   return Boolean(renderer && typeof renderer.capabilities === 'object' && renderer.extensions?.has)
 }
 
-function getKtx2Loader(renderer, path) {
+/** 返回渲染器的 GPU 压缩纹理格式能力签名，供跨面板共享缓存隔离不同压缩目标。 */
+export function ktx2SupportSignature(renderer) {
+  if (!canDetectRendererSupport(renderer)) return 'fallback'
+  return ktx2CapabilityExtensions.map(name => (renderer.extensions.has(name) ? '1' : '0')).join('')
+}
+
+function borrowDracoLoader(path) {
+  let record = dracoLoaders.get(path)
+  if (!record) {
+    const loader = new DRACOLoader()
+    loader.setDecoderPath(path)
+    loader.setDecoderConfig({ type: 'wasm' })
+    record = { loader, activeUses: 0, pendingDispose: false }
+    dracoLoaders.set(path, record)
+  }
+  record.activeUses++
+  let released = false
+  return {
+    loader: record.loader,
+    release({ failed = false } = {}) {
+      if (released) return
+      released = true
+      record.activeUses = Math.max(0, record.activeUses - 1)
+      if (failed && dracoLoaders.get(path) === record) {
+        dracoLoaders.delete(path)
+        record.pendingDispose = true
+      }
+      if (record.pendingDispose && record.activeUses === 0) {
+        record.loader.dispose()
+      }
+    },
+  }
+}
+
+function borrowKtx2Loader(renderer, path) {
   if (canDetectRendererSupport(renderer)) {
     let byPath = rendererKtx2Loaders.get(renderer)
     if (!byPath) {
       byPath = new Map()
       rendererKtx2Loaders.set(renderer, byPath)
     }
-    let loader = byPath.get(path)
-    if (!loader) {
-      loader = new KTX2Loader().setTranscoderPath(path).detectSupport(renderer)
-      byPath.set(path, loader)
+    let record = byPath.get(path)
+    if (!record) {
+      const loader = new KTX2Loader().setTranscoderPath(path).detectSupport(renderer)
+      record = { loader, activeUses: 0, pendingDispose: false }
+      byPath.set(path, record)
     }
-    return { loader, temporary: false }
+    record.activeUses++
+    let released = false
+    return {
+      loader: record.loader,
+      release({ failed = false } = {}) {
+        if (released) return
+        released = true
+        record.activeUses = Math.max(0, record.activeUses - 1)
+        if (failed && byPath.get(path) === record) {
+          byPath.delete(path)
+          record.pendingDispose = true
+        }
+        if (record.pendingDispose && record.activeUses === 0) {
+          record.loader.dispose()
+        }
+      },
+    }
   }
-  return { loader: new KTX2Loader().setTranscoderPath(path), temporary: true }
+  const loader = new KTX2Loader().setTranscoderPath(path)
+  let released = false
+  return {
+    loader,
+    release() {
+      if (released) return
+      released = true
+      loader.dispose()
+    },
+  }
 }
 
-/** 按 GLB 实际声明的扩展按需挂载 Meshopt / Draco / KTX2 解码器，返回临时解码器的释放钩子。 */
+/** 按 GLB 实际声明的扩展按需挂载 Meshopt / Draco / KTX2 解码器，返回租约释放钩子（保护在途 Worker 不被提前终止）。 */
 export async function configureGltfLoader(loader, extensions, options = {}) {
-  const disposers = []
+  const releasers = []
   if (extensions.has(MESHOPT_EXTENSION) || extensions.has(KHR_MESHOPT_EXTENSION)) {
     const decoder = options.meshoptDecoder ?? MeshoptDecoder
     if (decoder.ready) await decoder.ready
     loader.setMeshoptDecoder(decoder)
   }
   if (extensions.has(DRACO_EXTENSION)) {
-    const draco = options.dracoLoader ?? getDracoLoader(options.dracoDecoderPath ?? defaultDecoderUrl('./decoders/draco/'))
-    loader.setDRACOLoader(draco)
+    if (options.dracoLoader) {
+      loader.setDRACOLoader(options.dracoLoader)
+    } else {
+      const leased = borrowDracoLoader(options.dracoDecoderPath ?? defaultDecoderUrl('./decoders/draco/'))
+      loader.setDRACOLoader(leased.loader)
+      releasers.push(leased.release)
+    }
   }
   if (extensions.has(BASISU_EXTENSION)) {
     if (options.ktx2Loader) {
       loader.setKTX2Loader(options.ktx2Loader)
     } else {
       const path = options.ktx2TranscoderPath ?? defaultDecoderUrl('./decoders/basis/')
-      const { loader: ktx2, temporary } = getKtx2Loader(options.renderer, path)
-      loader.setKTX2Loader(ktx2)
-      if (temporary) disposers.push(() => ktx2.dispose())
+      const leased = borrowKtx2Loader(options.renderer, path)
+      loader.setKTX2Loader(leased.loader)
+      releasers.push(leased.release)
     }
   }
-  return () => {
-    for (const dispose of disposers) dispose()
+  return meta => {
+    for (const release of releasers) release(meta)
   }
 }
 
@@ -113,5 +176,17 @@ export function disposeRendererDecoders(renderer) {
   const byPath = rendererKtx2Loaders.get(renderer)
   if (!byPath) return
   rendererKtx2Loaders.delete(renderer)
-  for (const loader of byPath.values()) loader.dispose()
+  for (const record of byPath.values()) {
+    record.pendingDispose = true
+    // 若仍有共享面板正在使用该 Worker 池解码，待其在途解码结束后再销毁，避免悬空 Promise。
+    if (record.activeUses === 0) record.loader.dispose()
+  }
+}
+
+export function disposeDracoDecoders() {
+  for (const [path, record] of dracoLoaders) {
+    dracoLoaders.delete(path)
+    record.pendingDispose = true
+    if (record.activeUses === 0) record.loader.dispose()
+  }
 }

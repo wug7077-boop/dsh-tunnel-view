@@ -581,6 +581,8 @@ async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = f
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
       assetBuffer: typeof assetBuffer === 'function' ? assetBuffer : assetBuffer.loadBuffer,
       assetBufferMeta: typeof assetBuffer === 'object' ? assetBuffer?.loadBufferWithMeta : undefined,
+      probeAssetVariant: typeof assetBuffer === 'object' ? assetBuffer?.probeVariantStatus : undefined,
+      invalidateAsset: typeof assetBuffer === 'object' ? assetBuffer?.invalidate : undefined,
       prefetchAssets: typeof assetBuffer === 'object' ? assetBuffer?.prefetch : undefined,
       onInteractive: showAvailable,
       onContextState(state) {

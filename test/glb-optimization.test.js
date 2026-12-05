@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,19 +10,23 @@ import { registerHooks } from 'node:module'
 import test, { after } from 'node:test'
 import { setImmediate as flush, setTimeout as delay } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
-import { Box3, BoxGeometry, Group, Mesh, MeshStandardMaterial, Scene, ShaderLib, Texture, Vector3 } from 'three'
+import { Box3, BoxGeometry, Group, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Scene, ShaderLib, Texture, Vector3 } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import * as terrainPlugin from 'dsh-tunnel-view/terrain'
 import { terrainApiPath } from 'dsh-tunnel-view/terrain-contract'
 import { inspectGlbStream } from '../dist/glb-inspect.js'
 import { createGlbDeliveryManager, detectSystemEncoders, transcodeGlbPreservingStructure, verifyPreservedGlbStructure } from '../dist/glb-delivery.js'
 import rendererPlugin from '../packages/dsh-seedthree-renderer/dist/index.js'
+import { registerLegacyVegetationRoutes } from '../dist/vegetation-renderer.js'
 import { openTerrainStore } from '../dist/terrain-store.js'
 import { registerAdminPages } from '../dist/admin-pages.js'
 import { registerVegetationAdminPages } from '../dist/vegetation-admin-pages.js'
 import { createTerrainViewportExtension } from '../dist/web/terrain/viewport-extension.js'
 import { upgradeAssetTextures } from '../dist/web/scene-viewport.js'
-import { analyzeGlbBuffer, buildGltfTransformArgs } from '../scripts/tools/optimize-glb.mjs'
+import { createFormalShadowShaderPatcher, createFormalShadowUniforms } from '../web/shadows/shadow-shader.js'
+import { createPreviewModelCache } from '../web/vegetation-preview-model.js'
+import { disposeModel } from '../web/viewport-core.js'
+import { analyzeGlbBuffer, buildGltfTransformArgs, resolveStrictTranscodeOptions } from '../scripts/tools/optimize-glb.mjs'
 import { minimalGlb } from '../e2e/harness/seed-minimal.mjs'
 import {
   BASISU_EXTENSION,
@@ -29,6 +34,7 @@ import {
   KHR_MESHOPT_EXTENSION,
   MESHOPT_EXTENSION,
   configureGltfLoader,
+  disposeDracoDecoders,
   disposeRendererDecoders,
   needsCompressedDecoders,
   readGlbExtensions,
@@ -248,14 +254,19 @@ test('正式、验证、插件管理与植被预览路由均托管离线 Basis/D
 
 test('下载缓冲按 SHA-256 命中持久化缓存、校验损坏并按配额淘汰，且支持受控并发预取', async t => {
   const cache = createMemoryCacheStorage()
-  const keyA = 'a'.repeat(64)
-  const keyB = 'b'.repeat(64)
-  const keyC = 'c'.repeat(64)
+  const bytesA = new Uint8Array([65, 1, 2, 3])
+  const bytesB = new Uint8Array([66, 1, 2, 3])
+  const bytesC = new Uint8Array([67, 1, 2, 3])
+  const keyA = createHash('sha256').update(bytesA).digest('hex')
+  const keyB = createHash('sha256').update(bytesB).digest('hex')
+  const keyC = createHash('sha256').update(bytesC).digest('hex')
+  const payloadByTag = { A: bytesA, B: bytesB, C: bytesC }
   const fetched = []
   let fetchHandler = async url => {
     fetched.push(url)
     const tag = url.slice(-1)
-    return new Response(new Uint8Array([tag.charCodeAt(0), 1, 2, 3]))
+    const payload = payloadByTag[tag] ?? bytesB
+    return new Response(payload)
   }
   t.mock.method(globalThis, 'fetch', (...args) => fetchHandler(...args))
 
@@ -267,7 +278,7 @@ test('下载缓冲按 SHA-256 命中持久化缓存、校验损坏并按配额�
       [keyC]: { url: '/glb/C', bytes: 4 },
     },
     scene1.signal,
-    { cache, maxCacheEntries: 2, maxCacheTotalBytes: 8 },
+    { cache, maxCacheEntries: 2, maxCacheTotalBytes: 8, preferOptimized: false },
   )
   const bufA = await loader1.loadBuffer(keyA, scene1.signal)
   assert.equal(bufA.byteLength, 4)
@@ -283,7 +294,7 @@ test('下载缓冲按 SHA-256 命中持久化缓存、校验损坏并按配额�
       [keyC]: { url: '/glb/C', bytes: 4 },
     },
     scene2.signal,
-    { cache, maxCacheEntries: 2, maxCacheTotalBytes: 8 },
+    { cache, maxCacheEntries: 2, maxCacheTotalBytes: 8, preferOptimized: false },
   )
   const cachedA = await loader2.loadBuffer(keyA, scene2.signal)
   assert.deepEqual([...new Uint8Array(cachedA)], [...new Uint8Array(bufA)])
@@ -300,11 +311,12 @@ test('下载缓冲按 SHA-256 命中持久化缓存、校验损坏并按配额�
   const brokenUrl = [...cache.store.keys()][0]
   cache.store.set(brokenUrl, { bytes: new Uint8Array([9]), headers: new Headers({ 'x-byte-length': '1', 'x-cached-at': '9999999999999' }) })
   const brokenKey = brokenUrl.split('/').pop()
+  const brokenTag = brokenKey === keyA ? 'A' : brokenKey === keyB ? 'B' : 'C'
   const beforeFetches = fetched.length
   const repaired = await createBufferLoader(
-    { [brokenKey]: { url: '/glb/R', bytes: 4 } },
+    { [brokenKey]: { url: '/glb/' + brokenTag, bytes: 4 } },
     new AbortController().signal,
-    { cache },
+    { cache, preferOptimized: false },
   ).loadBuffer(brokenKey, new AbortController().signal)
   assert.equal(repaired.byteLength, 4)
   assert.equal(fetched.length, beforeFetches + 1)
@@ -438,7 +450,7 @@ export class WebGLRenderer {
   }
 }
 
-test('正式视口挂载地形时后台预取工程模型，并只对工程主体开启 castShadow', async t => {
+test('正式视口挂载地形时后台预取工程模型，并与正式 CSM+Far 阴影体系同步投射与接收状态', async t => {
   const { createSceneContainerInstance } = await import('../web/scene-viewport.js')
   const frames = new Map()
   let seq = 0
@@ -502,6 +514,7 @@ test('正式视口挂载地形时后台预取工程模型，并只对工程主�
   await mounting
 
   assert.deepEqual(prefetched, ['building'], '挂载前应预取非首项的工程模型缓冲')
+  assert.equal(createdMeshes.get('terrain').castShadow, true, '正式 CSM+Far 阴影体系下地形参与远景静态阴影烘焙')
   assert.equal(createdMeshes.get('terrain').receiveShadow, true, '大地形需接收阴影')
   assert.equal(createdMeshes.get('building').castShadow, true, '工程主体保持投射阴影')
   assert.equal(createdMeshes.get('building').receiveShadow, true, '工程主体保持接收阴影')
@@ -752,15 +765,18 @@ test('方案 A：前端下载器自动请求 optimized 变体，pending 原件�
   assert.equal(resolveDownloadUrl('/asset'), '/asset')
 
   const cache = createMemoryCacheStorage()
-  const sha = 'd'.repeat(64)
+  const origBytes = new Uint8Array(100).fill(7)
+  const optBytes = new Uint8Array(20).fill(9)
+  const sha = createHash('sha256').update(origBytes).digest('hex')
+  const optSha = createHash('sha256').update(optBytes).digest('hex')
   const urls = []
   let phase = 'pending'
   t.mock.method(globalThis, 'fetch', async url => {
     urls.push(url)
     if (phase === 'pending') {
-      return new Response(new Uint8Array(100), { headers: { 'x-glb-variant': 'pending' } })
+      return new Response(origBytes, { headers: { 'x-glb-variant': 'pending', 'x-glb-source-sha256': sha } })
     }
-    return new Response(new Uint8Array(20), { headers: { 'x-glb-variant': 'optimized' } })
+    return new Response(optBytes, { headers: { 'x-glb-variant': 'optimized', 'x-glb-source-sha256': sha, 'x-glb-variant-sha256': optSha } })
   })
 
   // 第 1 次访问收到 pending：不写入持久缓存，避免锁死旧原件。
@@ -819,10 +835,12 @@ test('卡点 2：LOD0 512px 预览变体先出图且不污染全清缓存，后�
   assert.equal(resolveDownloadUrl('/twin/api/terrain/assets/8', 'original'), '/twin/api/terrain/assets/8')
 
   // 1) 服务端预览变体：显著小于全清版时独立下发 preview，并携带 x-glb-full-ready=1。
-  const sha = 'e'.repeat(64)
   const previewPayload = Buffer.alloc(12, 1)
   const fullPayload = Buffer.alloc(40, 2)
   const origPayload = Buffer.alloc(100, 3)
+  const sha = createHash('sha256').update(origPayload).digest('hex')
+  const previewSha = createHash('sha256').update(previewPayload).digest('hex')
+  const fullSha = createHash('sha256').update(fullPayload).digest('hex')
   const mgr = createGlbDeliveryManager({
     ephemeral: true,
     minSourceBytes: 1,
@@ -832,7 +850,7 @@ test('卡点 2：LOD0 512px 预览变体先出图且不污染全清缓存，后�
         status: 'optimized',
         originalBytes: origPayload.length,
         variantBytes: previewPayload.length,
-        variantSha256: createHash('sha256').update(previewPayload).digest('hex'),
+        variantSha256: previewSha,
         encodedImages: 1,
         geometryCompressed: true,
       }
@@ -843,7 +861,7 @@ test('卡点 2：LOD0 512px 预览变体先出图且不污染全清缓存，后�
         status: 'optimized',
         originalBytes: origPayload.length,
         variantBytes: fullPayload.length,
-        variantSha256: createHash('sha256').update(fullPayload).digest('hex'),
+        variantSha256: fullSha,
         encodedImages: 1,
         geometryCompressed: true,
       }
@@ -871,9 +889,13 @@ test('卡点 2：LOD0 512px 预览变体先出图且不污染全清缓存，后�
   t.mock.method(globalThis, 'fetch', async url => {
     requestedUrls.push(url)
     if (String(url).includes('variant=preview')) {
-      return new Response(new Uint8Array(12), { headers: { 'x-glb-variant': 'preview', 'x-glb-full-ready': '1' } })
+      return new Response(previewPayload, {
+        headers: { 'x-glb-variant': 'preview', 'x-glb-full-ready': '1', 'x-glb-source-sha256': sha, 'x-glb-variant-sha256': previewSha },
+      })
     }
-    return new Response(new Uint8Array(40), { headers: { 'x-glb-variant': 'optimized' } })
+    return new Response(fullPayload, {
+      headers: { 'x-glb-variant': 'optimized', 'x-glb-source-sha256': sha, 'x-glb-variant-sha256': fullSha },
+    })
   })
   const c1 = new AbortController()
   const loader1 = createBufferLoader({ [sha]: { url: '/twin/api/terrain/assets/8', bytes: 100 } }, c1.signal, { cache })
@@ -957,4 +979,610 @@ test('渲染包地表 WebP 贴图以 image/webp 正常下发并保留强缓存�
   const bytes = new Uint8Array(await res.arrayBuffer())
   assert.equal(String.fromCharCode(...bytes.subarray(0, 4)), 'RIFF')
   assert.equal(String.fromCharCode(...bytes.subarray(8, 12)), 'WEBP')
+
+  // P2-5：渲染包版本化路径及主包兼容路径对旧 ground/*.png 请求均以 307 重定向至同名 .webp。
+  const legacyPngInPkg = await route.resource(new Request('http://localhost' + root + 'ground/grass_albedo.png'))
+  assert.equal(legacyPngInPkg.status, 307)
+  assert.equal(legacyPngInPkg.headers.get('location'), root + 'ground/grass_albedo.webp')
+
+  const legacyRoutes = new Map()
+  const hostCtx = new Context()
+  t.after(() => hostCtx.fiber.dispose())
+  hostCtx.provide('webServer', {
+    register(entry) { legacyRoutes.set(entry.path, entry); return () => legacyRoutes.delete(entry.path) },
+  })
+  hostCtx.provide('seedThreeRenderer', { describe: () => ctx.get('seedThreeRenderer').describe() })
+  registerLegacyVegetationRoutes(hostCtx, '/twin/formal-scene/assets/')
+  const legacyRes = await legacyRoutes.get('/twin/formal-scene/assets/seedthree-assets').resource(
+    new Request('http://localhost/twin/formal-scene/assets/seedthree-assets/ground/grass_albedo.png'),
+  )
+  assert.equal(legacyRes.status, 307)
+  assert.equal(legacyRes.headers.get('location'), root + 'ground/grass_albedo.webp')
+})
+
+test('P0-1：缓存目录被普通文件占用时不触发 unhandledRejection，回退原件且故障恢复后可重试', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-glb-p0-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const blocker = join(dir, 'not-a-dir')
+  await writeFile(blocker, 'occupied')
+
+  const unhandled = []
+  const onUnhandled = reason => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+  t.after(() => process.off('unhandledRejection', onUnhandled))
+
+  const payload = Buffer.alloc(64, 5)
+  const sha = createHash('sha256').update(payload).digest('hex')
+  const openOriginal = async () => (await import('node:stream')).Readable.from([payload])
+  const mgr = createGlbDeliveryManager({
+    cacheDir: blocker,
+    minSourceBytes: 1,
+    transcode: async (_src, out) => {
+      const outBuf = Buffer.alloc(16, 6)
+      await writeFile(out, outBuf)
+      return {
+        status: 'optimized',
+        originalBytes: payload.length,
+        variantBytes: outBuf.length,
+        variantSha256: createHash('sha256').update(outBuf).digest('hex'),
+        encodedImages: 1,
+        geometryCompressed: true,
+      }
+    },
+  })
+  t.after(() => mgr.close())
+
+  await mgr.warm({ sha256: sha, size: payload.length, openOriginal })
+  const res = await mgr.resolveForDelivery({ sha256: sha, size: payload.length, openOriginal, requestedVariant: 'optimized' })
+  assert.equal(res.variant, 'original')
+  res.stream.destroy()
+  await delay(50)
+  assert.equal(unhandled.length, 0, '缓存目录不可用不得产生未处理 Promise 拒绝')
+
+  // 移除阻断文件后，缓存目录自动重试初始化并成功产出优化变体。
+  await rm(blocker, { force: true })
+  await mgr.warm({ sha256: sha, size: payload.length, openOriginal })
+  const recovered = await mgr.resolveForDelivery({ sha256: sha, size: payload.length, openOriginal, requestedVariant: 'optimized' })
+  assert.equal(recovered.variant, 'optimized')
+  recovered.stream.destroy()
+})
+
+test('P1-1：含已有 EXT_meshopt_compression 与内嵌 PNG 的 GLB 重打包贴图后可完整解码无损坏', async t => {
+  const [{ Document, NodeIO }, { ALL_EXTENSIONS, EXTMeshoptCompression }, { MeshoptDecoder, MeshoptEncoder }, { default: sharp }] = await Promise.all([
+    import('@gltf-transform/core'),
+    import('@gltf-transform/extensions'),
+    import('meshoptimizer'),
+    import('sharp'),
+  ])
+  await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready])
+
+  // 生成高压缩比 256x256 彩色 PNG，并构建带 EXT_meshopt_compression 的真实有效原件。
+  const rawPixels = Buffer.alloc(256 * 256 * 4)
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4
+      rawPixels[i] = (x * 3 + y) & 255
+      rawPixels[i + 1] = (y * 2 + (x ^ y)) & 255
+      rawPixels[i + 2] = (x + y * 5) & 255
+      rawPixels[i + 3] = 255
+    }
+  }
+  const pngBytes = await sharp(rawPixels, { raw: { width: 256, height: 256, channels: 4 } }).png({ compressionLevel: 0 }).toBuffer()
+
+  const doc = new Document()
+  const buf = doc.createBuffer()
+  const grid = 20
+  const pos = new Float32Array((grid + 1) * (grid + 1) * 3)
+  const uv = new Float32Array((grid + 1) * (grid + 1) * 2)
+  for (let z = 0; z <= grid; z++) {
+    for (let x = 0; x <= grid; x++) {
+      const k = z * (grid + 1) + x
+      pos[k * 3] = x; pos[k * 3 + 1] = Math.sin(x * 0.3) * Math.cos(z * 0.3); pos[k * 3 + 2] = z
+      uv[k * 2] = x / grid; uv[k * 2 + 1] = z / grid
+    }
+  }
+  const idx = []
+  for (let z = 0; z < grid; z++) {
+    for (let x = 0; x < grid; x++) {
+      const a = z * (grid + 1) + x, b = a + 1, c = a + grid + 1, d = c + 1
+      idx.push(a, c, b, b, c, d)
+    }
+  }
+  const tex = doc.createTexture('albedo').setMimeType('image/png').setImage(new Uint8Array(pngBytes))
+  const mat = doc.createMaterial('mat').setBaseColorTexture(tex)
+  const prim = doc.createPrimitive()
+    .setMaterial(mat)
+    .setAttribute('POSITION', doc.createAccessor().setType('VEC3').setArray(pos).setBuffer(buf))
+    .setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(uv).setBuffer(buf))
+    .setIndices(doc.createAccessor().setType('SCALAR').setArray(new Uint16Array(idx)).setBuffer(buf))
+  const mesh = doc.createMesh('mesh').addPrimitive(prim)
+  doc.createScene('scene').addChild(doc.createNode('node').setMesh(mesh))
+  doc.createExtension(EXTMeshoptCompression).setRequired(true).setEncoderOptions({ method: EXTMeshoptCompression.EncoderMethod.FILTER })
+
+  const io = new NodeIO()
+    .registerExtensions(ALL_EXTENSIONS)
+    .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder })
+  const srcBytes = await io.writeBinary(doc)
+
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-glb-meshopt-p1-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const srcFile = join(dir, 'src-meshopt.glb')
+  const outFile = join(dir, 'out-meshopt.glb')
+  await writeFile(srcFile, srcBytes)
+
+  const result = await transcodeGlbPreservingStructure(srcFile, outFile, {
+    minImageBytes: 1024,
+    minSavingsBytes: 1024,
+    minSavingsRatio: 0.05,
+    textureFormat: 'webp',
+  })
+  assert.equal(result.status, 'optimized', '含 Meshopt 与大 PNG 的原件应成功产出优化版')
+  assert.equal(result.encodedImages, 1)
+
+  // 用真实 NodeIO + MeshoptDecoder 完整解码派生 GLB，验证几何顶点与原件完全一致，无 Invalid typed array length。
+  const decoded = await io.read(outFile)
+  const decodedPos = decoded.getRoot().listMeshes()[0].listPrimitives()[0].getAttribute('POSITION').getArray()
+  assert.equal(decodedPos.length, pos.length)
+  assert.ok(Math.abs(decodedPos[4] - pos[4]) < 1e-5)
+})
+
+test('P1-2：默认单并发下排队两个任务时调用 close 立即结算所有未启动任务不悬挂', async t => {
+  const p1 = Buffer.alloc(64, 1)
+  const p2 = Buffer.alloc(64, 2)
+  const sha1 = createHash('sha256').update(p1).digest('hex')
+  const sha2 = createHash('sha256').update(p2).digest('hex')
+
+  let startedFirst
+  const firstStarted = new Promise(resolve => { startedFirst = resolve })
+  const mgr = createGlbDeliveryManager({
+    ephemeral: true,
+    minSourceBytes: 1,
+    maxConcurrent: 1,
+    enablePreview: false,
+    transcode: async (_src, _out, signal) => {
+      startedFirst()
+      await new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+      return { status: 'passthrough', originalBytes: 64, variantBytes: 64, encodedImages: 0, geometryCompressed: false }
+    },
+  })
+
+  const w1 = mgr.warm({ sha256: sha1, size: p1.length, openOriginal: async () => (await import('node:stream')).Readable.from([p1]) })
+  const w2 = mgr.warm({ sha256: sha2, size: p2.length, openOriginal: async () => (await import('node:stream')).Readable.from([p2]) })
+  await firstStarted
+
+  const closed = await Promise.race([
+    mgr.close().then(() => 'closed'),
+    delay(2000).then(() => 'timeout'),
+  ])
+  assert.equal(closed, 'closed', 'close() 必须及时结算全部排队中与在途任务，不得悬挂')
+  await Promise.all([w1, w2])
+})
+
+test('P1-3：元数据与派生文件失配自动自愈重建，且 preview-only passthrough 分支遵守磁盘配额淘汰', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-glb-p1-3-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  // 1) 缺件自愈：删掉 .glb 保留 optimized .meta.json，再次请求自动重建并恢复 optimized。
+  const orig = Buffer.alloc(100, 11)
+  const opt = Buffer.alloc(32, 22)
+  const sha = createHash('sha256').update(orig).digest('hex')
+  const optSha = createHash('sha256').update(opt).digest('hex')
+  let builds = 0
+  const mgr = createGlbDeliveryManager({
+    cacheDir: dir,
+    minSourceBytes: 1,
+    enablePreview: false,
+    transcode: async (_src, out) => {
+      builds++
+      await writeFile(out, opt)
+      return { status: 'optimized', originalBytes: orig.length, variantBytes: opt.length, variantSha256: optSha, encodedImages: 1, geometryCompressed: true }
+    },
+  })
+  t.after(() => mgr.close())
+  const openOrig = async () => (await import('node:stream')).Readable.from([orig])
+  await mgr.warm({ sha256: sha, size: orig.length, openOriginal: openOrig })
+  assert.equal(builds, 1)
+
+  // 模拟 .glb 被外部删除但 .meta.json 残留 status=optimized。
+  await rm(join(dir, sha + '.glb'), { force: true })
+  const miss = await mgr.resolveForDelivery({ sha256: sha, size: orig.length, openOriginal: openOrig, requestedVariant: 'optimized' })
+  assert.equal(miss.variant, 'pending')
+  miss.stream.destroy()
+  await mgr.waitForIdle()
+  assert.equal(builds, 2, '缺件后应原子失效并触发重建')
+  const healed = await mgr.resolveForDelivery({ sha256: sha, size: orig.length, openOriginal: openOrig, requestedVariant: 'optimized' })
+  assert.equal(healed.variant, 'optimized')
+  healed.stream.destroy()
+
+  // 2) passthrough + preview-only 分支也触发配额淘汰（30 B 配额下连续生成两个 24 B preview，磁盘只留最新一份）。
+  const qDir = await mkdtemp(join(tmpdir(), 'dsh-glb-p1-3-quota-'))
+  t.after(() => rm(qDir, { recursive: true, force: true }))
+  const origA = Buffer.alloc(80, 1), origB = Buffer.alloc(80, 2)
+  const shaA = createHash('sha256').update(origA).digest('hex')
+  const shaB = createHash('sha256').update(origB).digest('hex')
+  const prevBuf = Buffer.alloc(24, 9)
+  const prevSha = createHash('sha256').update(prevBuf).digest('hex')
+  const qMgr = createGlbDeliveryManager({
+    cacheDir: qDir,
+    minSourceBytes: 1,
+    maxCacheBytes: 30,
+    transcodePreview: async (_src, out) => {
+      await writeFile(out, prevBuf)
+      return { status: 'optimized', originalBytes: 80, variantBytes: prevBuf.length, variantSha256: prevSha, encodedImages: 1, geometryCompressed: false }
+    },
+    transcode: async () => ({ status: 'passthrough', reason: 'no gain', originalBytes: 80, variantBytes: 80, encodedImages: 0, geometryCompressed: false }),
+  })
+  t.after(() => qMgr.close())
+  await qMgr.warm({ sha256: shaA, size: origA.length, openOriginal: async () => (await import('node:stream')).Readable.from([origA]) })
+  await delay(20)
+  await qMgr.warm({ sha256: shaB, size: origB.length, openOriginal: async () => (await import('node:stream')).Readable.from([origB]) })
+  const remainingGlbs = (await readdir(qDir)).filter(f => f.endsWith('.glb'))
+  assert.deepEqual(remainingGlbs, [shaB + '.preview.glb'], 'passthrough 仅保留预览分支也必须执行配额淘汰')
+})
+
+test('P1-4 / P1-7 / P2-3：pending 不钉死 fullKey、HEAD 探测与身份校验隔离 original/optimized，且并发缓存受配额串行约束', async t => {
+  const cache = createMemoryCacheStorage()
+  const origBytes = new Uint8Array(64).fill(3)
+  const optBytes = new Uint8Array(24).fill(8)
+  const wrongBytes = new Uint8Array(64).fill(99)
+  const sha = createHash('sha256').update(origBytes).digest('hex')
+  const optSha = createHash('sha256').update(optBytes).digest('hex')
+
+  let stage = 'pending'
+  const calls = []
+  let fetchImpl = async (url, init) => {
+    const method = init?.method ?? 'GET'
+    calls.push(`${method} ${url}`)
+    if (method === 'HEAD') {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          'x-glb-variant': stage === 'optimized' ? 'optimized' : 'pending',
+          'x-glb-source-sha256': sha,
+          ...(stage === 'optimized' ? { 'x-glb-variant-sha256': optSha } : {}),
+        },
+      })
+    }
+    if (!String(url).includes('variant=')) {
+      return new Response(origBytes, { headers: { 'x-glb-variant': 'original', 'x-glb-source-sha256': sha } })
+    }
+    if (stage === 'pending') {
+      return new Response(origBytes, { headers: { 'x-glb-variant': 'pending', 'x-glb-source-sha256': sha } })
+    }
+    return new Response(optBytes, { headers: { 'x-glb-variant': 'optimized', 'x-glb-source-sha256': sha, 'x-glb-variant-sha256': optSha } })
+  }
+  t.mock.method(globalThis, 'fetch', (...args) => fetchImpl(...args))
+
+  const s1 = new AbortController()
+  const loader = createBufferLoader({ [sha]: { url: '/twin/api/terrain/assets/8', bytes: 64 } }, s1.signal, { cache })
+  // 1) pending 不钉死 fullKey，也不污染持久缓存；随后 HEAD 探测就绪后再取 optimized 成功拿到 24B。
+  const r1 = await loader.loadBufferWithMeta(sha, s1.signal, { variant: 'optimized' })
+  assert.equal(r1.variant, 'pending')
+  assert.equal((await loader.probeVariantStatus(sha, s1.signal)).status, 'pending')
+
+  stage = 'optimized'
+  assert.equal((await loader.probeVariantStatus(sha, s1.signal)).status, 'optimized')
+  const r2 = await loader.loadBufferWithMeta(sha, s1.signal, { variant: 'optimized' })
+  assert.equal(r2.variant, 'optimized')
+  assert.equal(r2.buffer.byteLength, 24)
+
+  // 2) 显式 original 或 preferOptimized=false 绝不误命中缓存的 optimized 变体。
+  const origRes = await createBufferLoader(
+    { [sha]: { url: '/twin/api/terrain/assets/8', bytes: 64 } },
+    s1.signal,
+    { cache, preferOptimized: false },
+  ).loadBufferWithMeta(sha, s1.signal, { variant: 'original' })
+  assert.equal(origRes.variant, 'original')
+  assert.equal(origRes.buffer.byteLength, 64)
+
+  // 3) 响应内容与清单 SHA 不匹配时拒绝且不写入缓存。
+  const badSha = 'f'.repeat(64)
+  fetchImpl = async () => new Response(wrongBytes, {
+    headers: { 'x-glb-variant': 'original', 'x-glb-source-sha256': badSha },
+  })
+  await assert.rejects(
+    () => createBufferLoader({ [badSha]: { url: '/twin/api/terrain/assets/99', bytes: 64 } }, s1.signal, { cache, preferOptimized: false })
+      .loadBuffer(badSha, s1.signal),
+    /摘要校验不通过/,
+  )
+
+  // 4) P2-3：并发写入 maxCacheEntries=1 严格串行淘汰，最终条目数 <= 1；clear 后晚到请求不回填别名。
+  const tightCache = createMemoryCacheStorage()
+  const bA = new Uint8Array([1, 2, 3, 4]), bB = new Uint8Array([5, 6, 7, 8])
+  const kA = createHash('sha256').update(bA).digest('hex')
+  const kB = createHash('sha256').update(bB).digest('hex')
+  fetchImpl = async url => new Response(String(url).endsWith('/A') ? bA : bB)
+  const cConcurrent = new AbortController()
+  const tightLoader = createBufferLoader(
+    { [kA]: { url: '/glb/A', bytes: 4 }, [kB]: { url: '/glb/B', bytes: 4 } },
+    cConcurrent.signal,
+    { cache: tightCache, maxCacheEntries: 1, maxCacheTotalBytes: 16, preferOptimized: false },
+  )
+  await Promise.all([
+    tightLoader.loadBuffer(kA, cConcurrent.signal),
+    tightLoader.loadBuffer(kB, cConcurrent.signal),
+  ])
+  assert.equal(tightCache.store.size, 1, '并发缓存写入须串行化，不得超出 maxCacheEntries=1')
+})
+
+test('P1-5：真实 ShaderLib 串联地形弯曲与 PR #145 正式阴影采样，二者共享弯曲后 CUSTOM_WORLD_POSITION', () => {
+  const mat = new MeshStandardMaterial()
+  const terrainExt = createTerrainViewportExtension({
+    bend: { enabled: true, bendStart: 100, radius: 5000, fadeStart: 800, fadeEnd: 1000 },
+  })
+  const mesh = new Mesh(new BoxGeometry(), mat)
+  terrainExt.attach(mesh)
+  const renderer = {}
+  const patcher = createFormalShadowShaderPatcher(renderer, createFormalShadowUniforms())
+  patcher.patchMaterial(mesh.material)
+
+  const shader = {
+    uniforms: {},
+    vertexShader: ShaderLib.standard.vertexShader,
+    fragmentShader: ShaderLib.standard.fragmentShader,
+  }
+  mesh.material.onBeforeCompile(shader, renderer)
+  assert.ok(shader.vertexShader.includes('#define CUSTOM_WORLD_POSITION terrainWorld'))
+  assert.ok(shader.vertexShader.includes('#ifdef CUSTOM_WORLD_POSITION'))
+  assert.ok(shader.vertexShader.includes('vFormalShadowWorldPos = ( CUSTOM_WORLD_POSITION ).xyz;'))
+  assert.ok(shader.vertexShader.includes('vFormalShadowViewDepth = -( viewMatrix * vec4( vFormalShadowWorldPos, 1.0 ) ).z;'))
+  // 确保地形弯曲计算在 #include <project_vertex>（含阴影世界坐标读取）之前发生。
+  const bendIdx = shader.vertexShader.indexOf('terrainWorld.y -=')
+  const shadowPosIdx = shader.vertexShader.indexOf('vFormalShadowWorldPos = ( CUSTOM_WORLD_POSITION ).xyz;')
+  assert.ok(bendIdx > 0 && shadowPosIdx > bendIdx, '正式阴影世界坐标必须在地形弯曲之后读取 CUSTOM_WORLD_POSITION')
+
+  // 无弯曲普通材质保留 #else 分支计算世界坐标。
+  const plainMat = new MeshStandardMaterial()
+  patcher.patchMaterial(plainMat)
+  const plainShader = { uniforms: {}, vertexShader: ShaderLib.standard.vertexShader, fragmentShader: ShaderLib.standard.fragmentShader }
+  plainMat.onBeforeCompile(plainShader, renderer)
+  assert.ok(!plainShader.vertexShader.includes('CUSTOM_WORLD_POSITION terrainWorld'))
+  assert.ok(plainShader.vertexShader.includes('vFormalShadowWorldPos = ( modelMatrix * formalShadowLocal ).xyz;'))
+
+  patcher.dispose()
+  terrainExt.dispose()
+})
+
+test('P1-6：贴图热替换保护共享 Source 克隆贴图，覆盖物理材质槽位，并在弯曲地形卸载时准确销毁高清贴图', () => {
+  const closedSources = []
+  const disposedTex = []
+  const mkTex = (label, sharedSource) => {
+    const tex = new Texture()
+    tex.name = label
+    if (sharedSource) {
+      tex.source = sharedSource
+    } else {
+      tex.source = { data: { close() { closedSources.push(label) } } }
+    }
+    tex.addEventListener('dispose', () => disposedTex.push(label))
+    return tex
+  }
+
+  const prevAlbedo = mkTex('prev-albedo')
+  const prevClearcoat = mkTex('prev-clearcoat')
+  const fullAlbedo = mkTex('full-albedo')
+  // fullClearcoat 与 fullAlbedo 共享同一个 ImageBitmap Source（模拟 Texture.clone）。
+  const fullClearcoat = mkTex('full-clearcoat-clone', fullAlbedo.source)
+  const unusedSharedAlias = mkTex('unused-shared-alias', fullAlbedo.source)
+
+  const targetRoot = new Group()
+  const origMat = new MeshPhysicalMaterial({ map: prevAlbedo, clearcoatRoughnessMap: prevClearcoat })
+  const targetMesh = new Mesh(new BoxGeometry(), origMat)
+  targetMesh.userData.gltfPrimitive = { gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 }
+  targetRoot.add(targetMesh)
+
+  // 挂载地形弯曲：克隆原材质并挂到 mesh.material，原材质留在 terrainOriginalMaterials。
+  const terrainExt = createTerrainViewportExtension({ bend: { enabled: true, bendStart: 100, radius: 5000, fadeStart: 0, fadeEnd: 0 } })
+  terrainExt.attach(targetRoot)
+  assert.notEqual(targetMesh.material, origMat)
+
+  const fullRoot = new Group()
+  const fullMat = new MeshPhysicalMaterial({ map: fullAlbedo, clearcoatRoughnessMap: fullClearcoat })
+  const fullMesh = new Mesh(new BoxGeometry(), fullMat)
+  fullMesh.userData.gltfPrimitive = { gltfNodeIndex: 0, gltfMeshIndex: 0, primitiveIndex: 0 }
+  // 临时树中另有一个未转移网格持有同一 Source 的克隆贴图。
+  const extraFullMesh = new Mesh(new BoxGeometry(), new MeshStandardMaterial({ map: unusedSharedAlias }))
+  extraFullMesh.userData.gltfPrimitive = { gltfNodeIndex: 9, gltfMeshIndex: 9, primitiveIndex: 0 }
+  fullRoot.add(fullMesh, extraFullMesh)
+
+  const stats = upgradeAssetTextures(targetRoot, fullRoot, disposeModel)
+  assert.equal(stats.upgradedTextures, 2)
+  assert.equal(targetMesh.material.map, fullAlbedo)
+  assert.equal(targetMesh.material.clearcoatRoughnessMap, fullClearcoat)
+  assert.equal(origMat.map, fullAlbedo, '弯曲包装保留的原材质必须同步指向高清贴图')
+  assert.equal(origMat.clearcoatRoughnessMap, fullClearcoat)
+  assert.ok(!closedSources.includes('full-albedo'), '共享 Source 仍被活动贴图使用时绝不可调用 source.data.close()')
+  assert.equal(disposedTex.filter(n => n === 'prev-albedo').length, 1)
+  assert.equal(disposedTex.filter(n => n === 'prev-clearcoat').length, 1)
+
+  // 模拟视口销毁顺序：先 terrain.dispose() 恢复 origMat，再 disposeModel(targetRoot)。
+  terrainExt.dispose()
+  assert.equal(targetMesh.material, origMat)
+  disposeModel(targetRoot)
+  assert.equal(disposedTex.filter(n => n === 'prev-albedo').length, 1, '旧预览贴图不得被二次释放')
+  assert.equal(disposedTex.filter(n => n === 'full-albedo').length, 1, '高清贴图在卸载时必须被释放一次')
+  assert.equal(disposedTex.filter(n => n === 'full-clearcoat-clone').length, 1)
+  assert.equal(closedSources.filter(n => n === 'full-albedo').length, 1, '共享 Source 在最后引用离开时关闭一次')
+})
+
+test('P1-8：KTX2 对非 4 倍数尺寸强制四像素对齐，识别 clearcoatRoughnessTexture 线性角色并保护混合角色冲突图', async t => {
+  const { default: sharp } = await import('sharp')
+  const tools = await detectSystemEncoders()
+  if (!tools.bundledKtx2) return
+
+  // 1) 1023×769 非 4 的倍数 PNG：必须对齐为 1020×768 满足 KHR_texture_basisu。
+  const w = 1023, h = 769
+  const raw = Buffer.alloc(w * h * 4)
+  for (let i = 0; i < w * h; i++) {
+    raw[i * 4] = (i * 13) & 255
+    raw[i * 4 + 1] = (i * 29) & 255
+    raw[i * 4 + 2] = (i * 47) & 255
+    raw[i * 4 + 3] = 255
+  }
+  const oddPng = await sharp(raw, { raw: { width: w, height: h, channels: 4 } }).png({ compressionLevel: 0 }).toBuffer()
+  // 构建仅用于 clearcoatRoughnessTexture（线性扩展槽位）的 GLB，同时验证 4px 对齐 + 线性 DFD（transferFunction !== 2）。
+  const base = buildGlbWithEmbeddedImage(oddPng, 'image/png')
+  const jsonLen = base.readUInt32LE(12)
+  const binChunk = base.subarray(20 + jsonLen)
+  const doc = JSON.parse(base.subarray(20, 20 + jsonLen).toString('utf8'))
+  delete doc.materials[0].pbrMetallicRoughness.baseColorTexture
+  doc.materials[0].extensions = { KHR_materials_clearcoat: { clearcoatFactor: 1, clearcoatRoughnessTexture: { index: 0 } } }
+  doc.extensionsUsed = ['KHR_materials_clearcoat']
+  const newJson = Buffer.from(JSON.stringify(doc), 'utf8')
+  const padJson = Math.ceil(newJson.length / 4) * 4
+  const hdr = Buffer.alloc(20)
+  hdr.write('glTF', 0, 'ascii')
+  hdr.writeUInt32LE(2, 4)
+  hdr.writeUInt32LE(20 + padJson + binChunk.length, 8)
+  hdr.writeUInt32LE(padJson, 12)
+  hdr.writeUInt32LE(0x4e4f534a, 16)
+  const clearcoatGlb = Buffer.concat([hdr, newJson, Buffer.alloc(padJson - newJson.length, 0x20), binChunk])
+
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-glb-p1-8-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const inPath = join(dir, 'odd-clearcoat.glb')
+  const outPath = join(dir, 'odd-clearcoat.opt.glb')
+  await writeFile(inPath, clearcoatGlb)
+
+  const res = await transcodeGlbPreservingStructure(inPath, outPath, {
+    minImageBytes: 1024,
+    minSavingsBytes: 1024,
+    minSavingsRatio: 0.05,
+    textureFormat: 'ktx2',
+    enableMeshopt: false,
+  })
+  assert.equal(res.status, 'optimized')
+  const outBuf = await readFile(outPath)
+  const outJsonLen = outBuf.readUInt32LE(12)
+  const outDoc = JSON.parse(outBuf.subarray(20, 20 + outJsonLen).toString('utf8'))
+  const outBin = outBuf.subarray(20 + outJsonLen + 8)
+  const imgBv = outDoc.bufferViews[outDoc.images[0].bufferView]
+  const ktx2 = outBin.subarray(imgBv.byteOffset, imgBv.byteOffset + imgBv.byteLength)
+  const pixelWidth = ktx2.readUInt32LE(20)
+  const pixelHeight = ktx2.readUInt32LE(24)
+  assert.equal(pixelWidth % 4, 0, `KTX2 宽度必须为 4 的倍数，实际 ${pixelWidth}`)
+  assert.equal(pixelHeight % 4, 0, `KTX2 高度必须为 4 的倍数，实际 ${pixelHeight}`)
+  assert.equal(pixelWidth, 1020)
+  assert.equal(pixelHeight, 768)
+  // 读取 KTX2 DFD transferFunction（位于 dfdByteOffset + 4(totalSize) + 16(basic block offset) 的第 2 字节）。
+  const dfdOffset = ktx2.readUInt32LE(48)
+  const transferFunction = ktx2[dfdOffset + 4 + 14]
+  assert.notEqual(transferFunction, 2, 'clearcoatRoughnessTexture 不得标记为 sRGB (transferFunction=2)')
+})
+
+test('P1-10：植被对比双面板共享 KTX2 解码时关闭首个面板不提前终止 Worker，且网络失败自动逐出允许重试', async () => {
+  const ktx2Glb = patchGlbJson(doc => { doc.extensionsUsed = [BASISU_EXTENSION] })
+  const sha = createHash('sha256').update(ktx2Glb).digest('hex')
+  const renderer1 = { capabilities: { isWebGL2: true }, extensions: { has: () => false, get: () => null } }
+  const renderer2 = { capabilities: { isWebGL2: true }, extensions: { has: () => false, get: () => null } }
+
+  // 1) 验证 disposeRendererDecoders 在 activeUses > 0 时延迟释放，待在途解码结束后再销毁。
+  const assigned = []
+  const fakeLoader = { setKTX2Loader(loader) { assigned.push(loader) } }
+  const releaseLease = await configureGltfLoader(fakeLoader, new Set([BASISU_EXTENSION]), {
+    renderer: renderer1,
+    ktx2TranscoderPath: '/decoders/basis/',
+  })
+  let disposedCount = 0
+  assigned[0].dispose = () => { disposedCount++ }
+  disposeRendererDecoders(renderer1)
+  assert.equal(disposedCount, 0, '存在在途共享解码租约时不得提前销毁 KTX2 Worker 池')
+  releaseLease()
+  assert.equal(disposedCount, 1, '最后在途解码完成后必须立即释放已挂起销毁的 KTX2 Worker 池')
+
+  // 2) 瞬态失败后自动逐出缓存项，二次重试能够成功。
+  let attempt = 0
+  const cache = createPreviewModelCache({
+    fetchModel: async () => {
+      attempt++
+      if (attempt === 1) throw new Error('transient network drop')
+      return new Response(ktx2Glb, { status: 200 })
+    },
+    parseModel: async () => ({
+      scene: new Group(),
+      parser: { associations: new Map() },
+    }),
+  })
+  const model = { modelId: 1, versionId: 1, glbUrl: '/twin/api/terrain/assets/1', sha256: sha }
+  const first = cache(model, { renderer: renderer1 })
+  await assert.rejects(() => first.promise, /transient network drop/)
+  first.release()
+
+  const second = cache(model, { renderer: renderer2 })
+  const asset = await second.promise
+  assert.equal(asset.sha256, sha)
+  second.release()
+  assert.equal(attempt, 2)
+  disposeDracoDecoders()
+})
+
+test('P2-4：地形 GLB 路由支持 HEAD 与 If-None-Match 304 且不开启底层对象流', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-terrain-head-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const glb = minimalGlb()
+  const glbSha = createHash('sha256').update(glb).digest('hex')
+  const stateFile = join(dir, 'terrain.sqlite')
+  const seed = await openTerrainStore({ stateFile })
+  const model = await seed.createModel('HEAD 地形')
+  const slot = await seed.reserve(model.id, { fileName: 'head.glb', fileSize: glb.length, expectRevision: model.revision })
+  await seed.upload(slot.versionId, slot.uploadToken, [glb])
+  await seed.close()
+
+  let handler
+  const ctx = new Context()
+  ctx.provide('webServer', {
+    register(route) {
+      if (route.path === terrainApiPath && 'handler' in route) handler = route.handler
+      return () => {}
+    },
+  })
+  await ctx.plugin(terrainPlugin, { stateFile }).await()
+  const server = createServer((req, res) => void handler(req, res))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = 'http://127.0.0.1:' + server.address().port
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await ctx.fiber.dispose()
+  })
+
+  const headRes = await fetch(`${origin}${terrainApiPath}/assets/${slot.versionId}`, { method: 'HEAD' })
+  assert.equal(headRes.status, 200)
+  assert.equal(headRes.headers.get('etag'), `"${glbSha}"`)
+  assert.equal(headRes.headers.get('x-glb-source-sha256'), glbSha)
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0)
+
+  const head304 = await fetch(`${origin}${terrainApiPath}/assets/${slot.versionId}`, {
+    method: 'HEAD',
+    headers: { 'if-none-match': `"${glbSha}"` },
+  })
+  assert.equal(head304.status, 304)
+})
+
+test('P2-6：optimize-glb 严格模式拒绝 --geometry draco 与 --simplify 并正确透传 --ktx2-mode', async t => {
+  assert.throws(() => resolveStrictTranscodeOptions({
+    geometry: 'draco', textures: 'ktx2', ktx2Mode: 'uastc', textureSize: 4096, simplify: null,
+  }), /不支持 --geometry draco/)
+  assert.throws(() => resolveStrictTranscodeOptions({
+    geometry: 'meshopt', textures: 'ktx2', ktx2Mode: 'uastc', textureSize: 4096, simplify: 0.5,
+  }), /--simplify/)
+  const strict = resolveStrictTranscodeOptions({
+    geometry: 'meshopt', textures: 'ktx2', ktx2Mode: 'etc1s', textureSize: 2048, simplify: null,
+  })
+  assert.equal(strict.enableMeshopt, true)
+  assert.equal(strict.textureFormat, 'ktx2')
+  assert.equal(strict.ktx2Mode, 'etc1s')
+  assert.equal(strict.maxTextureSize, 2048)
+
+  // 进程级 CLI 回归：严格模式下传 --geometry draco 返回非零退出码。
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-cli-strict-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const sample = join(dir, 'sample.glb')
+  await writeFile(sample, minimalGlb())
+  const proc = spawnSync(process.execPath, [
+    'scripts/tools/optimize-glb.mjs', sample, '--out', join(dir, 'out.glb'), '--geometry', 'draco',
+  ], { encoding: 'utf8' })
+  assert.notEqual(proc.status, 0, '严格模式下 --geometry draco 必须返回非零退出码')
+  assert.match(proc.stderr, /draco/i)
 })

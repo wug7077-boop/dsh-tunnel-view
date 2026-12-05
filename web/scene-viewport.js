@@ -10,7 +10,31 @@ import { tagGltfPrimitiveIdentities, tagGltfMeshPaths, gltfPrimitiveOf } from '.
 export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalOutline, placementAt } from './formal-scene-selection.js'
 
-const upgradeableTextureSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap', 'alphaMap']
+const upgradeableTextureSlots = [
+  'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap', 'alphaMap',
+  'clearcoatMap', 'clearcoatRoughnessMap', 'clearcoatNormalMap',
+  'sheenColorMap', 'sheenRoughnessMap', 'transmissionMap', 'thicknessMap',
+  'specularIntensityMap', 'specularColorMap', 'iridescenceMap', 'iridescenceThicknessMap',
+  'anisotropyMap', 'lightMap', 'displacementMap', 'envMap',
+]
+const terrainUpgradeProbeDelaysMs = [1500, 3000, 5000, 8000, 12000, 15000]
+
+function materialTextureEntries(material) {
+  if (!material || typeof material !== 'object') return []
+  const seen = new Set()
+  const list = []
+  for (const slot of upgradeableTextureSlots) {
+    const val = material[slot]
+    if (val?.isTexture) {
+      seen.add(slot)
+      list.push([slot, val])
+    }
+  }
+  for (const [key, val] of Object.entries(material)) {
+    if (!seen.has(key) && val?.isTexture) list.push([key, val])
+  }
+  return list
+}
 
 function meshIdentityKey(mesh, fallbackIndex) {
   const prim = gltfPrimitiveOf(mesh.userData)
@@ -26,8 +50,9 @@ function meshIdentityKey(mesh, fallbackIndex) {
 /**
  * 原位热替换已挂载资产的材质贴图（用于 LOD0 512px 预览 → 全清优化版无缝升级）：
  * - 不移除场景树网格，不触碰地形弯曲着色器与植被空间索引，无闪烁；
- * - 若网格已被 SeedThree 替换为程序化地表材质（GroundTerrainMaterial），跳过覆盖；
- * - 将高清贴图所有权转移至目标材质，安全释放被替代的旧预览贴图与临时解析树。
+ * - 覆盖全部物理材质纹理槽位，并同步更新弯曲包装保留的原材质，避免卸载时高清贴图泄漏或旧贴图二次销毁；
+ * - 按 Texture 及其共享 Source 统一追踪所有权，绝不关闭仍被活动克隆贴图使用的 ImageBitmap/Source；
+ * - 若网格已被 SeedThree 替换为程序化地表材质（GroundTerrainMaterial），跳过覆盖。
  */
 export function upgradeAssetTextures(targetAsset, fullScene, release = disposeModel) {
   const targetMeshes = []
@@ -51,19 +76,27 @@ export function upgradeAssetTextures(targetAsset, fullScene, release = disposeMo
     const fullMesh = fullByKey.get(key) ?? fullMeshes[index]
     if (!fullMesh) return
     const targetMats = Array.isArray(targetMesh.material) ? targetMesh.material : [targetMesh.material]
+    const origMatsRaw = targetMesh.userData?.wrappedOriginalMaterials
+    const origMats = origMatsRaw ? (Array.isArray(origMatsRaw) ? origMatsRaw : [origMatsRaw]) : []
     const fullMats = Array.isArray(fullMesh.material) ? fullMesh.material : [fullMesh.material]
     let meshTouched = false
     for (let i = 0; i < Math.min(targetMats.length, fullMats.length); i++) {
       const targetMat = targetMats[i]
+      const origMat = origMats[i]
       const fullMat = fullMats[i]
       if (!targetMat || !fullMat || targetMat.name === 'GroundTerrainMaterial') continue
       let matTouched = false
-      for (const slot of upgradeableTextureSlots) {
-        const nextTex = fullMat[slot]
+      for (const [slot, nextTex] of materialTextureEntries(fullMat)) {
         if (!nextTex || nextTex === targetMat[slot]) continue
         const prevTex = targetMat[slot]
         if (prevTex) retiredTextures.add(prevTex)
         targetMat[slot] = nextTex
+        // 同步更新弯曲材质背后的原始材质，确保 terrain.detach() 恢复原材质后仍指向高清贴图而非已销毁的预览贴图。
+        if (origMat && origMat !== targetMat && origMat.name !== 'GroundTerrainMaterial') {
+          if (origMat[slot]) retiredTextures.add(origMat[slot])
+          origMat[slot] = nextTex
+          origMat.needsUpdate = true
+        }
         transferredTextures.add(nextTex)
         upgradedTextures++
         matTouched = true
@@ -76,34 +109,54 @@ export function upgradeAssetTextures(targetAsset, fullScene, release = disposeMo
     if (meshTouched) upgradedMeshes++
   })
 
-  // 全部匹配完成后再解除临时材质对已转交高清贴图的引用，兼容多网格共享材质且避免 release(fullScene) 误释放。
+  // 收集目标资产上所有仍在使用中的 Texture 及共享 Source（含弯曲包装持有的原材质）。
+  const activeTextures = new Set()
+  const activeSources = new Set()
+  const collectActiveMat = mat => {
+    if (!mat) return
+    for (const [, tex] of materialTextureEntries(mat)) {
+      activeTextures.add(tex)
+      if (tex.source) activeSources.add(tex.source)
+    }
+  }
+  for (const mesh of targetMeshes) {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const mat of mats) collectActiveMat(mat)
+    const origRaw = mesh.userData?.wrappedOriginalMaterials
+    if (origRaw) {
+      for (const mat of (Array.isArray(origRaw) ? origRaw : [origRaw])) collectActiveMat(mat)
+    }
+  }
+
+  // 解除临时树材质对已转交 Texture 或共享活动 Source 的克隆 Texture 的引用，防止 release(fullScene) 误关闭活体 Source。
+  const sharedSourceAliasesToDispose = new Set()
   for (const fullMesh of fullMeshes) {
     const fullMats = Array.isArray(fullMesh.material) ? fullMesh.material : [fullMesh.material]
     for (const fullMat of fullMats) {
       if (!fullMat) continue
-      for (const slot of upgradeableTextureSlots) {
-        if (fullMat[slot] && transferredTextures.has(fullMat[slot])) {
+      for (const [slot, tex] of materialTextureEntries(fullMat)) {
+        if (transferredTextures.has(tex) || activeTextures.has(tex)) {
+          fullMat[slot] = null
+        } else if (tex.source && activeSources.has(tex.source)) {
+          // 克隆 Texture 共享活动 Source：仅释放该克隆 Texture 壳体，绝不调用 source.data.close()。
+          sharedSourceAliasesToDispose.add(tex)
           fullMat[slot] = null
         }
       }
     }
   }
+  for (const aliasTex of sharedSourceAliasesToDispose) aliasTex.dispose?.()
 
-  // 仅释放不再被目标资产任何材质引用的旧预览贴图（兼容多网格共享贴图）。
-  const activeTextures = new Set()
-  for (const mesh of targetMeshes) {
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const mat of mats) {
-      if (!mat) continue
-      for (const slot of upgradeableTextureSlots) {
-        if (mat[slot]) activeTextures.add(mat[slot])
-      }
-    }
-  }
+  // 仅释放不再被目标资产任何材质引用的旧预览贴图；且仅在 Source 无活动引用时关闭图像位图。
+  const sourcesToClose = new Set()
   for (const tex of retiredTextures) {
-    if (!activeTextures.has(tex)) tex.dispose?.()
+    if (activeTextures.has(tex)) continue
+    if (tex.source && !activeSources.has(tex.source)) sourcesToClose.add(tex.source)
+    tex.dispose?.()
   }
-  release(fullScene)
+  for (const source of sourcesToClose) source.data?.close?.()
+
+  release(fullScene, { protectedTextures: activeTextures, protectedSources: activeSources })
   return { upgradedMeshes, upgradedTextures }
 }
 
@@ -330,15 +383,58 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       canvas.dataset.terrainUpgradeState = 'preview'
       void (async () => {
         try {
-          if (!previewInfo.fullReady) await waitAbortable(2000, core.signal)
+          let targetVariant = previewInfo.fullStatus === 'passthrough' ? 'original' : 'optimized'
+          if (!previewInfo.fullReady && targetVariant === 'optimized') {
+            if (run.probeAssetVariant) {
+              // 轻量 HEAD 轮询（可中止、限时退避），避免服务端尚在 KTX2 转码时盲目下载数百 MB 未压缩原件。
+              let readyStatus = 'pending'
+              for (const delayMs of terrainUpgradeProbeDelaysMs) {
+                await waitAbortable(delayMs, core.signal)
+                if (core.signal.aborted) return
+                const probe = await run.probeAssetVariant(key, core.signal, { variant: 'optimized' })
+                if (core.signal.aborted) return
+                if (probe.status === 'optimized') { readyStatus = 'optimized'; break }
+                if (probe.status === 'passthrough') { readyStatus = 'passthrough'; break }
+                if (probe.status === 'mismatch') return
+                if (probe.status === 'unknown') { readyStatus = 'optimized'; break }
+              }
+              if (readyStatus === 'pending') return
+              if (readyStatus === 'passthrough') targetVariant = 'original'
+            } else {
+              await waitAbortable(2000, core.signal)
+              if (core.signal.aborted) return
+            }
+          }
           if (core.signal.aborted) return
           canvas.dataset.terrainUpgradeState = 'upgrading'
-          const res = await run.assetBufferMeta(key, core.signal, { variant: 'optimized' })
+          const res = await run.assetBufferMeta(key, core.signal, { variant: targetVariant, retain: false })
           if (core.signal.aborted) return
-          const fullScene = await parseGlb(res.buffer, core.signal, gltf => {
-            if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
-            tagGltfMeshPaths(gltf)
-          }, { renderer: core.renderer })
+          // 服务端仍为 pending 原件兜底时不得标记 full，保留 preview 状态避免误锁死。
+          if (res.variant === 'pending') {
+            canvas.dataset.terrainUpgradeState = 'preview'
+            return
+          }
+          let fullScene
+          try {
+            fullScene = await parseGlb(res.buffer, core.signal, gltf => {
+              if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
+              tagGltfMeshPaths(gltf)
+            }, { renderer: core.renderer })
+          } catch (parseError) {
+            if (core.signal.aborted) return
+            if (res.variant === 'optimized') {
+              // 派生 GLB 解析异常时逐出该缓存项并安全回退原件。
+              await run.invalidateAsset?.(key, 'optimized')
+              const orig = await run.assetBufferMeta(key, core.signal, { variant: 'original', retain: false })
+              if (core.signal.aborted) return
+              fullScene = await parseGlb(orig.buffer, core.signal, gltf => {
+                if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
+                tagGltfMeshPaths(gltf)
+              }, { renderer: core.renderer })
+            } else {
+              throw parseError
+            }
+          }
           if (core.signal.aborted) {
             disposeModel(fullScene)
             return
@@ -426,21 +522,37 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       if (prefetchKeys.length) void run.prefetchAssets(prefetchKeys)
     }
     const report = await loadFormalModels(model, run.geometries, async (key, current) => {
-      let bytes
+      let res
       if (terrainAssetKeys.has(key) && run.assetBufferMeta) {
-        const res = await run.assetBufferMeta(key, current, { variant: 'preview' })
-        bytes = res.buffer
+        res = await run.assetBufferMeta(key, current, { variant: 'preview' })
         if (res.variant === 'preview') {
-          previewUpgrades.set(key, { fullReady: res.fullReady !== false })
+          previewUpgrades.set(key, {
+            fullReady: res.fullReady !== false,
+            fullStatus: res.fullStatus ?? (res.fullReady !== false ? 'optimized' : 'pending'),
+          })
         }
+      } else if (run.assetBufferMeta) {
+        res = await run.assetBufferMeta(key, current, { variant: 'optimized' })
       } else {
-        bytes = await run.assetBuffer(key, current)
+        res = { buffer: await run.assetBuffer(key, current), variant: 'original' }
       }
-      return parseGlb(bytes, phaseSignal(), gltf => {
+      const parseWithTags = bytes => parseGlb(bytes, phaseSignal(), gltf => {
         if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
         tagGltfMeshPaths(gltf)
         run.onGltfParsed?.(gltf)
       }, { renderer: core.renderer })
+      try {
+        return await parseWithTags(res.buffer)
+      } catch (error) {
+        if (current.aborted || !run.assetBufferMeta || (res.variant !== 'optimized' && res.variant !== 'preview')) {
+          throw error
+        }
+        // 派生资产解析失败时逐出对应缓存并自动回退原件，避免正式大屏缺模。
+        previewUpgrades.delete(key)
+        await run.invalidateAsset?.(key, res.variant)
+        const original = await run.assetBufferMeta(key, current, { variant: 'original' })
+        return parseWithTags(original.buffer)
+      }
     }, signal, disposeModel, (asset, current, terrainMeshes) =>
       attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain, modelExtension?.placementIds)
     forest?.finishLoadingModels()

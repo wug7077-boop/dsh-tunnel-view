@@ -8,16 +8,21 @@ varying float vFormalShadowViewDepth;
 
 const vertexBody = /* glsl */ `
 #include <project_vertex>
-vec4 formalShadowLocal = vec4( transformed, 1.0 );
-#ifdef USE_BATCHING
-  formalShadowLocal = batchingMatrix * formalShadowLocal;
+#ifdef CUSTOM_WORLD_POSITION
+  vFormalShadowWorldPos = ( CUSTOM_WORLD_POSITION ).xyz;
+  vFormalShadowViewDepth = -( viewMatrix * vec4( vFormalShadowWorldPos, 1.0 ) ).z;
+#else
+  vec4 formalShadowLocal = vec4( transformed, 1.0 );
+  #ifdef USE_BATCHING
+    formalShadowLocal = batchingMatrix * formalShadowLocal;
+  #endif
+  #ifdef USE_INSTANCING
+    formalShadowLocal = instanceMatrix * formalShadowLocal;
+  #endif
+  vFormalShadowWorldPos = ( modelMatrix * formalShadowLocal ).xyz;
+  vFormalShadowViewDepth = -mvPosition.z;
 #endif
-#ifdef USE_INSTANCING
-  formalShadowLocal = instanceMatrix * formalShadowLocal;
-#endif
-vFormalShadowWorldPos = ( modelMatrix * formalShadowLocal ).xyz;
 vFormalShadowWorldNormal = inverseTransformDirection( transformedNormal, viewMatrix );
-vFormalShadowViewDepth = -mvPosition.z;
 `
 
 const fragmentPars = /* glsl */ `

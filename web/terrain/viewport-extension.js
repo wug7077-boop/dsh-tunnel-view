@@ -146,6 +146,7 @@ export function createTerrainViewportExtension({ bend: input, meshPattern } = {}
   function detach() {
     for (const [mesh, material] of originalMaterials) {
       mesh.material = material
+      delete mesh.userData.wrappedOriginalMaterials
       const previousHook = originalDepthHooks.get(mesh)
       if (previousHook === undefined) delete mesh.userData.shadowDepthHook
       else mesh.userData.shadowDepthHook = previousHook
@@ -171,6 +172,7 @@ export function createTerrainViewportExtension({ bend: input, meshPattern } = {}
     root.traverse(mesh => {
       if (!mesh.isMesh || !matchesTerrain(mesh, meshPattern)) return
       originalMaterials.set(mesh, mesh.material)
+      mesh.userData.wrappedOriginalMaterials = mesh.material
       originalDepthHooks.set(mesh, mesh.userData.shadowDepthHook)
       mesh.userData.shadowDepthHook = depthHook
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(terrainMaterial) : terrainMaterial(mesh.material)
