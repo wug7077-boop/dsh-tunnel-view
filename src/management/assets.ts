@@ -101,12 +101,14 @@ export async function sendAsset(
     throw error
   })
   const requestedVariant: GlbRequestedVariant = options.requestedVariant ?? (options.wantOptimized ? 'optimized' : 'original')
+  const metadataOnly = req.method === 'HEAD'
   if (options.delivery && requestedVariant !== 'original') {
     const resolved = await options.delivery.resolveForDelivery({
       sha256: resource.sha256,
       size: resource.fileSize,
       openOriginal,
       requestedVariant,
+      metadataOnly,
     })
     await sendPrivateFile(req, res, resolved.stream, {
       type: 'model/gltf-binary',
@@ -116,8 +118,13 @@ export async function sendAsset(
     })
     return
   }
-  const file = await openOriginal()
-  await sendPrivateFile(req, res, file, { type: 'model/gltf-binary', size: resource.fileSize, sha256: resource.sha256 })
+  const file = metadataOnly ? null : await openOriginal()
+  await sendPrivateFile(req, res, file, {
+    type: 'model/gltf-binary',
+    size: resource.fileSize,
+    sha256: resource.sha256,
+    headers: { 'x-glb-variant': 'original', 'x-glb-source-sha256': resource.sha256.toLowerCase() },
+  })
 }
 
 export function confirm(resource: Resource) {

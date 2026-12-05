@@ -267,6 +267,24 @@ export async function apply(ctx: Context, config: Config = {}) {
           headers: resolved.headers,
         }, stopping.signal)
       },
+      HEAD: async (req, param, url, res) => {
+        const info = await store.assetInfo(positiveId(param))
+        const variantParam = url.searchParams.get('variant')
+        const requestedVariant = variantParam === 'preview' ? 'preview' : variantParam === 'optimized' ? 'optimized' : 'original'
+        const resolved = await delivery.resolveForDelivery({
+          sha256: info.sha256,
+          size: info.size,
+          openOriginal: info.open,
+          requestedVariant,
+          metadataOnly: true,
+        })
+        await sendPrivateFile(req, res, null, {
+          type: 'model/gltf-binary',
+          size: resolved.size,
+          sha256: resolved.sha256,
+          headers: resolved.headers,
+        }, stopping.signal)
+      },
     }],
     [/^\/instances$/, { POST: async req => store.createInstance(await readInput(req)) }],
     [/^\/instances\/([^/]+)\/copy$/, { POST: async (req, id) => store.createInstance(await readInput(req), id) }],
@@ -314,7 +332,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     res.setHeader('cache-control', 'no-store')
     try {
       const method = req.method ?? 'GET'
-      if (method !== 'GET') allowOrigin(req)
+      if (method !== 'GET' && method !== 'HEAD') allowOrigin(req)
       const url = new URL(req.url ?? '/', 'http://localhost')
       const path = url.pathname.replace(/\/$/, '')
       if (path === terrainApiPath || path.startsWith(terrainApiPath + '/')) {
