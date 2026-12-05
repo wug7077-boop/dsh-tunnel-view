@@ -186,6 +186,8 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 正式大屏的工程主体取自资产服务。旧 `catalogFile` 可省略 `terrainRules`，已有数组仅供目录兼容。旧目录中地形网格引用指向的模型会从历史资产和空间摆放两处过滤，资产库继续保留原始记录。显式绑定空间时，工程主体仅取所选空间的摆放。
 
+历史资产（`legacyAssets`）在首次初始化时入库，之后不随 `catalogFile` 更新。每条的 `tagId` 取旧运行时为该模型解析定位所用的最具体标签，即离根最远的那个，`position`、`rotation` 取该标签的参考点。模型同时直接挂在容器引用的祖先标签下时，用 `legacySpacePath` 记自根到直接父级的旧空间链；沿用原场景范围的容器按标签或这条链判定归属。同一模型挂在多级标签下时只取父标签的位置，会让各实例落在同一点。
+
 地形贡献者按容器解析已绑定的地形实例。有效绑定在槽位的 `geometries` 中追加一项 `assetSource: 'terrain'`，其中包含版本、文件摘要、位姿及可选的 `meshPattern`。地形通过 `assets[assetKey]` 下载，地址为 `/twin/api/terrain/assets/:versionId`。槽位同时提供 `terrain` 弯曲参数和 `terrainModuleUrl`。布局的 `terrainState` 记录插件在线态及生效容器的绑定修订、版本号、文件摘要和弯曲参数。大屏收到 `tunnel-terrain` 广播或恢复可见时核对该摘要，变化后重新装配当前布局。
 
 工程模型和地形 GLB 的下载响应采用 `private, no-cache` 和内容 SHA-256 ETag。浏览器再次访问时，经鉴权且摘要匹配即可返回 304。渲染模块按脚本内容重新验证。

@@ -28,32 +28,14 @@ export function matchedPlacementManifest(spec, legacyMembers) {
   const remainingKeys = new Set(remaining.map((r) => r.assetKey))
   const removedKeys = [...new Set(removed.map((r) => r.assetKey))]
   const paths = (keys) => keys.map((key) => spec.assets[key].url).sort()
-  const bridgeReplay = []
   if (legacyMembers) {
     const rows = new Map(legacyMembers.map(([key, position]) => [key, position]))
     if (legacyMembers.length !== 3669 || rows.size !== 3669)
       throw Error('Expected the actual 3669-member legacy snapshot')
-    for (const [modelId, tagId, x] of [
-      [9770, 14260, -30.125],
-      [9773, 14261, 30.125],
-    ]) {
-      const from = remaining.filter((r) => r.modelId === modelId)
-      const to = rows.get(modelId + ':' + tagId)
-      if (
-        from.length !== 1 ||
-        from[0].tagId !== 14259 ||
-        JSON.stringify(from[0].position) !== '[0,105,120]' ||
-        JSON.stringify(to) !== JSON.stringify([x, 105, 320])
-      )
-        throw Error('Unexpected bridge identity or position')
-      const change = { modelId, versionId: from[0].versionId, tagId, position: to }
-      bridgeReplay.push(change)
-      remaining[remaining.indexOf(from[0])] = { ...from[0], tagId, position: to }
-    }
     for (const item of remaining) {
       const key = item.modelId + ':' + (item.tagId ?? item.modelId)
       if (!rows.has(key) || JSON.stringify(rows.get(key)) !== JSON.stringify(item.position))
-        throw Error('Legacy position differs after bridge replay: ' + item.modelId)
+        throw Error('Legacy position differs: ' + item.modelId)
       rows.delete(key)
     }
   }
@@ -63,7 +45,6 @@ export function matchedPlacementManifest(spec, legacyMembers) {
     expectedRemaining: remaining.length,
     before: hash(original),
     after: hash(remaining),
-    bridgeReplay,
     sharedPaths: paths(removedKeys.filter((k) => remainingKeys.has(k))),
     exclusivePaths: paths(removedKeys.filter((k) => !remainingKeys.has(k))),
   }

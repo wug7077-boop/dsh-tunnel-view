@@ -103,18 +103,6 @@ export async function installCamera(ctx, site, camera) {
               const excluded = new Set(filter.placementIds)
               const removed = slot.geometries.filter((r) => excluded.has(r.placementId))
               const remaining = slot.geometries.filter((r) => !excluded.has(r.placementId))
-              for (const replacement of filter.bridgeReplay ?? []) {
-                const row = remaining.find(
-                  (r) => r.modelId === replacement.modelId && r.versionId === replacement.versionId,
-                )
-                if (!row || row.tagId !== 14259 || JSON.stringify(row.position) !== '[0,105,120]')
-                  throw Error('Unexpected bridge before replay')
-                remaining[remaining.indexOf(row)] = {
-                  ...row,
-                  tagId: replacement.tagId,
-                  position: replacement.position,
-                }
-              }
               const after = await digest(remaining)
               if (
                 excluded.size !== filter.placementIds.length ||
@@ -144,7 +132,6 @@ export async function installCamera(ctx, site, camera) {
                   assetKey,
                 })),
                 exclusivePaths,
-                bridgeReplay: filter.bridgeReplay ?? [],
                 sharedPaths: removedKeys.filter((k) => used.has(k)).map((k) => data.assets[k].url),
               }
               slot.geometries = remaining
