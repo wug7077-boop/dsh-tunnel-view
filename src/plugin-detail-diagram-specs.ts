@@ -222,18 +222,17 @@ const architectures: Record<string, () => string> = {
       title: '页面与查询接口',
       idPrefix: 'api',
       nodes: [
-        { id: 'query', name: '线路查询页', subtitle: '/twin/line-query', description: '展示线路列表、桩号与区段详情。', source: 'web/line-query.js#showDetail' },
-        { id: 'segment', name: '区段布局页', subtitle: '/twin/segment-layout', description: '按缩放区间展示区段布局。', source: 'web/segment-layout.js#renderRows' },
-        { id: 'mileage-page', name: '标定页', subtitle: '/twin/mileage-calibration', description: '维护里程标定轴。', source: 'web/mileage-calibration.js#showCalibration' },
-        { id: 'diagnostics-page', name: '诊断页', subtitle: '/twin/line-diagnostics', description: '查看线路与桩号诊断。', source: 'web/line-diagnostics.js#showDiagnostics' },
+        { id: 'overview', name: '单体总览页', subtitle: '/twin/monomer-overview', description: '按工程单体浏览下属线路、百米分区与 10m 子段，联动大屏实时聚焦。', source: 'web/monomer-overview.js#showLineOverview' },
+        { id: 'blocks', name: '百米分区聚合', subtitle: 'groupSegmentsIntoBlocks', description: '按固定 100 m 切分大段（末节按剩余长度）并提取纯工程段编码。', source: 'web/monomer-blocks.js#groupSegmentsIntoBlocks' },
+        { id: 'mileage-page', name: '标定与校核页', subtitle: '/twin/mileage-calibration', description: '按单体与线路维护里程标定规则、零落库试算并排查全线诊断。', source: 'web/mileage-calibration.js#showCalibration' },
         { id: 'paths', name: '查询接口', subtitle: '/twin/api/lines', description: '线路、线性区间、桩号、区段、标定、参考点与弯曲配置七类只读接口。', source: 'src/linear-span-query.ts#queryPaths' },
       ],
     },
   ], [
     ['apply', 'shell'], ['shell', 'snapshot'], ['apply', 'legacy'], ['snapshot', 'spans'],
     ['spans', 'mileage'], ['mileage', 'diagnostics'], ['spans', 'chainage'],
-    ['chainage', 'query'], ['mileage', 'segment'], ['diagnostics', 'mileage-page'],
-    ['diagnostics', 'diagnostics-page'], ['chainage', 'paths', true],
+    ['chainage', 'overview'], ['mileage', 'blocks'], ['blocks', 'overview'],
+    ['diagnostics', 'mileage-page'], ['chainage', 'paths', true],
   ]),
 
   'legacy-bundle': () => layout([

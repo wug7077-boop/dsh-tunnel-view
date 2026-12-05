@@ -88,7 +88,7 @@ async function boardBrowser(read, metadata, options = {}) {
       reads++
       return Response.json(await read())
     },
-    formalSpaceChannel: 'spaces', connectViewportClient() {}, setInterval, clearInterval,
+    formalSpaceChannel: 'spaces', formalFocusChannel: 'focus', URLSearchParams, connectViewportClient() {}, setInterval, clearInterval,
     viewportInteractionPath: '/twin/api/viewport-interaction', ...interactionRules,
     createBufferLoader: () => ({ clear() {} }),
     createSceneContainerInstance(host, spec) {
@@ -99,6 +99,9 @@ async function boardBrowser(read, metadata, options = {}) {
         canvas: host.querySelector('canvas'), camera: spec.baseline.camera?.position ?? [0, 0, 0],
         currentCamera() { return structuredClone(this.camera) },
         setCamera(pose) { this.camera = structuredClone(pose) },
+        canSelect(ids) { return options.canSelect ? options.canSelect(spec, ids) : true },
+        async applySelection(action, ids) { return options.onSelection ? options.onSelection(spec, action, ids) : { status: 'applied', placementIds: ids, drawnPlacementIds: ids } },
+        interruptInteraction() {},
         async mount() { await options.onMount?.(spec); return { failures: [] } },
         dispose() { this.disposed = true; this.buffer.disposed = true } }
       instances.push(viewport)
@@ -455,4 +458,64 @@ test('设备扩展受控回退保留镜头，换绑容器和发布新默认镜�
   notify(browser, 'devices')
   await browser.settle(4)
   assert.deepEqual(Array.from(browser.instances.at(-1).camera), [7, 8, 9])
+})
+
+test('大屏监听实时聚焦通道，响应在线探活以及单体/工程段/百米区段聚焦回执', async t => {
+  const focused = []
+  const browser = await boardBrowser(() => twoSlots(1, []), [], {
+    fetch: async path => {
+      if (path === '/twin/api/engineering-objects/tunnel/2/placements') {
+        return Response.json({ code: 0, data: [{ ref: { kind: 'placement', id: 101 } }] })
+      }
+      if (path === '/twin/api/engineering-objects/segment/86001/placements') {
+        return Response.json({ code: 0, data: [{ ref: { kind: 'placement', id: 201 } }] })
+      }
+      if (path === '/twin/api/engineering-objects/segment/86002/placements') {
+        return Response.json({ code: 0, data: [{ ref: { kind: 'placement', id: 202 } }] })
+      }
+      return Response.json({ code: 404, data: null, message: 'not found' }, { status: 404 })
+    },
+    onSelection(spec, action, ids) {
+      focused.push({ slot: spec.baseline.slot.id, action, ids: Array.from(ids) })
+      return { status: 'applied', placementIds: ids, drawnPlacementIds: ids }
+    },
+  })
+  t.after(() => browser.window.dispatchEvent(new Event('pagehide')))
+  await browser.settle(1)
+  assert.ok(browser.channels.has('focus'))
+
+  const sender = new BroadcastChannel('focus')
+  t.after(() => sender.close())
+  const replies = []
+  const waitReply = type => new Promise(resolve => {
+    const onMessage = event => {
+      if (event.data?.type !== type) return
+      sender.removeEventListener('message', onMessage)
+      replies.push(event.data)
+      resolve(event.data)
+    }
+    sender.addEventListener('message', onMessage)
+  })
+
+  const pongPromise = waitReply('pong')
+  sender.postMessage({ type: 'ping', requestId: 'ping-1' })
+  const pong = await pongPromise
+  assert.equal(pong.layoutId, 'layout-overview')
+  assert.equal(pong.ready, true)
+
+  const tunnelPromise = waitReply('focus-receipt')
+  sender.postMessage({ type: 'focus-request', requestId: 'req-1', targetBoard: 'all', object: { kind: 'tunnel', id: 2 } })
+  const tunnelReceipt = await tunnelPromise
+  assert.equal(tunnelReceipt.status, 'applied')
+  assert.equal(tunnelReceipt.placementCount, 1)
+
+  const rangePromise = waitReply('focus-receipt')
+  sender.postMessage({ type: 'focus-request', requestId: 'req-2', targetBoard: 'all', segmentIds: [86001, 86002] })
+  const rangeReceipt = await rangePromise
+  assert.equal(rangeReceipt.status, 'applied')
+  assert.equal(rangeReceipt.placementCount, 2)
+  assert.deepEqual(focused, [
+    { slot: 's0', action: 'focus', ids: [101] },
+    { slot: 's0', action: 'focus', ids: [201, 202] },
+  ])
 })

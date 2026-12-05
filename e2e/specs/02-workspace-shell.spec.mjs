@@ -7,8 +7,7 @@ import { line } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 
 const menu = [
-  ['线路工程', [['线路与桩号查询', '/twin/line-query'], ['段布局查看', '/twin/segment-layout'],
-    ['里程标定查看', '/twin/mileage-calibration'], ['线路诊断', '/twin/line-diagnostics']]],
+  ['孪生单体', [['单体总览', '/twin/monomer-overview'], ['里程标定与校核', '/twin/mileage-calibration']]],
   ['场景运维', [['场景验证', '/twin/scene-verification'],
     ['场景容器', '/twin/scene-containers']]],
   ['资源管理', [['元模型管理', '/twin/meta-models'], ['模型管理', '/twin/models'], ['空间与对象', '/twin/tags'],
@@ -16,14 +15,14 @@ const menu = [
   ['系统管理', [['插件管理', '/twin/plugins'], ['数据字典', '/twin/dictionaries']]],
   ['可视化大屏', [['场景大屏', '/twin/scene-stage'], ['全线大屏', '/twin/scene-overview'], ['作业三屏', '/twin/scene-triple']]],
 ]
-const adminPages = ['/twin/line-query',
+const adminPages = ['/twin/monomer-overview', '/twin/mileage-calibration',
   '/twin/scene-containers', '/twin/meta-models', '/twin/assembly-management', '/twin/plugins', '/twin/dictionaries']
 const boards = ['/twin/scene-overview', '/twin/scene-triple']
 const items = () => menu.flatMap(([, links]) => links)
 const leaf = path => path.split('/').pop()
 
-// 线路域页面把选中的线路透传进线路域菜单链接，其它菜单保持无参数。
-const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
+// 孪生单体域页面把选中的线路透传进同组菜单链接，其它菜单保持无参数。
+const linePages = new Set(['/twin/monomer-overview', '/twin/mileage-calibration'])
 const expectedHref = (base, path, href) => {
   if (!linePages.has(path)) return href
   const url = new URL(href, base)

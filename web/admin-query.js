@@ -1,4 +1,5 @@
 export const formalSpaceChannel = 'tunnel-formal-space-bindings'
+export const formalFocusChannel = 'tunnel-formal-focus'
 
 const statusLabels = {
   ready: '可查桩号',
@@ -55,7 +56,7 @@ export async function loadLineSelect(select, onChange, { preferReady = false } =
   select.value = String(selected.lineTagId)
   select.disabled = false
 
-  const linePages = new Set(['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics'])
+  const linePages = new Set(['/twin/monomer-overview', '/twin/mileage-calibration'])
   const syncLine = () => {
     history.replaceState(history.state, '', lineHref(location.href, select.value))
     for (const link of document.querySelectorAll('.admin-menu-link')) {

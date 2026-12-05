@@ -112,17 +112,20 @@ try {
     const original = await reference.locator('#nav a').evaluateAll(links => links.map(link => link.hash.slice(1)))
     assert.ok(!destinations.includes('/twin/environment-presets'))
     assert.ok(!destinations.includes('/twin/image-adjustments'))
-    const migrated = { '/twin/admin': '/twin/line-query', '/twin/mesh-manager': '/twin/models#/mesh-manager' }
+    const migrated = {
+      '/twin/admin': '/twin/monomer-overview',
+      '/twin/line-query': '/twin/monomer-overview',
+      '/twin/segment-layout': '/twin/monomer-overview',
+      '/twin/line-diagnostics': '/twin/mileage-calibration',
+      '/twin/mesh-manager': '/twin/models#/mesh-manager',
+    }
     const retired = new Set(['/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/vegetation-config?source=mesh'])
     for (const path of original.filter(path => !retired.has(path))) assert.ok(destinations.includes(migrated[path] ?? path), path)
-    await page.locator('#line').selectOption('6035')
-    await page.locator('#chainage').fill('K8+005')
-    await page.locator('#search').click()
-    await page.locator('#hits button').first().click()
-    await page.locator('#detail:not([hidden])').waitFor()
-    assert.ok(await page.locator('#hits-diagram .selected').isVisible())
-    await reference.screenshot({ path: join(directory, '线路查询-原型.png') })
-    await page.screenshot({ path: join(directory, '线路查询-实际.png') })
+    await page.locator('#overview-search-input').fill('K8+005')
+    await page.locator('#overview-search-submit').click()
+    await page.locator('#segment-name').waitFor()
+    await reference.screenshot({ path: join(directory, '单体总览-原型.png') })
+    await page.screenshot({ path: join(directory, '单体总览-实际.png') })
     for (const [title, path] of [['场景大屏', 'scene-stage'], ['全线大屏', 'scene-overview'], ['作业三屏', 'scene-triple']]) {
       const source = page.url()
       const pending = page.waitForEvent('popup')
@@ -133,9 +136,8 @@ try {
       await display.close()
     }
     for (const [path, ready] of [
-      ['segment-layout', '#layout-line:not([disabled])'],
+      ['monomer-overview', '#segment-ledger-body tr'],
       ['mileage-calibration', '#calibration-line:not([disabled])'],
-      ['line-diagnostics', '#diagnostic-line:not([disabled])'],
       ['scene-verification', '#scene-run:not([disabled])'],
       ['plugins?plugin=environment&tab=config', '#env-detail:not([hidden])'],
       ['scene-containers', '#container-list button[aria-pressed="true"]'],

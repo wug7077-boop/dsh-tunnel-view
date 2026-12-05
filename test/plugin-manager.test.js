@@ -189,7 +189,7 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   assert.deepEqual(next.config, config)
   for (const id of ['assets', 'formal-scene']) assert.equal(row(restored, id).status, 'running')
   assert.match(restored.menu, /href="\/twin\/scene-containers"/)
-  assert.match(await (await request('/twin/line-query')).text(), /href="\/twin\/models"/)
+  assert.match(await (await request('/twin/monomer-overview')).text(), /href="\/twin\/models"/)
   assert.equal((await request('/twin/models')).status, 200)
   assert.equal((await request('/twin/scene-containers')).status, 200)
 
@@ -199,6 +199,7 @@ test('停用组合内的资产会卸载页面并让正式场景等待依赖，�
   assert.equal(row(combinationStopped, 'assets').status, 'unassembled')
   assert.equal(row(combinationStopped, 'core').status, 'disabled')
   assert.equal((await request('/twin/plugins')).status, 200)
+  assert.equal((await request('/twin/monomer-overview')).status, 404)
   assert.equal((await request('/twin/line-query')).status, 404)
   const { data: combinationRestored } = await change('core', 'enable')
   for (const id of ['core', 'assets', 'formal-scene']) assert.equal(row(combinationRestored, id).status, 'running')

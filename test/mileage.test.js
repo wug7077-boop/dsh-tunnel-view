@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { runInThisContext } from 'node:vm'
 import { parseChainageExpression } from '../dist/chainage.js'
-import { interval, lineHref, loadLineSelect, query, station } from '../web/admin-query.js'
+import { formalFocusChannel, interval, lineHref, loadLineSelect, query, station } from '../web/admin-query.js'
+import { buildMonomerCatalog, extractSegmentCode, groupSegmentsIntoBlocks } from '../web/monomer-blocks.js'
 import {
   buildMileageDiagnostics,
   deriveSegmentMileage,
@@ -159,6 +160,7 @@ function node() {
     setAttribute(name, value) { this[name] = String(value) },
     hasAttribute(name) { return Boolean(this[name]) },
     toggleAttribute(name, force) { this[name] = force ?? !this[name] },
+    querySelector: () => null,
     querySelectorAll: () => [],
     addEventListener(type, handler) { listeners.set(type, [...listeners.get(type) ?? [], handler]) },
     async fire(type, event = {}) {
@@ -178,6 +180,8 @@ test('标定页改动后未试算时提示先试算，高危改动加重提示�
   t.mock.method(globalThis, 'fetch', async (url, { method = 'GET', body } = {}) => {
     const path = new URL(url, 'http://localhost').pathname
     if (path.endsWith('/lines')) return reply([{ lineTagId: 9, name: '测试线', status: 'ready' }])
+    if (path.endsWith('/linear-spans')) return reply({ ok: true, spans: [], order: [], lengths: {}, conflicts: [], diagnostics: [] })
+    if (path.endsWith('/engineering-objects')) return reply([])
     if (path.endsWith('/preview')) return reply({ currentSummary: { status: 'ready' }, draftSummary: { status: 'ready' }, sampleSpans: [],
       diagnosticChanges: { added: [], addedTotal: 0, removed: [], removedTotal: 0 } })
     if (method === 'PUT') puts.push(JSON.parse(body))
@@ -195,15 +199,18 @@ test('标定页改动后未试算时提示先试算，高危改动加重提示�
   const names = ['location', 'history', 'document', 'window', 'confirm', 'Option']
   const previous = names.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
   Object.assign(globalThis, {
-    location: { origin: 'http://localhost', href: 'http://localhost/twin/mileage-calibration?lineTagId=9' },
+    location: { origin: 'http://localhost', href: 'http://localhost/twin/mileage-calibration?lineTagId=9', search: '?lineTagId=9' },
     history: { state: null, replaceState() {} }, window: node(), confirm: () => { confirms++; return true },
-    document: { getElementById: byId, createElement: node, querySelector: () => node(), querySelectorAll: () => [] },
+    document: { getElementById: byId, createElement: node, querySelector: () => null, querySelectorAll: () => [] },
     Option: class { constructor(text, value) { this.textContent = text; this.value = value; this.dataset = {} } },
   })
   t.after(() => { for (const [key, descriptor] of previous) descriptor ? Object.defineProperty(globalThis, key, descriptor) : delete globalThis[key] })
   const source = (await readFile(new URL('../web/mileage-calibration.js', import.meta.url), 'utf8')).replace(/^import .*$/gm, '')
-  const start = runInThisContext('(async ({ interval, lineHref, loadLineSelect, query, station }) => {\n' + source + '\n})')
-  await start({ interval, lineHref, loadLineSelect, query, station })
+  const start = runInThisContext('(async ({ formalFocusChannel, interval, lineHref, loadLineSelect, query, station, buildMonomerCatalog, createStageFocusBridge, extractSegmentCode, groupSegmentsIntoBlocks }) => {\n' + source + '\n})')
+  await start({
+    formalFocusChannel, interval, lineHref, loadLineSelect, query, station,
+    buildMonomerCatalog, createStageFocusBridge: () => ({ ping() {}, focus() {} }), extractSegmentCode, groupSegmentsIntoBlocks,
+  })
   await settle()
   const status = byId('calibration-status')
   const edit = async (name, value) => { fields[name].value = value; await form.fire('input') }

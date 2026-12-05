@@ -17,7 +17,8 @@ const required = [
 ]
 const forbidden = ['dist/web/config-panel.js', 'dist/web/config-panel.css', 'dist/web/viewport-extension.js', 'web/viewport-core.js', 'web/verification-viewport.js', 'web/scene-viewport.js']
 const pages = [
-  '/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
+  '/twin/admin', '/twin/monomer-overview', '/twin/mileage-calibration',
+  '/twin/line-query', '/twin/segment-layout', '/twin/line-diagnostics',
   '/twin/environment-presets', '/twin/image-adjustments', '/twin/vegetation-config', '/twin/scene-containers',
   '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/assembly-management', '/twin/scene-verification', '/twin/scene-stage',
   '/twin/scene-overview', '/twin/scene-triple', '/twin/dictionaries',
@@ -69,15 +70,21 @@ test('主包包含正式视口、验证视口与独立地形扩展等必备产�
   expect(entries.main.filter(entry => forbidden.includes(entry))).toEqual([])
 })
 
-test('A 显式装配通过页面与接口路由矩阵，/twin/admin 转到线路查询 @packed @smoke', async ({}, testInfo) => {
+test('A 显式装配通过页面与接口路由矩阵，/twin/admin 转到单体总览并兼容旧线路地址 @packed @smoke', async ({}, testInfo) => {
   const rows = await probe(context.hosts.a.origin, [...pages, ...apis])
   await record(testInfo, 'A 路由矩阵', rows)
-  const redirects = new Set(['/twin/vegetation-config', '/twin/environment-presets', '/twin/image-adjustments'])
+  const redirects = new Set([
+    '/twin/line-query', '/twin/segment-layout', '/twin/line-diagnostics',
+    '/twin/vegetation-config', '/twin/environment-presets', '/twin/image-adjustments',
+  ])
   expect(table(rows)).toEqual([['/twin/admin', 302], ...rows.slice(1).map(({ path }) => [path, redirects.has(path) ? 302 : 200])])
   expect(rows.find(row => row.path === '/twin/environment-presets').location).toBe('/twin/plugins?plugin=environment&tab=config')
   expect(rows.find(row => row.path === '/twin/image-adjustments').location).toBe('/twin/plugins?plugin=image-adjustments&tab=config')
   expect(rows.find(row => row.path === '/twin/vegetation-config').location).toBe('/twin/plugins?plugin=vegetation&tab=config')
-  expect(new URL(rows[0].location, context.hosts.a.origin).pathname).toBe('/twin/line-query')
+  expect(rows.find(row => row.path === '/twin/line-query').location).toBe('/twin/monomer-overview')
+  expect(rows.find(row => row.path === '/twin/segment-layout').location).toBe('/twin/monomer-overview')
+  expect(rows.find(row => row.path === '/twin/line-diagnostics').location).toBe('/twin/mileage-calibration?tab=diagnostics')
+  expect(new URL(rows[0].location, context.hosts.a.origin).pathname).toBe('/twin/monomer-overview')
 })
 
 test('A 下发的验证视口、正式视口与渲染入口同包内文件逐字节一致 @packed @smoke', async ({}, testInfo) => {
@@ -111,10 +118,10 @@ test('弯曲着色器仅进入地形扩展，验证视口不含正式实现标�
   expect(verificationImports).toEqual(['./three.module.min.js'])
 })
 
-test('B legacy-bundle：元模型页、装配管理与总览页 200，线路页与线路接口 404 @packed', async ({}, testInfo) => {
-  const lineDomain = ['/twin/admin', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration',
+test('B legacy-bundle：元模型页、装配管理与总览页 200，孪生单体页与线路接口 404 @packed', async ({}, testInfo) => {
+  const lineDomain = ['/twin/admin', '/twin/monomer-overview', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration',
     '/twin/line-diagnostics', '/twin/api/lines', '/twin/api/linear-spans',
-    '/twin/api/mileage-config', '/twin/mileage-calibration/mileage-calibration.css']
+    '/twin/api/mileage-config', '/twin/monomer-overview/twin-monomer.css', '/twin/mileage-calibration/mileage-calibration.css']
   const compatible = ['/twin/meta-models', '/twin/assembly-management', '/twin/scene-overview']
   const [absent, present] = await Promise.all([probe(context.hosts.b.origin, lineDomain), probe(context.hosts.b.origin, compatible)])
   await record(testInfo, 'B 路由矩阵', [...absent, ...present])
@@ -128,12 +135,12 @@ for (const order of ['core-first', 'assets-first']) {
     const log = await readFile(host.log, 'utf8')
     // 冲突项是主插件入口：它独有的线路域不应生效，其余条目照常服务。
     const [absent, present] = await Promise.all([
-      probe(host.origin, ['/twin/line-query', '/twin/api/lines']), probe(host.origin, ['/twin/meta-models', '/twin/scene-overview'])])
+      probe(host.origin, ['/twin/monomer-overview', '/twin/line-query', '/twin/api/lines']), probe(host.origin, ['/twin/meta-models', '/twin/scene-overview'])])
     await record(testInfo, '守卫核对', { log: log.split('\n').filter(text => text.includes(guardMessage) || text.includes('did not activate')),
       absent, present })
     expect(log).toContain(`${guardEntry}: Error: ${guardMessage}`)
     expect(log).toContain('dsh: warning: 1 entry did not activate')
-    expect(table(absent)).toEqual([['/twin/line-query', 404], ['/twin/api/lines', 404]])
+    expect(table(absent)).toEqual([['/twin/monomer-overview', 404], ['/twin/line-query', 404], ['/twin/api/lines', 404]])
     expect(table(present)).toEqual([['/twin/meta-models', 200], ['/twin/scene-overview', 200]])
   })
 }

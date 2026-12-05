@@ -8,7 +8,7 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, ch => ({
 
 // 分组、组名和是否在新标签页打开；组内菜单项按 order 排列。
 const groups: readonly (readonly [MenuGroupId, string, boolean])[] = [
-  ['line-engineering', '线路工程', false],
+  ['line-engineering', '孪生单体', false],
   ['scene-ops', '场景运维', false],
   ['asset-mgmt', '资源管理', false],
   ['system-mgmt', '系统管理', false],

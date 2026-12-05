@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>单体总览 · 孪生单体</title>
+  <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
+  <link rel="stylesheet" href="/twin/monomer-overview/twin-monomer.css">
+  <script type="module" src="/twin/monomer-overview/monomer-overview.js"></script>
+</head>
+<body class="dsh tunnel-admin" data-surface="layout">
+  {{admin-menu}}
+  <main class="line-workspace tm-workspace" data-surface="layout">
+    <header class="page-head tm-head">
+      <div class="tm-head-copy">
+        <div class="crumb">{{admin-group}} / {{admin-title}}</div>
+        <h1>单体总览</h1>
+        <p>以工程单体为根浏览下属线路、百米分区与 10 m 工程段及机电构件，并一键联动大屏聚焦。</p>
+      </div>
+      <div class="tm-head-actions">
+        <span id="stage-sync-pill" class="stage-sync-pill" data-online="false" title="后台点击聚焦后将实时通知已打开的正式大屏">
+          <span class="stage-sync-dot" aria-hidden="true"></span>
+          <span data-sync-label>大屏联动就绪</span>
+        </span>
+        <label class="monomer-label" for="stage-board-target">联动目标</label>
+        <select id="stage-board-target" data-control-kind="input" style="width:auto;min-height:36px;">
+          <option value="all">全部已打开大屏</option>
+          <option value="layout-overview">仅全线大屏</option>
+          <option value="layout-work">仅作业三屏</option>
+        </select>
+      </div>
+    </header>
+
+    <div id="stage-feedback-bar" class="stage-feedback-bar" role="status" aria-live="polite" hidden>
+      <div class="stage-feedback-main">
+        <svg class="stage-feedback-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+        <span id="stage-feedback-text"></span>
+        <code id="stage-feedback-ref" class="stage-feedback-ref"></code>
+      </div>
+      <div class="stage-feedback-actions">
+        <a id="stage-open-board" class="btn btn-sm" href="/twin/scene-overview" target="_blank" rel="noopener" hidden>打开大屏并聚焦</a>
+        <button id="stage-feedback-dismiss" type="button" class="btn btn-sm">收起</button>
+      </div>
+    </div>
+
+    <p id="overview-notice" class="notice" role="status" aria-live="polite">正在加载孪生单体与线路数据…</p>
+
+    <section id="monomer-band" class="monomer-ribbon" aria-label="工程单体切换与概览" hidden>
+      <div class="monomer-ribbon-top">
+        <div class="monomer-selector-group">
+          <span class="monomer-label">当前单体</span>
+          <div id="monomer-tabs" class="segmented-tabs" role="tablist" aria-label="已配置线路的工程单体"></div>
+          <span id="monomer-meta" class="monomer-meta-tag"></span>
+        </div>
+        <div class="monomer-actions">
+          <button id="focus-monomer-btn" type="button" class="btn btn-sm" data-variant="accent-soft" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+            <span>在大屏聚焦单体</span>
+          </button>
+        </div>
+      </div>
+      <dl id="metric-strip" class="metric-strip"></dl>
+    </section>
+
+    <section id="line-control-band" class="line-control-band" aria-label="下属线路与分段快搜" hidden>
+      <div class="line-tabs-row">
+        <div id="line-tabs" class="line-tabs" role="tablist" aria-label="单体下属线路"></div>
+        <div class="line-row-actions">
+          <button id="focus-line-btn" type="button" class="btn btn-sm" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+            <span>聚焦当前线路</span>
+          </button>
+          <a id="goto-calibration-btn" class="btn btn-sm" href="/twin/mileage-calibration">里程标定与校核</a>
+        </div>
+      </div>
+
+      <form id="overview-search-form" class="search-toolbar">
+        <div class="search-input-wrap">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="overview-search-input" type="search" data-control-kind="input" aria-label="按桩号、段编码或设备检索" placeholder="输入工程桩号（如 K8+005 / ZK7+010 / 8005）、段编码或设备名">
+        </div>
+        <button id="overview-search-submit" type="submit" class="btn btn-sm" data-variant="primary">定位 / 筛选</button>
+        <select id="overview-status-filter" data-control-kind="input" aria-label="按业务状态筛选">
+          <option value="all">全部工程段</option>
+          <option value="warning">仅里程告警段</option>
+          <option value="has-devices">含构件与设备段</option>
+          <option value="unbound">未绑定业务段</option>
+        </select>
+        <button id="export-ledger-btn" type="button" class="btn btn-sm" disabled>导出台账 CSV</button>
+        <button id="export-all-btn" type="button" class="btn btn-sm" hidden>导出全量</button>
+      </form>
+
+      <p id="quick-search-feedback" class="search-feedback" role="status" aria-live="polite"></p>
+
+      <div id="strip-wrap" class="strip-wrap" hidden>
+        <div class="strip-legend">
+          <span id="strip-range-label"></span>
+          <div class="legend-items">
+            <span class="legend-item"><span class="legend-swatch" style="background:#dce8f5;border:1px solid #c3d2e3"></span>正常区段</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#fff0d9;border:1px solid #ebcf9d"></span>含告警子段</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:#1759a7"></span>当前选中</span>
+          </div>
+        </div>
+        <div id="segment-strip" class="segment-strip" aria-label="全线百米分区示意条"></div>
+      </div>
+    </section>
+
+    <div id="overview-grid" class="overview-grid" hidden>
+      <section class="ledger-panel" aria-labelledby="ledger-heading">
+        <div class="section-bar">
+          <h2 id="ledger-heading">工程段业务台账</h2>
+          <div class="line-row-actions">
+            <span id="ledger-count" class="section-count"></span>
+            <button id="toggle-expand-all-btn" type="button" class="btn btn-sm">展开全部 10m 段</button>
+          </div>
+        </div>
+        <div class="ledger-scroll">
+          <table class="ledger-table">
+            <thead>
+              <tr>
+                <th scope="col">序</th>
+                <th scope="col">工程段名称</th>
+                <th scope="col">桩号区间</th>
+                <th scope="col">段长</th>
+                <th scope="col">设备</th>
+                <th scope="col">绑定</th>
+                <th scope="col">状态 / 聚焦</th>
+              </tr>
+            </thead>
+            <tbody id="segment-ledger-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="detail-panel" aria-label="工程段业务详情">
+        <div id="segment-detail-content">
+          <div class="empty-state">请选择百米大段或展开选择 10 m 工程段查看业务详情。</div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

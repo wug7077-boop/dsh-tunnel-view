@@ -30,14 +30,12 @@ type Scope = 'line' | 'verification' | 'formal' | 'assets' | 'dialogueWorkbench'
 
 // 每个插件只声明自己的页面与菜单位置；菜单由工作台壳层按全部在线插件汇总。
 const scopes: Record<Scope, ScopePages> = {
-  // 线路域由主入口自带，工作台首页 /twin/admin 跳到线路查询。
+  // 孪生单体域由主入口自带，工作台首页 /twin/admin 跳到单体总览。
   line: {
     home: '/twin/admin', primary: true, shared: '/twin/admin-assets/',
     pages: [
-      { path: '/twin/line-query', file: 'line-query.html', route: '/twin/admin', title: '线路与桩号查询', group: 'line-engineering', order: 10 },
-      { path: '/twin/segment-layout', file: 'segment-layout.html', title: '段布局查看', group: 'line-engineering', order: 20 },
-      { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定查看', group: 'line-engineering', order: 30 },
-      { path: '/twin/line-diagnostics', file: 'line-diagnostics.html', title: '线路诊断', group: 'line-engineering', order: 40 },
+      { path: '/twin/monomer-overview', file: 'monomer-overview.html', route: '/twin/admin', title: '单体总览', group: 'line-engineering', order: 10 },
+      { path: '/twin/mileage-calibration', file: 'mileage-calibration.html', title: '里程标定与校核', group: 'line-engineering', order: 20 },
     ],
   },
   verification: {
@@ -92,7 +90,7 @@ const scopes: Record<Scope, ScopePages> = {
 }
 
 const groupTitles: Record<MenuGroupId, string> = {
-  'line-engineering': '线路工程',
+  'line-engineering': '孪生单体',
   'scene-ops': '场景运维',
   'asset-mgmt': '资源管理',
   'system-mgmt': '系统管理',
@@ -102,11 +100,11 @@ const groupTitles: Record<MenuGroupId, string> = {
 // 各作用域自己的脚本与样式，地址与页面模板里写的一致。
 const assets = {
   line: [
-    ['/twin/line-query/line-query.js', 'line-query.js'],
-    ['/twin/segment-layout/segment-layout.js', 'segment-layout.js'],
+    ['/twin/monomer-overview/twin-monomer.css', 'twin-monomer.css'],
+    ['/twin/monomer-overview/monomer-blocks.js', 'monomer-blocks.js'],
+    ['/twin/monomer-overview/monomer-overview.js', 'monomer-overview.js'],
     ['/twin/mileage-calibration/mileage-calibration.css', 'mileage-calibration.css'],
     ['/twin/mileage-calibration/mileage-calibration.js', 'mileage-calibration.js'],
-    ['/twin/line-diagnostics/line-diagnostics.js', 'line-diagnostics.js'],
     ['/twin/admin-assets/layout-csv.js', 'layout-csv.js'],
     ['/twin/admin-assets/query.js', 'admin-query.js'],
   ],
@@ -222,12 +220,23 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
   const files = new Map(await Promise.all([...filenames].map(async file => [file, await read(file)] as const)))
   const text = (path: string, type: string, body: string) => ctx.effect(() => textRoute(ctx, path, type, () => body))
   if (scope === 'line') {
-    for (const path of ['/twin/admin', '/twin/admin/']) {
-      ctx.effect(() => registerProtectedResource(ctx, path, async () => new Response(null, {
+    const redirectTo = (target: string, extra?: Record<string, string>) => async (req?: Request) => {
+      const search = req ? new URL(req.url).searchParams : new URLSearchParams()
+      if (extra) {
+        for (const [key, value] of Object.entries(extra)) {
+          if (!search.has(key)) search.set(key, value)
+        }
+      }
+      const query = search.toString()
+      return new Response(null, {
         status: 302,
-        headers: { location: pages[0].path, 'cache-control': 'no-store' },
-      })))
+        headers: { location: query ? `${target}?${query}` : target, 'cache-control': 'no-store' },
+      })
     }
+    for (const path of ['/twin/admin', '/twin/admin/', '/twin/line-query', '/twin/segment-layout']) {
+      ctx.effect(() => registerProtectedResource(ctx, path, redirectTo(pages[0].path)))
+    }
+    ctx.effect(() => registerProtectedResource(ctx, '/twin/line-diagnostics', redirectTo('/twin/mileage-calibration', { tab: 'diagnostics' })))
   }
   const pageRoutes = scope === 'formal'
     ? [...pages, { ...pages.find(page => page.file === 'formal-scene.html')!, path: '/twin/scene', title: '场景大屏' }]

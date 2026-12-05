@@ -396,7 +396,7 @@
             <text x="26" y="89" font-size="11" font-weight="700" fill="#1d4ed8">L4 组合装配入口（与下方 L3 插件按 Profile 组合；core ↔ legacy-bundle 双向互斥）</text>
             <g class="node-btn active" data-plugin="core">
               <rect class="node-frame" x="26" y="96" width="340" height="34" rx="6" fill="#fff" stroke="#2563eb" stroke-width="1.6" />
-              <text x="36" y="112" font-size="12" font-weight="700" fill="#1e40af">core · 线路与业务组合（L3:line + L4）</text>
+              <text x="36" y="112" font-size="12" font-weight="700" fill="#1e40af">core · 孪生单体与业务组合（L3:line + L4）</text>
               <text x="36" y="125" font-size="10" fill="#475569">tunnelLineSnapshots · 里程标定 · 4 线路页</text>
             </g>
             <g class="node-btn" data-plugin="legacy-bundle">
@@ -650,17 +650,17 @@
     ],
     "plugins": [
       {
-        "id": "core", "name": "线路与业务组合", "entry": "dsh-tunnel-view", "runtimeName": "dsh-tunnel-view",
+        "id": "core", "name": "孪生单体与业务组合", "entry": "dsh-tunnel-view", "runtimeName": "dsh-tunnel-view",
         "layer": "核心", "multiInstance": false, "exclusiveWith": "legacy-bundle",
         "required": ["webServer"], "optional": ["tunnelSceneEnvironment", "tunnelSceneAssets"],
         "services": ["tunnelLineSnapshots"],
         "registries": ["tunnelWorkspaceShell"], "guards": [],
-        "pages": ["/twin/line-query", "/twin/segment-layout", "/twin/mileage-calibration", "/twin/line-diagnostics"],
+        "pages": ["/twin/monomer-overview", "/twin/mileage-calibration"],
         "api": ["/twin/api/lines", "/twin/api/linear-spans", "/twin/api/chainage", "/twin/api/segment-detail", "/twin/api/mileage-calibration", "/twin/api/mileage-config", "/twin/api/reference-point", "/twin/api/linear-bend-config"],
         "storage": "SQLite / PG tunnel_view.mileage_calibrations + 只读线路快照 JSON",
-        "channels": [],
+        "channels": ["tunnel-formal-focus"],
         "l3Domains": ["L3:line"],
-        "summary": "加载线路快照与里程标定（全局物理坐标系单一事实源），并按 Profile 的 modules 字段委托 legacy-bundle 装配旧组合。"
+        "summary": "以孪生单体为组织入口提供单体总览、百米分区与 10m 工程段联动大屏聚焦，加载线路快照与里程标定（全局物理坐标系单一事实源），并按 Profile 的 modules 字段委托 legacy-bundle 装配旧组合。"
       },
       {
         "id": "legacy-bundle", "name": "旧组合兼容", "entry": "dsh-tunnel-view/legacy-bundle", "runtimeName": "dsh-tunnel-view-legacy-bundle",
@@ -899,8 +899,8 @@
     "dependencyEdges": [
       {"from":"data-sources","to":"host:webServer","kind":"required","service":"webServer","contract":"src/web-resource.ts","detail":"源管理与原始采集 API"},
       {"from":"device-linkage","to":"data-sources","kind":"optional","service":"tunnelDataSources","contract":"src/data-sources-contract.ts","detail":"业务配对、采集消费及引用贡献"},
-      { "from": "core", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册线路 4 页、/twin/api/lines 等 8 组受保护接口与里程标定写接口。" },
-      { "from": "core", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记主工作台首页（primary）与「线路工程」菜单分组。" },
+      { "from": "core", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册孪生单体双工作台（单体总览、里程标定与校核）及旧地址 302 兼容、/twin/api/lines 等 8 组受保护接口与里程标定写接口。" },
+      { "from": "core", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记主工作台首页（primary）与「孪生单体」菜单分组。" },
       { "from": "core", "to": "legacy-bundle", "kind": "exclusive", "service": "claimAssembly", "contract": "src/legacy-bundle-plugin.ts", "detail": "同作用域与 legacy-bundle 双向互斥，避免重复挂载组合子插件。" },
       { "from": "core", "to": "assets", "kind": "mount", "service": "tunnelSceneAssets", "contract": "src/scene-assets-contract.ts", "detail": "当 Profile 未设 modules.assets=false 时，委托 legacy-bundle 组合挂载资产插件，并可选检查 tunnelSceneAssets。" },
       { "from": "core", "to": "formal-scene", "kind": "mount", "service": "legacy-bundle", "contract": "src/legacy-bundle-plugin.ts", "detail": "当 Profile 未设 modules.formal=false 时，组合挂载正式场景插件。" },

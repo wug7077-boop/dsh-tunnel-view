@@ -429,7 +429,7 @@ test.describe('仅工作台 profile', () => {
 
 test('AC6：Cordis 停用工作台后移除路由和菜单，正式视口仍接受选中与聚焦 @packed @smoke @webgl', async ({ page, context }, info) => {
   await seedDialogueBoard(workbench.origin)
-  await page.goto('/twin/line-query')
+  await page.goto('/twin/monomer-overview')
   await expect(page.getByRole('link', { name: '会话能力', exact: true })).toBeVisible()
   await writeFile(join(workbench.profileDir, 'disable-dialogue-workbench'), '')
   await expect.poll(async () => (await call(workbench.origin, path)).status, { timeout: 15_000 }).toBe(404)

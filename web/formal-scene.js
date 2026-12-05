@@ -1,5 +1,5 @@
 import { createBufferLoader, createSceneContainerInstance } from '/twin/formal-scene/assets/scene-viewport.js'
-import { formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
+import { formalFocusChannel, formalSpaceChannel } from '/twin/formal-scene/assets/admin-query.js'
 import { imageSettingsFor, watchImageSettings } from './formal-image-settings.js'
 import { connectViewportClient } from './formal-viewport-client.js'
 
@@ -52,6 +52,86 @@ async function readPlacementIds(object, signal) {
   if (response.status === 404) return { message: message || '未找到工程对象。' }
   if (!response.ok || !Array.isArray(data)) throw new Error(message || '无法读取工程对象成员。')
   return { ids: data.map(row => row.ref.id) }
+}
+
+async function resolveFocusTarget({ object, segmentIds }, signal) {
+  if (Array.isArray(segmentIds) && segmentIds.length > 0) {
+    const valid = [...new Set(segmentIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
+    if (!valid.length) return { message: '未提供有效的工程段编号。' }
+    const results = await Promise.all(valid.map(id => readPlacementIds({ kind: 'segment', id }, signal).catch(() => ({ ids: [] }))))
+    const ids = [...new Set(results.flatMap(row => row.ids ?? []))]
+    if (!ids.length) return { message: '该区段暂无已落位的工程摆放，无法在大屏聚焦。' }
+    return { ids, kind: 'segment-range', object: { kind: 'segment-range', segmentIds: valid }, pick: { placementIds: ids } }
+  }
+  if (!object || !['tunnel', 'line', 'segment', 'placement'].includes(object.kind) || !Number.isSafeInteger(object.id) || object.id <= 0) {
+    return { message: '无效的大屏聚焦目标。' }
+  }
+  const members = await readPlacementIds(object, signal)
+  if (!members.ids?.length) return { message: members.message || '该工程对象暂无可聚焦的模型摆放。' }
+  return { ids: members.ids, kind: object.kind, object, pick: undefined }
+}
+
+function pickFocusSlot(ids, kind) {
+  const candidates = [...slots.values()].filter(slot => slot.canSelect(ids))
+  if (!candidates.length) return null
+  if (layout === 'layout-work') {
+    const preference = kind === 'tunnel' || kind === 'line'
+      ? ['screen-a', 'screen-b', 'screen-c']
+      : kind === 'placement'
+        ? ['screen-c', 'screen-b', 'screen-a']
+        : ['screen-b', 'screen-a', 'screen-c']
+    for (const id of preference) {
+      const hit = candidates.find(slot => slot.id === id)
+      if (hit) return hit
+    }
+  }
+  return candidates[0]
+}
+
+const nowMs = () => (typeof performance === 'object' && typeof performance.now === 'function' ? performance.now() : Date.now())
+
+async function applyFocusTarget(request, signal) {
+  const startedAt = nowMs()
+  if (sceneMounted) await sceneMounted.catch(() => undefined)
+  if (signal.aborted) return { status: 'unavailable', message: '大屏视口已关闭。', elapsedMs: 0 }
+  const resolved = await resolveFocusTarget(request, signal)
+  if (!resolved.ids) {
+    return { status: 'not-found', message: resolved.message, elapsedMs: Math.round(nowMs() - startedAt) }
+  }
+  const slot = pickFocusSlot(resolved.ids, resolved.kind)
+  if (!slot) {
+    return { status: 'outside-viewport', message: '当前大屏布局不含所选工程对象的模型摆放。', elapsedMs: Math.round(nowMs() - startedAt) }
+  }
+  const result = await slot.submit('focus', resolved.object, resolved.pick, signal)
+  return {
+    status: result.status,
+    message: result.message || (result.status === 'applied' ? '大屏已聚焦目标。' : '聚焦失败。'),
+    slotId: slot.id,
+    slotName: currentBoard?.slots?.find(row => row.baseline.slot.id === slot.id)?.name ?? slot.id,
+    placementCount: resolved.ids.length,
+    elapsedMs: Math.max(1, Math.round(nowMs() - startedAt)),
+  }
+}
+
+function parseUrlFocusParams(searchParams) {
+  const rawSegments = searchParams.get('focusSegments')
+  if (rawSegments) {
+    const segmentIds = rawSegments.split(',').map(Number).filter(id => Number.isSafeInteger(id) && id > 0)
+    if (segmentIds.length) return { segmentIds }
+  }
+  const rawObject = searchParams.get('focusObject')
+  if (rawObject) {
+    const [kind, rawId, extra] = rawObject.split(':')
+    const id = Number(rawId)
+    if (extra === undefined && ['tunnel', 'line', 'segment', 'placement'].includes(kind) && Number.isSafeInteger(id) && id > 0) {
+      return { object: { kind, id } }
+    }
+  }
+  const target = Number(searchParams.get('focusPlacement'))
+  if (Number.isSafeInteger(target) && target > 0) {
+    return { object: { kind: 'placement', id: target } }
+  }
+  return null
 }
 
 async function locateObject(object, signal) {
@@ -240,6 +320,32 @@ async function startBoard() {
   connectViewportClient(layout, operateFormalViewport, locateObject)
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalSpaceChannel) : null
   const membership = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tunnel-scene-contributors') : null
+  const focusChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(formalFocusChannel) : null
+  const boardTitle = () => currentBoard?.name ?? (layout === 'layout-work' ? '作业三屏' : '全线大屏')
+  focusChannel?.addEventListener('message', async ({ data }) => {
+    if (!data || typeof data !== 'object') return
+    if (data.type === 'ping') {
+      focusChannel.postMessage({
+        type: 'pong',
+        requestId: data.requestId,
+        layoutId: layout,
+        boardName: boardTitle(),
+        ready: slots.size > 0,
+      })
+      return
+    }
+    if (data.type !== 'focus-request') return
+    if (data.targetBoard && data.targetBoard !== 'all' && data.targetBoard !== layout) return
+    const result = await applyFocusTarget(data, pageLifetime.signal)
+    if (pageLifetime.signal.aborted) return
+    focusChannel.postMessage({
+      type: 'focus-receipt',
+      requestId: data.requestId,
+      layoutId: layout,
+      boardName: boardTitle(),
+      ...result,
+    })
+  })
   membership?.addEventListener('message', refreshContributors)
   channel?.addEventListener('message', ({ data }) => {
     if (data && typeof data === 'object') {
@@ -281,6 +387,7 @@ async function startBoard() {
     pageLifetime.abort()
     membership?.close()
     channel?.close()
+    focusChannel?.close()
     for (const channel of channels.values()) channel.close()
     channels.clear()
     sizing.disconnect()
@@ -396,11 +503,11 @@ async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = f
   let settled = false
   let queued = Promise.resolve()
   function submit(action, object, pick, callerSignal) {
-    if (!pick && !signal.aborted && !callerSignal?.aborted) instance.interruptInteraction('viewport-operation')
+    if (!pick?.hit && !signal.aborted && !callerSignal?.aborted) instance.interruptInteraction('viewport-operation')
     const receipt = { viewport: { layoutId: layout, slotId: slot.id }, containerId: container.id, containerGeneration: container.generation, instanceId: spec.id, action, object }
     const execute = async () => {
       const phase = part.dataset.phase
-      if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pick && phase === 'interactive'))) {
+      if (signal.aborted || callerSignal?.aborted || (phase !== 'settled' && !(pick?.hit && phase === 'interactive'))) {
         return { ...receipt, status: 'unavailable', message: '目标视口尚未就绪。' }
       }
       const signals = [signal, AbortSignal.timeout(8000)]
@@ -420,7 +527,7 @@ async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = f
           else delete dataset.selectedObject
           if (pick?.fallback) dataset.selectionFallback = JSON.stringify(pick.fallback)
           else delete dataset.selectionFallback
-          if (pick) {
+          if (pick?.hit) {
             const { hit } = pick
             part.dataset.pickedModel = String(hit?.modelId ?? '')
             part.dataset.pickedVersion = String(hit?.versionId ?? '')
@@ -604,13 +711,14 @@ async function loadScene(signal, snapshot) {
         if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
       }
       await Promise.all(mounts)
-      const target = Number(new URL(location.href).searchParams.get('focusPlacement'))
-      if (!signal.aborted && Number.isSafeInteger(target) && target > 0) {
-        const slot = [...slots.values()].find(row => row.canSelect([target]))
-        if (slot) await slot.submit('focus', { kind: 'placement', id: target }, undefined, signal)
+      const urlFocus = parseUrlFocusParams(new URL(location.href).searchParams)
+      if (!signal.aborted && urlFocus) {
+        const resolved = await resolveFocusTarget(urlFocus, signal)
+        const slot = resolved.ids ? pickFocusSlot(resolved.ids, resolved.kind) : null
+        if (slot) await slot.submit('focus', resolved.object, resolved.pick, signal)
         else {
           status.hidden = false
-          status.textContent = '此布局不含所选摆放。'
+          status.textContent = resolved.message || '此布局不含所选工程对象。'
         }
       }
       if (addedChannels && !signal.aborted) void refreshContributors()
