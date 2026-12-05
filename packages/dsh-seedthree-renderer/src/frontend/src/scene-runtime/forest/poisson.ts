@@ -28,12 +28,20 @@ export function poissonDiscSampler(
   const cellSize = minDist / Math.SQRT2
   const cols = Math.max(1, Math.ceil(width / cellSize))
   const rows = Math.max(1, Math.ceil(depth / cellSize))
-  const grid = new Array(cols * rows).fill(-1)
+  // 两格空边覆盖 5×5 邻域。先查中心和内圈，让密集区域的拒绝尽早结束。
+  const stride = cols + 4
+  const grid = new Int32Array(stride * (rows + 4)).fill(-1)
+  const offsets: { offset: number; distance: number }[] = []
+  for (let dz = -2; dz <= 2; dz++) {
+    for (let dx = -2; dx <= 2; dx++) offsets.push({ offset: dz * stride + dx, distance: dx * dx + dz * dz })
+  }
+  const neighbors = offsets.sort((a, b) => a.distance - b.distance).map(cell => cell.offset)
+  const minDistanceSquared = minDist * minDist
   const points: Array<[number, number]> = [] // [x, z]
   const active: number[] = [] // 待扩展点索引
 
   const cellOf = (x: number, z: number) =>
-    Math.floor(x / cellSize) + Math.floor(z / cellSize) * cols
+    Math.floor(x / cellSize) + 2 + (Math.floor(z / cellSize) + 2) * stride
 
   // 随机起点
   points.push([rng() * width, rng() * depth])
@@ -55,22 +63,16 @@ export function poissonDiscSampler(
       if (nx < 0 || nx >= width || nz < 0 || nz >= depth) continue
 
       const ci = cellOf(nx, nz)
-      const gx = Math.floor(nx / cellSize)
-      const gz = Math.floor(nz / cellSize)
       let tooClose = false
-      // 检查 5×5 邻域：cellSize = minDist/√2 时，距离 < minDist 的
-      // 两点 cell 坐标差最大可为 2（3×3 检查会漏检，无法保证最小间距）
-      for (let dz = -2; dz <= 2 && !tooClose; dz++) {
-        for (let dx = -2; dx <= 2 && !tooClose; dx++) {
-          const gxn = gx + dx
-          const gzn = gz + dz
-          if (gxn < 0 || gxn >= cols || gzn < 0 || gzn >= rows) continue
-          const neighborIdx = grid[gxn + gzn * cols]
-          if (neighborIdx < 0) continue
-          const n = points[neighborIdx]
-          const dxs = nx - n[0]
-          const dzs = nz - n[1]
-          if (dxs * dxs + dzs * dzs < minDist * minDist) tooClose = true
+      for (const offset of neighbors) {
+        const neighborIdx = grid[ci + offset]
+        if (neighborIdx < 0) continue
+        const neighbor = points[neighborIdx]
+        const dx = nx - neighbor[0]
+        const dz = nz - neighbor[1]
+        if (dx * dx + dz * dz < minDistanceSquared) {
+          tooClose = true
+          break
         }
       }
       if (!tooClose) {

@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { inspectGlbStream } from '../glb-inspect.js'
-import { allowOrigin } from '../web-resource.js'
+import { allowOrigin, sendPrivateFile } from '../web-resource.js'
 import { failure, label, newId, now, type Catalog, type Model, type Resource, type State } from './store.js'
 
 const assetUrl = '/twin/api/model-versions/assets/'
@@ -91,10 +91,7 @@ export async function sendAsset(catalog: Catalog, resource: Resource, req: Incom
     if (['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')) return failure(404, '模型文件缺失。')
     throw error
   })
-  res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': resource.fileSize, 'cache-control': 'private, no-store',
-    etag: '"' + resource.sha256 + '"' })
-  if (req.method === 'HEAD') { file.destroy(); res.end(); return }
-  await pipeline(file, res)
+  await sendPrivateFile(req, res, file, { type: 'model/gltf-binary', size: resource.fileSize, sha256: resource.sha256 })
 }
 
 export function confirm(resource: Resource) {

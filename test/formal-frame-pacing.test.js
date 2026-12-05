@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test, { after } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { BoxGeometry, Mesh, MeshBasicMaterial } from 'three'
+import { BoxGeometry, Mesh, MeshBasicMaterial, MeshPhysicalMaterial } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 // Drive the shipped viewport, OrbitControls and forest loop on the CPU. Substitute
@@ -40,6 +40,7 @@ export class WebGLRenderer {
     this.info.render.triangles = 0
     scene.traverseVisible(mesh => {
       if (!mesh.userData.placements) return
+      this.domElement.lastMaterial = mesh.material
       this.info.render.triangles += mesh.geometry.index.count / 3
       mesh.onAfterRender()
     })
@@ -78,7 +79,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
     for (const [id, fn] of [...frames]) if (frames.delete(id)) fn()
   }
   t.mock.method(GLTFLoader.prototype, 'parseAsync', async () => ({
-    scene: new Mesh(new BoxGeometry(), new MeshBasicMaterial()), parser: { associations: new Map() },
+    scene: new Mesh(new BoxGeometry(), hooks.material ?? new MeshBasicMaterial()), parser: { associations: new Map() },
   }))
   const host = { clientWidth: 320, clientHeight: 240, dataset: {}, style: { removeProperty() {} },
     replaceChildren(canvas) { this.canvas = canvas } }
@@ -115,6 +116,25 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
   pointer(canvas, 'pointerdown', 0)
   return { canvas, instance, issues, frames, refresh, move: x => pointer(canvas.ownerDocument, 'pointermove', x) }
 }
+
+test('远景薄玻璃退出透射遍，运镜到近处同帧恢复原材质', async t => {
+  let now = 1000
+  t.mock.method(performance, 'now', () => now)
+  const material = new MeshPhysicalMaterial({ transmission: 0.12 })
+  const { instance, canvas, refresh } = await mountViewport(t, { enabled: true }, { material })
+  instance.setCamera({ position: [0, 0, 100], target: [0, 0, 0] })
+  refresh()
+  now += 249
+  refresh()
+  assert.equal(canvas.lastMaterial, material)
+  now++
+  refresh()
+  assert.equal(canvas.lastMaterial.transmission, 0)
+  assert.equal(material.transmission, 0.12)
+  instance.setCamera({ position: [0, 0, 2], target: [0, 0, 0] })
+  refresh()
+  assert.equal(canvas.lastMaterial, material)
+})
 
 test('正式森林连续刷新与同周期轨道拖动只提交一次整场绘制，并使用最后的镜头', async t => {
   const { canvas, refresh, move } = await mountViewport(t)
@@ -296,22 +316,29 @@ test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每�
       })
     },
   })
+  const before = canvas.poses.length
+  assert.equal(created.length, 1, '装载中的森林主帧限制在途提交')
+  refresh()
+  assert.equal(canvas.poses.length, before)
+  busy = false
   refresh()
   refresh()
-  assert.equal(created.length, 0, '森林单通道帧应沿用原来的连续绘制')
+  assert.equal(canvas.poses.length, before + 2, '装载完成后无透射的森林应连续绘制')
+  assert.equal(created.length, 1)
+  busy = true
   transmissive.push({})
   refresh()
   const initial = canvas.poses.length
-  assert.equal(created.length, 1)
+  assert.equal(created.length, 2)
   instance.setCamera({ position: [0, 0, 7], target: [0, 0, 0] })
   refresh()
   assert.equal(canvas.poses.length, initial)
-  assert.equal(created.length, 1)
+  assert.equal(created.length, 2)
   busy = false
   refresh()
   assert.equal(canvas.poses.length, initial + 1)
   assert.ok(Math.hypot(...canvas.poses.at(-1).map((n, i) => n - [0, 0, 7][i])) < 1e-10)
-  assert.deepEqual(deleted, [created[0]])
+  assert.deepEqual(deleted, [created[0], created[1]])
   busy = true
   canvas.contextLost = true
   canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
@@ -319,6 +346,6 @@ test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每�
   canvas.dispatchEvent(new Event('webglcontextrestored'))
   assert.equal(canvas.poses.length, initial + 2)
   instance.dispose()
-  assert.equal(created.length, 3)
-  assert.deepEqual(deleted, [created[0], created[2]])
+  assert.equal(created.length, 4)
+  assert.deepEqual(deleted, [created[0], created[1], created[3]])
 })

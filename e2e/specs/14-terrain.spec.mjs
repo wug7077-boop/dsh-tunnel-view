@@ -145,9 +145,17 @@ test('地形动态启停、远距绘制、植被双源绑定与双尺寸配置�
   expect(model.currentVersionId).toBe(second.id)
   const download = await page.request.get(`${api}/assets/${first.id}`)
   expect(download.status()).toBe(200)
-  expect(download.headers()['cache-control']).toContain('no-store')
+  expect(download.headers()['cache-control']).toBe('private, no-cache')
   expect(download.headers()['content-type']).toContain('model/gltf-binary')
   expect(await download.body()).toEqual(file.buffer)
+  for (const [path, version] of [
+    [api + '/assets/', first],
+    ['/twin/api/model-versions/assets/', engineering.currentVersion],
+  ]) {
+    const cached = await page.request.get(path + version.id, { headers: { 'if-none-match': '"' + version.sha256 + '"' } })
+    expect(cached.status()).toBe(304)
+    expect(await cached.body()).toHaveLength(0)
+  }
   await modelCard.getByRole('button', { name: '设为当前版本' }).click()
   await expect.poll(async () => (await read(page)).models.find(row => row.id === model.id).currentVersionId).toBe(first.id)
   await expect(modelCard.locator('.terrain-version').filter({ hasText: 'v2' }).getByRole('button', { name: '设为当前版本' })).toBeVisible()

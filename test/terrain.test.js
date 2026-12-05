@@ -666,10 +666,18 @@ test('protected terrain HTTP endpoints enforce origin, row revisions, online gua
   await api(upload(v1), 'PUT', source, 403, { 'sec-fetch-site': 'cross-site' })
   await api(upload(v1), 'PUT', source)
   await api(upload(v1), 'PUT', source, 404)
-  const saved = await fetch(origin + terrainApiPath + '/assets/' + v1.versionId)
+  const downloadUrl = origin + terrainApiPath + '/assets/' + v1.versionId
+  const saved = await fetch(downloadUrl, { headers: { 'if-none-match': '"stale"' } })
   assert.equal(saved.headers.get('content-type'), 'model/gltf-binary')
-  assert.equal(saved.headers.get('cache-control'), 'no-store')
+  assert.equal(saved.headers.get('cache-control'), 'private, no-cache')
   assert.deepEqual(Buffer.from(await saved.arrayBuffer()), source)
+  const etag = '"' + sha256(source) + '"'
+  assert.equal(saved.headers.get('etag'), etag)
+  const cached = await fetch(downloadUrl, { headers: { 'if-none-match': '"old", W/' + etag } })
+  assert.equal(cached.status, 304)
+  assert.equal(cached.headers.get('cache-control'), 'private, no-cache')
+  assert.equal(cached.headers.get('etag'), etag)
+  assert.equal((await cached.arrayBuffer()).byteLength, 0)
   const v2 = await reserve('v2')
   const published = (await api(upload(v2), 'PUT', source)).data.model
   await api(path + '/current-version', 'PUT', { versionId: v1.versionId, expectRevision: 1 }, 409)

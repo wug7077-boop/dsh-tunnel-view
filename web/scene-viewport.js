@@ -2,6 +2,7 @@ import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels, stageDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
+import { createGlassTransmissionController } from './formal-glass-transmission.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
@@ -49,6 +50,12 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let imageSettings = run.imageAdjustments
   let focusExpanded = false
   const forestAssets = new Set(run.geometries.filter(row => row.vegetationEnabled).map(row => row.assetKey))
+
+  const glass = createGlassTransmissionController()
+  const glassLifecycle = {
+    render: (scene, camera, draw) => glass.render(scene, camera, host.clientWidth, host.clientHeight, draw),
+    dispose: () => glass.dispose(),
+  }
 
   const imageAdjustments = {
     onInit({ renderer, draw }) {
@@ -172,6 +179,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     setDynamicPlacements(asset, (pendingModelUpdate ? pendingModelUpdate.next : modelExtension)?.placementIds)
     modelExtension?.attach(asset)
     core.registerModel(asset)
+    glass.register(asset)
     // 位移已落在模型矩阵上。远裁剪包含地形，主体取景始终只看工程摆放。
     focusExpanded ||= !core.bounds.equals(report.focusBounds)
     core.setBounds(report.focusBounds, report.loadedBounds)
@@ -247,6 +255,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       })
     }, signal, disposeModel, (asset, current, terrainMeshes) =>
       attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain, modelExtension?.placementIds)
+    forest?.finishLoadingModels()
     if (!report.count) {
       const failure = report.failures[0]
       throw new Error('没有可绘制的模型。' + (failure ? failure.name + ' · ' + failure.message : '请检查场景资产。'))
@@ -414,7 +423,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [modelLifecycle, imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
+    extensions: [modelLifecycle, glassLifecycle, imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
   })
   core.controls.enabled = false
   // 先恢复轨道控制，再让 OrbitControls 的同一次输入接管镜头。
@@ -457,6 +466,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
           for (const asset of assets) next?.attach(asset)
         }
         for (const { asset } of updates) core.registerModel(asset)
+        for (const asset of assets) glass.register(asset)
         if (updates.length) {
           const report = refreshFormalBounds(model)
           core.setBounds(report.focusBounds, report.loadedBounds)

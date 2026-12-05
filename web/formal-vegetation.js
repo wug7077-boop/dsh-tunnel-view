@@ -5,6 +5,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   const queue = []
   const canvas = renderer.domElement
   const gl = renderer.getContext()
+  let loadingModels = true
   let fence
   let frame
   let runtime
@@ -55,7 +56,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         try {
           const cover = runtime.mountSeedthreeCover({ mesh: binding.mesh, config: binding.config,
             presetId: binding.presetId, surfacePreset: binding.surfacePreset, scene, renderer,
-            ...options(), terrainBend: () => null, assetBase: vegetationRenderer.textureRoot })
+            ...options(), assetBase: vegetationRenderer.textureRoot })
           covers.push({ meshNodeId: binding.meshNodeId, cover })
         } catch (error) { message(error) }
       }
@@ -141,6 +142,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         if (!signal.aborted) message(error)
       }
     },
+    finishLoadingModels() { loadingModels = false },
     canDraw() {
       if (!fence) return true
       if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) return false
@@ -152,9 +154,9 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     },
     afterDraw() {
       if (!covers.length) return
-      // r184 在透射列表非空时会额外重画整场不透明物体，包括远卡的深度、颜色两遍。
-      // 按本帧实际入镜的透射物体限流，普通近景保持连续提交。
-      if (gl.fenceSync && !gl.isContextLost() && renderer.renderLists.get(scene, 0).transmissive.length) {
+      // 模型渐进挂载时限制在途主帧，给同一 GPU 上的远卡烘焙留出执行机会。
+      // 挂齐后只对需要重绘整场的透射遍限流。
+      if (gl.fenceSync && !gl.isContextLost() && (loadingModels || renderer.renderLists.get(scene, 0).transmissive.length)) {
         fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
         if (fence) gl.flush()
       }

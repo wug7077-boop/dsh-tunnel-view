@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -47,11 +48,22 @@ export function apply(ctx: Context): void {
       }
       try {
         const file = fileURLToPath(new URL('./public/' + suffix, import.meta.url))
-        const body = new Uint8Array(await readFile(file))
+        const bytes = await readFile(file)
         const contentType = isModule ? 'application/javascript; charset=utf-8' : 'image/png'
-        return new Response(body, {
-          headers: { 'content-type': contentType, 'cache-control': isModule ? 'no-store' : 'private, max-age=31536000, immutable' },
-        })
+        const headers = new Headers({ 'content-type': contentType,
+          'cache-control': isModule ? 'private, no-cache' : 'private, max-age=31536000, immutable' })
+        if (isModule) {
+          const etag = '"' + createHash('sha256').update(bytes).digest('hex') + '"'
+          headers.set('etag', etag)
+          const condition = request.headers.get('if-none-match')
+          const matches = condition === '*' || condition?.split(',').some(raw => {
+            const tag = raw.trim()
+            return tag === etag || tag === 'W/' + etag
+          })
+          if (matches) return new Response(null, { status: 304, headers })
+        }
+        headers.set('content-length', String(bytes.length))
+        return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), { headers })
       } catch {
         return new Response(null, { status: 404 })
       }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Box3, Group, Mesh, MeshStandardMaterial, Scene, ShaderLib, Vector3 } from 'three'
+import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, InstancedMesh, PerspectiveCamera, Scene, ShaderLib, Texture, Vector3 } from 'three'
+import { createGlassTransmissionController } from '../web/formal-glass-transmission.js'
 import { createTerrainViewportExtension } from '../dist/web/terrain/viewport-extension.js'
 import { createSceneFog } from '../web/scene-fog.js'
 import { createSceneShadows } from '../web/scene-shadows.js'
@@ -115,4 +116,107 @@ test('边界扩展复用地面接收面及其资源，后续批次无需再访�
   shadows.dispose()
   assert.equal(released, 2)
   assert.equal(scene.children.length, 0)
+})
+
+test('薄玻璃变体保留雾与阴影，跟随材质原地编辑并在换绑后释放', () => {
+  const glass = createGlassTransmissionController(), scene = new Scene()
+  const root = new Group(), camera = new PerspectiveCamera(45, 1, 0.1, 1000)
+  const source = new MeshPhysicalMaterial({ transmission: 0.12 })
+  const mesh = new Mesh(new BoxGeometry(), [source])
+  mesh.position.z = -100
+  root.add(mesh)
+  scene.add(root)
+  const shadows = createSceneShadows({ shadowMap: {} }, scene), fog = createSceneFog(scene)
+  shadows.configure(shadow, true, bounds)
+  shadows.registerModel(root)
+  fog.registerModel(root)
+  glass.register(root)
+  const sample = now => glass.render(scene, camera, 800, 800, () => mesh.material[0], now)
+  assert.equal(sample(0), source)
+  const old = sample(250)
+  assert.equal(old.transmission, 0)
+  const shader = standardShader()
+  old.onBeforeCompile(shader, {})
+  assert.strictEqual(shader.uniforms.tunnelFogRange, fog.uniforms.tunnelFogRange)
+  assert.equal(shader.uniforms.modelShadowStrength.value, shadow.modelShadowStrength)
+  assert.equal(old.customProgramCacheKey(), source.customProgramCacheKey())
+  let freed = 0
+  old.addEventListener('dispose', () => freed++)
+  const version = source.version, texture = new Texture()
+  source.roughness = 0.27
+  source.emissiveIntensity = 2.4
+  source.map = texture
+  source.color.setHex(0xabcdef)
+  assert.equal(source.version, version)
+  const updated = sample(300)
+  assert.equal(freed, 1)
+  assert.equal(updated.roughness, 0.27)
+  assert.equal(updated.emissiveIntensity, 2.4)
+  assert.equal(updated.color.getHex(), 0xabcdef)
+  assert.notEqual(updated.color, source.color)
+  assert.equal(updated.map, texture)
+  updated.addEventListener('dispose', () => freed++)
+  const replacement = new MeshPhysicalMaterial({ transmission: 0.15 })
+  mesh.material[0] = replacement
+  const last = sample(301)
+  assert.equal(freed, 2)
+  assert.equal(last.opacity, 0.85)
+  last.addEventListener('dispose', () => freed++)
+  assert.throws(() => glass.render(scene, camera, 800, 800, () => { throw Error('draw failed') }, 302))
+  assert.equal(mesh.material[0], replacement)
+  root.removeFromParent()
+  sample(303)
+  glass.dispose()
+  assert.equal(freed, 3)
+  shadows.dispose()
+})
+
+test('同一批次任一近处实例保留透射，换姿后重新按屏幕尺寸判定', () => {
+  const scene = new Scene(), root = new Group(), camera = new PerspectiveCamera(45, 1, 0.1, 1000)
+  const source = new MeshPhysicalMaterial({ transmission: 0.12 })
+  const batch = new InstancedMesh(new BoxGeometry(), source, 2)
+  root.add(batch)
+  scene.add(root)
+  const position = z => new Matrix4().makeTranslation(0, 0, z)
+  batch.setMatrixAt(0, position(-100))
+  batch.setMatrixAt(1, position(-2))
+  const glass = createGlassTransmissionController()
+  glass.register(root)
+  const sample = now => glass.render(scene, camera, 800, 800, () => batch.material, now)
+  assert.equal(sample(0), source)
+  assert.equal(sample(300), source)
+  batch.setMatrixAt(1, position(-100))
+  batch.instanceMatrix.needsUpdate = true
+  assert.equal(sample(320), source)
+  assert.equal(sample(570).transmission, 0)
+  batch.setMatrixAt(0, position(-2))
+  batch.instanceMatrix.needsUpdate = true
+  assert.equal(sample(571), source)
+  glass.dispose()
+})
+
+test('多材质槽仅近似薄弱透射，厚玻璃、纹理透射与形变网格保持原状', () => {
+  const root = new Scene(), camera = new PerspectiveCamera(45, 1, 0.1, 1000)
+  const base = [
+    new MeshPhysicalMaterial({ transmission: 0.25 }),
+    new MeshPhysicalMaterial({ transmission: 0.251 }),
+    new MeshPhysicalMaterial({ transmission: 0.15, thickness: 1 }),
+    new MeshPhysicalMaterial({ transmission: 0.15, transmissionMap: new Texture() }),
+  ]
+  const mesh = new Mesh(new BoxGeometry(), base)
+  mesh.position.z = -100
+  const morph = mesh.clone()
+  morph.morphTargetInfluences = [0.5]
+  root.add(mesh, morph)
+  const glass = createGlassTransmissionController()
+  glass.register(root)
+  const render = (t, inspect) => glass.render(root, camera, 800, 800, inspect, t)
+  render(0, () => {})
+  render(300, () => {
+    assert.equal(mesh.material[0].transmission, 0)
+    for (let i = 1; i < base.length; i++) assert.equal(mesh.material[i], base[i])
+    assert.equal(morph.material[0], base[0])
+  })
+  assert.equal(mesh.material, base)
+  glass.dispose()
 })

@@ -1,4 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { asRecord, HttpDomainError } from './domain-error.js'
 
@@ -43,6 +45,28 @@ export function registerProtectedHandler(
   kind: Route['kind'] = 'exact',
 ): () => void {
   return host(ctx).register({ kind, path, auth: 'required', handler })
+}
+
+/** Numeric version URLs can resolve against a different storage profile on the next visit. */
+export async function sendPrivateFile(
+  req: IncomingMessage, res: ServerResponse, stream: Readable,
+  metadata: { type: string; size: number; sha256: string }, signal?: AbortSignal,
+) {
+  const etag = '"' + metadata.sha256 + '"'
+  const headers = { 'cache-control': 'private, no-cache', etag }
+  const condition = req.headers['if-none-match']
+  const matches = condition?.trim() === '*' || condition?.split(',').some(raw => {
+    const tag = raw.trim()
+    return tag === etag || tag === 'W/' + etag
+  })
+  if (matches) {
+    stream.destroy()
+    res.writeHead(304, headers).end()
+    return
+  }
+  res.writeHead(200, { ...headers, 'content-type': metadata.type, 'content-length': metadata.size })
+  if (req.method === 'HEAD') { stream.destroy(); res.end(); return }
+  await pipeline(stream, res, { signal })
 }
 
 export function allowOrigin(request: IncomingMessage) {

@@ -154,6 +154,7 @@ function cellKey(cellX: number, cellZ: number): string {
  * cell 归属按顶点 X/Z 划分（弯曲只动 Y → 映射稳定）。
  */
 function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
+  if (!(cellSize > 0)) throw new Error('terrain cellSize must be positive')
   mesh.updateWorldMatrix(true, false)
   const position = mesh.geometry.getAttribute('position')
   const index = mesh.geometry.index
@@ -203,14 +204,22 @@ function buildTriangleGrid(mesh: THREE.Mesh, cellSize: number): TriangleGrid {
   }
 }
 
+/** 同一覆盖面的高度与法线查询共享索引，在实例移动后也只重建一次。 */
+export function createTerrainSamplers(mesh: THREE.Mesh, cellSize = 50, deform?: (p: THREE.Vector3) => void) {
+  const grid = buildTriangleGrid(mesh, cellSize)
+  return { heightAt: heightSampler(grid, deform), surfaceAt: surfaceSampler(grid, deform) }
+}
+
 /**
  * 从地形 mesh 构建高度采样函数
  * @param mesh 地形网格（世界矩阵就绪）
  * @param cellSize 投影网格边长（m），越小精度越高、构建越慢；默认 50
  */
 export function createTerrainHeightSampler(mesh: THREE.Mesh, cellSize = 50, deform?: (p: THREE.Vector3) => void): HeightAt {
-  if (!(cellSize > 0)) throw new Error('terrain height cellSize must be positive')
-  const t = buildTriangleGrid(mesh, cellSize)
+  return heightSampler(buildTriangleGrid(mesh, cellSize), deform)
+}
+
+function heightSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): HeightAt {
   const { cellSize: cs, mesh: m } = t
 
   // 采样期复用的世界坐标临时量（heightAt 热路径：实时读 position + 矩阵变换）
@@ -349,8 +358,10 @@ function closestPointOnTriangle(
  * @param cellSize 投影网格边长（m），越小精度越高、构建越慢；默认 50
  */
 export function createTerrainSurfaceSampler(mesh: THREE.Mesh, cellSize = 50, deform?: (p: THREE.Vector3) => void): SurfaceAt {
-  if (!(cellSize > 0)) throw new Error('terrain surface cellSize must be positive')
-  const t = buildTriangleGrid(mesh, cellSize)
+  return surfaceSampler(buildTriangleGrid(mesh, cellSize), deform)
+}
+
+function surfaceSampler(t: TriangleGrid, deform?: (p: THREE.Vector3) => void): SurfaceAt {
   const { cellSize: cs, mesh: m } = t
 
   const wa = new THREE.Vector3()

@@ -2,7 +2,6 @@ import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.
 import type { Context } from '@deepseek-ai/cordis'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { pipeline } from 'node:stream/promises'
 import { HttpDomainError } from './domain-error.js'
 import { formalContainerDirectoryService, type FormalContainerDirectoryService } from './formal-scene-contract.js'
 import { ensureContainerConfigRegistry } from './container-config-registry.js'
@@ -16,7 +15,7 @@ import {
 import { terrainTopology } from './terrain-detail-diagrams.js'
 import { openTerrainStore } from './terrain-store.js'
 import type { TerrainStorageConfig } from './terrain-storage.js'
-import { allowOrigin, readInput, registerProtectedHandler, registerProtectedResource } from './web-resource.js'
+import { allowOrigin, readInput, registerProtectedHandler, registerProtectedResource, sendPrivateFile } from './web-resource.js'
 
 export const name = 'dsh-tunnel-terrain'
 export const inject = ['webServer']
@@ -223,10 +222,9 @@ export async function apply(ctx: Context, config: Config = {}) {
         telemetry.append({ level: 'info', event: 'upload', message: '已发布地形版本 ' + data.versionId })
         return data
       },
-      GET: async (_req, param, _url, res) => {
+      GET: async (req, param, _url, res) => {
         const file = await store.download(positiveId(param))
-        res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': file.size, etag: '"' + file.sha256 + '"' })
-        await pipeline(file.stream, res, { signal: stopping.signal })
+        await sendPrivateFile(req, res, file.stream, { type: 'model/gltf-binary', size: file.size, sha256: file.sha256 }, stopping.signal)
       },
     }],
     [/^\/instances$/, { POST: async req => store.createInstance(await readInput(req)) }],
