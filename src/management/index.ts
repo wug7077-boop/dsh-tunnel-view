@@ -1,7 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ServerResponse } from 'node:http'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { HttpDomainError } from '../domain-error.js'
+import { createGlbDeliveryManager } from '../glb-delivery.js'
 import { dictionariesService } from '../dictionaries-contract.js'
 import { engineeringBusinessPath, type EngineeringAssemblyChange } from '../engineering-objects-contract.js'
 import { allowOrigin, readInput, registerProtectedHandler } from '../web-resource.js'
@@ -78,6 +79,11 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
   }
   const changes = assemblyChanges(ctx)
   const catalog = openCatalog(config?.dataDir, remote, () => changes.publish({ kind: 'space' }))
+  const delivery = createGlbDeliveryManager({
+    cacheDir: config?.dataDir ? join(config.dataDir, 'glb-variants') : undefined,
+    ephemeral: !config?.dataDir,
+  })
+  ctx.effect(() => () => delivery.close())
   const businessStore = openBusinessStore(catalog, config?.dataDir, settings?.databaseUrl)
   ctx.effect(() => () => { void businessStore.close() })
   await businessStore.init()
@@ -121,13 +127,22 @@ export async function registerManagement(ctx: Context, config?: ManagementConfig
         if (group === 'model-versions' && file) {
           const id = positiveId(file[1])
           if (method === 'PUT') {
-            await acceptAsset(catalog, id, url.searchParams.get('upload'), req)
+            const uploaded = await acceptAsset(catalog, id, url.searchParams.get('upload'), req)
+            if (uploaded) {
+              void delivery.warm({
+                sha256: uploaded.sha256,
+                size: uploaded.fileSize,
+                openOriginal: async () => catalog.openAsset(resourceOf(await catalog.read(), id)),
+              })
+            }
             res.writeHead(204, { 'cache-control': 'no-store' })
             res.end()
             return
           }
           if (method === 'GET' || method === 'HEAD') {
-            await sendAsset(catalog, resourceOf(await catalog.read(), id), req, res)
+            const variantParam = url.searchParams.get('variant')
+            const requestedVariant = variantParam === 'preview' ? 'preview' : variantParam === 'optimized' ? 'optimized' : 'original'
+            await sendAsset(catalog, resourceOf(await catalog.read(), id), req, res, { delivery, requestedVariant })
             return
           }
           return failure(405, '该模型文件不支持此操作。')

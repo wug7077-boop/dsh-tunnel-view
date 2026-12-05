@@ -248,7 +248,7 @@ async function applyHotUpdates(previous, fresh, signal) {
         if (await instance.setModelExtension(await loadModelExtensions(next.contributions, signal)) === false) {
           const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
           const buffers = createBufferLoader(fresh.assets, lifetime)
-          try { await mountSlot(next, buffers.loadBuffer, lifetime, fresh, { preserveCamera: key === 'device-linkage' }) }
+          try { await mountSlot(next, buffers, lifetime, fresh, { preserveCamera: key === 'device-linkage' }) }
           finally { buffers.clear() }
           continue
         }
@@ -281,7 +281,7 @@ async function reconcileLayout(signal) {
     const lifetime = AbortSignal.any([displayedScene.signal, pageLifetime.signal])
     const buffers = createBufferLoader(fresh.assets, lifetime)
     try {
-      await Promise.all(changed.map(slot => mountSlot(slot, buffers.loadBuffer, lifetime, fresh)))
+      await Promise.all(changed.map(slot => mountSlot(slot, buffers, lifetime, fresh)))
     } finally { buffers.clear() }
   }
   signal.throwIfAborted()
@@ -579,7 +579,9 @@ async function mountSlot(spec, assetBuffer, lifetime, data, { preserveCamera = f
       onVegetationIssue(message) { report([{ name: '植被', message }]) },
       onImageAdjustmentsIssue(message) { report([{ name: '图像调整', message }]) },
       ambientAudioUrl: '/twin/api/formal-scene/ambient-audio',
-      assetBuffer,
+      assetBuffer: typeof assetBuffer === 'function' ? assetBuffer : assetBuffer.loadBuffer,
+      assetBufferMeta: typeof assetBuffer === 'object' ? assetBuffer?.loadBufferWithMeta : undefined,
+      prefetchAssets: typeof assetBuffer === 'object' ? assetBuffer?.prefetch : undefined,
       onInteractive: showAvailable,
       onContextState(state) {
         if (state === 'restored') {
@@ -706,7 +708,7 @@ async function loadScene(signal, snapshot) {
     status.hidden = true
     const assetBuffer = createBufferLoader(data.assets, lifetime)
     try {
-      const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer.loadBuffer, lifetime, data))
+      const mounts = data.slots.map(slot => mountSlot(slot, assetBuffer, lifetime, data))
       for (const row of data.contributors ?? []) {
         if (row.key === 'image-adjustments' || row.key === 'viewport-interaction') mounts.push(updateWatcher(row.key, row, lifetime))
       }

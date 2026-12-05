@@ -218,6 +218,77 @@ test('同一地形面的高度和法线共享一次建格及实例移动后的�
   assert.equal(readIndex.mock.callCount(), 6)
 })
 
+test('TypedArray CSR 紧凑空间哈希支持负坐标、多面重叠、峭壁最近点及 32 万面大地形高速建格', () => {
+  // 1) 负坐标 + 上下双层重叠（取最高面）+ 垂直峭壁最近点回退。
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([
+    // 底板 y=0（负象限）
+    -100, 0, -100,  -80, 0, -100,  -100, 0, -80,
+    // 顶面 y=12（覆盖同一 XZ）
+    -100, 12, -100,  -80, 12, -100,  -100, 12, -80,
+    // 垂直峭壁面（XZ 投影退化为线段，x=50, z∈[0,10], y∈[0,20]）
+    50, 0, 0,  50, 0, 10,  50, 20, 0,
+  ], 3))
+  geo.setIndex([0, 1, 2, 3, 4, 5, 6, 7, 8])
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial())
+  const { heightAt, surfaceAt } = runtime.createTerrainSamplers(mesh, 10)
+  assert.equal(heightAt(-96, -96), 12)
+  const topSample = surfaceAt(-96, -96)
+  assert.equal(topSample.y, 12)
+  assert.equal(topSample.ny, 1)
+  const cliffSample = surfaceAt(50.5, 2)
+  assert.ok(cliffSample !== null, '垂直峭壁应命中最近点 pass')
+  assert.ok(Math.abs(cliffSample.x - 50) < 1e-6)
+  assert.ok(Math.abs(cliffSample.nx) > 0.99)
+  assert.equal(heightAt(999, 999), null)
+
+  // 2) 320,000 面（400×400×2）索引地形网格建格 + 1000 次采样性能与精度验证。
+  const N = 400
+  const verts = new Float32Array((N + 1) * (N + 1) * 3)
+  for (let z = 0; z <= N; z++) {
+    for (let x = 0; x <= N; x++) {
+      const i = (z * (N + 1) + x) * 3
+      const wx = x * 5 - 1000
+      const wz = z * 5 - 1000
+      verts[i] = wx
+      verts[i + 1] = 0.02 * wx + 0.03 * wz + 50
+      verts[i + 2] = wz
+    }
+  }
+  const indices = new Uint32Array(N * N * 6)
+  let ptr = 0
+  for (let z = 0; z < N; z++) {
+    for (let x = 0; x < N; x++) {
+      const a = z * (N + 1) + x
+      const b = a + 1
+      const c = a + (N + 1)
+      const d = c + 1
+      indices[ptr++] = a; indices[ptr++] = c; indices[ptr++] = b
+      indices[ptr++] = b; indices[ptr++] = c; indices[ptr++] = d
+    }
+  }
+  const bigGeo = new THREE.BufferGeometry()
+  bigGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3))
+  bigGeo.setIndex(new THREE.BufferAttribute(indices, 1))
+  const bigMesh = new THREE.Mesh(bigGeo, new THREE.MeshBasicMaterial())
+
+  const t0 = performance.now()
+  const bigSampler = runtime.createTerrainSamplers(bigMesh, 50)
+  const buildMs = performance.now() - t0
+  assert.ok(buildMs < 2000, `32 万面建格耗时应远低于 2s，实际 ${buildMs.toFixed(1)} ms`)
+
+  const t1 = performance.now()
+  for (let k = 0; k < 1000; k++) {
+    const x = -900 + (k * 1.7) % 1800
+    const z = -900 + (k * 2.3) % 1800
+    const y = bigSampler.heightAt(x, z)
+    const expected = 0.02 * x + 0.03 * z + 50
+    assert.ok(y !== null && Math.abs(y - expected) < 1e-3, `(${x},${z}) 采样误差过大: ${y} vs ${expected}`)
+  }
+  const queryMs = performance.now() - t1
+  assert.ok(queryMs < 1500, `1000 次采样耗时应低于 1.5s，实际 ${queryMs.toFixed(1)} ms`)
+})
+
 test('多 primitive 绑定只命中对应发布面，保留停用预设并诊断缺失', () => {
   const root = new THREE.Group(), group = new THREE.Group()
   const meshes = [new THREE.Mesh(), new THREE.Mesh()]

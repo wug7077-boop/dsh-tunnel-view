@@ -33,7 +33,7 @@ const srcLayers = new Map([
     .map(name => ['src/' + name + '.ts', 'L1']),
   ...['device-table-schema', 'revision-table', 'device-plugin-support', 'business-detail-registry', 'web-resource', 'workspace-shell', 'admin-pages', 'scene-config-write', 'scene-baseline', 'scene-environment-audio',
     'scene-environment-bindings', 'scene-stage-catalog', 'formal-scene-directory', 'vegetation-renderer',
-    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'storage-settings']
+    'dialogue-capability-registry', 'plugin-detail-registry', 'container-config-registry', 'slot-contributor-registry', 'plugin-storage', 'plugin-instance-store', 'plugin-instance-management', 'glb-inspect', 'glb-delivery', 'storage-settings']
     .map(name => ['src/' + name + '.ts', 'L2']),
   ...['line-snapshot', 'linear-span-query', 'mileage-config-store', 'mileage-config-http'].map(name => ['src/' + name + '.ts', 'L3:line']),
   ...['device-linkage-plugin','device-linkage/store','device-linkage/runtime','device-linkage/commands','device-linkage/scene/plan','device-linkage/stream'].map(name => ['src/' + name + '.ts', 'L3:deviceLinkage']),

@@ -10,6 +10,17 @@ const moduleUrl = import.meta.resolve('three')
 for (const name of ['three.module.min.js', 'three.core.min.js']) {
   await copyFile(new URL(name, moduleUrl), 'dist/web/' + name)
 }
+const threeLibs = new URL('../examples/jsm/libs/', moduleUrl)
+for (const [group, files] of [
+  ['basis', ['basis_transcoder.js', 'basis_transcoder.wasm']],
+  ['draco', ['draco_wasm_wrapper.js', 'draco_decoder.wasm']],
+]) {
+  await mkdir('dist/web/decoders/' + group, { recursive: true })
+  const sourceSubdir = group === 'draco' ? 'draco/gltf/' : 'basis/'
+  for (const file of files) {
+    await copyFile(new URL(sourceSubdir + file, threeLibs), 'dist/web/decoders/' + group + '/' + file)
+  }
+}
 const sharedThree = { name: 'viewport-three', setup(build) {
   build.onResolve({ filter: /^three$/ }, () => ({ path: './three.module.min.js', external: true }))
 } }

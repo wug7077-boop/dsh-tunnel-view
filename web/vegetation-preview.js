@@ -1,6 +1,7 @@
 import {
   AmbientLight, Box3, Color, DirectionalLight, HemisphereLight, PerspectiveCamera, Scene, Vector3, WebGLRenderer,
 } from 'three'
+import { disposeRendererDecoders } from './glb-decoders.js'
 import { measurePreviewColor } from './vegetation-preview-color.js'
 import { createPreviewModelCache } from './vegetation-preview-model.js'
 
@@ -226,7 +227,7 @@ export function createVegetationPreview({ container, onStatus = () => {}, depend
         canvas.addEventListener('webglcontextrestored', onRestored)
       }
       if (renderer.getContext().isContextLost()) return publish({ phase: 'lost', error: 'WebGL 设备暂不可用。' })
-      current.lease = acquire(model)
+      current.lease = acquire(model, { renderer })
       const asset = await whileCurrent(current.lease.promise, signal)
       signal.throwIfAborted()
       const mesh = current.mesh = asset.primitive(binding)
@@ -271,6 +272,7 @@ export function createVegetationPreview({ container, onStatus = () => {}, depend
     canvas.removeEventListener('webglcontextlost', onLost)
     canvas.removeEventListener('webglcontextrestored', onRestored)
     doc.defaultView?.removeEventListener('pagehide', dispose)
+    disposeRendererDecoders(renderer)
     renderer?.dispose()
     renderer?.forceContextLoss?.()
     if (previews.get(container) === controller) {

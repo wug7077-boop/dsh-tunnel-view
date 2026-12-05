@@ -46,7 +46,7 @@ export function registerLegacyVegetationRoutes(ctx: Context, prefix: string): vo
   }))
   ctx.effect(() => registerProtectedResource(ctx, textures, async request => {
     const suffix = new URL(request.url).pathname.slice(textures.length)
-    if (!/^\/(bark|leaves|ground)\/[a-z0-9_]+\.png$/.test(suffix)) return missing()
+    if (!/^\/(bark|leaves|ground)\/[a-z0-9_]+\.(png|webp)$/.test(suffix)) return missing()
     const description = vegetationRenderer(ctx)
     return description ? redirect(description.textureRoot.replace(/\/$/, '') + suffix) : missing()
   }, 'prefix'))

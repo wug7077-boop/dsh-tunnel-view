@@ -40,14 +40,25 @@ function extend(target: Bounds, input: Bounds) {
 const emptyBounds = (): Bounds => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] })
 const hasBounds = (box: Bounds) => box.min.every(Number.isFinite) && box.max.every(Number.isFinite)
 
+const normalizedScale: Record<number, number> = { 5120: 1 / 127, 5121: 1 / 255, 5122: 1 / 32767, 5123: 1 / 65535 }
+
+function accessorBound(value: number, componentType: unknown, normalized: unknown) {
+  if (normalized !== true || typeof componentType !== 'number') return value
+  const factor = normalizedScale[componentType]
+  return factor ? Math.max(-1, value * factor) : value
+}
+
 function meshBounds(primitives: unknown[], accessors: unknown[], matrix: Matrix) {
   const bounds = emptyBounds()
   for (const item of primitives) {
     const index = asRecord(asRecord(item).attributes).POSITION
     if (typeof index !== 'number') continue
-    const { min, max } = asRecord(accessors[index])
+    const accessor = asRecord(accessors[index])
+    const { min, max, componentType, normalized } = accessor
     if (!numericArray(min, 3) || !numericArray(max, 3)) continue
-    for (const x of [min[0], max[0]]) for (const y of [min[1], max[1]]) for (const z of [min[2], max[2]]) {
+    const lo = min.map(v => accessorBound(v, componentType, normalized))
+    const hi = max.map(v => accessorBound(v, componentType, normalized))
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
       const point = [0, 1, 2].map(row => x*matrix[row] + y*matrix[row+4] + z*matrix[row+8] + matrix[row+12]) as Vector
       extend(bounds, { min: point, max: point })
     }

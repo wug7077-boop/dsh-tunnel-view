@@ -162,6 +162,7 @@
     "!web/scene-viewport.js",
     "!web/verification-viewport.js",
     "!web/viewport-core.js",
+    "!web/glb-decoders.js",
     "!web/viewport-extension.js",
     "!web/viewport-interaction",
     "!web/image-adjustments",
@@ -242,7 +243,13 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
+    "ktx2-encoder": "0.6.0",
+    "meshoptimizer": "1.3.0",
     "minio": "8.0.7",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "sharp": "0.35.6"
   }
 }

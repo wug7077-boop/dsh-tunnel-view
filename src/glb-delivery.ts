@@ -1,0 +1,1285 @@
+import { execFile as execFileCb } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { promisify } from 'node:util'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+import { inspectGlbStream, type GlbMesh } from './glb-inspect.js'
+
+const execFile = promisify(execFileCb)
+
+const GLB_MAGIC = 0x46546c67
+const GLB_JSON_CHUNK = 0x4e4f534a
+const GLB_BIN_CHUNK = 0x004e4942
+const CACHE_SCHEMA_VERSION = 2
+// Basis Universal v2.5 WASM 编码器单张源图上限 12 Mpix，预留安全余量避免越界。
+const WASM_KTX2_MAX_TEXELS = 11_500_000
+const DEFAULT_PREVIEW_MAX_TEXTURE_SIZE = 512
+
+export type GlbDeliveryVariant = 'original' | 'optimized' | 'preview' | 'pending'
+export type GlbRequestedVariant = 'original' | 'optimized' | 'preview'
+
+export interface GlbImageEncodeInput {
+  bytes: Uint8Array
+  mimeType: string
+  isNormalMap: boolean
+  isLinearData: boolean
+  maxTextureSize: number
+  mode?: 'optimized' | 'preview'
+  signal?: AbortSignal
+}
+
+export interface GlbImageEncodeResult {
+  bytes: Uint8Array
+  mimeType: 'image/ktx2' | 'image/webp'
+  extension: 'KHR_texture_basisu' | 'EXT_texture_webp'
+}
+
+export type GlbImageEncoder = (input: GlbImageEncodeInput) => Promise<GlbImageEncodeResult | null>
+
+export interface PreserveStructureOptions {
+  minImageBytes?: number
+  maxTextureSize?: number
+  minSavingsRatio?: number
+  minSavingsBytes?: number
+  encodeImage?: GlbImageEncoder
+  enableMeshopt?: boolean
+  textureFormat?: 'auto' | 'ktx2' | 'webp'
+  webpQuality?: number
+  mode?: 'optimized' | 'preview'
+  signal?: AbortSignal
+}
+
+export interface TranscodeResult {
+  status: 'optimized' | 'passthrough'
+  reason?: string
+  originalBytes: number
+  variantBytes: number
+  variantSha256?: string
+  encodedImages: number
+  geometryCompressed: boolean
+}
+
+export interface GlbDeliveryManagerOptions {
+  cacheDir?: string
+  ephemeral?: boolean
+  enabled?: boolean
+  enablePreview?: boolean
+  previewMaxTextureSize?: number
+  minSourceBytes?: number
+  maxCacheBytes?: number
+  maxConcurrent?: number
+  transcodeOptions?: Omit<PreserveStructureOptions, 'signal'>
+  transcode?: (inputFile: string, outputFile: string, signal: AbortSignal) => Promise<TranscodeResult>
+  transcodePreview?: (inputFile: string, outputFile: string, signal: AbortSignal) => Promise<TranscodeResult>
+  onEvent?: (event: { level: 'info' | 'warn'; event: string; message: string }) => void
+}
+
+export interface GlbDeliveryResolution {
+  variant: GlbDeliveryVariant
+  stream: Readable
+  size: number
+  sha256: string
+  sourceSha256: string
+  originalSize: number
+  headers: Record<string, string>
+}
+
+interface VariantMeta {
+  schemaVersion: number
+  status: 'pending_full' | 'optimized' | 'passthrough'
+  sourceSha256: string
+  originalSize: number
+  variantSha256?: string
+  variantSize?: number
+  encodedImages?: number
+  geometryCompressed?: boolean
+  previewStatus?: 'ready' | 'skipped'
+  previewSha256?: string
+  previewSize?: number
+  reason?: string
+  updatedAt: string
+}
+
+export interface ToolAvailability {
+  bundledKtx2: boolean
+  bundledSharp: boolean
+  bundledMeshopt: boolean
+  toktx: boolean
+  cwebp: boolean
+  ffmpegWebp: boolean
+  pythonPillow: boolean
+  gltfTransform: boolean
+}
+
+type WorkerTask =
+  | {
+    kind: 'ktx2'
+    bytes: Uint8Array
+    isNormalMap: boolean
+    isLinearData: boolean
+    maxTextureSize: number
+  }
+  | {
+    kind: 'webp'
+    bytes: Uint8Array
+    isNormalMap: boolean
+    maxTextureSize: number
+    quality: number
+  }
+  | {
+    kind: 'meshopt'
+    bytes: Uint8Array
+    quantize: boolean
+  }
+
+interface WorkerPayload {
+  __dshGlbWorker: true
+  task: WorkerTask
+}
+
+function dshHome() {
+  return process.env.DSH_HOME ?? join(homedir(), '.local', 'state', 'dsh-tunnel-view')
+}
+
+function pad4(length: number) {
+  return (length + 3) & ~3
+}
+
+function floorMultipleOf4(value: number) {
+  return Math.max(4, value & ~3)
+}
+
+function computeTargetDimensions(width: number, height: number, maxDim: number, maxTexels?: number) {
+  let w = width
+  let h = height
+  let resized = false
+  if (maxDim > 0 && (w > maxDim || h > maxDim)) {
+    const scale = maxDim / Math.max(w, h)
+    w = Math.max(1, Math.round(w * scale))
+    h = Math.max(1, Math.round(h * scale))
+    resized = true
+  }
+  if (maxTexels && w * h > maxTexels) {
+    const scale = Math.sqrt(maxTexels / (w * h))
+    w = Math.max(4, Math.floor(w * scale))
+    h = Math.max(4, Math.floor(h * scale))
+    resized = true
+  }
+  if (resized && maxTexels) {
+    w = floorMultipleOf4(w)
+    h = floorMultipleOf4(h)
+  }
+  return { width: w, height: h, resized }
+}
+
+/** 严格比对两份 GLB 的网格与图元身份，确保派生压缩绝不破坏节点/图元索引或顶点数/面数。 */
+export function verifyPreservedGlbStructure(
+  source: GlbMesh[],
+  derived: GlbMesh[],
+): { ok: true } | { ok: false; reason: string } {
+  if (source.length !== derived.length) {
+    return { ok: false, reason: `网格数量变化（${source.length} -> ${derived.length}）` }
+  }
+  for (let i = 0; i < source.length; i++) {
+    const a = source[i]
+    const b = derived[i]
+    if (a.glbNodePath !== b.glbNodePath || a.primitiveCount !== b.primitiveCount) {
+      return { ok: false, reason: `网格 ${i} 路径或图元数量不一致（${a.glbNodePath} vs ${b.glbNodePath}）` }
+    }
+    for (let j = 0; j < a.primitives.length; j++) {
+      const pa = a.primitives[j]
+      const pb = b.primitives[j]
+      if (
+        pa.gltfNodeIndex !== pb.gltfNodeIndex ||
+        pa.gltfMeshIndex !== pb.gltfMeshIndex ||
+        pa.primitiveIndex !== pb.primitiveIndex ||
+        pa.vertexCount !== pb.vertexCount ||
+        pa.triangleCount !== pb.triangleCount
+      ) {
+        return {
+          ok: false,
+          reason: `图元身份或几何规模不一致（${a.glbNodePath}#${j}）`,
+        }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+async function executeWorkerTaskInProcess(task: WorkerTask): Promise<Uint8Array | null> {
+  if (task.kind === 'webp') {
+    const { default: sharp } = await import('sharp')
+    const maxDim = Math.max(64, task.maxTextureSize)
+    const out = await sharp(task.bytes, { limitInputPixels: 250_000_000 })
+      .resize({ width: maxDim, height: maxDim, fit: 'inside', withoutEnlargement: true })
+      .webp({ quality: task.isNormalMap ? Math.max(90, task.quality) : task.quality, effort: 4 })
+      .toBuffer()
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+  }
+
+  if (task.kind === 'ktx2') {
+    const [{ default: sharp }, { encodeToKTX2 }] = await Promise.all([
+      import('sharp'),
+      import('ktx2-encoder'),
+    ])
+    const image = sharp(task.bytes, { limitInputPixels: 250_000_000 })
+    const meta = await image.metadata()
+    if (!meta.width || !meta.height) return null
+    const target = computeTargetDimensions(meta.width, meta.height, Math.max(64, task.maxTextureSize), WASM_KTX2_MAX_TEXELS)
+    let pipelineSharp = sharp(task.bytes, { limitInputPixels: 250_000_000 })
+    if (target.resized) {
+      pipelineSharp = pipelineSharp.resize(target.width, target.height, { fit: 'fill', kernel: 'lanczos3' })
+    }
+    const { data, info } = await pipelineSharp.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const rgba = new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+    const isLinear = task.isNormalMap || task.isLinearData
+    const encoded = await encodeToKTX2(task.bytes, {
+      isKTX2File: true,
+      generateMipmap: true,
+      enableDebug: false,
+      isSetKTX2SRGBTransferFunc: !isLinear,
+      isPerceptual: !isLinear,
+      isNormalMap: task.isNormalMap,
+      ...(isLinear
+        ? {
+          isUASTC: true,
+          needSupercompression: true,
+          uastcLDRQualityLevel: task.isNormalMap ? 1 : 0,
+          enableRDO: false,
+        }
+        : {
+          isUASTC: false,
+          qualityLevel: 192,
+          compressionLevel: 1,
+        }),
+      imageDecoder: async () => ({ width: info.width, height: info.height, data: rgba }),
+    })
+    return new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.byteLength)
+  }
+
+  if (task.kind === 'meshopt') {
+    const [{ NodeIO }, { ALL_EXTENSIONS, EXTMeshoptCompression }, { quantize }, { MeshoptEncoder }] = await Promise.all([
+      import('@gltf-transform/core'),
+      import('@gltf-transform/extensions'),
+      import('@gltf-transform/functions'),
+      import('meshoptimizer'),
+    ])
+    await MeshoptEncoder.ready
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({ 'meshopt.encoder': MeshoptEncoder })
+    const doc = await io.readBinary(task.bytes)
+    if (task.quantize) {
+      await doc.transform(quantize({ quantizePosition: 14, quantizeNormal: 10, quantizeTexcoord: 12 }))
+    }
+    doc.createExtension(EXTMeshoptCompression)
+      .setRequired(true)
+      .setEncoderOptions({
+        method: task.quantize
+          ? EXTMeshoptCompression.EncoderMethod.QUANTIZE
+          : EXTMeshoptCompression.EncoderMethod.FILTER,
+      })
+    const out = await io.writeBinary(doc)
+    return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+  }
+
+  return null
+}
+
+function runWorkerTaskIsolated(task: WorkerTask, signal?: AbortSignal, timeoutMs = 180_000): Promise<Uint8Array | null> {
+  if (signal?.aborted) return Promise.reject(signal.reason)
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      execArgv: [],
+      workerData: { __dshGlbWorker: true, task } satisfies WorkerPayload,
+      stdout: true,
+      stderr: true,
+    })
+    let settled = false
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      fn()
+    }
+    const onAbort = () => {
+      void worker.terminate()
+      finish(() => reject(signal?.reason ?? new Error('任务已中止')))
+    }
+    const timer = setTimeout(() => {
+      void worker.terminate()
+      finish(() => resolve(null))
+    }, timeoutMs)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    worker.once('message', (msg: { ok: boolean; bytes?: Uint8Array | null }) => {
+      void worker.terminate()
+      finish(() => resolve(msg.ok && msg.bytes ? new Uint8Array(msg.bytes) : null))
+    })
+    worker.once('error', () => {
+      void worker.terminate()
+      finish(() => resolve(null))
+    })
+    worker.once('exit', () => {
+      finish(() => resolve(null))
+    })
+  })
+}
+
+let cachedTools: Promise<ToolAvailability> | null = null
+
+async function probeCommand(cmd: string, args: string[]): Promise<string | null> {
+  try {
+    const { stdout } = await execFile(cmd, args, { timeout: 5000, maxBuffer: 2 * 1024 * 1024 })
+    return stdout
+  } catch {
+    return null
+  }
+}
+
+async function probeModule(specifier: string): Promise<boolean> {
+  try {
+    await import(specifier)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function detectSystemEncoders(): Promise<ToolAvailability> {
+  cachedTools ??= (async () => {
+    const [bundledSharp, bundledKtx2, bundledMeshopt, toktx, cwebp, ffmpegEncoders, pillow, gltfTransform] = await Promise.all([
+      probeModule('sharp'),
+      probeModule('ktx2-encoder'),
+      Promise.all([
+        probeModule('@gltf-transform/core'),
+        probeModule('@gltf-transform/extensions'),
+        probeModule('@gltf-transform/functions'),
+        probeModule('meshoptimizer'),
+      ]).then(flags => flags.every(Boolean)),
+      probeCommand('toktx', ['--version']),
+      probeCommand('cwebp', ['-version']),
+      probeCommand('ffmpeg', ['-hide_banner', '-encoders']),
+      probeCommand('python3', ['-c', 'from PIL import features; print("OK" if features.check("webp") else "")']),
+      probeCommand('gltf-transform', ['--version']),
+    ])
+    return {
+      bundledKtx2: bundledKtx2 && bundledSharp,
+      bundledSharp,
+      bundledMeshopt,
+      toktx: toktx !== null,
+      cwebp: cwebp !== null,
+      ffmpegWebp: Boolean(ffmpegEncoders && /\blibwebp\b/.test(ffmpegEncoders)),
+      pythonPillow: Boolean(pillow && pillow.trim() === 'OK'),
+      gltfTransform: gltfTransform !== null,
+    }
+  })()
+  return cachedTools
+}
+
+async function encodeWithToktx(input: GlbImageEncodeInput, workDir: string): Promise<GlbImageEncodeResult | null> {
+  const ext = input.mimeType === 'image/jpeg' ? '.jpg' : '.png'
+  const src = join(workDir, `img-${randomUUID()}${ext}`)
+  const dst = join(workDir, `img-${randomUUID()}.ktx2`)
+  await writeFile(src, input.bytes)
+  try {
+    const args = [
+      '--t2', '--encode', 'uastc', '--uastc_quality', input.isNormalMap ? '3' : '2',
+      '--zcmp', '12', '--genmipmap',
+      ...(input.isLinearData || input.isNormalMap ? ['--assign_oetf', 'linear'] : ['--assign_oetf', 'srgb']),
+      ...(input.isNormalMap ? ['--normal_mode'] : []),
+      dst, src,
+    ]
+    await execFile('toktx', args, { signal: input.signal, timeout: 120_000 })
+    const out = await readFile(dst)
+    return { bytes: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), mimeType: 'image/ktx2', extension: 'KHR_texture_basisu' }
+  } catch {
+    return null
+  } finally {
+    await Promise.allSettled([rm(src, { force: true }), rm(dst, { force: true })])
+  }
+}
+
+async function encodeWithBundledKtx2(input: GlbImageEncodeInput): Promise<GlbImageEncodeResult | null> {
+  try {
+    const bytes = await runWorkerTaskIsolated({
+      kind: 'ktx2',
+      bytes: input.bytes,
+      isNormalMap: input.isNormalMap,
+      isLinearData: input.isLinearData,
+      maxTextureSize: input.maxTextureSize,
+    }, input.signal, 180_000)
+    if (!bytes?.byteLength) return null
+    return { bytes, mimeType: 'image/ktx2', extension: 'KHR_texture_basisu' }
+  } catch (error) {
+    if (input.signal?.aborted) throw error
+    return null
+  }
+}
+
+async function encodeWithBundledSharpWebp(input: GlbImageEncodeInput, quality: number): Promise<GlbImageEncodeResult | null> {
+  try {
+    const bytes = await runWorkerTaskIsolated({
+      kind: 'webp',
+      bytes: input.bytes,
+      isNormalMap: input.isNormalMap,
+      maxTextureSize: input.maxTextureSize,
+      quality,
+    }, input.signal, 120_000)
+    if (!bytes?.byteLength) return null
+    return { bytes, mimeType: 'image/webp', extension: 'EXT_texture_webp' }
+  } catch (error) {
+    if (input.signal?.aborted) throw error
+    return null
+  }
+}
+
+async function encodeWithFfmpegWebp(input: GlbImageEncodeInput, workDir: string, quality: number): Promise<GlbImageEncodeResult | null> {
+  const ext = input.mimeType === 'image/jpeg' ? '.jpg' : '.png'
+  const src = join(workDir, `img-${randomUUID()}${ext}`)
+  const dst = join(workDir, `img-${randomUUID()}.webp`)
+  await writeFile(src, input.bytes)
+  try {
+    const maxDim = Math.max(64, input.maxTextureSize)
+    const scaleFilter = `scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease`
+    const q = String(input.isNormalMap ? Math.max(90, quality) : quality)
+    const args = [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', src,
+      '-vf', scaleFilter,
+      '-c:v', 'libwebp',
+      ...(input.isNormalMap ? ['-lossless', '0'] : []),
+      '-quality', q,
+      '-compression_level', '4',
+      dst,
+    ]
+    await execFile('ffmpeg', args, { signal: input.signal, timeout: 120_000 })
+    const out = await readFile(dst)
+    return { bytes: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), mimeType: 'image/webp', extension: 'EXT_texture_webp' }
+  } catch {
+    return null
+  } finally {
+    await Promise.allSettled([rm(src, { force: true }), rm(dst, { force: true })])
+  }
+}
+
+async function encodeWithPillowWebp(input: GlbImageEncodeInput, workDir: string, quality: number): Promise<GlbImageEncodeResult | null> {
+  const ext = input.mimeType === 'image/jpeg' ? '.jpg' : '.png'
+  const src = join(workDir, `img-${randomUUID()}${ext}`)
+  const dst = join(workDir, `img-${randomUUID()}.webp`)
+  await writeFile(src, input.bytes)
+  try {
+    const q = input.isNormalMap ? Math.max(90, quality) : quality
+    const maxDim = Math.max(64, input.maxTextureSize)
+    const script = [
+      'import sys',
+      'from PIL import Image',
+      'src, dst, max_dim, quality = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])',
+      'Image.MAX_IMAGE_PIXELS = 250_000_000',
+      'with Image.open(src) as im:',
+      '    if im.width > max_dim or im.height > max_dim:',
+      '        im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)',
+      '    im.save(dst, format="WEBP", quality=quality, method=4)',
+    ].join('\n')
+    await execFile('python3', ['-c', script, src, dst, String(maxDim), String(q)], {
+      signal: input.signal,
+      timeout: 120_000,
+    })
+    const out = await readFile(dst)
+    return { bytes: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), mimeType: 'image/webp', extension: 'EXT_texture_webp' }
+  } catch {
+    return null
+  } finally {
+    await Promise.allSettled([rm(src, { force: true }), rm(dst, { force: true })])
+  }
+}
+
+function createSystemImageEncoder(
+  tools: ToolAvailability,
+  workDir: string,
+  options: { textureFormat: 'auto' | 'ktx2' | 'webp'; webpQuality: number },
+): GlbImageEncoder | null {
+  const preferKtx2 = options.textureFormat === 'ktx2' || options.textureFormat === 'auto'
+  const hasKtx2 = preferKtx2 && (tools.toktx || tools.bundledKtx2)
+  const hasWebp = tools.bundledSharp || tools.ffmpegWebp || tools.pythonPillow
+  if (!hasKtx2 && !hasWebp) return null
+
+  return async input => {
+    if (preferKtx2) {
+      if (tools.toktx) {
+        const res = await encodeWithToktx(input, workDir)
+        if (res) return res
+      }
+      if (tools.bundledKtx2) {
+        const res = await encodeWithBundledKtx2(input)
+        if (res) return res
+      }
+      if (options.textureFormat === 'ktx2') return null
+    }
+    if (tools.bundledSharp) {
+      const res = await encodeWithBundledSharpWebp(input, options.webpQuality)
+      if (res) return res
+    }
+    if (tools.ffmpegWebp) {
+      const res = await encodeWithFfmpegWebp(input, workDir, options.webpQuality)
+      if (res) return res
+    }
+    if (tools.pythonPillow) {
+      return encodeWithPillowWebp(input, workDir, options.webpQuality)
+    }
+    return null
+  }
+}
+
+function collectImageRoles(doc: Record<string, unknown>) {
+  const textures = Array.isArray(doc.textures) ? doc.textures as Record<string, unknown>[] : []
+  const materials = Array.isArray(doc.materials) ? doc.materials as Record<string, unknown>[] : []
+  const normalImages = new Set<number>()
+  const linearImages = new Set<number>()
+  const imageIndexOfTexture = (textureIndex: unknown): number | null => {
+    if (typeof textureIndex !== 'number') return null
+    const tex = textures[textureIndex]
+    if (!tex) return null
+    if (typeof tex.source === 'number') return tex.source
+    const ext = tex.extensions as Record<string, Record<string, unknown>> | undefined
+    const alt = ext?.EXT_texture_webp?.source ?? ext?.KHR_texture_basisu?.source
+    return typeof alt === 'number' ? alt : null
+  }
+  for (const mat of materials) {
+    const nIdx = imageIndexOfTexture((mat?.normalTexture as Record<string, unknown> | undefined)?.index)
+    if (nIdx !== null) {
+      normalImages.add(nIdx)
+      linearImages.add(nIdx)
+    }
+    const pbr = mat?.pbrMetallicRoughness as Record<string, unknown> | undefined
+    const mrIdx = imageIndexOfTexture((pbr?.metallicRoughnessTexture as Record<string, unknown> | undefined)?.index)
+    if (mrIdx !== null) linearImages.add(mrIdx)
+    const occIdx = imageIndexOfTexture((mat?.occlusionTexture as Record<string, unknown> | undefined)?.index)
+    if (occIdx !== null) linearImages.add(occIdx)
+  }
+  return { normalImages, linearImages }
+}
+
+function addExtension(doc: Record<string, unknown>, name: string) {
+  for (const field of ['extensionsUsed', 'extensionsRequired'] as const) {
+    const current = Array.isArray(doc[field]) ? [...(doc[field] as string[])] : []
+    if (!current.includes(name)) current.push(name)
+    doc[field] = current
+  }
+}
+
+function sha256File(filePath: string): Promise<{ sha256: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    let size = 0
+    const stream = createReadStream(filePath)
+    stream.on('data', chunk => {
+      size += chunk.length
+      hash.update(chunk)
+    })
+    stream.on('error', reject)
+    stream.on('end', () => resolve({ sha256: hash.digest('hex'), size }))
+  })
+}
+
+function readGlbExtensionsUsed(raw: Buffer): string[] {
+  if (raw.byteLength < 20 || raw.readUInt32LE(0) !== GLB_MAGIC || raw.readUInt32LE(4) !== 2) return []
+  const jsonLength = raw.readUInt32LE(12)
+  if (raw.readUInt32LE(16) !== GLB_JSON_CHUNK || 20 + jsonLength > raw.byteLength) return []
+  try {
+    const doc = JSON.parse(raw.subarray(20, 20 + jsonLength).toString('utf8')) as Record<string, unknown>
+    return Array.isArray(doc.extensionsUsed) ? doc.extensionsUsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+async function rewriteGlbImagesInPlace(
+  raw: Buffer,
+  encodeImage: GlbImageEncoder,
+  options: { minImageBytes: number; maxTextureSize: number; mode: 'optimized' | 'preview'; signal?: AbortSignal },
+): Promise<{ buffer: Buffer; encodedImages: number }> {
+  if (raw.byteLength < 20) throw new Error('GLB 长度不足。')
+  if (raw.readUInt32LE(0) !== GLB_MAGIC || raw.readUInt32LE(4) !== 2) throw new Error('无效的 GLB 魔数或版本。')
+  const jsonLength = raw.readUInt32LE(12)
+  if (raw.readUInt32LE(16) !== GLB_JSON_CHUNK || 20 + jsonLength > raw.byteLength) throw new Error('无效的 GLB JSON 块。')
+  const doc = JSON.parse(raw.subarray(20, 20 + jsonLength).toString('utf8')) as Record<string, unknown>
+
+  const binHeaderOffset = 20 + jsonLength
+  let binSlice: Buffer = Buffer.alloc(0)
+  if (binHeaderOffset + 8 <= raw.byteLength && raw.readUInt32LE(binHeaderOffset + 4) === GLB_BIN_CHUNK) {
+    const binLength = raw.readUInt32LE(binHeaderOffset)
+    binSlice = raw.subarray(binHeaderOffset + 8, Math.min(raw.byteLength, binHeaderOffset + 8 + binLength))
+  }
+
+  const images = Array.isArray(doc.images) ? doc.images as Record<string, unknown>[] : []
+  const bufferViews = Array.isArray(doc.bufferViews) ? doc.bufferViews as Record<string, unknown>[] : []
+  const textures = Array.isArray(doc.textures) ? doc.textures as Record<string, unknown>[] : []
+  const accessors = Array.isArray(doc.accessors) ? doc.accessors as Record<string, unknown>[] : []
+  const meshes = Array.isArray(doc.meshes) ? doc.meshes as Record<string, unknown>[] : []
+  if (!images.length || !bufferViews.length) return { buffer: raw, encodedImages: 0 }
+
+  // 统计哪些 bufferView 被几何/非图片数据引用，避免改写共享 bufferView。
+  const nonImageViews = new Set<number>()
+  for (const accessor of accessors) {
+    if (typeof accessor?.bufferView === 'number') nonImageViews.add(accessor.bufferView)
+    const sparse = accessor?.sparse as Record<string, Record<string, unknown>> | undefined
+    if (typeof sparse?.indices?.bufferView === 'number') nonImageViews.add(sparse.indices.bufferView)
+    if (typeof sparse?.values?.bufferView === 'number') nonImageViews.add(sparse.values.bufferView)
+  }
+  for (const mesh of meshes) {
+    for (const primitive of (mesh?.primitives as Record<string, unknown>[] | undefined) ?? []) {
+      const draco = (primitive?.extensions as Record<string, Record<string, unknown>> | undefined)?.KHR_draco_mesh_compression
+      if (typeof draco?.bufferView === 'number') nonImageViews.add(draco.bufferView)
+    }
+  }
+  const imageViewRefs = new Map<number, number>()
+  for (const img of images) {
+    if (typeof img?.bufferView === 'number') {
+      imageViewRefs.set(img.bufferView, (imageViewRefs.get(img.bufferView) ?? 0) + 1)
+    }
+  }
+
+  const { normalImages, linearImages } = collectImageRoles(doc)
+  const replacements = new Map<number, Uint8Array>()
+  const encodedImageExtensions = new Map<number, 'KHR_texture_basisu' | 'EXT_texture_webp'>()
+
+  for (let i = 0; i < images.length; i++) {
+    options.signal?.throwIfAborted()
+    const img = images[i]
+    const mimeType = typeof img?.mimeType === 'string' ? img.mimeType : ''
+    if (mimeType !== 'image/png' && mimeType !== 'image/jpeg' && mimeType !== 'image/webp') continue
+    if (mimeType === 'image/webp' && options.mode !== 'preview') continue
+    const bvIndex = img?.bufferView
+    if (typeof bvIndex !== 'number' || !bufferViews[bvIndex]) continue
+    if (nonImageViews.has(bvIndex) || (imageViewRefs.get(bvIndex) ?? 0) !== 1) continue
+
+    const bv = bufferViews[bvIndex]
+    const offset = Number(bv.byteOffset ?? 0)
+    const length = Number(bv.byteLength ?? 0)
+    if (length < options.minImageBytes || offset < 0 || offset + length > binSlice.byteLength) continue
+
+    const sourceBytes = new Uint8Array(binSlice.buffer, binSlice.byteOffset + offset, length)
+    const encoded = await encodeImage({
+      bytes: sourceBytes,
+      mimeType,
+      isNormalMap: normalImages.has(i),
+      isLinearData: linearImages.has(i),
+      maxTextureSize: options.maxTextureSize,
+      mode: options.mode,
+      signal: options.signal,
+    })
+    if (!encoded || encoded.bytes.byteLength >= length * 0.95) continue
+    replacements.set(bvIndex, encoded.bytes)
+    img.mimeType = encoded.mimeType
+    encodedImageExtensions.set(i, encoded.extension)
+  }
+
+  if (!replacements.size) return { buffer: raw, encodedImages: 0 }
+
+  // 仅为成功转码的图片更新纹理扩展声明，完全不动节点、网格、材质与访问器下标。
+  for (const tex of textures) {
+    const extObj = tex?.extensions as Record<string, Record<string, unknown>> | undefined
+    const sourceIdx = typeof tex?.source === 'number'
+      ? tex.source
+      : typeof extObj?.EXT_texture_webp?.source === 'number'
+        ? extObj.EXT_texture_webp.source
+        : null
+    if (sourceIdx === null) continue
+    const extName = encodedImageExtensions.get(sourceIdx)
+    if (!extName) continue
+    const extensions = { ...extObj }
+    if (extName === 'KHR_texture_basisu') delete extensions.EXT_texture_webp
+    extensions[extName] = { source: sourceIdx }
+    tex.extensions = extensions
+    delete tex.source
+    addExtension(doc, extName)
+  }
+
+  const chunks: Buffer[] = []
+  let cursor = 0
+  for (let i = 0; i < bufferViews.length; i++) {
+    const bv = bufferViews[i]
+    const replacement = replacements.get(i)
+    let slice: Buffer
+    if (replacement) {
+      slice = Buffer.from(replacement.buffer, replacement.byteOffset, replacement.byteLength)
+      delete bv.byteStride
+    } else {
+      const oldOffset = Number(bv.byteOffset ?? 0)
+      const oldLength = Number(bv.byteLength ?? 0)
+      slice = binSlice.subarray(oldOffset, oldOffset + oldLength)
+    }
+    const paddedOffset = pad4(cursor)
+    if (paddedOffset > cursor) chunks.push(Buffer.alloc(paddedOffset - cursor))
+    bv.byteOffset = paddedOffset
+    bv.byteLength = slice.byteLength
+    chunks.push(slice)
+    cursor = paddedOffset + slice.byteLength
+  }
+  const paddedBinLength = pad4(cursor)
+  if (paddedBinLength > cursor) chunks.push(Buffer.alloc(paddedBinLength - cursor))
+  const newBin = Buffer.concat(chunks, paddedBinLength)
+
+  if (Array.isArray(doc.buffers) && doc.buffers[0] && typeof doc.buffers[0] === 'object') {
+    ;(doc.buffers[0] as Record<string, unknown>).byteLength = newBin.byteLength
+  }
+
+  const jsonBytes = Buffer.from(JSON.stringify(doc), 'utf8')
+  const paddedJsonLength = pad4(jsonBytes.byteLength)
+  const jsonPad = Buffer.alloc(paddedJsonLength - jsonBytes.byteLength, 0x20)
+
+  const totalLength = 20 + paddedJsonLength + 8 + newBin.byteLength
+  const header = Buffer.alloc(20)
+  header.write('glTF', 0, 'ascii')
+  header.writeUInt32LE(2, 4)
+  header.writeUInt32LE(totalLength, 8)
+  header.writeUInt32LE(paddedJsonLength, 12)
+  header.writeUInt32LE(GLB_JSON_CHUNK, 16)
+
+  const binHeader = Buffer.alloc(8)
+  binHeader.writeUInt32LE(newBin.byteLength, 0)
+  binHeader.writeUInt32LE(GLB_BIN_CHUNK, 4)
+
+  return {
+    buffer: Buffer.concat([header, jsonBytes, jsonPad, binHeader, newBin], totalLength),
+    encodedImages: replacements.size,
+  }
+}
+
+async function compressMeshoptPreservingStructure(
+  stageBuffer: Buffer,
+  stageFile: string,
+  sourceMeshes: GlbMesh[],
+  tools: ToolAvailability | null,
+  workDir: string,
+  signal?: AbortSignal,
+): Promise<{ file: string; bytes: number } | null> {
+  const existingExts = readGlbExtensionsUsed(stageBuffer)
+  if (existingExts.includes('EXT_meshopt_compression') || existingExts.includes('KHR_draco_mesh_compression')) {
+    return null
+  }
+
+  if (tools?.bundledMeshopt) {
+    // 先尝试 quantize + EXTMeshoptCompression(QUANTIZE)，若共享网格触发节点包裹导致结构差异，再回退无量化 FILTER。
+    for (const useQuantize of [true, false]) {
+      signal?.throwIfAborted()
+      try {
+        const outBytes = await runWorkerTaskIsolated({
+          kind: 'meshopt',
+          bytes: new Uint8Array(stageBuffer.buffer, stageBuffer.byteOffset, stageBuffer.byteLength),
+          quantize: useQuantize,
+        }, signal, 180_000)
+        if (!outBytes || outBytes.byteLength >= stageBuffer.byteLength) continue
+        const candidate = join(workDir, useQuantize ? 'meshopt-q.glb' : 'meshopt-f.glb')
+        await writeFile(candidate, outBytes)
+        const inspected = await inspectGlbStream(createReadStream(candidate), outBytes.byteLength)
+        const check = verifyPreservedGlbStructure(sourceMeshes, inspected.meshes)
+        if (check.ok) return { file: candidate, bytes: outBytes.byteLength }
+      } catch (error) {
+        if (signal?.aborted) throw error
+      }
+    }
+  }
+
+  if (tools?.gltfTransform) {
+    const meshoptFile = join(workDir, 'meshopt-cli.glb')
+    try {
+      await execFile('gltf-transform', ['meshopt', stageFile, meshoptFile], {
+        signal,
+        timeout: 180_000,
+      })
+      const meshoptStat = await stat(meshoptFile)
+      if (meshoptStat.size < stageBuffer.byteLength) {
+        const meshoptInspect = await inspectGlbStream(createReadStream(meshoptFile), meshoptStat.size)
+        const check = verifyPreservedGlbStructure(sourceMeshes, meshoptInspect.meshes)
+        if (check.ok) return { file: meshoptFile, bytes: meshoptStat.size }
+      }
+    } catch (error) {
+      if (signal?.aborted) throw error
+    }
+  }
+
+  return null
+}
+
+/**
+ * 保结构 GLB 派生压缩：
+ * 1. 内置随包部署的 KTX2（WASM BasisU）/ WebP（sharp）贴图编码 + Meshopt（@gltf-transform + meshoptimizer）几何压缩，
+ *    无需额外系统部署；宿主机已装原生 toktx / gltf-transform 时自动优先提速；
+ * 2. 强制用 inspectGlbStream 校验全部 (gltfNodeIndex, gltfMeshIndex, primitiveIndex, vertexCount, triangleCount) 与原件完全一致；
+ * 3. 体积未达到节省阈值或校验不通过时返回 passthrough，绝不破坏业务绑定。
+ */
+export async function transcodeGlbPreservingStructure(
+  inputFile: string,
+  outputFile: string,
+  options: PreserveStructureOptions = {},
+): Promise<TranscodeResult> {
+  const mode = options.mode ?? 'optimized'
+  const minImageBytes = options.minImageBytes ?? (mode === 'preview' ? 16 * 1024 : 64 * 1024)
+  const maxTextureSize = options.maxTextureSize ?? (mode === 'preview' ? DEFAULT_PREVIEW_MAX_TEXTURE_SIZE : 4096)
+  const minSavingsRatio = options.minSavingsRatio ?? 0.05
+  const minSavingsBytes = options.minSavingsBytes ?? 16 * 1024
+  const textureFormat = options.textureFormat ?? (mode === 'preview' ? 'webp' : 'auto')
+  const webpQuality = options.webpQuality ?? (mode === 'preview' ? 76 : 85)
+
+  const sourceStat = await stat(inputFile)
+  const originalBytes = sourceStat.size
+  const sourceInspect = await inspectGlbStream(createReadStream(inputFile), originalBytes)
+
+  const workDir = await mkdtemp(join(tmpdir(), 'dsh-glb-opt-'))
+  try {
+    const tools = await detectSystemEncoders()
+    const encoder = options.encodeImage ?? createSystemImageEncoder(tools, workDir, { textureFormat, webpQuality })
+    const raw = await readFile(inputFile)
+
+    let currentBuffer: Buffer = raw
+    let encodedImages = 0
+    if (encoder) {
+      const rewritten = await rewriteGlbImagesInPlace(raw, encoder, {
+        minImageBytes,
+        maxTextureSize,
+        mode,
+        signal: options.signal,
+      })
+      currentBuffer = rewritten.buffer
+      encodedImages = rewritten.encodedImages
+    }
+
+    const stageFile = join(workDir, 'stage.glb')
+    await writeFile(stageFile, currentBuffer)
+    let candidateFile = stageFile
+    let geometryCompressed = false
+
+    const allowMeshopt = options.enableMeshopt !== false && (tools.bundledMeshopt || tools.gltfTransform)
+    if (allowMeshopt && originalBytes >= 16 * 1024) {
+      const meshoptRes = await compressMeshoptPreservingStructure(
+        currentBuffer,
+        stageFile,
+        sourceInspect.meshes,
+        tools,
+        workDir,
+        options.signal,
+      )
+      if (meshoptRes) {
+        candidateFile = meshoptRes.file
+        geometryCompressed = true
+      }
+    }
+
+    if (!encodedImages && !geometryCompressed) {
+      return { status: 'passthrough', reason: '无可用压缩项或已是紧凑资源', originalBytes, variantBytes: originalBytes, encodedImages: 0, geometryCompressed: false }
+    }
+
+    const candidateStat = await stat(candidateFile)
+    const saved = originalBytes - candidateStat.size
+    if (saved < minSavingsBytes || saved / originalBytes < minSavingsRatio) {
+      return { status: 'passthrough', reason: '压缩收益低于阈值', originalBytes, variantBytes: candidateStat.size, encodedImages, geometryCompressed }
+    }
+
+    const derivedInspect = await inspectGlbStream(createReadStream(candidateFile), candidateStat.size)
+    const structure = verifyPreservedGlbStructure(sourceInspect.meshes, derivedInspect.meshes)
+    if (!structure.ok) {
+      return { status: 'passthrough', reason: '结构校验未通过：' + structure.reason, originalBytes, variantBytes: originalBytes, encodedImages: 0, geometryCompressed: false }
+    }
+
+    await mkdir(join(outputFile, '..'), { recursive: true })
+    const tempOut = outputFile + '.' + randomUUID() + '.tmp'
+    await pipeline(createReadStream(candidateFile), createWriteStream(tempOut, { flags: 'wx', mode: 0o600 }))
+    const { sha256: variantSha256, size: variantBytes } = await sha256File(tempOut)
+    await rename(tempOut, outputFile)
+    return {
+      status: 'optimized',
+      originalBytes,
+      variantBytes,
+      variantSha256,
+      encodedImages,
+      geometryCompressed,
+    }
+  } finally {
+    await rm(workDir, { recursive: true, force: true })
+  }
+}
+
+export function createGlbDeliveryManager(options: GlbDeliveryManagerOptions = {}) {
+  const enabled = options.enabled ?? process.env.DSH_GLB_OPTIMIZE !== '0'
+  const enablePreview = options.enablePreview ?? true
+  const previewMaxTextureSize = options.previewMaxTextureSize ?? DEFAULT_PREVIEW_MAX_TEXTURE_SIZE
+  const minSourceBytes = options.minSourceBytes ?? 256 * 1024
+  const maxCacheBytes = options.maxCacheBytes ?? 2 * 1024 ** 3
+  const maxConcurrent = Math.max(1, options.maxConcurrent ?? 1)
+  const ephemeral = Boolean(options.ephemeral)
+  const stopping = new AbortController()
+
+  let dirPromise: Promise<string> | null = null
+  const inFlight = new Map<string, Promise<void>>()
+  const queue: Array<() => Promise<void>> = []
+  let active = 0
+
+  function ensureDir(): Promise<string> {
+    dirPromise ??= (async () => {
+      if (ephemeral && !options.cacheDir) return mkdtemp(join(tmpdir(), 'dsh-glb-variants-'))
+      const dir = options.cacheDir ?? join(dshHome(), 'data', 'glb-variants')
+      await mkdir(dir, { recursive: true })
+      return dir
+    })()
+    return dirPromise
+  }
+
+  function paths(dir: string, sha256: string) {
+    const safe = sha256.toLowerCase()
+    return {
+      glb: join(dir, safe + '.glb'),
+      previewGlb: join(dir, safe + '.preview.glb'),
+      meta: join(dir, safe + '.meta.json'),
+    }
+  }
+
+  async function readMeta(dir: string, sha256: string): Promise<VariantMeta | null> {
+    try {
+      const parsed = JSON.parse(await readFile(paths(dir, sha256).meta, 'utf8')) as VariantMeta
+      if (parsed?.schemaVersion !== CACHE_SCHEMA_VERSION || parsed.sourceSha256 !== sha256.toLowerCase()) return null
+      return parsed
+    } catch {
+      return null
+    }
+  }
+
+  async function writeMeta(dir: string, sha256: string, meta: VariantMeta) {
+    const target = paths(dir, sha256).meta
+    const tmp = target + '.' + randomUUID() + '.tmp'
+    await writeFile(tmp, JSON.stringify(meta), 'utf8')
+    await rename(tmp, target)
+  }
+
+  async function evictIfNeeded(dir: string, keepSha256: string) {
+    try {
+      const files = await readdir(dir)
+      const grouped = new Map<string, { sha: string; size: number; mtimeMs: number; files: string[] }>()
+      let total = 0
+      for (const name of files) {
+        let sha: string | null = null
+        if (name.endsWith('.preview.glb')) sha = name.slice(0, -'.preview.glb'.length)
+        else if (name.endsWith('.glb')) sha = name.slice(0, -4)
+        else continue
+        if (!/^[0-9a-f]{64}$/.test(sha)) continue
+        const info = await stat(join(dir, name)).catch(() => null)
+        if (!info?.isFile()) continue
+        const entry = grouped.get(sha) ?? { sha, size: 0, mtimeMs: 0, files: [] }
+        entry.size += info.size
+        entry.mtimeMs = Math.max(entry.mtimeMs, info.mtimeMs)
+        entry.files.push(name)
+        grouped.set(sha, entry)
+        total += info.size
+      }
+      if (total <= maxCacheBytes) return
+      const entries = [...grouped.values()].sort((a, b) => a.mtimeMs - b.mtimeMs)
+      for (const entry of entries) {
+        if (total <= maxCacheBytes) break
+        if (entry.sha === keepSha256.toLowerCase()) continue
+        for (const name of entry.files) await rm(join(dir, name), { force: true })
+        await rm(join(dir, entry.sha + '.meta.json'), { force: true })
+        total -= entry.size
+      }
+    } catch {
+      // 缓存淘汰异常不影响业务主流程。
+    }
+  }
+
+  function pump() {
+    while (active < maxConcurrent && queue.length && !stopping.signal.aborted) {
+      const task = queue.shift()!
+      active++
+      void task().finally(() => {
+        active--
+        pump()
+      })
+    }
+  }
+
+  function runTranscode(sha256: string, size: number, openOriginal: () => Promise<Readable>): Promise<void> {
+    const key = sha256.toLowerCase()
+    const existing = inFlight.get(key)
+    if (existing) return existing
+    const job = new Promise<void>(resolve => {
+      const execute = async () => {
+        if (stopping.signal.aborted) return
+        const dir = await ensureDir()
+        const current = await readMeta(dir, key)
+        if (current && current.status !== 'pending_full') return
+        const target = paths(dir, key)
+        const sourceTmp = join(dir, `.src-${key}-${randomUUID()}.glb`)
+        try {
+          const stream = await openOriginal()
+          await pipeline(stream, createWriteStream(sourceTmp, { flags: 'wx', mode: 0o600 }), { signal: stopping.signal })
+
+          // 1) 优先生成极轻量的 LOD0 预览变体（512px WebP + Meshopt，百毫秒级完成），尽快服务冷启动首帧。
+          let previewReady: { sha256: string; bytes: number } | null = null
+          const shouldBuildPreview = enablePreview && (!options.transcode || Boolean(options.transcodePreview))
+          if (shouldBuildPreview && !stopping.signal.aborted) {
+            try {
+              const previewResult = options.transcodePreview
+                ? await options.transcodePreview(sourceTmp, target.previewGlb, stopping.signal)
+                : await transcodeGlbPreservingStructure(sourceTmp, target.previewGlb, {
+                  ...options.transcodeOptions,
+                  mode: 'preview',
+                  textureFormat: options.transcodeOptions?.encodeImage ? options.transcodeOptions.textureFormat : 'webp',
+                  maxTextureSize: Math.min(previewMaxTextureSize, options.transcodeOptions?.maxTextureSize ?? previewMaxTextureSize),
+                  signal: stopping.signal,
+                })
+              if (!stopping.signal.aborted && previewResult.status === 'optimized' && previewResult.variantSha256 && previewResult.encodedImages > 0) {
+                previewReady = { sha256: previewResult.variantSha256, bytes: previewResult.variantBytes }
+                await writeMeta(dir, key, {
+                  schemaVersion: CACHE_SCHEMA_VERSION,
+                  status: 'pending_full',
+                  sourceSha256: key,
+                  originalSize: size,
+                  previewStatus: 'ready',
+                  previewSha256: previewReady.sha256,
+                  previewSize: previewReady.bytes,
+                  updatedAt: new Date().toISOString(),
+                })
+              } else {
+                await rm(target.previewGlb, { force: true })
+              }
+            } catch {
+              await rm(target.previewGlb, { force: true }).catch(() => {})
+            }
+          }
+
+          // 2) 生成全分辨率保结构优化变体（KTX2 + Meshopt）。
+          const result = options.transcode
+            ? await options.transcode(sourceTmp, target.glb, stopping.signal)
+            : await transcodeGlbPreservingStructure(sourceTmp, target.glb, {
+              ...options.transcodeOptions,
+              mode: 'optimized',
+              signal: stopping.signal,
+            })
+          if (stopping.signal.aborted) {
+            await rm(target.glb, { force: true })
+            await rm(target.previewGlb, { force: true })
+            return
+          }
+          if (result.status === 'optimized' && result.variantSha256) {
+            // 若预览版并不显著小于全清优化版（至少小 15%），省略预览以避免前端多一次请求。
+            const keepPreview = Boolean(previewReady && previewReady.bytes < result.variantBytes * 0.85)
+            if (!keepPreview) {
+              await rm(target.previewGlb, { force: true }).catch(() => {})
+              previewReady = null
+            }
+            await writeMeta(dir, key, {
+              schemaVersion: CACHE_SCHEMA_VERSION,
+              status: 'optimized',
+              sourceSha256: key,
+              originalSize: size,
+              variantSha256: result.variantSha256,
+              variantSize: result.variantBytes,
+              encodedImages: result.encodedImages,
+              geometryCompressed: result.geometryCompressed,
+              previewStatus: keepPreview ? 'ready' : 'skipped',
+              ...(previewReady ? { previewSha256: previewReady.sha256, previewSize: previewReady.bytes } : {}),
+              updatedAt: new Date().toISOString(),
+            })
+            await evictIfNeeded(dir, key)
+            options.onEvent?.({
+              level: 'info',
+              event: 'glb.optimize',
+              message: `GLB 派生压缩完成（${key.slice(0, 8)}）：${size} -> ${result.variantBytes} B`
+                + (previewReady ? `（LOD0 预览 ${previewReady.bytes} B）` : ''),
+            })
+          } else {
+            await rm(target.glb, { force: true })
+            const keepPreview = Boolean(previewReady && previewReady.bytes < size * 0.85)
+            if (!keepPreview) {
+              await rm(target.previewGlb, { force: true }).catch(() => {})
+              previewReady = null
+            }
+            await writeMeta(dir, key, {
+              schemaVersion: CACHE_SCHEMA_VERSION,
+              status: 'passthrough',
+              sourceSha256: key,
+              originalSize: size,
+              previewStatus: keepPreview ? 'ready' : 'skipped',
+              ...(previewReady ? { previewSha256: previewReady.sha256, previewSize: previewReady.bytes } : {}),
+              reason: result.reason,
+              updatedAt: new Date().toISOString(),
+            })
+          }
+        } catch (error) {
+          await rm(target.glb, { force: true }).catch(() => {})
+          await rm(target.previewGlb, { force: true }).catch(() => {})
+          if (!stopping.signal.aborted) {
+            options.onEvent?.({
+              level: 'warn',
+              event: 'glb.optimize.failed',
+              message: `GLB 派生压缩失败（${key.slice(0, 8)}），回退原件：${error instanceof Error ? error.message : String(error)}`,
+            })
+          }
+        } finally {
+          await rm(sourceTmp, { force: true }).catch(() => {})
+        }
+      }
+      queue.push(() => execute().finally(resolve))
+      pump()
+    }).finally(() => {
+      if (inFlight.get(key) === job) inFlight.delete(key)
+    })
+    inFlight.set(key, job)
+    return job
+  }
+
+  return {
+    enabled,
+    async warm({ sha256, size, openOriginal }: { sha256: string; size: number; openOriginal: () => Promise<Readable> }) {
+      if (!enabled || stopping.signal.aborted || size < minSourceBytes || !/^[0-9a-f]{64}$/i.test(sha256)) return
+      await runTranscode(sha256, size, openOriginal)
+    },
+    async resolveForDelivery({
+      sha256,
+      size,
+      openOriginal,
+      wantOptimized,
+      requestedVariant,
+    }: {
+      sha256: string
+      size: number
+      openOriginal: () => Promise<Readable>
+      wantOptimized?: boolean
+      requestedVariant?: GlbRequestedVariant
+    }): Promise<GlbDeliveryResolution> {
+      const requested: GlbRequestedVariant = requestedVariant ?? (wantOptimized ? 'optimized' : 'original')
+      const sourceSha256 = sha256.toLowerCase()
+      const baseHeaders = (variant: GlbDeliveryVariant): Record<string, string> => ({
+        'x-glb-variant': variant,
+        'x-glb-source-sha256': sourceSha256,
+        'x-glb-original-bytes': String(size),
+      })
+      if (requested === 'original' || !enabled || stopping.signal.aborted || size < minSourceBytes || !/^[0-9a-f]{64}$/i.test(sourceSha256)) {
+        return {
+          variant: 'original',
+          stream: await openOriginal(),
+          size,
+          sha256,
+          sourceSha256,
+          originalSize: size,
+          headers: requested !== 'original' ? baseHeaders('original') : {},
+        }
+      }
+      const dir = await ensureDir()
+      const meta = await readMeta(dir, sourceSha256)
+
+      // 优先响应 LOD0 预览请求（若预览可用）；若预览已跳过且全清版已就绪，则直接返回全清版减少一次往返。
+      if (requested === 'preview' && meta?.previewStatus === 'ready' && meta.previewSha256 && meta.previewSize) {
+        const target = paths(dir, sourceSha256).previewGlb
+        try {
+          const info = await stat(target)
+          if (info.isFile() && info.size === meta.previewSize) {
+            const handle = await open(target, 'r')
+            const now = new Date()
+            void utimes(target, now, now).catch(() => {})
+            if (meta.status === 'pending_full') void runTranscode(sourceSha256, size, openOriginal)
+            return {
+              variant: 'preview',
+              stream: handle.createReadStream(),
+              size: meta.previewSize,
+              sha256: meta.previewSha256,
+              sourceSha256,
+              originalSize: size,
+              headers: {
+                ...baseHeaders('preview'),
+                'x-glb-variant-sha256': meta.previewSha256,
+                'x-glb-full-ready': meta.status === 'optimized' ? '1' : '0',
+              },
+            }
+          }
+        } catch {
+          // 预览缓存丢失时回落检查全清版或触发重建。
+        }
+      }
+
+      if (meta?.status === 'optimized' && meta.variantSha256 && meta.variantSize) {
+        const target = paths(dir, sourceSha256).glb
+        try {
+          const info = await stat(target)
+          if (info.isFile() && info.size === meta.variantSize) {
+            const handle = await open(target, 'r')
+            const now = new Date()
+            void utimes(target, now, now).catch(() => {})
+            return {
+              variant: 'optimized',
+              stream: handle.createReadStream(),
+              size: meta.variantSize,
+              sha256: meta.variantSha256,
+              sourceSha256,
+              originalSize: size,
+              headers: {
+                ...baseHeaders('optimized'),
+                'x-glb-variant-sha256': meta.variantSha256,
+              },
+            }
+          }
+        } catch {
+          // 缓存文件损坏或已清理时重建派生件并本次回落原件。
+        }
+      }
+      if (meta?.status === 'passthrough') {
+        return {
+          variant: 'original',
+          stream: await openOriginal(),
+          size,
+          sha256,
+          sourceSha256,
+          originalSize: size,
+          headers: baseHeaders('original'),
+        }
+      }
+      // 存量资源首次按优化/预览通道访问：本次零阻塞直出原件，后台异步触发去重保结构转码。
+      void runTranscode(sourceSha256, size, openOriginal)
+      return {
+        variant: 'pending',
+        stream: await openOriginal(),
+        size,
+        sha256,
+        sourceSha256,
+        originalSize: size,
+        headers: baseHeaders('pending'),
+      }
+    },
+    async waitForIdle() {
+      while (inFlight.size) {
+        await Promise.allSettled([...inFlight.values()])
+      }
+    },
+    async close() {
+      stopping.abort()
+      queue.length = 0
+      await Promise.allSettled([...inFlight.values()])
+      if (ephemeral && !options.cacheDir && dirPromise) {
+        const dir = await dirPromise.catch(() => null)
+        if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {})
+      }
+    },
+  }
+}
+
+export type GlbDeliveryManager = ReturnType<typeof createGlbDeliveryManager>
+
+if (!isMainThread && workerData && typeof workerData === 'object' && (workerData as Record<string, unknown>).__dshGlbWorker === true) {
+  const payload = workerData as WorkerPayload
+  executeWorkerTaskInProcess(payload.task)
+    .then(bytes => {
+      if (bytes) {
+        const copy = bytes.slice()
+        parentPort?.postMessage({ ok: true, bytes: copy }, [copy.buffer])
+      } else {
+        parentPort?.postMessage({ ok: false, bytes: null })
+      }
+    })
+    .catch(() => {
+      parentPort?.postMessage({ ok: false, bytes: null })
+    })
+}

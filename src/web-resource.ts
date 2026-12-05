@@ -50,10 +50,10 @@ export function registerProtectedHandler(
 /** Numeric version URLs can resolve against a different storage profile on the next visit. */
 export async function sendPrivateFile(
   req: IncomingMessage, res: ServerResponse, stream: Readable,
-  metadata: { type: string; size: number; sha256: string }, signal?: AbortSignal,
+  metadata: { type: string; size: number; sha256: string; headers?: Record<string, string> }, signal?: AbortSignal,
 ) {
   const etag = '"' + metadata.sha256 + '"'
-  const headers = { 'cache-control': 'private, no-cache', etag }
+  const headers = { 'cache-control': 'private, no-cache', etag, ...metadata.headers }
   const condition = req.headers['if-none-match']
   const matches = condition?.trim() === '*' || condition?.split(',').some(raw => {
     const tag = raw.trim()

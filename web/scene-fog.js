@@ -1,14 +1,18 @@
 import { Color, Fog, Material, Vector3, Vector4 } from 'three'
 
 const worldPosition = /* glsl */ `
-  vec4 tunnelFogWorld = vec4(transformed, 1.0);
-  #ifdef USE_BATCHING
-    tunnelFogWorld = batchingMatrix * tunnelFogWorld;
+  #ifdef CUSTOM_WORLD_POSITION
+    vTunnelFogWorld = CUSTOM_WORLD_POSITION.xyz;
+  #else
+    vec4 tunnelFogWorld = vec4(transformed, 1.0);
+    #ifdef USE_BATCHING
+      tunnelFogWorld = batchingMatrix * tunnelFogWorld;
+    #endif
+    #ifdef USE_INSTANCING
+      tunnelFogWorld = instanceMatrix * tunnelFogWorld;
+    #endif
+    vTunnelFogWorld = (modelMatrix * tunnelFogWorld).xyz;
   #endif
-  #ifdef USE_INSTANCING
-    tunnelFogWorld = instanceMatrix * tunnelFogWorld;
-  #endif
-  vTunnelFogWorld = (modelMatrix * tunnelFogWorld).xyz;
 `
 
 const mountainFog = /* glsl */ `

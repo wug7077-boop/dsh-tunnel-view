@@ -2879,11 +2879,11 @@ export async function buildVegetationElements(
       // 岩石 = 程序化几何 + 岩石 PBR（上游 main.js buildBiome 加载 ground/rock_albedo
       // 根贴图（温带）/ desert_rock_albedo（沙漠）；旧名
       // `${base}rocks_albedo.png` 为**虚构路径**（上游无此文件）→ 恒 404 → 灰岩色兜底；
-      // 实读文件为 ground/rock_albedo.png（同步完整资产后生效），normal/roughness 同组。
+      // 实读文件为 ground/rock_albedo.webp（同步完整资产后生效），normal/roughness 同组。
       // 贴图缺失仍降级灰岩色 0x8a8578（语义保留）。
-      const rockTexture = await loadTex(`${opts.assetBase}ground/rock_albedo.png`, true)
-      const rockNormal = await loadTex(`${opts.assetBase}ground/rock_normal.png`, false)
-      const rockRoughness = await loadTex(`${opts.assetBase}ground/rock_roughness.png`, false)
+      const rockTexture = await loadTex(`${opts.assetBase}ground/rock_albedo.webp`, true)
+      const rockNormal = await loadTex(`${opts.assetBase}ground/rock_normal.webp`, false)
+      const rockRoughness = await loadTex(`${opts.assetBase}ground/rock_roughness.webp`, false)
       return finalize(
         buildRocks({
           rockTexture,

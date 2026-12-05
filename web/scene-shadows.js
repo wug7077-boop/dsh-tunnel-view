@@ -2,19 +2,25 @@ import { Material, Mesh, PlaneGeometry, ShaderChunk, ShadowMaterial } from 'thre
 
 export function createSceneShadows(renderer, scene) {
   let receiver
-  const meshes = new Set()
+  const meshes = new Map()
   const patched = new WeakSet()
   let receives = false
   let renders = 0
   let enabled = false
   const strength = { value: 0 }
 
-  function registerModel(root) {
+  function registerModel(root, { castShadow = true } = {}) {
     const materials = new Set()
     root.traverse(node => {
-      if (!node.isMesh || meshes.has(node)) return
-      meshes.add(node)
-      node.castShadow = enabled
+      if (!node.isMesh) return
+      const existing = meshes.get(node)
+      if (existing) {
+        existing.castShadow = castShadow
+        node.castShadow = enabled && castShadow
+        return
+      }
+      meshes.set(node, { castShadow })
+      node.castShadow = enabled && castShadow
       node.receiveShadow = receives
       for (const material of [].concat(node.material)) {
         if (material.isMeshStandardMaterial) materials.add(material)
@@ -70,8 +76,8 @@ export function createSceneShadows(renderer, scene) {
       const casts = Boolean(shadow?.canvasEnabled && shadow.castEnabled && sunlight)
       const receiveShadow = Boolean(casts && shadow.modelReceiveShadow)
       if (enabled !== casts || receives !== receiveShadow) {
-        for (const mesh of meshes) {
-          mesh.castShadow = casts
+        for (const [mesh, policy] of meshes) {
+          mesh.castShadow = casts && policy.castShadow
           mesh.receiveShadow = receiveShadow
         }
       }

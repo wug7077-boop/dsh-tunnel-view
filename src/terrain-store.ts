@@ -336,16 +336,27 @@ export class TerrainStore {
     await this.storage.transaction(q => q(`DELETE FROM ${this.versions} WHERE id = ? AND cleanup_pending`, [id]))
   }
 
-  async download(id: number) {
+  async assetInfo(id: number) {
     const [row] = await this.storage.transaction(q => q(`SELECT v.object_key, v.sha256, v.file_size FROM ${this.versions} v
       JOIN ${this.models} m ON m.id = v.model_id WHERE v.id = ? AND v.sha256 IS NOT NULL AND NOT m.deleting`, [id]), true)
     if (!row) throw new HttpDomainError(404, '找不到已上传的地形版本。')
-    try {
-      return { stream: await this.storage.objects.get(String(row.object_key)), size: Number(row.file_size), sha256: String(row.sha256) }
-    } catch (error) {
-      if (missingObject(error)) throw new HttpDomainError(404, '地形文件缺失。')
-      throw error
+    const key = String(row.object_key)
+    const size = Number(row.file_size)
+    const sha256 = String(row.sha256)
+    const open = async () => {
+      try {
+        return await this.storage.objects.get(key)
+      } catch (error) {
+        if (missingObject(error)) throw new HttpDomainError(404, '地形文件缺失。')
+        throw error
+      }
     }
+    return { size, sha256, open }
+  }
+
+  async download(id: number) {
+    const info = await this.assetInfo(id)
+    return { stream: await info.open(), size: info.size, sha256: info.sha256 }
   }
 
   switchVersion(id: number, versionId: number, expected: unknown) {

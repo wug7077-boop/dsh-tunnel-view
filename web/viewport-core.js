@@ -4,6 +4,7 @@ import {
 } from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { configureGltfLoader, disposeRendererDecoders, needsCompressedDecoders, readGlbExtensions } from './glb-decoders.js'
 import { createSceneShadows } from './scene-shadows.js'
 import { createSceneFog } from './scene-fog.js'
 import { createSceneSky } from './scene-sky.js'
@@ -115,7 +116,7 @@ export function nextFrame(signal) {
   })
 }
 
-export function parseGlb(buffer, signal, onGltfParsed) {
+export function parseGlb(buffer, signal, onGltfParsed, options) {
   const manager = new LoadingManager()
   manager.setURLModifier(url => {
     if (/^(blob:|data:)/.test(url)) return url
@@ -125,7 +126,17 @@ export function parseGlb(buffer, signal, onGltfParsed) {
     signal.throwIfAborted()
     const abort = () => { manager.abort(); reject(signal.reason) }
     signal.addEventListener('abort', abort, { once: true })
-    new GLTFLoader(manager).parseAsync(buffer, '').then(gltf => {
+    const loader = new GLTFLoader(manager)
+    const extensions = readGlbExtensions(buffer)
+    let cleanup = () => {}
+    const parsed = needsCompressedDecoders(extensions)
+      ? configureGltfLoader(loader, extensions, options).then(dispose => {
+        cleanup = dispose
+        if (signal.aborted) throw signal.reason
+        return loader.parseAsync(buffer, '')
+      })
+      : loader.parseAsync(buffer, '')
+    parsed.then(gltf => {
       if (signal.aborted) { disposeModel(gltf.scene); return }
       try {
         onGltfParsed?.(gltf)
@@ -135,7 +146,10 @@ export function parseGlb(buffer, signal, onGltfParsed) {
         reject(error)
       }
     }, () => reject(new Error('GLB 解析失败，请检查模型内容和所需解码器。')))
-      .finally(() => signal.removeEventListener('abort', abort))
+      .finally(() => {
+        cleanup()
+        signal.removeEventListener('abort', abort)
+      })
   })
 }
 
@@ -403,8 +417,8 @@ export function createViewportCore(host, run, onContextLost, {
   }
 
   /** 环境栈登记已挂进场景的模型：阴影和山地雾着色器按它的材质生效。 */
-  function registerModel(root) {
-    shadows.registerModel(root)
+  function registerModel(root, options) {
+    shadows.registerModel(root, options)
     fog.registerModel(root)
   }
 
@@ -425,7 +439,7 @@ export function createViewportCore(host, run, onContextLost, {
       const reason = result.message || result.error || ('HTTP ' + response.status)
       throw new Error('模型「' + baseline.model.name + '」加载失败。' + reason)
     }
-    const parsed = await parseGlb(await response.arrayBuffer(), deadline)
+    const parsed = await parseGlb(await response.arrayBuffer(), deadline, undefined, { renderer })
     if (deadline.aborted) { disposeModel(parsed); deadline.throwIfAborted() }
     placement.add(parsed)
     scene.updateMatrixWorld(true)
@@ -526,6 +540,7 @@ export function createViewportCore(host, run, onContextLost, {
       clouds.dispose()
       vignette?.remove()
       lighting.dispose()
+      disposeRendererDecoders(renderer)
       output.dispose?.()
       renderer.dispose()
       renderer.forceContextLoss()

@@ -98,6 +98,14 @@ const groupTitles: Record<MenuGroupId, string> = {
 }
 
 // 各作用域自己的脚本与样式，地址与页面模板里写的一致。
+const decoderFiles = [
+  'decoders/basis/basis_transcoder.js',
+  'decoders/basis/basis_transcoder.wasm',
+  'decoders/draco/draco_wasm_wrapper.js',
+  'decoders/draco/draco_decoder.wasm',
+] as const
+const decoderAssets = (prefix: string) => decoderFiles.map(file => [prefix + file, file] as const)
+
 const assets = {
   line: [
     ['/twin/monomer-overview/twin-monomer.css', 'twin-monomer.css'],
@@ -116,6 +124,7 @@ const assets = {
     ['/twin/scene-verification/assets/scene-viewport.js', 'verification-viewport.js'],
     ['/twin/scene-verification/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/scene-verification/assets/three.core.min.js', 'three.core.min.js'],
+    ...decoderAssets('/twin/scene-verification/assets/'),
   ],
   formal: [
     [formalViewportModuleUrl, 'formal-scene.js'],
@@ -128,6 +137,7 @@ const assets = {
     ['/twin/formal-scene/assets/scene-viewport.js', 'scene-viewport.js'],
     ['/twin/formal-scene/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/formal-scene/assets/three.core.min.js', 'three.core.min.js'],
+    ...decoderAssets('/twin/formal-scene/assets/'),
   ],
   dataSources: [
     ['/twin/data-sources/assets/data-sources.js', 'data-sources.js'],
@@ -148,6 +158,7 @@ const assets = {
   pluginManager: [
     ['/twin/plugins/assets/three.module.min.js', 'three.module.min.js'],
     ['/twin/plugins/assets/three.core.min.js', 'three.core.min.js'],
+    ...decoderAssets('/twin/plugins/assets/'),
     ['/twin/plugins/assets/plugin-manager.js', 'plugin-manager.js'],
     ['/twin/plugins/assets/plugin-manager-detail.js', 'plugin-manager-detail.js'],
     ['/twin/plugins/assets/plugin-manager.css', 'plugin-manager.css'],
@@ -176,15 +187,22 @@ function sharedRoute(scope: Scope, file: string): string {
 
 // 这些是构建产物，其余静态资源取自 web/ 目录。
 const built = new Set(['device-simulator.js', 'device-simulator.css', 'data-sources.js', 'data-sources.css', 'device-linkage.js', 'device-linkage.css', 'management.js', 'management.css', 'scene-viewport.js',
-  'verification-viewport.js', 'three.module.min.js', 'three.core.min.js'])
-const read = (file: string) => readFile(built.has(file) ? new URL('./web/' + file, import.meta.url)
-  : new URL(`../web/${file}`, import.meta.url), 'utf8')
-const typeOf = (file: string) => file.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8'
+  'verification-viewport.js', 'three.module.min.js', 'three.core.min.js', ...decoderFiles])
+const isBinary = (file: string) => file.endsWith('.wasm')
+const read = (file: string): Promise<string | Uint8Array> => {
+  const url = built.has(file) ? new URL('./web/' + file, import.meta.url) : new URL(`../web/${file}`, import.meta.url)
+  return isBinary(file) ? readFile(url).then(buf => new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)) : readFile(url, 'utf8')
+}
+const typeOf = (file: string) => file.endsWith('.css') ? 'text/css; charset=utf-8'
+  : file.endsWith('.wasm') ? 'application/wasm' : 'application/javascript; charset=utf-8'
 
-function textRoute(ctx: Context, path: string, contentType: string, body: () => string) {
-  return registerProtectedResource(ctx, path, async () => new Response(body(), {
-    headers: { 'content-type': contentType, 'cache-control': 'no-store' },
-  }))
+function assetRoute(ctx: Context, path: string, contentType: string, body: () => string | Uint8Array) {
+  return registerProtectedResource(ctx, path, async () => {
+    const payload = body()
+    return new Response(typeof payload === 'string' ? payload : new Uint8Array(payload), {
+      headers: { 'content-type': contentType, 'cache-control': 'no-store' },
+    })
+  })
 }
 
 // 同一根作用域下同一路径只登记一次，最后一个使用方卸载时才移除。
@@ -218,7 +236,7 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
   // 模板与静态资源在装配时读入内存，请求处理器不再读盘。
   const filenames = new Set([...pages.map(page => page.file), ...[...sharedFiles, ...assets[scope]].map(([, file]) => file)])
   const files = new Map(await Promise.all([...filenames].map(async file => [file, await read(file)] as const)))
-  const text = (path: string, type: string, body: string) => ctx.effect(() => textRoute(ctx, path, type, () => body))
+  const serve = (path: string, type: string, body: string | Uint8Array) => ctx.effect(() => assetRoute(ctx, path, type, () => body))
   if (scope === 'line') {
     const redirectTo = (target: string, extra?: Record<string, string>) => async (req?: Request) => {
       const search = req ? new URL(req.url).searchParams : new URLSearchParams()
@@ -242,10 +260,12 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
     ? [...pages, { ...pages.find(page => page.file === 'formal-scene.html')!, path: '/twin/scene', title: '场景大屏' }]
     : pages
   for (const page of pageRoutes) {
-    const template = files.get(page.file)!.replaceAll('{{admin-title}}', page.title)
+    const pageContent = files.get(page.file)
+    if (typeof pageContent !== 'string') throw new Error('页面模板不是文本文件：' + page.file)
+    const template = pageContent.replaceAll('{{admin-title}}', page.title)
       .replaceAll('{{admin-route}}', page.route ?? page.path)
       .replaceAll('{{admin-group}}', groupTitles[page.group] ?? '')
-    ctx.effect(() => textRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
+    ctx.effect(() => assetRoute(ctx, page.path, 'text/html; charset=utf-8', () => template
       .replace('{{admin-menu}}', shell.renderChrome(page.path, sharedRoute(scope, 'workspace-menu.js')))
       .replaceAll('{{admin-home}}', shell.homePath(page.path))
       .replaceAll('{{environment-enabled}}', String(Boolean(ctx.get(environmentService, false))))
@@ -253,7 +273,7 @@ export async function registerAdminPages(ctx: Context, scope: Scope): Promise<vo
   }
   for (const [, file] of sharedFiles) {
     const path = sharedRoute(scope, file)
-    sharedRouteLease(ctx, path, () => textRoute(ctx, path, typeOf(file), () => files.get(file)!))
+    sharedRouteLease(ctx, path, () => assetRoute(ctx, path, typeOf(file), () => files.get(file)!))
   }
-  for (const [path, file] of assets[scope]) text(path, typeOf(file), files.get(file)!)
+  for (const [path, file] of assets[scope]) serve(path, typeOf(file), files.get(file)!)
 }
