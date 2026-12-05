@@ -84,17 +84,32 @@
                   <select id="preview-slot" class="select" data-control-kind="input"></select>
                 </label>
                 <p id="container-space-current" class="muted"></p>
-                <label class="query-field" for="container-space">
-                  空间节点
-                  <select id="container-space" class="select" data-control-kind="input" multiple size="6" aria-describedby="space-help"></select>
-                </label>
-                <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。</small>
+                <div class="space-tree-head">
+                  <span class="space-tree-title">空间节点</span>
+                  <span id="container-space-stat" class="muted"></span>
+                </div>
+                <div class="space-tree-tools">
+                  <input id="container-space-search" class="input" data-control-kind="input" type="search" aria-label="搜索空间" placeholder="搜索名称、桩号或编号">
+                  <button id="container-space-expand" type="button" class="btn" data-control-kind="button" data-variant="secondary">全部展开</button>
+                  <button id="container-space-collapse" type="button" class="btn" data-control-kind="button" data-variant="secondary">全部收起</button>
+                </div>
+                <div id="container-space" class="space-tree" role="group" aria-label="空间节点" aria-describedby="space-help"></div>
+                <p class="space-tree-legend muted" aria-hidden="true">
+                  <span><i class="space-demo" data-kind="on"></i>已选（含下级）</span>
+                  <span><i class="space-demo" data-kind="on-inherit"></i>随上级进入</span>
+                  <span><i class="space-demo" data-kind="mixed"></i>部分下级已选</span>
+                  <span><i class="space-demo" data-kind="excluded"></i>已排除</span>
+                  <span>右侧数字为归属摆放实例数</span>
+                </p>
+                <p id="container-space-unbound" class="muted" hidden></p>
+                <p id="container-space-stale" class="space-stale" hidden></p>
+                <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。取消勾选「随上级进入」的节点，会记入「排除子空间」。</small>
                 <fieldset class="tuning-field">
                   <legend>微调规则</legend>
-                  <label class="query-field" for="container-exclude-spaces">
+                  <div class="query-field chips-field">
                     排除子空间
-                    <select id="container-exclude-spaces" class="select" data-control-kind="input" multiple size="4" data-missing-label="空间"></select>
-                  </label>
+                    <div id="container-exclude-spaces" class="space-chips" role="group" aria-label="排除子空间"></div>
+                  </div>
                   <label class="query-field" for="container-exclude-models">
                     排除模型
                     <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>

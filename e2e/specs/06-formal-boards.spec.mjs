@@ -2,12 +2,23 @@ import { randomUUID } from 'node:crypto'
 // 06 正式大屏：空目录提示、最小模型首帧、切换视角、空间绑定同步、容器命中清单与 Assembly 视口操作。
 import { expect, pixelDiff, record, recordShot, test } from '../harness/assertions.mjs'
 import { EMPTY_MESSAGE, documentIdentity, markCanvases, openBoard, outlinePixels, readParts, screenPositions } from '../harness/boards.mjs'
-import { bindSpaces, call, clearPlacements, ensureModel, leftSegments, lineSnapshot, must, readBindings, segments } from '../harness/seed-minimal.mjs'
+import { bindSpaces, call, clearPlacements, ensureModel, leftLine, leftSegments, line, lineSnapshot, must, readBindings, segments, tunnel } from '../harness/seed-minimal.mjs'
 import { runContext } from '../harness/run-context.mjs'
 import { formalViewportModuleUrl } from 'dsh-tunnel-view/formal-scene-contract'
 
 const bindingPath = '/twin/api/formal-scene/containers'
 const leaf = path => path.split('/').pop()
+// 树上按编号勾选空间节点：搜索框里输编号后只剩它和上级，再点它的复选框。
+async function pickSpaces(page, ids) {
+  for (const id of ids) {
+    await page.getByLabel('搜索空间').fill(String(id))
+    const row = page.locator(`#container-space .space-row[data-id="${id}"]`)
+    await expect(row).toHaveAttribute('data-state', /^(off|mixed)$/)
+    await row.locator('.space-box').click()
+    await expect(row).toHaveAttribute('data-state', 'on')
+  }
+  await page.getByLabel('搜索空间').fill('')
+}
 // 空目录时画布上的相机位置；切换视角后它应改写。
 const cameraOf = page => page.locator('.formal-part canvas').first().evaluate(canvas => canvas.dataset.cameraPosition)
 
@@ -152,23 +163,22 @@ test('在场景容器页更新空间绑定后，已打开的三屏 s2 就绪 @pa
   const settings = await page.context().newPage()
   await settings.goto(base + '/twin/scene-containers?container=scene-s2')
   const original = settings.getByLabel('沿用原场景范围')
-  const nodes = settings.getByLabel('空间节点')
   await expect(original).toBeChecked()
-  const save = async value => {
+  const save = async spaceIds => {
     const pending = settings.waitForResponse(response =>
       response.url() === base + bindingPath && response.request().method() === 'POST')
     // 空值表示恢复原场景范围，否则改为显式选择空间节点。
-    if (value === null) await original.check()
+    if (spaceIds === null) await original.check()
     else {
       await original.uncheck()
       await expect(settings.locator('#container-hit-summary')).toHaveText('请选择空间节点。')
       await expect(settings.getByRole('button', { name: '保存空间绑定' })).toBeDisabled()
-      await nodes.selectOption(value)
+      await pickSpaces(settings, spaceIds)
     }
     await settings.getByRole('button', { name: '保存空间绑定' }).click()
     return pending
   }
-  expect((await save([String(placement.spaceId)])).status()).toBe(200)
+  expect((await save([placement.spaceId])).status()).toBe(200)
   await expect(settings.getByText('已保存空间绑定。可打开对应正式场景查看。')).toBeVisible()
   await expect(slot).toHaveAttribute('data-state', 'ready', { timeout: 60_000 })
   const bound = (await readParts(page)).find(part => part.container === 'scene-s2')
@@ -311,7 +321,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     const draft = { id: 'scene-s0', spaceIds: [right, leftSegments[0].tagId], excludeSpaceIds: [], excludeModelIds: [],
       excludePlacementIds: [excluded.id], includeModelIds: [], includePlacementIds: [appended.id] }
     await field('沿用原场景范围').uncheck()
-    await field('空间节点').selectOption(draft.spaceIds.map(String))
+    await pickSpaces(settings, draft.spaceIds)
     await field('排除摆放').selectOption(String(excluded.id))
     await field('追加摆放').selectOption(String(appended.id))
     await settle(draft)
@@ -360,17 +370,20 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     const stored = (await readBindings(base)).containers.find(row => row.id === 'scene-s0')
     expect([stored.usesOriginal, stored.spaceIds, stored.excludePlacementIds, stored.includePlacementIds])
       .toEqual([false, draft.spaceIds, [excluded.id], [appended.id]])
-    // 重新打开页面时，沿用开关、多选的节点和各组规则都按保存的绑定回填。
+    // 重新打开页面时，沿用开关、树上勾选和排除的节点、各组规则都按保存的绑定回填。
     const selected = name => field(name).evaluate(node => [...node.selectedOptions].map(option => Number(option.value)))
+    const treeIds = selector => settings.locator('#container-space ' + selector).evaluateAll(rows => rows.map(row => Number(row.dataset.id)))
+    const chips = () => settings.locator('#container-exclude-spaces .space-chip').evaluateAll(nodes => nodes.map(node => Number(node.dataset.id)))
     await settings.reload()
     await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
     expect(await field('沿用原场景范围').isChecked()).toBe(false)
-    expect(await Promise.all(['空间节点', '排除子空间', '排除模型', '排除摆放', '追加模型', '追加摆放'].map(selected)))
-      .toEqual([draft.spaceIds, [], [], [excluded.id], [], [appended.id]])
+    expect(await Promise.all([treeIds('.space-row[data-state="on"]'), treeIds('.space-row[data-state="excluded"]'), chips(),
+      ...['排除模型', '排除摆放', '追加模型', '追加摆放'].map(selected)]))
+      .toEqual([draft.spaceIds, [], [], [], [excluded.id], [], [appended.id]])
 
     // 把二段也选进来后，尚未定位的摆放只列入诊断，大屏几何不变。
     const widened = { ...draft, spaceIds: [right, next, ...draft.spaceIds.slice(1)] }
-    await field('空间节点').selectOption(widened.spaceIds.map(String))
+    await pickSpaces(settings, [next])
     await settle(widened)
     await expect(settings.locator('#container-hit-issues li')).toHaveText(['模型 ' + model.id + ' · 实例 ' + pending.id + ' · 尚未设置定位锚点。'])
     await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
@@ -403,6 +416,142 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     for (const row of created) {
       must(await call(base, `${placementPath}/${row.id}`, { method: 'DELETE', body: { expectRevision: row.revision } }), 200, '清理测试摆放')
     }
+  }
+})
+
+test('空间节点树按层级勾选，取消随上级进入的节点记入排除子空间，重新打开后按保存的绑定回填 @packed', async ({ page }, testInfo) => {
+  await ensureModel(base)
+  const id = 'scene-s1'
+  const before = (await readBindings(base)).containers.find(row => row.id === id)
+  const [right, next, left, far] = [segments[0].tagId, segments[1].tagId, leftSegments[0].tagId, leftSegments[1].tagId]
+  const off = { [tunnel.id]: 'off', [line.tagId]: 'off', [right]: 'off', [next]: 'off', [leftLine.tagId]: 'off', [left]: 'off', [far]: 'off' }
+  const rules = { excludeModelIds: [], excludePlacementIds: [], includeModelIds: [], includePlacementIds: [] }
+  // 树上各节点的状态，按编号列出，不依赖目录顺序。
+  const states = () => page.locator('#container-space .space-row').evaluateAll(rows =>
+    Object.fromEntries(rows.map(row => [row.dataset.id, row.dataset.state])))
+  const stat = page.locator('#container-space-stat')
+  const search = page.getByLabel('搜索空间')
+  const original = page.getByLabel('沿用原场景范围')
+  // 树上每次改动都会重新预览；等这一次的预览返回，再读它带上去的草稿。
+  const change = async action => {
+    const [response] = await Promise.all([
+      page.waitForResponse(response => response.url() === base + bindingPath + '/preview'), action()])
+    expect(response.status()).toBe(200)
+    const { layout, slot, ...draft } = response.request().postDataJSON()
+    return draft
+  }
+  // 按编号搜到节点，再点它的复选框。
+  const toggle = spaceId => change(async () => {
+    await search.fill(String(spaceId))
+    await page.locator(`#container-space .space-row[data-id="${spaceId}"] .space-box`).click()
+  })
+  const treeRows = selector => page.locator('#container-space .space-row' + selector).evaluateAll(rows => rows.map(row => Number(row.dataset.id)))
+  try {
+    must(await bindSpaces(base, id, null), 200, '恢复 scene-s1 的原场景范围')
+    await page.goto(base + '/twin/scene-containers?container=' + id)
+    await expect(page.locator('#container-space .space-row')).toHaveCount(7)
+    if (await original.isVisible()) await original.uncheck()
+    expect(await states()).toEqual(off)
+    // 取消沿用也会重新预览：等它出结果，之后读到的预览才是点复选框触发的那一次。
+    await expect(page.locator('#container-hit-summary')).toHaveText('请选择空间节点。')
+    // 搜索命中的节点全部列出并各带上级；同一枝下多个命中不能只留第一个。
+    await search.fill('ZK8')
+    await expect(page.locator(`#container-space .space-row[data-id="${line.tagId}"]`)).toBeHidden()
+    expect(await page.locator('#container-space .space-row:not([hidden])').evaluateAll(rows => rows.map(row => Number(row.dataset.id))))
+      .toEqual([tunnel.id, leftLine.tagId, left, far])
+
+    // 勾选左线：它和下级进入场景，上级显示部分选中；摆放都在右线，进入场景的仍是 0 个。
+    expect(await toggle(leftLine.tagId)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [], ...rules })
+    expect(await states()).toEqual({ ...off, [tunnel.id]: 'mixed', [leftLine.tagId]: 'on', [left]: 'on-inherit', [far]: 'on-inherit' })
+    await expect(stat).toHaveText('已选 1 个节点 · 进入场景 0 / 1 个摆放 · 排除 0 个')
+    // 取消「随上级进入」的分段：记入排除子空间，同级其余分段照旧；再点一次即恢复。
+    expect(await toggle(left)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect(await states()).toEqual({ ...off, [tunnel.id]: 'mixed', [leftLine.tagId]: 'on', [left]: 'excluded', [far]: 'on-inherit' })
+    await expect(page.locator('#container-exclude-spaces .space-chip')).toContainText(['田东隧道 / 田东隧道左线 / ZK8_000-010'])
+    await expect(stat).toHaveText('已选 1 个节点 · 进入场景 0 / 1 个摆放 · 排除 1 个')
+    await recordShot(testInfo, 'container-space-tree-excluded', await page.screenshot({ fullPage: true }))
+    expect(await toggle(left)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [], ...rules })
+    expect((await states())[left]).toBe('on-inherit')
+    expect(await toggle(left)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    // 没有上级带入的已选节点，再点一次只是取消勾选，不会变成排除。
+    expect(await toggle(line.tagId)).toEqual({ id, spaceIds: [line.tagId, leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect(await toggle(line.tagId)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect((await states())[line.tagId]).toBe('off')
+    // 先勾分段、再勾它所在的枝：分段由枝带入，不再单独计数；再点一次整枝取消。
+    expect(await toggle(right)).toEqual({ id, spaceIds: [right, leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect(await toggle(line.tagId)).toEqual({ id, spaceIds: [line.tagId, leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect(await states()).toEqual({ ...off, [tunnel.id]: 'mixed', [line.tagId]: 'on', [right]: 'on-inherit', [next]: 'on-inherit',
+      [leftLine.tagId]: 'on', [left]: 'excluded', [far]: 'on-inherit' })
+    await expect(stat).toHaveText('已选 2 个节点 · 进入场景 1 / 1 个摆放 · 排除 1 个')
+    expect(await toggle(line.tagId)).toEqual({ id, spaceIds: [leftLine.tagId], excludeSpaceIds: [left], ...rules })
+    expect(await states()).toEqual({ ...off, [tunnel.id]: 'mixed', [leftLine.tagId]: 'on', [left]: 'excluded', [far]: 'on-inherit' })
+    // 先点后段、再点前段：提交的选择仍按目录顺序排列。
+    expect((await toggle(next)).spaceIds).toEqual([next, leftLine.tagId])
+    expect((await toggle(right)).spaceIds).toEqual([right, next, leftLine.tagId])
+    const expected = { id, spaceIds: [right, next, leftLine.tagId], excludeSpaceIds: [left], ...rules }
+    await expect(stat).toHaveText('已选 3 个节点 · 进入场景 1 / 1 个摆放 · 排除 1 个')
+    await expect(page.getByRole('button', { name: '保存空间绑定' })).toBeEnabled()
+    const posted = page.waitForResponse(response => response.url() === base + bindingPath && response.request().method() === 'POST')
+    await page.getByRole('button', { name: '保存空间绑定' }).click()
+    const saved = await posted
+    expect(saved.status()).toBe(200)
+    const { expectRevision, ...stored } = saved.request().postDataJSON()
+    expect(stored).toEqual(expected)
+    await expect(page.getByText('已保存空间绑定。可打开对应正式场景查看。')).toBeVisible()
+    // 保存后树不跳回顶部：搜索词和搜索结果原样保留。
+    await expect(search).toHaveValue(String(right))
+    expect(await page.locator('#container-space .space-row:not([hidden])').evaluateAll(rows => rows.map(row => Number(row.dataset.id))))
+      .toEqual([tunnel.id, line.tagId, right])
+
+    // 重新打开页面时，树上勾选、随上级进入和排除的节点都按保存的绑定回填。
+    await page.reload()
+    await expect(stat).toHaveText('已选 3 个节点 · 进入场景 1 / 1 个摆放 · 排除 1 个')
+    await expect(search).toHaveValue('')
+    expect(await states()).toEqual({ ...off, [tunnel.id]: 'mixed', [line.tagId]: 'mixed', [right]: 'on', [next]: 'on',
+      [leftLine.tagId]: 'on', [left]: 'excluded', [far]: 'on-inherit' })
+    expect([await treeRows('[data-state="on"]'), await treeRows('[data-state="excluded"]'),
+      await page.locator('#container-exclude-spaces .space-chip').evaluateAll(nodes => nodes.map(node => Number(node.dataset.id)))])
+      .toEqual([expected.spaceIds, [left], [left]])
+    // 重新载入后的首次预览可能还在途：等它返回，再点标签。
+    await expect(page.locator('#container-hit-summary')).not.toHaveText('正在解析命中的模型…')
+    const binding = (await readBindings(base)).containers.find(row => row.id === id)
+    expect([binding.usesOriginal, binding.spaceIds, binding.excludeSpaceIds]).toEqual([false, expected.spaceIds, [left]])
+    // 点标签上的 × 恢复被排除的分段。
+    expect(await change(() => page.locator('#container-exclude-spaces .space-chip button').click()))
+      .toEqual({ id, spaceIds: expected.spaceIds, excludeSpaceIds: [], ...rules })
+    expect((await states())[left]).toBe('on-inherit')
+    await recordShot(testInfo, 'container-space-tree-restored', await page.screenshot({ fullPage: true }))
+
+    // 勾选沿用后按原场景范围（整条田东隧道）显示；沿用时仍可排除其中的节点，保存的是「沿用 + 排除子空间」。
+    const inherited = leftState => ({ [tunnel.id]: 'on', [line.tagId]: 'on-inherit', [right]: 'on-inherit', [next]: 'on-inherit',
+      [leftLine.tagId]: 'on-inherit', [left]: leftState, [far]: 'on-inherit' })
+    await original.check()
+    await expect(page.locator('#container-space')).toHaveAttribute('data-locked', 'true')
+    await expect(stat).toHaveText('沿用原场景范围（树上以「原场景范围」标记，共 1 个摆放）')
+    expect(await states()).toEqual(inherited('on-inherit'))
+    // 勾选沿用同样触发一次预览，等它返回：保存按钮在预览完成前不可用。
+    await expect(page.getByRole('button', { name: '保存空间绑定' })).toBeEnabled()
+    expect(await toggle(left)).toEqual({ id, spaceIds: null, excludeSpaceIds: [left], ...rules })
+    await expect(stat).toHaveText('沿用原场景范围（树上以「原场景范围」标记，进入场景 1 / 1 个摆放 · 排除 1 个）')
+    await expect(page.locator('#container-exclude-spaces .space-chip')).toContainText(['田东隧道 / 田东隧道左线 / ZK8_000-010'])
+    const kept = page.waitForResponse(response => response.url() === base + bindingPath && response.request().method() === 'POST')
+    await page.getByRole('button', { name: '保存空间绑定' }).click()
+    expect((await kept).status()).toBe(200)
+    await expect(page.getByText('已保存空间绑定。可打开对应正式场景查看。')).toBeVisible()
+    // 重新打开时沿用仍勾选，排除的分段照旧标为已排除，与保存的绑定一致。
+    await page.reload()
+    await expect(stat).toHaveText('沿用原场景范围（树上以「原场景范围」标记，进入场景 1 / 1 个摆放 · 排除 1 个）')
+    await expect(original).toBeChecked()
+    expect(await states()).toEqual(inherited('excluded'))
+    const reopened = (await readBindings(base)).containers.find(row => row.id === id)
+    expect([reopened.usesOriginal, reopened.spaceIds, reopened.excludeSpaceIds]).toEqual([true, [tunnel.id], [left]])
+    await recordShot(testInfo, 'container-space-tree-original-excluded', await page.screenshot({ fullPage: true }))
+    await record(testInfo, '空间节点树', { expected, original: { excludeSpaceIds: [left] } })
+  } finally {
+    must(await call(base, bindingPath, { method: 'POST', body: {
+      ...Object.fromEntries(Object.keys(rules).map(key => [key, before[key] ?? []])), id,
+      spaceIds: before.usesOriginal ? null : before.spaceIds, expectRevision: (await readBindings(base)).revision,
+    } }), 200, '恢复 scene-s1')
   }
 })
 
@@ -617,11 +766,11 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await dialog.getByText('确认', { exact: true }).click()
   await expect(page.locator('#formal-container-name')).toHaveText('试装工区 A')
   const originalScope = page.locator('#container-space-original')
-  // 新建的无原场景容器不再显示「沿用原场景范围」，空间多选直接可用。
+  // 新建的无原场景容器不再显示「沿用原场景范围」，空间树直接可用。
   await expect(originalScope).toBeHidden()
   const spaces = page.locator('#container-space')
-  const draftSpace = await spaces.locator('option').first().getAttribute('value')
-  await spaces.selectOption(draftSpace)
+  const draftSpace = await spaces.locator('.space-row').first().getAttribute('data-id')
+  await spaces.locator('.space-row').first().locator('.space-box').click()
   // 空间草稿在切 Tab 后仍保留，切换配置页不再误报未保存。
   await page.getByRole('button', { name: '基础与镜头' }).click()
   await expect(page.locator('#add-camera')).toBeVisible()
@@ -635,7 +784,7 @@ test('正式容器装配台保存容器、镜头与自定义布局 @packed', asy
   await expect(status).toHaveText('已保存布局。')
   await expect(page.locator('#open-layout')).toHaveAttribute('href', /\/twin\/scene\?layout=.+/)
   await expect(originalScope).toBeHidden()
-  await expect(spaces).toHaveValues([draftSpace])
+  await expect(spaces.locator('.space-row[data-state="on"]')).toHaveAttribute('data-id', draftSpace)
   await expect(page.getByLabel('镜头名称')).toHaveValue('工区入口')
   await page.locator('#layout-name').fill('未保存的布局名称')
   await page.locator('#grid').selectOption('quad')
@@ -825,7 +974,7 @@ test('两个会话交错保存布局、镜头和空间时保留原表单修订 @
     const directory = await json(peer.get(bindingPath))
     const [first, second] = directory.spaces
     // 新建容器默认不沿用原场景范围，直接选择空间节点。
-    await page.locator('#container-space').selectOption(String(first.id))
+    await page.locator(`#container-space .space-row[data-id="${first.id}"] .space-box`).click()
     const bound = await json(peer.post(bindingPath, { data: { id: container.id, spaceIds: [second.id], expectRevision: directory.revision } }))
     await page.locator('#save-layout').click()
     await expect(status).toHaveText('已保存布局。')

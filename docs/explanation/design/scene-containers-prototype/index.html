@@ -156,21 +156,125 @@
               <fieldset class="space-field">
                 <legend>空间绑定</legend>
                 <label class="check-field">
-                  <input type="checkbox" id="container-space-original" checked>
+                  <input type="checkbox" id="container-space-original">
                   沿用原场景范围
                 </label>
                 <p id="container-space-current" class="muted">原场景未配置可选空间节点。</p>
-                <label class="query-field" for="container-space">
-                  空间节点
-                  <select id="container-space" disabled class="select" data-control-kind="input" multiple size="6" aria-describedby="space-help"></select>
-                </label>
-                <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。</small>
+                <div class="space-tree-head">
+                  <span class="space-tree-title">空间节点</span>
+                  <span id="container-space-stat" class="muted">已选 <b>2</b> 个节点 · 进入场景 <b>48</b> / 89 个摆放 · <span class="ex">排除 2 个</span></span>
+                </div>
+                <div class="space-tree-tools">
+                  <input id="container-space-search" class="input" data-control-kind="input" type="search" aria-label="搜索空间" placeholder="搜索名称、桩号或编号">
+                  <button id="container-space-expand" type="button" class="btn" data-control-kind="button" data-variant="secondary">全部展开</button>
+                  <button id="container-space-collapse" type="button" class="btn" data-control-kind="button" data-variant="secondary">全部收起</button>
+                </div>
+                <!-- 示例数据：勾选右线并排除其中一处，左线只选了一个分段；各行的 data-state 对应图例里的四种勾选态。 -->
+                <div id="container-space" class="space-tree" role="group" aria-label="空间节点" aria-describedby="space-help">
+                  <div class="space-row" data-id="2" data-branch="true" data-state="mixed" data-in="true" style="--depth: 0" title="田东隧道">
+                    <button type="button" class="space-caret" data-open="true" data-leaf="false" aria-expanded="true" aria-label="展开或收起 田东隧道"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道：部分下级已选，点击将整枝选入">
+                    <span class="space-name">田东隧道</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count"><b>48</b> / 89</span>
+                  </div>
+                  <div class="space-row" data-id="6035" data-branch="true" data-state="on" data-in="true" style="--depth: 1" title="田东隧道 / 右线">
+                    <button type="button" class="space-caret" data-open="true" data-leaf="false" aria-expanded="true" aria-label="展开或收起 右线"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" checked aria-label="田东隧道 / 右线：已选，含下级">
+                    <span class="space-name">右线</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count"><b>30</b> / 49</span>
+                  </div>
+                  <div class="space-row" data-id="86001" data-branch="false" data-state="on-inherit" data-in="true" style="--depth: 2" title="田东隧道 / 右线 / YK8_000-010">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 YK8_000-010"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" checked aria-label="田东隧道 / 右线 / YK8_000-010：随上级进入，点击将排除该节点">
+                    <span class="space-name">YK8_000-010</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">12</span>
+                  </div>
+                  <div class="space-row" data-id="86002" data-branch="false" data-state="excluded" data-in="false" style="--depth: 2" title="田东隧道 / 右线 / YK8_010-020">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 YK8_010-020"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道 / 右线 / YK8_010-020：已排除，点击恢复">
+                    <span class="space-name">YK8_010-020</span>
+                    <span class="space-badge" data-kind="excluded">已排除</span>
+                    <span class="space-count">9</span>
+                  </div>
+                  <div class="space-row" data-id="86003" data-branch="false" data-state="on-inherit" data-in="true" style="--depth: 2" title="田东隧道 / 右线 / YK8_020-030">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 YK8_020-030"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" checked aria-label="田东隧道 / 右线 / YK8_020-030：随上级进入，点击将排除该节点">
+                    <span class="space-name">YK8_020-030</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">18</span>
+                  </div>
+                  <div class="space-row" data-id="86010" data-branch="true" data-state="excluded" data-in="false" style="--depth: 2" title="田东隧道 / 右线 / 横洞与洞室">
+                    <button type="button" class="space-caret" data-open="true" data-leaf="false" aria-expanded="true" aria-label="展开或收起 横洞与洞室"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道 / 右线 / 横洞与洞室：已排除，点击恢复">
+                    <span class="space-name">横洞与洞室</span>
+                    <span class="space-badge" data-kind="excluded">已排除</span>
+                    <span class="space-count">共 10</span>
+                  </div>
+                  <div class="space-row" data-id="86011" data-branch="false" data-state="excluded-inherit" data-in="false" style="--depth: 3" title="田东隧道 / 右线 / 横洞与洞室 / 配电洞室">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 配电洞室"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" disabled aria-label="田东隧道 / 右线 / 横洞与洞室 / 配电洞室：上级已排除">
+                    <span class="space-name">配电洞室</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">6</span>
+                  </div>
+                  <div class="space-row" data-id="86012" data-branch="false" data-state="excluded-inherit" data-in="false" style="--depth: 3" title="田东隧道 / 右线 / 横洞与洞室 / 泵房洞室">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 泵房洞室"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" disabled aria-label="田东隧道 / 右线 / 横洞与洞室 / 泵房洞室：上级已排除">
+                    <span class="space-name">泵房洞室</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">4</span>
+                  </div>
+                  <div class="space-row" data-id="7035" data-branch="true" data-state="mixed" data-in="true" style="--depth: 1" title="田东隧道 / 左线">
+                    <button type="button" class="space-caret" data-open="true" data-leaf="false" aria-expanded="true" aria-label="展开或收起 左线"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道 / 左线：部分下级已选，点击将整枝选入">
+                    <span class="space-name">左线</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count"><b>18</b> / 40</span>
+                  </div>
+                  <div class="space-row" data-id="86101" data-branch="false" data-state="on" data-in="true" style="--depth: 2" title="田东隧道 / 左线 / ZK0_000-010">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 ZK0_000-010"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" checked aria-label="田东隧道 / 左线 / ZK0_000-010：已选，含下级">
+                    <span class="space-name">ZK0_000-010</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">18</span>
+                  </div>
+                  <div class="space-row" data-id="86102" data-branch="false" data-state="off" data-in="false" style="--depth: 2" title="田东隧道 / 左线 / ZK8_000-010">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 ZK8_000-010"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道 / 左线 / ZK8_000-010：未选，点击选入">
+                    <span class="space-name">ZK8_000-010</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">12</span>
+                  </div>
+                  <div class="space-row" data-id="86103" data-branch="false" data-state="off" data-in="false" style="--depth: 2" title="田东隧道 / 左线 / ZK8_008-022">
+                    <button type="button" class="space-caret" data-open="false" data-leaf="true" aria-expanded="false" aria-label="展开或收起 ZK8_008-022"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"></path></svg></button>
+                    <input type="checkbox" class="space-box" aria-label="田东隧道 / 左线 / ZK8_008-022：未选，点击选入">
+                    <span class="space-name">ZK8_008-022</span>
+                    <span class="space-badge" hidden>已排除</span>
+                    <span class="space-count">10</span>
+                  </div>
+                </div>
+                <p class="space-tree-legend muted" aria-hidden="true">
+                  <span><i class="space-demo" data-kind="on"></i>已选（含下级）</span>
+                  <span><i class="space-demo" data-kind="on-inherit"></i>随上级进入</span>
+                  <span><i class="space-demo" data-kind="mixed"></i>部分下级已选</span>
+                  <span><i class="space-demo" data-kind="excluded"></i>已排除</span>
+                  <span>右侧数字为归属摆放实例数</span>
+                </p>
+                <p id="container-space-unbound" class="muted">另有 3 个摆放未归属空间，不随空间选择进入场景（如 #1042 通风机、#1043 配电柜）。</p>
+                <p id="container-space-stale" class="space-stale" hidden></p>
+                <small id="space-help">可多选；所选节点及其下级空间中的摆放实例会进入场景。取消勾选「随上级进入」的节点，会记入「排除子空间」。</small>
                 <fieldset class="tuning-field">
                   <legend>微调规则</legend>
-                  <label class="query-field" for="container-exclude-spaces">
+                  <div class="query-field chips-field">
                     排除子空间
-                    <select id="container-exclude-spaces" class="select" data-control-kind="input" multiple size="4" data-missing-label="空间"></select>
-                  </label>
+                    <div id="container-exclude-spaces" class="space-chips" role="group" aria-label="排除子空间">
+                      <span class="space-chip" data-id="86002">⊟ 田东隧道 / 右线 / YK8_010-020<button type="button" aria-label="恢复 田东隧道 / 右线 / YK8_010-020">×</button></span>
+                      <span class="space-chip" data-id="86010">⊟ 田东隧道 / 右线 / 横洞与洞室<button type="button" aria-label="恢复 田东隧道 / 右线 / 横洞与洞室">×</button></span>
+                    </div>
+                  </div>
                   <label class="query-field" for="container-exclude-models">
                     排除模型
                     <select id="container-exclude-models" class="select" data-control-kind="input" multiple size="4" data-missing-label="模型"></select>
