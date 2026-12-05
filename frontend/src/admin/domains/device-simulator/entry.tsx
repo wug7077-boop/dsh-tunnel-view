@@ -114,13 +114,19 @@ function PointForm({
   save: (data: object) => Promise<void>
 }) {
   const previousWave = definition?.fluctuation
+  const defaultWaveRange = { min: '0', max: '100', step: '1' }
   const { accessModes, standardPoints, types } = usePhysicalDictionaries()
   const [type, setType] = useState<Def['type']>(definition?.type ?? 'number'),
     [pointKey, setPointKey] = useState(definition?.pointKey ?? ''),
     [pointName, setPointName] = useState(definition?.name ?? ''),
     [unit, setUnit] = useState(definition?.unit ?? ''),
     [initial, setInitial] = useState(String(definition?.initialValue ?? defaultInitialValue(definition?.type ?? 'number'))),
+    [initialEdited, setInitialEdited] = useState(false),
     [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false),
+    [waveRange, setWaveRange] = useState(previousWave
+      ? { min: String(previousWave.min), max: String(previousWave.max), step: String(previousWave.step) }
+      : defaultWaveRange),
+    [waveRangeEdited, setWaveRangeEdited] = useState(false),
     [enumItems, setEnumItems] = useState(
       definition?.enumValues?.map((value) => ({ value, allowEmpty: value === '' })) ?? [{ value: '', allowEmpty: false }],
     )
@@ -130,11 +136,25 @@ function PointForm({
     setPointKey(option.key)
     setPointName(option.label)
     const recommended = recommendedPoints.get(key)
-    if (!recommended) return
-    setType(recommended.type)
-    setUnit(recommended.unit ?? '')
-    setInitial(recommended.enumValues?.[0] ?? defaultInitialValue(recommended.type))
-    if (recommended.enumValues) setEnumItems(recommended.enumValues.map(value => ({ value, allowEmpty: false })))
+    const nextType = recommended?.type ?? 'number'
+    const keepNumberDraft = type === 'number' && nextType === 'number'
+    setType(nextType)
+    setUnit(recommended?.unit ?? '')
+    if (!keepNumberDraft || !initialEdited) {
+      setInitial(recommended?.enumValues?.[0] ?? defaultInitialValue(nextType))
+      setInitialEdited(false)
+    }
+    if (!keepNumberDraft || !waveRangeEdited) resetWave()
+    setEnumItems(recommended?.enumValues?.map(value => ({ value, allowEmpty: false })) ?? [{ value: '', allowEmpty: false }])
+  }
+  function resetWave() {
+    setWave(false)
+    setWaveRange(defaultWaveRange)
+    setWaveRangeEdited(false)
+  }
+  function editInitial(value: string) {
+    setInitial(value)
+    setInitialEdited(true)
   }
   return (
     <Modal
@@ -162,7 +182,7 @@ function PointForm({
           enumValues: type === 'enum' ? enumValues : undefined,
           fluctuation:
             wave && type === 'number'
-              ? { min: Number(f.get('min')), max: Number(f.get('max')), step: Number(f.get('step')) }
+              ? { min: Number(waveRange.min), max: Number(waveRange.max), step: Number(waveRange.step) }
               : previousWave && { ...previousWave, enabled: false },
           expectRevision: definition?.revision ?? 0,
         })
@@ -187,6 +207,8 @@ function PointForm({
           const next = e.target.value as Def['type']
           setType(next)
           setInitial(defaultInitialValue(next))
+          setInitialEdited(false)
+          if (next !== 'number') resetWave()
         }}>
           {types.map(({ key, label }) => (
             <option key={key} value={key}>
@@ -235,7 +257,7 @@ function PointForm({
       )}
       <Field label="初始值">
         {type === 'boolean' ? (
-          <select name="initialValue" value={initial} onChange={(e) => setInitial(e.target.value)}>
+          <select name="initialValue" value={initial} onChange={(e) => editInitial(e.target.value)}>
             <option value="false">关闭 (false)</option>
             <option value="true">开启 (true)</option>
           </select>
@@ -246,7 +268,7 @@ function PointForm({
             step="any"
             required={type === 'number'}
             value={initial}
-            onChange={(e) => setInitial(e.target.value)}
+            onChange={(e) => editInitial(e.target.value)}
           />
         )}
       </Field>
@@ -264,7 +286,12 @@ function PointForm({
                   name={k}
                   step="any"
                   required
-                  defaultValue={previousWave?.[k] ?? [0, 100, 1][i]}
+                  value={waveRange[k]}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setWaveRange(range => ({ ...range, [k]: value }))
+                    setWaveRangeEdited(true)
+                  }}
                 />
               </Field>
             ))}

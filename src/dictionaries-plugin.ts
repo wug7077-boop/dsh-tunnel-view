@@ -151,7 +151,11 @@ Promise<DictionariesService> {
   })
   const connectionString = storageFile ? await databaseUrlOf(storageFile) : undefined
   const store = openDictionaryStore(config.stateFile, connectionString)
-  ctx.effect(() => () => { void store.close() })
+  const lifetime = new AbortController()
+  ctx.effect(() => () => {
+    lifetime.abort()
+    void store.close()
+  })
   await store.init()
   const listeners = new Set<() => void>()
   ctx.effect(() => () => listeners.clear())
@@ -181,6 +185,7 @@ Promise<DictionariesService> {
     }
   }, 'prefix'))
   return {
+    signal: lifetime.signal,
     listCategories: () => store.categories(),
     listItems: (code, options) => store.items(code, options?.enabledOnly === true),
     listPlacementObjectTypes: options => store.placementObjectTypes(options?.enabledOnly !== false),

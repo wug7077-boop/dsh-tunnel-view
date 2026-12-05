@@ -265,7 +265,10 @@ function localStore(stateFile: string): DictionaryStore {
 }
 
 function postgresStore(connectionString: string): DictionaryStore {
-  const pool = new pg.Pool({ connectionString, max: 4, connectionTimeoutMillis: 5000 })
+  const pool = new pg.Pool({
+    connectionString, max: 4, connectionTimeoutMillis: 3000,
+    statement_timeout: 2500, query_timeout: 3500,
+  })
   pool.on('error', () => {})
   async function inTransaction<T>(operation: (transaction: PoolClient) => Promise<T>) {
     const transaction = await pool.connect()

@@ -91,6 +91,8 @@ export interface PlacementObjectType {
 }
 
 export interface DictionariesService {
+  /** Aborted when this instance stops serving dictionary data. */
+  readonly signal?: AbortSignal
   listCategories(): Promise<DictionaryCategory[]>
   /** 条目按 sortOrder、id 升序；enabledOnly 只返回启用条目。 */
   listItems(code: string, options?: { enabledOnly?: boolean }): Promise<DictionaryItem[]>

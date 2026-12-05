@@ -198,7 +198,21 @@ export async function install(run, scenario, tarballs, {
   const seed = empty || dictionariesOnly || sceneSnapshot ? null : await writeSeed(dataDir, repoRoot)
   const viewportCatalog = defaultBundle ? await writeViewportSeed(seed, repoRoot) : undefined
   // 数据字典的状态文件落在各场景数据目录的根下，不进资产的数据目录。
-  if (dictionariesOnly) await mkdir(dataDir, { recursive: true })
+  if (dictionariesOnly) {
+    await mkdir(dataDir, { recursive: true })
+    // 模拟旧库中已停用的固定协议项，启动补种保留其启停状态。
+    await writeFile(join(dataDir, 'dictionaries.json'), JSON.stringify({
+      schemaVersion: 1, nextCategoryId: 3, nextItemId: 3,
+      categories: [
+        { id: 1, code: 'assembly_type', name: '顶层类型', remark: '装配与业务对象的顶层分类。', isBuiltin: true, revision: 1 },
+        { id: 2, code: 'point_quality', name: '点位数据质量', remark: '物理点位采集质量状态的中文名称。', isBuiltin: true, revision: 1 },
+      ],
+      items: [
+        { id: 1, categoryId: 2, key: 'good', label: '正常', sortOrder: 10, enabled: false, isBuiltin: true, revision: 1 },
+        { id: 2, categoryId: 2, key: 'stale', label: '过期', sortOrder: 30, enabled: false, isBuiltin: true, revision: 1 },
+      ],
+    }))
+  }
   const workbenchConfig = workbench ? { stateFile: join(dataDir, 'cases.json'), runnerUrl, profile: targetProfile, seed: seedVersion } : undefined
   run.hosts[scenario] = { profile, profileDir, mode, seed, workbenchConfig, testLifecycle, sceneSnapshot, viewportCatalog,
     dictionariesConfig: { stateFile: join(dataDir, 'dictionaries.json') } }

@@ -12,11 +12,20 @@ import { registerProtectedHandler, registerProtectedResource, allowOrigin } from
 import type { PluginDiagnosticEvent, PluginDetailJson } from './plugin-detail-contract.js'
 import { ensurePluginDetailRegistry } from './plugin-detail-registry.js'
 
-async function physicalDictionaries(ctx: Context): Promise<PhysicalDictionarySnapshot> {
+async function physicalDictionaries(ctx: Context, requestSignal: AbortSignal): Promise<PhysicalDictionarySnapshot> {
   const service = ctx.get(dictionariesService, false)
   if (!service) return builtinPhysicalDictionaries
+  const signals = [requestSignal, AbortSignal.timeout(2500)]
+  if (service.signal) signals.push(service.signal)
+  const signal = AbortSignal.any(signals)
+  if (signal.aborted) return builtinPhysicalDictionaries
+  let fallback!: () => void
+  const stopped = new Promise<undefined>(resolve => {
+    fallback = () => resolve(undefined)
+    signal.addEventListener('abort', fallback, { once: true })
+  })
   try {
-    const categories = await Promise.all(physicalDictionaryCodes.map(async code => {
+    const reads = Promise.all(physicalDictionaryCodes.map(async code => {
       const fixed = fixedPhysicalDictionaryKeys(code)
       const items = await service.listItems(code, { enabledOnly: true })
       const options = items
@@ -25,11 +34,14 @@ async function physicalDictionaries(ctx: Context): Promise<PhysicalDictionarySna
       const selected = new Set(options.map(item => item.key))
       return [code, [...options, ...builtinPhysicalDictionaries.categories[code].filter(item => !selected.has(item.key))]]
     }))
-    if (ctx.get(dictionariesService, false) === service) {
+    const categories = await Promise.race([reads, stopped])
+    if (categories && !signal.aborted && ctx.get(dictionariesService, false) === service) {
       return { source: 'dictionaries', categories: Object.fromEntries(categories) as PhysicalDictionarySnapshot['categories'] }
     }
   } catch {
     // The presentation vocabulary is optional, including while storage is unavailable.
+  } finally {
+    signal.removeEventListener('abort', fallback)
   }
   return builtinPhysicalDictionaries
 }
@@ -49,7 +61,7 @@ export function ensurePhysicalDictionaryRoute(ctx: Context): Promise<void> {
         return Response.json({ code: 405, data: null, message: '只支持读取点位词表。' },
           { status: 405, headers: { ...headers, allow: 'GET' } })
       }
-      return Response.json({ code: 0, data: await physicalDictionaries(scope), message: 'ok' }, { headers })
+      return Response.json({ code: 0, data: await physicalDictionaries(scope, request.signal), message: 'ok' }, { headers })
     }))
   })
   const ready = fiber.await().then(() => undefined, async error => {

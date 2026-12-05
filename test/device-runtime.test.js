@@ -318,6 +318,40 @@ test('三个物理工作台共用点位词表，字典或工作台卸载时仍�
   assert.deepEqual(await snapshot(), builtinPhysicalDictionaries, '工作台卸载后，已打开页面仍可读取词表')
 })
 
+test('卸载字典时，被 PostgreSQL 锁阻塞的词表请求立即降级，旧连接限时回收', { skip: !databaseUrl, timeout: 15000 }, async t => {
+  const { api, install } = await fixture(t, { simulatorOnly: true })
+  const { database, config } = await postgresFixture(t)
+  await database.query('CREATE SCHEMA tunnel_view')
+  const fiber = await install(dictionaries, config)
+  const locker = await database.connect()
+  try {
+    await locker.query('BEGIN')
+    await locker.query('LOCK TABLE tunnel_view.dictionary_items IN ACCESS EXCLUSIVE MODE')
+    const reading = api('/twin/api' + physicalDictionariesResource)
+    const blocked = async () => (await database.query(`
+      SELECT pid FROM pg_stat_activity
+      WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+    `, [locker.processID])).rows
+    const pending = await until(blocked, rows => rows.length > 0)
+    const started = performance.now()
+    await fiber.dispose()
+    assert.equal((await reading).source, 'builtin')
+    assert.ok(performance.now() - started < 1500, '只读词表应随卸载立即返回默认值')
+    // 保持锁不释放，确认旧连接自身在限时内退出。
+    for (let attempt = 0; attempt < 70; attempt++) {
+      const { rows } = await database.query('SELECT pid FROM pg_stat_activity WHERE pid = ANY($1::int[])',
+        [pending.map(row => row.pid)])
+      if (!rows.length) return
+      await delay(100)
+    }
+    assert.fail('旧字典连接仍在等待 PostgreSQL 锁')
+  } finally {
+    await locker.query('ROLLBACK')
+    locker.release()
+    await fiber.dispose()
+  }
+})
+
 async function events(url) {
   const ac = new AbortController(),
     res = await fetch(url, { signal: ac.signal })

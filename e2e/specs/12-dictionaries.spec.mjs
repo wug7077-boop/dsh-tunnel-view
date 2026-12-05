@@ -47,8 +47,8 @@ test.describe('仅数据字典装配', () => {
     expect((await call(base, business + '/types')).status).toBe(404)
     expect((await call(base, path)).status).toBe(200)
     expect((await data(base, api)).map(row => [row.code, row.itemCount, row.enabledItemCount, row.isBuiltin])).toEqual([
-      ['assembly_type', 2, 2, true], ['device_type', 6, 6, true], ['structure_type', 7, 7, true],
-      ['point_value_type', 4, 4, true], ['point_access_mode', 2, 2, true], ['point_quality', 3, 3, true],
+      ['assembly_type', 2, 2, true], ['point_quality', 3, 1, true], ['device_type', 6, 6, true],
+      ['structure_type', 7, 7, true], ['point_value_type', 4, 4, true], ['point_access_mode', 2, 2, true],
       ['device_point_name', 9, 9, true], ['device_enum_label', 6, 6, true]])
 
     const nav = page.getByRole('navigation', { name: '管理菜单' })
@@ -89,11 +89,31 @@ test.describe('仅数据字典装配', () => {
     await category(page, '点位数据质量').click()
     await expect(page.locator('#item-linkage')).toContainText('固定协议键')
     const good = itemRow(page, 'good')
+    await expect(good.locator('.state')).toHaveText('已停用')
+    await toggleItem(page, 'good', '启用', '启用')
+    const stale = itemRow(page, 'stale')
+    await stale.getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(editItem.getByRole('checkbox')).toBeEnabled()
+    await editItem.getByRole('checkbox').check()
+    await editItem.getByRole('button', { name: '保存修改' }).click()
+    await expect(editItem).toBeHidden()
+    await expect(stale.locator('.state')).toHaveText('启用')
+    expect((await items(base, 'point_quality')).every(row => row.enabled)).toBe(true)
     await expect(good.getByRole('button', { name: '停用', exact: true })).toBeDisabled()
     await expect(good.getByRole('button', { name: '删除', exact: true })).toBeDisabled()
     await good.getByRole('button', { name: '编辑', exact: true }).click()
     await expect(editItem.getByRole('checkbox')).toBeDisabled()
     await editItem.getByRole('button', { name: '取消' }).click()
+
+    await data(base, api + '/point_value_type/items', 'POST', { key: 'type_probe', label: '试验类型' })
+    await category(page, '点位数据类型').click()
+    await itemRow(page, 'type_probe').getByRole('button', { name: '删除', exact: true }).click()
+    const confirmProbe = dialog(page, '删除字典条目')
+    await expect(confirmProbe).toContainText('仅用于字典台账维护，不影响物理工作台默认协议展示')
+    await expect(confirmProbe).not.toContainText('设备模拟台的快捷选项')
+    await confirmProbe.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(confirmProbe).toBeHidden()
+    await expect(itemRow(page, 'type_probe')).toHaveCount(0)
 
     await page.getByRole('button', { name: '＋ 新增字典类别' }).click()
     const createCategory = dialog(page, '新增字典类别')
