@@ -40,7 +40,7 @@ try {
   await page.getByRole('navigation', { name: '管理菜单' }).getByRole('link', { name: '场景大屏' }).click()
   const display = await popup
   await display.waitForURL(url => url.pathname === stage.pathname)
-  assert.equal(new URL(page.url()).pathname, '/twin/line-query')
+  assert.equal(new URL(page.url()).pathname, '/twin/monomer-overview')
   await display.close()
   await page.goto(stage.href)
   assert.equal(new URL(page.url()).pathname, stage.pathname)

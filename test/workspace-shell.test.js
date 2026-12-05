@@ -16,8 +16,8 @@ import { ensureWorkspaceShell } from '../dist/workspace-shell.js'
 import { workspaceShellService } from '../dist/workspace-shell-contract.js'
 
 const titles = {
-  '/twin/line-query': '线路与桩号查询', '/twin/segment-layout': '段布局查看', '/twin/mileage-calibration': '里程标定查看',
-  '/twin/line-diagnostics': '线路诊断', '/twin/scene-verification': '场景验证',
+  '/twin/monomer-overview': '单体总览', '/twin/mileage-calibration': '里程标定与校核',
+  '/twin/scene-verification': '场景验证',
   '/twin/scene-containers': '场景容器', '/twin/vegetation-config': '植被配置',
   '/twin/meta-models': '元模型管理', '/twin/models': '模型管理', '/twin/tags': '空间与对象', '/twin/assembly-management': '装配管理',
   '/twin/models#/mesh-manager': '网格目录', '/twin/vegetation-config?source=mesh': '网格绑定',
@@ -31,7 +31,7 @@ const without = (menu, ...paths) => menuOf(...menu.map(({ title, links }) =>
 
 /** 本测试的插件全部在线时，分组与组内顺序即侧边栏的顺序。 */
 const fullMenu = menuOf(
-  ['线路工程', ['/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics']],
+  ['孪生单体', ['/twin/monomer-overview', '/twin/mileage-calibration']],
   ['场景运维', ['/twin/scene-verification', '/twin/scene-containers']],
   ['资源管理', ['/twin/meta-models', '/twin/models', '/twin/tags', '/twin/assembly-management', '/twin/models#/mesh-manager']],
   ['系统管理', ['/twin/plugins', '/twin/dictionaries']],
@@ -101,7 +101,7 @@ test('插件逐个上线后，线路查询、图像调整与植被配置页的�
   for (const [names, menu] of stages) {
     await mount(ctx, ...names.filter(name => !online.has(name)))
     for (const name of names) online.add(name)
-    for (const path of ['/twin/line-query',
+    for (const path of ['/twin/monomer-overview', '/twin/mileage-calibration',
       '/twin/meta-models', '/twin/assembly-management', '/twin/scene-containers', '/twin/scene-verification', '/twin/scene-overview',
       '/twin/plugins', '/twin/dictionaries']) {
       if (!routes.has(path)) continue
@@ -120,14 +120,14 @@ test('卸载插件后它的菜单项与路由立即消失，重新装配后恢�
   const { ctx, routes, page } = open(t)
   await ctx.plugin(main, { formalScene: { stateFile: ':memory:' } }).await()
   const fibers = await mount(ctx, 'verification', 'imageAdjustments', 'vegetation', 'pluginManager', 'dictionaries')
-  for (const path of ['/twin/line-query', '/twin/plugins', '/twin/dictionaries']) {
+  for (const path of ['/twin/monomer-overview', '/twin/plugins', '/twin/dictionaries']) {
     assert.deepEqual(sidebar(await page(path)), fullMenu, path)
   }
   let expected = fullMenu
   const step = async (name, title, ...paths) => {
     await fibers[name].dispose()
     expected = without(expected, ...paths)
-    for (const path of ['/twin/line-query', ...businessPages]) {
+    for (const path of ['/twin/monomer-overview', ...businessPages]) {
       if (!routes.has(path)) continue
       const html = await page(path)
       assert.deepEqual(sidebar(html), expected, `${name} 卸载后的 ${path}`)
@@ -141,7 +141,7 @@ test('卸载插件后它的菜单项与路由立即消失，重新装配后恢�
   await step('pluginManager', '插件管理', '/twin/plugins')
   await step('dictionaries', '数据字典', '/twin/dictionaries')
   await mount(ctx, 'imageAdjustments', 'vegetation', 'verification', 'pluginManager', 'dictionaries')
-  for (const path of ['/twin/line-query', '/twin/plugins', '/twin/dictionaries']) {
+  for (const path of ['/twin/monomer-overview', '/twin/plugins', '/twin/dictionaries']) {
     assert.deepEqual(sidebar(await page(path)), fullMenu, `重新装配后的 ${path}`)
   }
 })
@@ -159,8 +159,8 @@ test('不含主入口时各插件经 legacy-bundle 与独立入口装配，正�
   const redirect = await routes.get('/twin/image-adjustments').resource(new Request('http://localhost/twin/image-adjustments'))
   assert.equal(redirect.status,302)
   assert.equal(redirect.headers.get('location'),'/twin/plugins?plugin=image-adjustments&tab=config')
-  // 线路域的页面与接口只由主入口提供。
-  for (const path of ['/twin/admin', '/twin/line-query', '/twin/api/lines', '/twin/api/linear-spans']) {
+  // 孪生单体域的页面与接口只由主入口提供。
+  for (const path of ['/twin/admin', '/twin/monomer-overview', '/twin/line-query', '/twin/api/lines', '/twin/api/linear-spans']) {
     assert.equal(routes.has(path), false, path)
   }
   await formal.dispose()
@@ -201,7 +201,9 @@ test('管理页的请求处理器不同步读盘', async t => {
   syncBuiltinESMExports()
   t.after(() => { fs.readFileSync = sync; syncBuiltinESMExports() })
   for (const path of ['/twin/admin-assets/workspace-menu.js', '/twin/admin-assets/open-design.css', '/twin/line-query/line-query.css',
-    '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics', '/twin/line-query/line-query.js',
+    '/twin/monomer-overview', '/twin/mileage-calibration',
+    '/twin/monomer-overview/twin-monomer.css', '/twin/monomer-overview/monomer-blocks.js', '/twin/monomer-overview/monomer-overview.js',
+    '/twin/mileage-calibration/mileage-calibration.css', '/twin/mileage-calibration/mileage-calibration.js',
     '/twin/meta-models', '/twin/models', '/twin/tags', '/twin/assembly-management', '/twin/admin-assets/management.js', '/twin/admin-assets/management.css',
     '/twin/scene-containers', '/twin/scene-overview', '/twin/scene-triple', '/twin/formal-scene/formal-scene.js',
     '/twin/scene-verification', '/twin/scene-stage', '/twin/scene-verification/assets/workspace-menu.js',

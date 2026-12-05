@@ -3,80 +3,208 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>里程标定查看</title>
+  <title>里程标定与校核 · 孪生单体</title>
   <link rel="stylesheet" href="/twin/admin-assets/open-design.css">
+  <link rel="stylesheet" href="/twin/monomer-overview/twin-monomer.css">
   <link rel="stylesheet" href="/twin/mileage-calibration/mileage-calibration.css">
   <script type="module" src="/twin/mileage-calibration/mileage-calibration.js"></script>
 </head>
 <body class="dsh tunnel-admin" data-surface="layout">
   {{admin-menu}}
-  <main class="line-workspace calibration-workspace" data-surface="layout">
-    <header class="page-head calibration-head">
-      <div><div class="crumb">{{admin-route}}</div><h1>里程标定管理</h1>
-        <p>维护坐标与工程桩号的标定，试算对段布局和诊断的影响。</p></div>
-      <div class="line-context"><span id="config-source" class="source-label">正在加载…</span>
-        <span id="config-meta" class="config-meta" hidden></span>
-        <nav aria-label="线路联查" class="related-lines" hidden>
-          <a href="/twin/segment-layout">段布局查看</a><a href="/twin/line-diagnostics">线路诊断</a><a href="/twin/line-query">桩号查询</a>
-        </nav>
+  <main class="line-workspace tm-workspace calibration-workspace" data-surface="layout">
+    <header class="page-head tm-head">
+      <div class="tm-head-copy">
+        <div class="crumb">{{admin-group}} / {{admin-title}}</div>
+        <h1>里程标定与校核</h1>
+        <p>按工程单体与下属线路排查布局与里程健康度，调整标定换算规则并零落库试算影响。</p>
+      </div>
+      <div class="tm-head-actions">
+        <span id="stage-sync-pill" class="stage-sync-pill" data-online="false" title="后台点击聚焦后将实时通知已打开的正式大屏">
+          <span class="stage-sync-dot" aria-hidden="true"></span>
+          <span data-sync-label>大屏联动就绪</span>
+        </span>
+        <span id="config-source" class="badge">正在加载…</span>
+        <span id="config-meta" class="section-count" hidden></span>
+        <a id="back-to-overview" class="btn btn-sm" href="/twin/monomer-overview">← 返回单体总览</a>
       </div>
     </header>
-    <div class="calibration-grid">
+
+    <div id="stage-feedback-bar" class="stage-feedback-bar" role="status" aria-live="polite" hidden>
+      <div class="stage-feedback-main">
+        <svg class="stage-feedback-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+        <span id="stage-feedback-text"></span>
+        <code id="stage-feedback-ref" class="stage-feedback-ref"></code>
+      </div>
+      <div class="stage-feedback-actions">
+        <a id="stage-open-board" class="btn btn-sm" href="/twin/scene-overview" target="_blank" rel="noopener" hidden>打开大屏并聚焦</a>
+        <button id="stage-feedback-dismiss" type="button" class="btn btn-sm">收起</button>
+      </div>
+    </div>
+
+    <section class="health-band" aria-label="全单体线路健康总览">
+      <div class="health-band-head">
+        <div>
+          <h2>单体线路健康切换</h2>
+          <span id="line-overview-text" class="section-count"></span>
+        </div>
+        <div class="line-row-actions">
+          <button id="focus-cal-line-btn" type="button" class="btn btn-sm" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg>
+            <span>大屏聚焦当前线路</span>
+          </button>
+          <button id="recheck" type="button" class="btn btn-sm">重新检查</button>
+        </div>
+      </div>
+      <div id="monomer-health-groups" class="health-groups" role="group" aria-label="按单体选择校核线路"></div>
+    </section>
+
+    <div class="calibration-grid calibration-split">
       <section class="panel" data-surface="card" aria-labelledby="calibration-heading">
-        <h2 id="calibration-heading">标定配置</h2>
-        <div class="line-choice"><label for="calibration-line">线路</label>
-          <select id="calibration-line" data-control-kind="input" disabled></select></div>
+        <div class="section-bar">
+          <h2 id="calibration-heading">标定换算规则</h2>
+          <span class="section-count">修改后可先零落库试算</span>
+        </div>
+
+        <div class="cal-line-choice">
+          <label for="calibration-line">当前校核线路</label>
+          <select id="calibration-line" data-control-kind="input" disabled></select>
+        </div>
+
+        <div id="rule-summary-card" class="rule-summary-card" hidden>
+          <span class="rule-summary-title">当前换算规则摘要</span>
+          <p id="rule-summary-text" class="rule-summary-text"></p>
+        </div>
+
+        <p id="impact-scope-note" class="impact-scope-note" hidden></p>
+
         <form id="calibration-form" hidden>
-          <label class="mode-option"><input type="checkbox" id="no-calibration">显式设为无标定</label>
-          <fieldset id="calibration-fields" class="calibration-fields">
-            <legend class="visually-hidden">坐标与桩号</legend>
-            <label>标定轴<select name="axis" data-control-kind="input"><option value="x">X 轴</option><option value="y">Y 轴</option><option value="z" selected>Z 轴</option></select></label>
-            <label>递增方向<select name="increasesToward" data-control-kind="input"><option value="positive" selected>正方向</option><option value="negative">负方向</option></select></label>
-            <label>原点坐标（m）<input name="originAxisValue" data-control-kind="input" type="number" step="any" required></label>
-            <label>起算桩号（m）<input name="originChainage" data-control-kind="input" type="number" step="any" required><output id="station-label"></output></label>
-            <label>标定来源<select name="source" data-control-kind="input"><option value="design">设计</option><option value="as-built">竣工</option><option value="surveyed">实测</option><option value="derived-arc">推导弧长</option></select></label>
-            <label>标定版本<input name="revision" data-control-kind="input" required></label>
+          <label class="cal-mode-check">
+            <input type="checkbox" id="no-calibration">
+            <span>显式设为无标定（关闭本线路桩号换算与定位）</span>
+          </label>
+
+          <fieldset id="calibration-fields" class="cal-form-grid" aria-label="坐标与桩号换算参数">
+            <label>
+              <span>空间标定轴</span>
+              <select name="axis" data-control-kind="input">
+                <option value="x">X 轴</option>
+                <option value="y">Y 轴</option>
+                <option value="z" selected>Z 轴</option>
+              </select>
+            </label>
+            <label>
+              <span>桩号递增方向</span>
+              <select name="increasesToward" data-control-kind="input">
+                <option value="positive" selected>正方向递增</option>
+                <option value="negative">负方向递增</option>
+              </select>
+            </label>
+            <label>
+              <span>基准原点坐标（m）</span>
+              <input name="originAxisValue" data-control-kind="input" type="number" step="any" required>
+            </label>
+            <label>
+              <span>起算工程桩号（m）</span>
+              <input name="originChainage" data-control-kind="input" type="number" step="any" required>
+              <output id="station-label"></output>
+            </label>
+            <label>
+              <span>标定来源</span>
+              <select name="source" data-control-kind="input">
+                <option value="design">设计</option>
+                <option value="as-built">竣工</option>
+                <option value="surveyed">实测</option>
+                <option value="derived-arc">推导弧长</option>
+              </select>
+            </label>
+            <label>
+              <span>标定版本</span>
+              <input name="revision" data-control-kind="input" required>
+            </label>
           </fieldset>
-          <label class="threshold-field">偏差容差（m）<input name="mismatchMeters" data-control-kind="input" type="number" min="0" step="any" required></label>
-          <div class="edit-actions">
-            <button class="btn" type="button" id="preview-calibration">试算预览</button>
-            <button class="btn" type="submit" id="save-calibration" data-variant="primary">保存标定</button>
-            <button class="btn" type="button" id="restore-calibration" disabled>恢复快照默认</button>
-            <button class="btn" type="button" id="reset-draft" disabled>还原草稿</button>
+
+          <label class="cal-threshold">
+            <span>允许偏差容差（m）</span>
+            <input name="mismatchMeters" data-control-kind="input" type="number" min="0" step="any" required>
+          </label>
+
+          <div class="cal-actions">
+            <button class="btn btn-sm" type="submit" id="save-calibration" data-variant="primary">保存标定</button>
+            <button class="btn btn-sm" type="button" id="preview-calibration">试算预览</button>
+            <button class="btn btn-sm" type="button" id="reset-draft" disabled>还原草稿</button>
+            <button class="btn btn-sm" type="button" id="restore-calibration" data-variant="danger" data-intent="destructive" disabled>恢复快照默认</button>
           </div>
         </form>
+
         <p id="calibration-status" class="notice" role="status" aria-live="polite"></p>
-        <button class="btn" type="button" id="reload-calibration" hidden>重新加载最新配置</button>
-        <div id="conflict-compare" class="compare-block" hidden>
-          <h3>服务端最新配置与本机草稿</h3>
-          <table class="comparison" aria-label="服务端最新配置与本机草稿对照">
+        <button class="btn btn-sm" type="button" id="reload-calibration" hidden>重新加载最新配置</button>
+
+        <div id="conflict-compare" class="conflict-box" hidden>
+          <h3>服务端最新配置与本机草稿对照</h3>
+          <table class="compare-table" aria-label="服务端最新配置与本机草稿对照">
             <thead><tr><th scope="col">参数</th><th scope="col">服务端最新</th><th scope="col">本机草稿</th></tr></thead>
             <tbody id="conflict-rows"></tbody>
           </table>
         </div>
-        <details id="baseline-compare" class="compare-block" hidden>
-          <summary>快照基线参数对照（snapshotBaseline）</summary>
-          <table class="comparison" aria-label="当前生效与快照基线对照">
-            <thead><tr><th scope="col">参数</th><th scope="col">当前生效</th><th scope="col">快照基线</th></tr></thead>
-            <tbody id="baseline-rows"></tbody>
-          </table>
-        </details>
+
+        <div id="baseline-compare" class="advanced-box" style="margin-top:14px;" hidden>
+          <button type="button" class="disclosure-btn" id="baseline-toggle-btn" aria-expanded="false" aria-controls="baseline-compare-body">
+            <span>快照基线参数对照</span>
+            <svg class="disclosure-caret" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+          <div id="baseline-compare-body" class="disclosure-body" hidden>
+            <table class="compare-table" style="margin:0;" aria-label="当前生效与快照基线对照">
+              <thead><tr><th scope="col">参数</th><th scope="col">当前生效</th><th scope="col">快照基线</th></tr></thead>
+              <tbody id="baseline-rows"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
-      <section class="panel impact-panel" data-surface="card" aria-labelledby="impact-heading">
-        <div class="impact-heading"><h2 id="impact-heading">试算与影响预览</h2><span>当前生效 → 草稿</span></div>
-        <p id="preview-status" class="muted" role="status">加载配置后可试算当前草稿。</p>
-        <div id="preview-details" hidden>
-          <table class="comparison" aria-label="里程诊断汇总">
-            <thead><tr><th scope="col">投影指标</th><th scope="col">当前生效</th><th scope="col">草稿</th></tr></thead>
-            <tbody id="preview-summary"></tbody>
-          </table>
-          <h3>样本段桩号</h3>
-          <table class="comparison sample-table" aria-label="样本段桩号对比">
-            <thead><tr><th scope="col">样本段</th><th scope="col">当前区间</th><th scope="col">草稿区间</th><th scope="col">中点偏移</th></tr></thead>
-            <tbody id="sample-spans"></tbody>
-          </table>
-          <h3>诊断变化</h3>
-          <ul id="diagnostic-changes"></ul>
+
+      <section class="panel" data-surface="card" aria-label="健康诊断与试算影响">
+        <div class="panel-tabs" role="tablist" aria-label="校核视图切换">
+          <button id="tab-diagnostics" type="button" class="panel-tab" role="tab" aria-selected="true" aria-controls="panel-diagnostics">
+            <span>健康诊断</span>
+            <span id="diag-tab-count" class="status-pill" data-tone="neutral">0</span>
+          </button>
+          <button id="tab-preview" type="button" class="panel-tab" role="tab" aria-selected="false" aria-controls="panel-preview">
+            <span>试算影响对比</span>
+          </button>
+        </div>
+
+        <div id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-diagnostics">
+          <p id="diagnostic-status" class="muted" style="font-size:13px;margin-bottom:12px;" role="status" aria-live="polite">正在检查线路…</p>
+          <div id="conflict-panel" hidden>
+            <div id="diagnostic-conflicts" class="diag-card-list" style="margin-bottom:10px;"></div>
+          </div>
+          <div id="warning-panel" hidden>
+            <div id="diagnostic-warnings" class="diag-card-list" style="margin-bottom:10px;"></div>
+          </div>
+          <div id="bend-config" class="diag-item" hidden>
+            <div class="diag-item-head">
+              <strong>弯曲配置核对（只读）</strong>
+              <span class="status-pill" data-tone="neutral">只读排查</span>
+            </div>
+            <p id="bend-config-text" class="diag-item-desc"></p>
+          </div>
+        </div>
+
+        <div id="panel-preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
+          <p id="preview-status" class="muted" style="font-size:13px;margin-bottom:12px;" role="status">加载配置后可试算当前草稿。</p>
+          <div id="preview-details" hidden>
+            <h3 style="margin-bottom:8px;">投影指标汇总</h3>
+            <table class="compare-table" aria-label="里程诊断汇总">
+              <thead><tr><th scope="col">投影指标</th><th scope="col">当前生效</th><th scope="col">草稿</th></tr></thead>
+              <tbody id="preview-summary"></tbody>
+            </table>
+            <h3 style="margin-bottom:8px;">样本段桩号对比</h3>
+            <table class="compare-table" aria-label="样本段桩号对比">
+              <thead><tr><th scope="col">样本段</th><th scope="col">当前区间</th><th scope="col">草稿区间</th><th scope="col">中点偏移</th></tr></thead>
+              <tbody id="sample-spans"></tbody>
+            </table>
+            <h3 style="margin-bottom:8px;">诊断变化</h3>
+            <ul id="diagnostic-changes" class="change-list"></ul>
+          </div>
         </div>
       </section>
     </div>

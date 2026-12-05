@@ -21,13 +21,15 @@ const fixture = path => fileURLToPath(new URL('../fixtures/' + path, import.meta
 const stageCatalog = fixture('scene-stage/catalog.json')
 const presetCatalog = fixture('scene-verification/environment-presets.json')
 const emptyAssets = { resolve: async queries => queries.map(() => ({ assets: [], issues: [] })) }
-// 主入口相对 legacy-bundle 多出的线路域：页面、页面脚本与查询接口。
+// 主入口相对 legacy-bundle 多出的孪生单体与线路域：页面、旧地址重定向、页面脚本与查询接口。
 const lineDomain = [
   '/twin/admin-assets/open-design.css', '/twin/admin-assets/workspace-menu.js', '/twin/line-query/line-query.css',
-  '/twin/admin', '/twin/admin/', '/twin/line-query', '/twin/segment-layout', '/twin/mileage-calibration', '/twin/line-diagnostics',
-  '/twin/line-query/line-query.js', '/twin/segment-layout/segment-layout.js', '/twin/mileage-calibration/mileage-calibration.js',
-  '/twin/line-diagnostics/line-diagnostics.js', '/twin/admin-assets/layout-csv.js', '/twin/admin-assets/query.js',
-  '/twin/api/mileage-config', '/twin/mileage-calibration/mileage-calibration.css',
+  '/twin/admin', '/twin/admin/', '/twin/line-query', '/twin/segment-layout', '/twin/line-diagnostics',
+  '/twin/monomer-overview', '/twin/mileage-calibration',
+  '/twin/monomer-overview/twin-monomer.css', '/twin/monomer-overview/monomer-blocks.js', '/twin/monomer-overview/monomer-overview.js',
+  '/twin/mileage-calibration/mileage-calibration.css', '/twin/mileage-calibration/mileage-calibration.js',
+  '/twin/admin-assets/layout-csv.js', '/twin/admin-assets/query.js',
+  '/twin/api/mileage-config',
   '/twin/api/lines', '/twin/api/linear-spans', '/twin/api/chainage', '/twin/api/segment-detail', '/twin/api/mileage-calibration',
   '/twin/api/reference-point', '/twin/api/linear-bend-config',
 ]
@@ -95,8 +97,8 @@ test('legacy-bundle 按旧组合配置装配，与主入口相比只少线路域
     '/twin/scene-overview', '/twin/scene-triple', '/twin/scene-verification', '/twin/scene-stage']
   for (const path of pages) {
     const [page, reference] = await Promise.all([bundle.page(path), kernel.page(path)])
-    // 侧边栏只少线路工程一组；去掉导航后的正文与主入口逐字一致。
-    assert.equal(sidebarOf(page), sidebarOf(reference).replace(/<section data-surface="group"><h2>线路工程<\/h2>[\s\S]*?<\/section>/, ''), path)
+    // 侧边栏只少孪生单体一组；去掉导航后的正文与主入口逐字一致。
+    assert.equal(sidebarOf(page), sidebarOf(reference).replace(/<section data-surface="group"><h2>孪生单体<\/h2>[\s\S]*?<\/section>/, ''), path)
     assert.equal(page.replace(navigation, ''), reference.replace(navigation, ''), path)
     assert.doesNotMatch(page, /href="\/twin\/admin"/, path)
     for (const [, asset] of page.matchAll(/<(?:link|script)[^>]*?(?:href|src)="(\/twin[^"]*)"/g)) {
@@ -132,7 +134,7 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
     ['场景验证插件', [verificationPlugin], route('/twin/scene-verification')],
     ['植被插件', [vegetationPlugin, inMemory], route('/twin/vegetation-config')],
     ['图像调整插件', [imageAdjustmentsPlugin, inMemory], route('/twin/image-adjustments')],
-    ['主插件', [main, { formalScene: inMemory, management: { dataDir: join(dir, 'main') } }], route('/twin/line-query')],
+    ['主插件', [main, { formalScene: inMemory, management: { dataDir: join(dir, 'main') } }], route('/twin/monomer-overview')],
     ['主插件', [legacyBundle, { formalScene: inMemory, management: { dataDir: join(dir, 'bundle') } }], route('/twin/scene-containers')],
   ]
   for (const [label, entry, alive] of entries) {
@@ -163,7 +165,7 @@ test('同一作用域重复装配同一插件时立即报错，不影响已装�
     const count = routes.size
     await assert.rejects(ctx.plugin(second[0], second[0] === assetsPlugin ? undefined : management).await(), second[1])
     assert.equal(routes.size, count)
-    assert.equal(routes.has('/twin/line-query'), first[0] === main, '失败的主入口不留线路域页面')
+    assert.equal(routes.has('/twin/monomer-overview'), first[0] === main, '失败的主入口不留孪生单体域页面')
   }
 })
 

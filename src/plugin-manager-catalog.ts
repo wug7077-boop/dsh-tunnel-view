@@ -27,12 +27,12 @@ export interface PluginDefinition {
 
 export const pluginDirectory: readonly PluginDefinition[] = [
   {
-    id: 'core', name: '线路与业务组合', entry: 'dsh-tunnel-view', runtimeName: 'dsh-tunnel-view', layer: '核心',
-    summary: '加载线路快照，提供桩号、段布局、里程标定与诊断，并按 Profile 装配旧组合业务。',
+    id: 'core', name: '孪生单体与业务组合', entry: 'dsh-tunnel-view', runtimeName: 'dsh-tunnel-view', layer: '核心',
+    summary: '加载线路快照，提供单体总览、百米分区展开与里程标定校核，并按 Profile 装配旧组合业务。',
     services: ['tunnelLineSnapshots'], required: ['webServer'], optional: ['tunnelSceneEnvironment', 'tunnelSceneAssets'],
     pages: [
-      { title: '线路与桩号查询', path: '/twin/line-query' }, { title: '段布局查看', path: '/twin/segment-layout' },
-      { title: '里程标定查看', path: '/twin/mileage-calibration' }, { title: '线路诊断', path: '/twin/line-diagnostics' },
+      { title: '单体总览', path: '/twin/monomer-overview' },
+      { title: '里程标定与校核', path: '/twin/mileage-calibration' },
     ],
     api: ['/twin/api/lines', '/twin/api/linear-spans', '/twin/api/chainage', '/twin/api/segment-detail',
       '/twin/api/mileage-calibration', '/twin/api/mileage-config', '/twin/api/reference-point', '/twin/api/linear-bend-config'],

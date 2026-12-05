@@ -5,7 +5,7 @@
 | 层级 | 装配入口或代码位置 | 负责的能力与依赖 |
 | --- | --- | --- |
 | 宿主插件 | `@deepseek-ai/dsh-host-webserver` | 提供 `webServer`，管理监听生命周期。 |
-| 主插件 | `dsh-tunnel-view` | 管理线路查询与线路页，通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
+| 主插件 | `dsh-tunnel-view` | 管理孪生单体双工作台（单体总览、里程标定与校核）与线路查询接口，兼容旧线路地址 302 重定向，并通过 `legacy-bundle` 兼容旧 profile 中的资产、正式场景、预设管理及验证组合。[主入口](../../src/index.ts) |
 | 旧组合兼容插件 | `dsh-tunnel-view/legacy-bundle` | 承接旧组合 profile 的资产、正式场景、预设管理与验证装配（不含线路域），与主插件互斥。[兼容入口](../../src/legacy-bundle-plugin.ts) |
 | 地形插件 | `dsh-tunnel-view/terrain` | 在插件详情管理独立的 GLB 版本与容器绑定，提供 `tunnelTerrain` 及远距弯曲扩展。依赖 `webServer`，支持从插件管理启用。[入口](../../src/terrain-plugin.ts) |
 | 图像调整插件 | `dsh-tunnel-view/image-adjustments` | 管理画质实例和容器绑定，通过实时正式容器目录及 `tunnelImageAdjustments` 提供生效快照。[插件入口](../../src/image-adjustments-plugin.ts) · [服务契约](../../src/image-adjustments-contract.ts) |
@@ -238,7 +238,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 ## 正式视口操作
 
-`dsh-tunnel-view/formal-scene-contract` 导出浏览器模块地址 `formalViewportModuleUrl` 和操作类型 `OperateFormalViewport`。在已打开的正式大屏页面内，从该地址导入 `operateFormalViewport`，传入 `viewport: { layoutId, slotId }`、`action` 和工程对象 `object: { kind, id }`。全线大屏使用 `layout-overview` 的 `screen-a`。作业三屏使用 `layout-work` 的 `screen-a`、`screen-b`、`screen-c`，依次为单体、分段、构件·设备。
+`dsh-tunnel-view/formal-scene-contract` 导出浏览器模块地址 `formalViewportModuleUrl` 和操作类型 `OperateFormalViewport`。在已打开的正式大屏页面内，从该地址导入 `operateFormalViewport`，传入 `viewport: { layoutId, slotId }`、`action` 和工程对象 `object: { kind, id }`。全线大屏使用 `layout-overview` 的 `screen-a`。作业三屏使用 `layout-work` 的 `screen-a`、`screen-b`、`screen-c`，依次为单体、分段、构件·设备。后台「孪生单体」工作台同时可通过同源 `BroadcastChannel`（`tunnel-formal-focus`）向已打开的正式大屏实时推送 `tunnel` / `line` / `segment` / `placement` 及百米区段（`segmentIds`）聚焦指令并回收回执，也支持经 URL 参数 `?focusObject=<kind>:<id>` 或 `?focusSegments=<id1>,<id2>` 深链直达聚焦。
 
 | 操作 | 视口行为 |
 | --- | --- |

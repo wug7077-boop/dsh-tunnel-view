@@ -2,6 +2,8 @@ node_modules/
 dist/
 *.tgz
 e2e/artifacts/
+.open-design/
+Open Design/
 deploy/storage/**/.env
 deploy/storage/**/storage-config*.json
 !deploy/storage/**/storage-config.example.json

@@ -4,10 +4,8 @@ const layout = document.body
 let currentPage = menu.querySelector('[aria-current="page"]')
 
 const lineEngineeringPaths = new Set([
-  '/twin/line-query',
-  '/twin/segment-layout',
+  '/twin/monomer-overview',
   '/twin/mileage-calibration',
-  '/twin/line-diagnostics',
 ])
 
 function syncLineLinks() {

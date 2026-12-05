@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "孪生单体 · 单体总览",
+  "entry": "docs/explanation/design/twin-monomer-prototype/monomer-overview.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "twin-monomer.css",
+    "twin-monomer-app.js",
+    "_shared/data.json"
+  ],
+  "createdAt": "2026-12-05T09:40:01.495Z",
+  "updatedAt": "2026-12-05T09:40:01.495Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "collectionId": "twin-monomer-workbench",
+  "collectionName": "孪生单体工作台",
+  "screenRole": "monomer-overview",
+  "screenIndex": 0,
+  "metadata": {
+    "brief": {
+      "text": "孪生单体工作台：单体总览（单体→线路→工程段台账→段内构件与设备及大屏实时聚焦联动）",
+      "assumptions": [
+        "沿用仓库白瓷设计系统 web/open-design.css（--ice/--raised/--original/--ink/--accent/--bluewash）",
+        "只展示已配置线路/通道的工程单体（如田东隧道），未配置线路的单体（如恩上大桥）默认忽略不展示",
+        "桌面端 1440x900 采用工作台左侧导航+主区左右分栏（台账+段详情），移动端 390x844 自动堆叠并支持抽屉导航",
+        "原型使用田东隧道左线/右线真实风格合成数据，带完整前端交互（切换单体/线路、桩号搜索、分段选中、模拟大屏聚焦响应、导出）"
+      ]
+    },
+    "flow": {
+      "plan": {
+        "screens": [
+          {
+            "id": "monomer-overview",
+            "title": "单体总览",
+            "role": "按工程单体向下查看线路、工程段台账、桩号快搜、段内构件与设备及大屏聚焦"
+          },
+          {
+            "id": "mileage-calibration",
+            "title": "里程标定与校核",
+            "role": "按单体与线路查看全线健康诊断、维护里程标定并试算对比"
+          }
+        ],
+        "links": [
+          {
+            "from": "monomer-overview",
+            "trigger": "里程标定与校核",
+            "to": "mileage-calibration"
+          },
+          {
+            "from": "mileage-calibration",
+            "trigger": "单体总览",
+            "to": "monomer-overview"
+          }
+        ],
+        "tasks": [
+          {
+            "name": "从异常线路直达里程标定与校核完成试算",
+            "start": "monomer-overview",
+            "end": "mileage-calibration",
+            "maxSteps": 1
+          }
+        ]
+      },
+      "screenId": "monomer-overview"
+    }
+  }
+}

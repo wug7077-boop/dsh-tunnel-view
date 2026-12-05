@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "kind": "html",
+  "title": "孪生单体 · 里程标定与校核",
+  "entry": "docs/explanation/design/twin-monomer-prototype/mileage-calibration.html",
+  "renderer": "html",
+  "status": "complete",
+  "exports": [
+    "html",
+    "standalone",
+    "site",
+    "png",
+    "jpeg",
+    "pdf"
+  ],
+  "supportingFiles": [
+    "twin-monomer.css",
+    "twin-monomer-app.js",
+    "_shared/data.json"
+  ],
+  "createdAt": "2026-12-05T09:40:01.633Z",
+  "updatedAt": "2026-12-05T09:40:01.633Z",
+  "sourceSkillId": "od:prototype:frontend-design",
+  "collectionId": "twin-monomer-workbench",
+  "collectionName": "孪生单体工作台",
+  "screenRole": "mileage-calibration",
+  "screenIndex": 1,
+  "metadata": {
+    "brief": {
+      "text": "孪生单体工作台：里程标定与校核（按单体与线路展示健康诊断、自然语言换算规则、影响范围与试算对比闭环）",
+      "assumptions": [
+        "沿用仓库白瓷设计系统 web/open-design.css，与单体总览共享一致的顶栏与侧栏导航壳层",
+        "只加载已配置线路/通道的工程单体（如田东隧道），忽略尚未配置线路的单体（如恩上大桥）",
+        "桌面端 1440x900 左右双栏（左：标定规则配置；右：健康诊断与试算影响双 Tab），移动端 390x844 单列堆叠",
+        "原型支持交互式切换单体/线路、编辑标定参数并实时更新换算规则摘要与试算对比、一键定位诊断段到大屏聚焦"
+      ]
+    },
+    "flow": {
+      "plan": {
+        "screens": [
+          {
+            "id": "monomer-overview",
+            "title": "单体总览",
+            "role": "按工程单体向下查看线路、工程段台账、桩号快搜、段内构件与设备及大屏聚焦"
+          },
+          {
+            "id": "mileage-calibration",
+            "title": "里程标定与校核",
+            "role": "按单体与线路查看全线健康诊断、维护里程标定并试算对比"
+          }
+        ],
+        "links": [
+          {
+            "from": "monomer-overview",
+            "trigger": "里程标定与校核",
+            "to": "mileage-calibration"
+          },
+          {
+            "from": "mileage-calibration",
+            "trigger": "单体总览",
+            "to": "monomer-overview"
+          }
+        ],
+        "tasks": [
+          {
+            "name": "从异常线路直达里程标定与校核完成试算",
+            "start": "monomer-overview",
+            "end": "mileage-calibration",
+            "maxSteps": 1
+          }
+        ]
+      },
+      "screenId": "mileage-calibration"
+    }
+  }
+}
