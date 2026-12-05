@@ -45,6 +45,8 @@ let busy = false
 let itemStateFilter = 'all'
 let itemSortMode = 'order'
 const linkedCategories = new Set(['device_type', 'structure_type'])
+const fixedPointCategories = new Set(['point_value_type', 'point_access_mode', 'point_quality'])
+const pointCategories = new Set([...fixedPointCategories, 'device_point_name', 'device_enum_label'])
 
 const headers = { 'content-type': 'application/json' }
 const itemPath = code => '/' + encodeURIComponent(code) + '/items'
@@ -105,7 +107,11 @@ function renderCategoryHeader() {
     itemLinkage.hidden = !category
     itemLinkage.textContent = linked
       ? '联动范围：启用条目同步进入装配管理的业务对象类型候选。'
-      : '联动范围：仅字典台账维护，不直接进入业务对象类型候选。'
+      : fixedPointCategories.has(category?.code)
+        ? '联动范围：数据源管理、设备模拟台与设备联动使用固定协议键的中文名称和排序。'
+        : pointCategories.has(category?.code)
+          ? '联动范围：数据源管理、设备模拟台与设备联动使用启用条目的中文标签，停用或未匹配时回退默认文案。'
+          : '联动范围：仅字典台账维护，不直接进入业务对象类型候选。'
   }
   itemRemark.textContent = category?.remark ?? ''
   if (itemToolbar) itemToolbar.hidden = !category
@@ -120,11 +126,14 @@ function renderCategoryHeader() {
 function withActions(row, item) {
   const actions = row.querySelector('.row-actions')
   const [edit, toggle, remove] = actions.querySelectorAll('button')
+  const fixed = item.isBuiltin && fixedPointCategories.has(current.code)
   edit.addEventListener('click', () => openItemDialog(item))
   toggle.textContent = item.enabled ? '停用' : '启用'
+  toggle.disabled = fixed && item.enabled
+  toggle.title = toggle.disabled ? '固定协议条目不可停用' : ''
   toggle.addEventListener('click', () => void saveItem(item, { enabled: !item.enabled }))
   remove.disabled = item.isBuiltin
-  remove.title = item.isBuiltin ? '内置条目不可删除，可停用' : ''
+  remove.title = fixed ? '固定协议条目不可删除' : item.isBuiltin ? '内置条目不可删除，可停用' : ''
   remove.addEventListener('click', () => openConfirm('item', item))
 }
 
@@ -230,6 +239,7 @@ function openItemDialog(item) {
   itemForm.reset()
   itemError.textContent = ''
   itemForm.elements.key.disabled = Boolean(item)
+  itemForm.elements.enabled.disabled = Boolean(item?.isBuiltin && item.enabled && fixedPointCategories.has(current.code))
   document.getElementById('item-dialog-title').textContent = item ? '编辑字典条目' : '新增字典条目'
   itemSubmit.textContent = item ? '保存修改' : '新增条目'
   document.getElementById('item-dialog-category').textContent = `类别：${current.name} ${current.code}`
@@ -249,10 +259,19 @@ function openConfirm(kind, target) {
   confirming = { kind, target }
   confirmError.textContent = ''
   confirmTitle.textContent = kind === 'category' ? '删除字典类别' : '删除字典条目'
-  const linked = Boolean(current && linkedCategories.has(current.code))
+  const code = current?.code
+  let implication = ''
+  if (linkedCategories.has(code))
+    implication = '该类别同步至装配业务对象类型候选，删除后新选候选不再列出此条目，历史已定型数据不受影响。'
+  else if (code === 'device_point_name')
+    implication = '设备模拟台的快捷选项随启用条目更新。'
+  else if (code === 'device_enum_label')
+    implication = '启用条目同步用于物理工作台枚举值中文展示，删除后该枚举值回退到原值或默认文案。'
+  else if (fixedPointCategories.has(code))
+    implication = '该条目仅用于字典台账维护，不影响物理工作台默认协议展示。'
   confirmMessage.textContent = kind === 'category'
     ? `删除类别「${target.name}」会一并移除它的 ${target.itemCount} 个条目，且不可恢复。`
-    : `删除条目「${target.label}」（${target.key}）后不可恢复；如只是暂时不用，建议改为停用。${linked ? '该类别同步至装配业务对象类型候选，删除后新选候选不再列出此条目，历史已定型数据不受影响。' : ''}`
+    : `删除条目「${target.label}」（${target.key}）后不可恢复；如只是暂时不用，建议改为停用。${implication}`
   confirmSubmit.textContent = '删除'
   confirmDialog.showModal()
 }

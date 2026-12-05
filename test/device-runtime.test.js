@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -24,6 +24,10 @@ import * as plugin from 'dsh-tunnel-view/device-linkage'
 import * as dataSources from 'dsh-tunnel-view/data-sources'
 import * as simulator from 'dsh-tunnel-view/device-simulator'
 import * as gateway from 'dsh-tunnel-view/device-gateway'
+import * as dictionaries from 'dsh-tunnel-view/dictionaries'
+import {
+  builtinPhysicalDictionaries, dictionariesPath, dictionariesService, physicalDictionariesResource,
+} from 'dsh-tunnel-view/dictionaries-contract'
 import { reduceDevice } from 'dsh-tunnel-view/device-runtime-contract'
 
 test('模拟模板使用中文点位名称，车道指示器兼容旧种子和指令', async () => {
@@ -272,6 +276,90 @@ async function fixture(t, options = {}) {
     routes,
   }
 }
+
+test('三个物理工作台共用点位词表，字典或工作台卸载时仍可安全读取', async t => {
+  const { api, ctx, install, routes, core, sources, sourceCore } = await fixture(t, { bare: true })
+  const snapshot = () => api('/twin/api' + physicalDictionariesResource)
+  assert.equal(routes.has(dictionariesPath), false)
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+
+  const fiber = await install(dictionaries, { stateFile: ':memory:' })
+  const qualityPath = dictionariesPath + '/point_quality/items'
+  const good = (await api(qualityPath)).find(row => row.key === 'good')
+  await api(qualityPath + '/' + good.id, 'PUT',
+    { label: '通信正常', sortOrder: 50, enabled: true, expectRevision: good.revision })
+  await api(dictionariesPath + '/point_value_type/items', 'POST', { key: 'unsupported', label: '未定义类型' })
+  const pointPath = dictionariesPath + '/device_point_name/items'
+  await api(pointPath, 'POST', { key: 'shaft_temp', label: '轴端温度' })
+  const bearing = (await api(pointPath)).find(row => row.key === 'bearing_temp')
+  await api(pointPath + '/' + bearing.id, 'PUT',
+    { label: '旧轴承温度', sortOrder: bearing.sortOrder, enabled: false, expectRevision: bearing.revision })
+  const { source, categories } = await snapshot()
+  assert.equal(source, 'dictionaries')
+  assert.deepEqual(categories.point_quality.map(row => [row.key, row.label]), [
+    ['bad', '异常'], ['stale', '过期'], ['good', '通信正常'],
+  ])
+  assert.deepEqual(categories.point_value_type.map(row => row.key), ['boolean', 'number', 'enum', 'string'])
+  assert.deepEqual(categories.device_point_name.find(row => row.key === 'shaft_temp'),
+    { key: 'shaft_temp', label: '轴端温度', fromDictionary: true })
+  assert.deepEqual(categories.device_point_name.find(row => row.key === 'bearing_temp'),
+    { key: 'bearing_temp', label: '轴承温度', fromDictionary: false })
+
+  await fiber.dispose()
+  assert.equal(routes.has(dictionariesPath), false)
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+  await ctx.plugin({ apply(scope) {
+    scope.provide(dictionariesService, { async listItems() { throw new Error('storage unavailable') } })
+  } }).await()
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries)
+  await core.dispose()
+  await sources.dispose()
+  await sourceCore.dispose()
+  assert.deepEqual(await snapshot(), builtinPhysicalDictionaries, '工作台卸载后，已打开页面仍可读取词表')
+})
+
+test('卸载字典时，被 PostgreSQL 锁阻塞的词表请求立即降级，旧连接限时回收', { skip: !databaseUrl, timeout: 15000 }, async t => {
+  const { api, ctx, install } = await fixture(t, { simulatorOnly: true })
+  const { database, config } = await postgresFixture(t)
+  await database.query('CREATE SCHEMA tunnel_view')
+  const storage = JSON.parse(await readFile(config.storageConfigFile, 'utf8'))
+  const settings = new URL(storage.databaseUrl)
+  settings.searchParams.set('statement_timeout', '0')
+  settings.searchParams.set('query_timeout', '60000')
+  await writeFile(config.storageConfigFile, JSON.stringify({ ...storage, databaseUrl: settings.href }))
+  const fiber = await install(dictionaries, config)
+  const locker = await database.connect()
+  try {
+    await locker.query('BEGIN')
+    await locker.query('LOCK TABLE tunnel_view.dictionary_items IN ACCESS EXCLUSIVE MODE')
+    const service = ctx.get(dictionariesService)
+    await assert.rejects(service.listItems('point_quality', { enabledOnly: true, timeoutMs: 200 }),
+      { code: '57014' })
+    const reading = api('/twin/api' + physicalDictionariesResource)
+    const blocked = async () => (await database.query(`
+      SELECT pid FROM pg_stat_activity
+      WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))
+    `, [locker.processID])).rows
+    const pending = await until(blocked, rows => rows.length > 0)
+    const started = performance.now()
+    await fiber.dispose()
+    assert.equal((await reading).source, 'builtin')
+    assert.ok(performance.now() - started < 1500, '只读词表应随卸载立即返回默认值')
+    // 保持锁不释放，确认旧连接自身在限时内退出。
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const { rows } = await database.query('SELECT pid FROM pg_stat_activity WHERE pid = ANY($1::int[])',
+        [pending.map(row => row.pid)])
+      if (!rows.length) return
+      await delay(100)
+    }
+    assert.fail('旧字典连接仍在等待 PostgreSQL 锁')
+  } finally {
+    await locker.query('ROLLBACK')
+    locker.release()
+    await fiber.dispose()
+  }
+})
+
 async function events(url) {
   const ac = new AbortController(),
     res = await fetch(url, { signal: ac.signal })

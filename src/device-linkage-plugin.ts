@@ -2,7 +2,7 @@ import { registerAdminPages } from './admin-pages.js'
 import type { Context } from '@deepseek-ai/cordis'
 import { stateLabels } from './device-state-rules.js'
 import { deviceProfiles, dataSourcesService } from './device-runtime-contract.js'
-import { deviceRoutes, diagnostics, storageFor, streaming } from './device-plugin-support.js'
+import { deviceRoutes, diagnostics, ensurePhysicalDictionaryRoute, storageFor, streaming } from './device-plugin-support.js'
 import { identifier, openRevisionTables } from './revision-table.js'
 import { isResource, linkageTables, type LinkageRows } from './device-linkage/store.js'
 import { createRuntime } from './device-linkage/runtime.js'
@@ -170,6 +170,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         .end()
     }),
   )
+  await ensurePhysicalDictionaryRoute(ctx)
   await registerAdminPages(ctx, 'deviceLinkage')
   await registerInstanceAssets(ctx, 'device-linkage', ['viewport-extension.js'])
   deviceRoutes(ctx, base, async (method, path, params, req, res) => {

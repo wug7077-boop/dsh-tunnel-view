@@ -7,7 +7,8 @@ import {
   type BusinessPoint,
   type Pairing,
 } from '../../../../../src/device-binding-rules'
-import { formatPointValue, message, nameWithKey, typeLabels, types, usePhysicalCatalog, useRaw } from '@shared/physical/workbench'
+import { message, nameWithKey, usePhysicalCatalog, useRaw } from '@shared/physical/workbench'
+import { usePhysicalDictionaries } from '@shared/physical/dictionaries'
 
 const slots = {
   rotate: ['radPerSec', 'number', '旋转'],
@@ -27,6 +28,7 @@ export default function PairingEditor({
 }) {
   const [open, setOpen] = useState(false),
     [notice, report] = useState('')
+  const { formatPointValue, pointName, types } = usePhysicalDictionaries()
   const address = {
     driverKind: endpoint.driverKind,
     sourceId: endpoint.sourceInstanceId,
@@ -61,7 +63,7 @@ export default function PairingEditor({
       ...points,
       {
         key: '',
-        label: def?.name ?? '',
+        label: def ? pointName(def.name, def.pointKey) : '',
         physicalKey: def?.pointKey ?? '',
         type: def?.type ?? 'number',
         unit: def?.unit ?? '',
@@ -139,7 +141,7 @@ export default function PairingEditor({
                       )}
                       {directory.map((d) => (
                         <option key={d.pointKey} value={d.pointKey}>
-                          {deviceName} · {nameWithKey(d.name, d.pointKey)}
+                          {deviceName} · {nameWithKey(pointName(d.name, d.pointKey), d.pointKey)}
                         </option>
                       ))}
                     </select>
@@ -150,8 +152,8 @@ export default function PairingEditor({
                       value={p.type}
                       onChange={(e) => editPoint(i, { type: e.target.value, map: undefined })}
                     >
-                      {types.map((t) => (
-                        <option key={t} value={t}>{typeLabels[t]} ({t})</option>
+                      {types.map(({ key, label }) => (
+                        <option key={key} value={key}>{label} ({key})</option>
                       ))}
                     </select>
                   </label>
@@ -244,7 +246,8 @@ export default function PairingEditor({
                 </div>
                 <div className="between">
                   <small>
-                    原始 {def ? formatPointValue(def, value) : String(value ?? '—')} → 转换 {String(mapped ?? '—')} {p.unit}
+                    原始 {def ? formatPointValue(def, value) : String(value ?? '—')} → 转换{' '}
+                    {formatPointValue({ pointKey: p.key, type: p.type, unit: p.unit }, mapped)}
                   </small>
                   <button
                     onClick={() => {

@@ -620,3 +620,138 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     gateway.close()
   }
 })
+
+test('物理词表未装配时静默降级，运行中更新词表与模拟台快捷选项 @packed @smoke', async ({
+  page, context, baseURL, monitor,
+}, info) => {
+  const req = async (path, method = 'GET', body) =>
+    must(await call(baseURL, path, { method, body }), 200, path).body.data
+  const plugins = async () => (await req('/twin/api/plugins')).plugins
+  for (const id of ['data-sources', 'device-simulator'])
+    if ((await plugins()).find(row => row.id === id)?.status !== 'running')
+      await req(`/twin/api/plugins/${id}/enable`, 'POST')
+
+  const manage = '/twin/api/plugins/dictionaries'
+  const dictionary = async () => (await plugins()).find(row => row.id === 'dictionaries')
+  const initiallyRunning = (await dictionary()).status === 'running'
+  if (initiallyRunning) {
+    const { impacts } = await dictionary()
+    const query = new URLSearchParams(impacts.map(({ id, kind }) => ['impact', `${id}:${kind}`]))
+    await req(manage + '/disable?' + query, 'POST')
+  }
+  const sourceId = 'point-dictionary-e2e'
+  const simulatorPath = '/twin/api/device-simulator'
+  const dictionariesPath = '/twin/api/dictionaries'
+  const physicalDictionariesPath = '/twin/api/physical-dictionaries'
+  const updates = []
+  let created
+  const simulator = await context.newPage()
+  try {
+    await req(simulatorPath + '/sources', 'PUT', {
+      id: sourceId, name: '点位词表验收', enabled: true, expectRevision: 0,
+      scenario: { devices: [{ id: 'fan', profileKey: 'jet_fan' }] },
+    })
+    const fallback = target => target.waitForResponse(response =>
+      response.url().endsWith(physicalDictionariesPath) && response.status() === 200)
+    const sourceResponse = fallback(page)
+    await page.goto('/twin/data-sources')
+    expect((await (await sourceResponse).json()).data.source).toBe('builtin')
+    await page.getByRole('button', { name: /点位词表验收/ }).click()
+    await page.locator('.physical details summary').click()
+    const direction = page.getByRole('row').filter({ hasText: '运转方向' })
+    await expect(direction.locator('.quality-good')).toHaveText('正常')
+    await expect(direction).toContainText('正转')
+
+    const simulatorResponse = fallback(simulator)
+    await simulator.goto('/twin/device-simulator?sourceId=' + sourceId)
+    expect((await (await simulatorResponse).json()).data.source).toBe('builtin')
+    const quality = simulator.getByLabel('运转方向质量')
+    await expect(quality.locator('option:checked')).toHaveText('正常')
+    await simulator.getByRole('button', { name: '＋ 新增点位' }).click()
+    const dialog = simulator.getByRole('dialog', { name: '新增点位' })
+    const standard = dialog.getByLabel('从标准点位词典快捷选用')
+    await standard.selectOption('bearing_temp')
+    await expect(dialog.getByLabel('点位键名')).toHaveValue('bearing_temp')
+    await expect(dialog.getByLabel('点位名称')).toHaveValue('轴承温度')
+    await expect(dialog.getByLabel('点位类型')).toHaveValue('number')
+    await expect(dialog.getByLabel('单位', { exact: true })).toHaveValue('°C')
+
+    await standard.selectOption('rpm')
+    const wave = dialog.getByLabel('自动波动')
+    const initial = dialog.getByLabel('初始值')
+    const ranges = ['最小值', '最大值', '步长'].map(label => dialog.getByLabel(label))
+    const draft = ['200', '220', '2']
+    const unit = dialog.getByLabel('单位', { exact: true })
+    await unit.fill('手动刻度')
+    await wave.check()
+    await initial.fill('210')
+    for (const [index, field] of ranges.entries()) await field.fill(draft[index])
+    await standard.selectOption('motor_current')
+    await expect(unit).toHaveValue('手动刻度')
+    await expect(wave).toBeChecked()
+    await expect(initial).toHaveValue('210')
+    for (const [index, field] of ranges.entries()) await expect(field).toHaveValue(draft[index])
+    await standard.selectOption('mode')
+    await expect(wave).toHaveCount(0)
+    await standard.selectOption('bearing_temp')
+    await expect(unit).toHaveValue('手动刻度')
+    await expect(wave).toBeChecked()
+    await expect(initial).toHaveValue('210')
+    for (const [index, field] of ranges.entries()) await expect(field).toHaveValue(draft[index])
+
+    await req(manage + '/enable', 'POST')
+    for (const [code, key, label] of [
+      ['point_quality', 'good', '通信正常'],
+      ['device_enum_label', 'forward', '顺向运行'],
+    ]) {
+      const path = `${dictionariesPath}/${code}/items`
+      const item = (await req(path)).find(row => row.key === key)
+      const updated = await req(path + '/' + item.id, 'PUT', { ...item, label, expectRevision: item.revision })
+      updates.push({ path: path + '/' + item.id, body: { ...item, expectRevision: updated.revision } })
+    }
+    const pointNames = dictionariesPath + '/device_point_name/items'
+    created = await req(pointNames, 'POST', { key: 'shaft_temp', label: '轴端温度' })
+    await simulator.bringToFront()
+    await expect(standard.getByRole('option', { name: 'shaft_temp · 轴端温度' })).toHaveCount(1, { timeout: 12000 })
+    await expect(dialog.getByLabel('点位名称')).toHaveValue('轴承温度')
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await simulator.getByRole('button', { name: '＋ 新增点位' }).click()
+    await standard.selectOption('direction')
+    await expect(dialog.getByLabel('枚举项 1', { exact: true })).toHaveValue('forward')
+    await expect(dialog.getByLabel('枚举项 2', { exact: true })).toHaveValue('reverse')
+    await standard.selectOption('shaft_temp')
+    await expect(dialog.getByLabel('点位键名')).toHaveValue('shaft_temp')
+    await expect(dialog.getByLabel('点位名称')).toHaveValue('轴端温度')
+    await expect(dialog.getByLabel('点位类型')).toHaveValue('number')
+    await expect(dialog.getByLabel('枚举项 1', { exact: true })).toHaveCount(0)
+    await expect(initial).toHaveValue('0')
+    await expect(wave).not.toBeChecked()
+    await expect(dialog.getByLabel('单位', { exact: true })).toHaveValue('')
+    await dialog.getByLabel('点位名称').fill('现场轴端温度')
+    await dialog.getByLabel('单位', { exact: true }).fill('°C')
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(simulator.getByRole('row').filter({ hasText: 'shaft_temp' })).toContainText('现场轴端温度')
+    await expect(quality).toHaveValue('good')
+    await expect(quality.locator('option:checked')).toHaveText('通信正常')
+    await expect(simulator.getByRole('button', { name: '顺向运行', exact: true })).toBeVisible()
+
+    await page.bringToFront()
+    await expect(direction.locator('.quality-good')).toHaveText('通信正常', { timeout: 12000 })
+    await expect(direction).toContainText('顺向运行')
+    expect(monitor.state.responses.filter(row => row.path.startsWith(dictionariesPath))).toEqual([])
+    await record(info, '工作台可选词表', { builtinQuality: '正常', updatedQuality: '通信正常', pointKey: 'shaft_temp' })
+  } finally {
+    await simulator.close()
+    // Restore the shared packed host vocabulary for subsequent specs.
+    for (const { path, body } of updates) await req(path, 'PUT', body)
+    if (created)
+      await req(`${dictionariesPath}/device_point_name/items/${created.id}`, 'DELETE', { expectRevision: created.revision })
+    const current = await dictionary()
+    if (initiallyRunning && current.status !== 'running') await req(manage + '/enable', 'POST')
+    if (!initiallyRunning && current.status === 'running') {
+      const query = new URLSearchParams(current.impacts.map(({ id, kind }) => ['impact', `${id}:${kind}`]))
+      await req(manage + '/disable?' + query, 'POST')
+    }
+  }
+})

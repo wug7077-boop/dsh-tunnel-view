@@ -16,7 +16,7 @@ import {
   type SourceCommand,
 } from './data-sources-contract.js'
 import { sourceStore } from './data-sources/store.js'
-import { deviceRoutes, diagnostics, rawStream, storageFor, streaming } from './device-plugin-support.js'
+import { deviceRoutes, diagnostics, ensurePhysicalDictionaryRoute, rawStream, storageFor, streaming } from './device-plugin-support.js'
 import { identifier } from './revision-table.js'
 import { HttpDomainError } from './domain-error.js'
 import { readInput } from './web-resource.js'
@@ -510,6 +510,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     contributors.clear()
     for (const client of clients) client.end()
   })
+  await ensurePhysicalDictionaryRoute(ctx)
   await registerAdminPages(ctx, 'dataSources')
   deviceRoutes(ctx, '/twin/api/data-sources', async (method, path, p, req, res) => {
     if (method === 'GET') {

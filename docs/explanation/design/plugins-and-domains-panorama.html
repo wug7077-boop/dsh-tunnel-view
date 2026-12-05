@@ -756,18 +756,18 @@
       },
       {
         "id":"data-sources", "name":"设备数据源", "entry":"dsh-tunnel-view/data-sources", "runtimeName":"dsh-tunnel-data-sources", "layer":"可选", "multiInstance":false,
-        "required":["webServer"], "optional":[], "services":["tunnelDataSources","tunnelDeviceDrivers"], "registries":["tunnelPluginDetails"], "guards":["引用贡献与在途命令"],
-        "pages":["/twin/data-sources"], "api":["/twin/api/data-sources"], "storage":"src_instances / src_devices / src_points", "channels":["SSE"], "l3Domains":["L3:dataSources"],
+        "required":["webServer"], "optional":["tunnelDictionaries"], "services":["tunnelDataSources","tunnelDeviceDrivers"], "registries":["tunnelPluginDetails"], "guards":["引用贡献与在途命令"],
+        "pages":["/twin/data-sources"], "api":["/twin/api/data-sources", "/twin/api/physical-dictionaries"], "storage":"src_instances / src_devices / src_points", "channels":["SSE"], "l3Domains":["L3:dataSources"],
         "summary":"统一台账、目录投影与物理采集会话。"
       },
       {
         "id": "device-linkage", "name": "设备联动", "entry": "dsh-tunnel-view/device-linkage", "runtimeName": "dsh-tunnel-device-linkage",
         "layer": "可选", "multiInstance": false,
-        "required": ["webServer"], "optional": ["tunnelDataSources","tunnelEngineeringBusiness", "tunnelEngineeringObjects", "tunnelSceneAssets", "tunnelFormalContainerDirectory"],
+        "required": ["webServer"], "optional": ["tunnelDataSources","tunnelEngineeringBusiness", "tunnelEngineeringObjects", "tunnelSceneAssets", "tunnelFormalContainerDirectory", "tunnelDictionaries"],
         "services": [],
         "registries": ["tunnelWorkspaceShell", "tunnelPluginDetails", "tunnelSceneSlotContributors (hot-update · modelExtension)", "tunnelBusinessDetailContributions (物理实时状态卡片)"],
         "guards": ["engineeringBusiness.subscribe (业务变更自动重校验设备绑定)"],
-        "pages": ["/twin/device-linkage"], "api": ["/twin/api/device-runtime"],
+        "pages": ["/twin/device-linkage"], "api": ["/twin/api/device-runtime", "/twin/api/physical-dictionaries"],
         "storage": "SQLite / PG tunnel_view.dl_devices / dl_endpoints / dl_bindings / dl_role_maps (经 L2 revision-table)",
         "channels": ["BC tunnel-device-linkage", "SSE GET /twin/api/device-runtime/stream"],
         "l3Domains": ["L3:deviceLinkage"],
@@ -776,10 +776,10 @@
       {
         "id": "device-simulator", "name": "设备模拟源", "entry": "dsh-tunnel-view/device-simulator", "runtimeName": "dsh-tunnel-device-simulator",
         "layer": "可选", "multiInstance": false,
-        "required": ["webServer"], "optional": ["tunnelDataSources"],
+        "required": ["webServer"], "optional": ["tunnelDataSources", "tunnelDictionaries"],
         "services": [],
         "registries": ["tunnelPluginDetails (配置面板)"], "guards": ["向 tunnelDataSources 注册 simulator 驱动工厂"],
-        "pages": ["/twin/device-simulator"], "api": ["/twin/api/device-simulator"],
+        "pages": ["/twin/device-simulator"], "api": ["/twin/api/device-simulator", "/twin/api/physical-dictionaries"],
         "storage": "SQLite / PG tunnel_view.ds_sources (经 L2 revision-table)",
         "channels": [],
         "l3Domains": ["L3:deviceSimulator"],
@@ -846,7 +846,7 @@
         "storage": "本地 JSON dictionaries.json / PG tunnel_view.dictionaries / dictionary_items",
         "channels": [],
         "l3Domains": ["L3:dictionaries"],
-        "summary": "维护系统级字典类别与条目（内置顶层/设备/设施构件三类种子），经只读服务向资产域提供对象类型候选。"
+        "summary": "维护八个内置类别，经只读服务向资产域提供对象类型候选，向物理工作台提供点位词表。"
       },
       {
         "id": "plugin-manager", "name": "插件管理", "entry": "dsh-tunnel-view/plugin-manager", "runtimeName": "dsh-tunnel-plugin-manager",
@@ -1002,6 +1002,9 @@
 
       { "from": "dictionaries", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册数据字典管理页与 /twin/api/dictionaries 路由。" },
       { "from": "dictionaries", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「系统管理 → 数据字典」菜单项。" },
+      { "from": "data-sources", "to": "dictionaries", "kind": "optional", "service": "tunnelDictionaries", "contract": "src/dictionaries-contract.ts", "detail": "按请求读取启用的点位词表，为数据源目录提供中文展示与默认文案。" },
+      { "from": "device-simulator", "to": "dictionaries", "kind": "optional", "service": "tunnelDictionaries", "contract": "src/dictionaries-contract.ts", "detail": "按请求读取启用的点位词表，为模拟台提供中文展示、快捷选用和默认文案。" },
+      { "from": "device-linkage", "to": "dictionaries", "kind": "optional", "service": "tunnelDictionaries", "contract": "src/dictionaries-contract.ts", "detail": "按请求读取启用的点位词表，为点位配对与遥测提供中文展示和默认文案。" },
 
       { "from": "plugin-manager", "to": "host:webServer", "kind": "required", "service": "webServer", "contract": "src/web-resource.ts", "detail": "注册插件管理页与 /twin/api/plugins 启停/详情/清诊断接口。" },
       { "from": "plugin-manager", "to": "reg:shell", "kind": "registry", "service": "tunnelWorkspaceShell", "contract": "src/workspace-shell-contract.ts", "detail": "登记「系统管理 → 插件管理」菜单项，启停后实时重渲染最新侧栏菜单。" },
@@ -1062,7 +1065,7 @@
       { "export": "dsh-tunnel-view/viewport-interaction-contract", "source": "src/viewport-interaction-contract.ts", "services": ["tunnelViewportInteraction"], "note": "视口交互配置、候选与调试事件契约" },
       { "export": "dsh-tunnel-view/vegetation-contract", "source": "src/vegetation-contract.ts", "services": ["tunnelSceneVegetation"], "note": "资产/地形双源植被解析、预设、实例与容器绑定契约" },
       { "export": "dsh-tunnel-view/dialogue-workbench-contract", "source": "src/dialogue-workbench-contract.ts", "services": ["tunnelDialogueCapabilities", "tunnelDialogueWorkbench"], "note": "会话能力登记表与版本化用例评测工作台契约" },
-      { "export": "dsh-tunnel-view/dictionaries-contract", "source": "src/dictionaries-contract.ts", "services": ["tunnelDictionaries"], "note": "数据字典类别、条目、摆放对象类型与订阅契约" },
+      { "export": "dsh-tunnel-view/dictionaries-contract", "source": "src/dictionaries-contract.ts", "services": ["tunnelDictionaries"], "note": "数据字典类别、条目、点位词表、摆放对象类型与订阅契约" },
       { "export": "dsh-tunnel-view/storage-profiles-contract", "source": "src/storage-profiles-contract.ts", "services": ["tunnelStorageProfiles"], "note": "命名数据源管理、连通校验、切库热重载、双库对账与双向同步契约" },
       { "export": "dsh-seedthree-renderer/contract", "source": "packages/dsh-seedthree-renderer/src/contract.ts", "services": ["seedThreeRenderer"], "note": "独立森林渲染器版本发现与 apiMajor=1 契约" }
     ],
@@ -1152,7 +1155,7 @@
       { "domain": "device-gateway", "driver": "SQLite / PostgreSQL", "tables": ["dg_sources"], "note": "复用 L2 revision-table，保存网关地址与凭据引用名" },
       { "domain": "viewport-interaction", "driver": "SQLite / PostgreSQL", "tables": ["viewport_interaction_instances", "viewport_interaction_container_bindings", "viewport_interaction_revision"], "note": "复用 L2 plugin-instance-store + 内存遥测" },
       { "domain": "vegetation", "driver": "SQLite / PostgreSQL", "tables": ["vegetation_presets", "vegetation_instances", "vegetation_models", "vegetation_instance_mesh_bindings", "vegetation_container_bindings", "vegetation_directory"], "note": "6 张规范化表，preset 外键 ON DELETE RESTRICT" },
-      { "domain": "dictionaries", "driver": "JSON / PostgreSQL", "tables": ["dictionaries", "dictionary_items"], "note": "内置三类种子防删保护" },
+      { "domain": "dictionaries", "driver": "JSON / PostgreSQL", "tables": ["dictionaries", "dictionary_items"], "note": "八类内置种子，固定协议条目保持启用" },
       { "domain": "dialogue-workbench / scene-verification", "driver": "本地文件 / :memory:", "tables": [], "note": "dialogue-workbench.json 原子写回；验证舞台使用 .lock.sqlite 与 runsDir" },
       { "domain": "storage-profiles", "driver": "本地 JSON / :memory:", "tables": [], "note": "storage-profiles.json 与 active-storage-profile.json（仅保存外部配置文件路径与元数据）" }
     ],

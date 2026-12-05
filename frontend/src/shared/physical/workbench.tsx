@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { apiClient, resolveApiUrl } from '../api/client'
+import { PhysicalDictionariesProvider, usePhysicalDictionaries } from './dictionaries'
 import type {
   CatalogDevice,
   CatalogPoint,
@@ -22,44 +23,6 @@ export type Source = SourceRecord & {
   pointCount: number
 }
 export const kinds = { simulator: '模拟源', gateway: '平台网关源' }
-export const types = ['boolean', 'number', 'enum', 'string'] as const
-export const typeLabels = { boolean: '开关', number: '数值', enum: '枚举', string: '文本' }
-export const accessLabels = {
-  ro: { label: '只读', full: '只读 (RO)' },
-  rw: { label: '读写', full: '读写 (RW)' },
-}
-export const qualities = ['good', 'bad', 'stale'] as const
-export const qualityLabels = { good: '正常', bad: '异常', stale: '过期' }
-const enumLabels = {
-  direction: { forward: '正转', reverse: '反转' },
-  mode: {
-    forward: '正向通行',
-    prohibited: '禁止通行',
-    reverse: '反向通行',
-    off: '关闭',
-    green_arrow: '绿箭通行',
-    red_cross: '红叉禁行',
-  },
-}
-export function pointTypeLabel({ type, unit }: Pick<PointDefinition, 'type' | 'unit'>) {
-  return unit ? typeLabels[type] + ' · ' + unit : typeLabels[type]
-}
-export function formatPointValue(
-  { pointKey, type, unit }: Pick<PointDefinition, 'pointKey' | 'type' | 'unit'>,
-  value: PointDefinition['initialValue'],
-) {
-  if (value === undefined) return '—'
-  if (typeof value === 'boolean') {
-    if (pointKey === 'fault') return value ? '故障' : '正常'
-    if (pointKey === 'running') return value ? '运行中' : '已停机'
-    return value ? '开启' : '关闭'
-  }
-  if (type === 'enum' && typeof value === 'string' && Object.hasOwn(enumLabels, pointKey)) {
-    const labels: Record<string, string> = enumLabels[pointKey as keyof typeof enumLabels]
-    if (Object.hasOwn(labels, value)) return labels[value]
-  }
-  return typeof value === 'number' && unit ? `${value} ${unit}` : String(value)
-}
 export function nameWithKey(name: string | undefined, key: string) {
   return name && name !== key ? `${name} (${key})` : key
 }
@@ -71,7 +34,9 @@ export function message(e: unknown) {
 export function mount(id: string, page: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   createRoot(document.getElementById(id)!).render(
-    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
+    <QueryClientProvider client={client}>
+      <PhysicalDictionariesProvider>{page}</PhysicalDictionariesProvider>
+    </QueryClientProvider>,
   )
 }
 export const queryString = (values: Record<string, string>) => '?' + new URLSearchParams(values)
@@ -138,7 +103,8 @@ export function Badge({ online }: { online: boolean }) {
   return <span className={'badge ' + (online ? 'online' : 'offline')}>{online ? '在线' : '离线'}</span>
 }
 export function QualityBadge({ quality }: { quality?: PointDefinition['quality'] }) {
-  return quality ? <span className={'badge quality-' + quality}>{qualityLabels[quality]}</span> : <>—</>
+  const { qualityLabel } = usePhysicalDictionaries()
+  return quality ? <span className={'badge quality-' + quality}>{qualityLabel(quality)}</span> : <>—</>
 }
 export function PhysicalName({ name, identifier }: { name: string; identifier: string }) {
   return (

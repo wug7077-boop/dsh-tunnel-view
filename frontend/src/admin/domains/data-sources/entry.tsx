@@ -13,18 +13,16 @@ import {
   PhysicalName,
   QualityBadge,
   Section,
-  accessLabels,
-  formatPointValue,
   kinds,
   message,
   mount,
   mutate,
-  pointTypeLabel,
   queryString,
   useRaw,
   useRows,
   type Source,
 } from '@shared/physical/workbench'
+import { usePhysicalDictionaries } from '@shared/physical/dictionaries'
 const base = '/data-sources/'
 const identity = (s: Source) => JSON.stringify([s.driverKind, s.id])
 function References({ row }: { row: DirectoryEntry }) {
@@ -43,6 +41,7 @@ function References({ row }: { row: DirectoryEntry }) {
 }
 function Device({ row, raw }: { row: CatalogDevice; raw?: RawState }) {
   const [open, setOpen] = useState(false)
+  const { accessLabel, formatPointValue, pointName, pointTypeLabel } = usePhysicalDictionaries()
   const points = useRows<CatalogPoint>(
     base +
       'points' +
@@ -79,13 +78,13 @@ function Device({ row, raw }: { row: CatalogDevice; raw?: RawState }) {
                 <tr key={p.pointKey}>
                   <td data-label="原始点位">
                     <div>
-                      <PhysicalName name={p.name} identifier={p.pointKey} />
+                      <PhysicalName name={pointName(p.name, p.pointKey)} identifier={p.pointKey} />
                       {p.retired && <small>已退役</small>}
                     </div>
                   </td>
                   <td data-label="类型 / 单位">{pointTypeLabel(p)}</td>
                   <td data-label="访问">
-                    <span title={accessLabels[p.access].full}>{accessLabels[p.access].label}</span>
+                    <span title={accessLabel(p.access).full}>{accessLabel(p.access).label}</span>
                   </td>
                   <td data-label="实时值">{formatPointValue(p, raw?.points[p.pointKey]?.value)}</td>
                   <td data-label="质量">

@@ -187,6 +187,8 @@ test('正式大屏热绑定设备、经 SSE 切色并在原画布降级 @packed 
   const notice = watch.locator('article.hero p.notice')
   await expect(notice).toHaveText('设备联动已停用')
   await expect(watch.locator('.band .state')).toHaveText('连接中断')
+  const vocabularyStatus = await watch.evaluate(async () => (await fetch('/twin/api/physical-dictionaries')).status)
+  expect(vocabularyStatus).toBe(200)
   await manager.getByRole('button', { name: '启用 设备联动', exact: true }).click()
   await expect(card).toContainText('已停机', { timeout: 15000 })
   await expect(assembly.locator('#admin-menu a[href="/twin/device-linkage"]')).toHaveCount(1)

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
 import { nameWithKey, usePhysicalCatalog } from '@shared/physical/workbench'
+import { usePhysicalDictionaries } from '@shared/physical/dictionaries'
 import type { CommandReceipt, CommandStatus } from '../../../../../src/device-runtime-contract'
 import { base, errorText, get, label, sourceNames, type Entry, type Live } from './data'
 import Instrument from './Instrument'
@@ -270,16 +271,18 @@ function Simulator({ live }: { live: Live }) {
   )
 }
 export default function Telemetry({ entry, live, error }: { entry: Entry; live?: Live; error: string }) {
+  const { formatPointValue, pointName, qualityLabel } = usePhysicalDictionaries()
   const { device, points } = usePhysicalCatalog(live?.sourceInstanceId && live.externalDeviceKey
     ? { driverKind: live.sourceMode, sourceId: live.sourceInstanceId, externalDeviceKey: live.externalDeviceKey }
     : undefined)
-  const pointNames = new Map(points.data?.map((p) => [p.pointKey, p.name]))
+  const definitions = new Map(points.data?.map(p => [p.pointKey, p]))
   const fields =
     live?.fields ??
     Object.entries(live?.logicalPoints ?? {}).map(([key, point]) => ({
       key,
       label: key,
       physicalKey: live?.pointMap?.[key] ?? key,
+      type: definitions.get(live?.pointMap?.[key] ?? key)?.type,
       value: point?.value,
       unit: '',
       quality: point?.quality,
@@ -347,7 +350,7 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
             <div className="between block-title">
               <h3>逻辑点位</h3>
               <small>
-                质量 {live.quality} · 采样{' '}
+                质量 {qualityLabel(live.quality)} · 采样{' '}
                 {live.sampleAt ? new Date(live.sampleAt).toLocaleTimeString('zh-CN') : '尚无采样'}
               </small>
             </div>
@@ -370,23 +373,25 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
                 </tr>
               </thead>
               <tbody>
-                {fields.map((p) => (
-                  <tr key={p.key}>
-                    <td>
-                      {p.label}
-                      {p.label !== p.key && <small> {p.key}</small>}
-                    </td>
-                    <td>{nameWithKey(pointNames.get(p.physicalKey), p.physicalKey)}</td>
-                    <td>
-                      {String(p.value ?? '—')} {p.unit}
-                    </td>
-                    <td>
-                      <span className={'tag ' + (p.quality === 'stale' ? 'warn' : (p.quality ?? 'dim'))}>
-                        {p.quality ?? '—'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {fields.map((p) => {
+                  const label = pointName(p.label, p.key)
+                  const physicalName = pointName(definitions.get(p.physicalKey)?.name, p.physicalKey)
+                  return (
+                    <tr key={p.key}>
+                      <td>
+                        {label}
+                        {label !== p.key && <small> {p.key}</small>}
+                      </td>
+                      <td>{nameWithKey(physicalName, p.physicalKey)}</td>
+                      <td>{formatPointValue({ pointKey: p.key, type: p.type, unit: p.unit }, p.value)}</td>
+                      <td>
+                        <span className={'tag ' + (p.quality === 'stale' ? 'warn' : (p.quality ?? 'dim'))}>
+                          {qualityLabel(p.quality)}
+                        </span>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
