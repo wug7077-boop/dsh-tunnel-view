@@ -9,6 +9,7 @@ export function prioritizeSeedthreeBindings<T extends { mesh: THREE.Mesh }>(
   const frustum = camera.isCamera
     ? new THREE.Frustum().setFromProjectionMatrix(
         new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+        camera.coordinateSystem, camera.reversedDepth,
       )
     : null
   const ranked = bindings.map(binding => {

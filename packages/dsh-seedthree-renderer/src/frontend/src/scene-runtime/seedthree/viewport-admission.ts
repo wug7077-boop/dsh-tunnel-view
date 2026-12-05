@@ -2,6 +2,7 @@ import * as THREE from 'three'
 
 export interface SeedthreeViewportFrame {
   enabled?: boolean
+  reversedDepth?: boolean
   projection: THREE.Matrix4
   cameraWorld: THREE.Matrix4
   widthCss: number
@@ -14,6 +15,7 @@ export class SeedthreeViewportAdmission {
   private readonly preload = new THREE.Frustum()
   private valid = false
   private hidden = false
+  private reversedDepth = false
 
   invalidate(): void {
     this.signature.fill(NaN)
@@ -46,7 +48,9 @@ export class SeedthreeViewportAdmission {
       this.invalidate()
       return changed
     }
-    let changed = !this.valid || wasHidden
+    const reversedDepth = frame.reversedDepth === true
+    let changed = !this.valid || wasHidden || reversedDepth !== this.reversedDepth
+    this.reversedDepth = reversedDepth
     for (let i = 0; i < 16; i++) {
       if (this.signature[i] !== projection[i] || this.signature[i + 16] !== world[i]) changed = true
       this.signature[i] = projection[i]!
@@ -59,7 +63,7 @@ export class SeedthreeViewportAdmission {
     if (!changed) return false
     const inverse = frame.cameraWorld.clone().invert()
     this.visible.setFromProjectionMatrix(
-      new THREE.Matrix4().multiplyMatrices(frame.projection, inverse),
+      new THREE.Matrix4().multiplyMatrices(frame.projection, inverse), THREE.WebGLCoordinateSystem, reversedDepth,
     )
     const expanded = frame.projection.clone()
     // 扩大clip x/y的范围，保留非对称投影、正交相机及近/远裁面。
@@ -67,7 +71,7 @@ export class SeedthreeViewportAdmission {
       expanded.elements[col * 4]! /= 1.3
       expanded.elements[col * 4 + 1]! /= 1.3
     }
-    this.preload.setFromProjectionMatrix(expanded.multiply(inverse))
+    this.preload.setFromProjectionMatrix(expanded.multiply(inverse), THREE.WebGLCoordinateSystem, reversedDepth)
     this.valid = true
     return true
   }

@@ -121,11 +121,10 @@ export function createSceneImageAdjustments(renderer, redraw, report) {
 
   return {
     configure, resize, dispose: release,
-    render(scene, camera) {
+    render(drawScene) {
       // Capture the native multisampled frame, including the existing sky shaders, CSS transparency
       // and output transfer. No second traversal, shadow draw or vegetation draw is required.
-      renderer.render(scene, camera)
-      const sceneTriangles = renderer.info.render.triangles
+      const sceneTriangles = drawScene()
       if (bloom || smaaReady) {
         renderer.copyFramebufferToTexture(capture)
         let input = { texture: capture }

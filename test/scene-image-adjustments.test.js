@@ -27,7 +27,7 @@ function fixture(t, decode = () => Promise.resolve()) {
     frame() {
       targets.length = 0
       const before = sceneDraws
-      assert.equal(pipeline.render(scene, {}), 9821)
+      assert.equal(pipeline.render(() => { renderer.render(scene); return renderer.info.render.triangles }), 9821)
       assert.equal(sceneDraws - before, 1)
       return {
         passes: [...targets], actual: JSON.parse(renderer.domElement.dataset.imageAdjustments),

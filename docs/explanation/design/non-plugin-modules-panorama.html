@@ -549,6 +549,7 @@
       "formalExtensions": [
         "web/formal-scene-models.js",
         "web/formal-glass-transmission.js",
+        "web/formal-depth-output.js",
         "web/formal-scene-selection.js",
         "web/formal-scene-downloads.js",
         "web/formal-vegetation.js",
@@ -587,7 +588,7 @@
       { cls: '', title: '服务端 L0 纯领域', num: manifest.serverBase.L0.length + ' 模块', desc: '零 Node I/O、零 Cordis、纯算法' },
       { cls: 'k-l1', title: '服务端 L1 契约与规则', num: manifest.serverBase.L1.length + ' 模块', desc: '含 14 个对外 *-contract 导出' },
       { cls: 'k-l2', title: '服务端 L2 壳层与设施', num: manifest.serverBase.L2.length + ' 模块', desc: '微内核导航、鉴权、分桶写锁、插槽登记、双驱动存储' },
-      { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: '5 基础环境栈 + 7 正式扩展' },
+      { cls: 'k-vp', title: '3D 视口三层体系', num: '1 内核 + 2 入口', desc: manifest.viewport.baseEnvStack.length + ' 基础环境栈 + ' + manifest.viewport.formalExtensions.length + ' 正式扩展' },
       { cls: 'k-fe', title: '前端隔离域 & 同步源码', num: manifest.frontendDomains.length + ' 域 / ' + manifest.sharedSyncFiles.length + ' 同步', desc: '禁止跨领域互引 + SHA-256 强同步' },
     ]
     document.getElementById('kpi-strip').innerHTML = kpis.map(k =>

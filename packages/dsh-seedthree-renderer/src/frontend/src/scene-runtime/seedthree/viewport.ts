@@ -468,7 +468,7 @@ export function mountSeedthreeCover(options: CoverOptions) {
       camera.getWorldPosition(eye)
       camera.getWorldDirection(forward)
       const canvas = renderer.domElement
-      const frame = { projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
+      const frame = { reversedDepth: camera.reversedDepth, projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
         widthCss: canvas.clientWidth, heightCss: canvas.clientHeight }
       const screen = streamerOptions.lodMetric === 'screen' ? screenLodCameraFrom(camera, frame) : null
       const currentWind = wind()

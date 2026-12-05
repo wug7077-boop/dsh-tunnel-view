@@ -175,6 +175,18 @@ test('三环、地形插值、树位混交和视锥', () => {
   assert.equal(view.priority(box.translate(new THREE.Vector3(100,0,0))), 2)
 })
 
+test('反向深度视口将远裁面以外的树桶排在预加载区之外', () => {
+  const view = new runtime.SeedthreeViewportAdmission()
+  const camera = new THREE.PerspectiveCamera(45, 1, 1, 30)
+  camera._reversedDepth = true
+  camera.updateProjectionMatrix()
+  view.update({ projection: camera.projectionMatrix, cameraWorld: camera.matrixWorld,
+    widthCss: 640, heightCss: 640, reversedDepth: camera.reversedDepth })
+  const box = new THREE.Box3(new THREE.Vector3(-1, -1, -25), new THREE.Vector3(1, 1, -24))
+  assert.equal(view.priority(box), 0)
+  assert.equal(view.priority(box.translate(new THREE.Vector3(0, 0, -10))), 2)
+})
+
 test('泊松邻域加速保留旧仓在矩形与窄条地形上的种植序列', () => {
   for (const [width, depth, expected] of [
     [16, 12, 'e1900446fdac966af4e56042df0ef4a9e7232d987b98d70a3de5059b5fe58929'],

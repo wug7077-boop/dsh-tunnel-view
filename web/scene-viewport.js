@@ -2,6 +2,7 @@ import { Group, MathUtils, Raycaster, Sphere, Vector2, Vector3 } from 'three'
 import { createViewportCore, disposeModel, nextFrame, parseGlb } from './viewport-core.js'
 import { createSceneImageAdjustments } from './scene-image-adjustments.js'
 import { loadFormalModels, stageDynamicPlacements, refreshFormalBounds, setDynamicPlacements } from './formal-scene-models.js'
+import { createFormalRenderer } from './formal-depth-output.js'
 import { createGlassTransmissionController } from './formal-glass-transmission.js'
 import { createFormalVegetation } from './formal-vegetation.js'
 import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
@@ -62,7 +63,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
       adjustments = createSceneImageAdjustments(renderer, draw, run.onImageAdjustmentsIssue)
       adjustments.configure(imageSettings)
     },
-    render: (scene, camera) => adjustments.render(scene, camera),
+    render: (_scene, _camera, draw) => adjustments.render(draw),
     onResize: () => adjustments.resize(),
     onContextLost: () => adjustments.dispose(),
     onContextRestored: () => adjustments.configure(imageSettings),
@@ -419,7 +420,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
 
   // The published formal camera poses were framed with a 45-degree vertical field of view.
   const core = createViewportCore(host, run, onContextLost, {
-    verticalFov: 45, logarithmicDepthBuffer: true, autoFrame: Boolean(run.autoFrame),
+    createRenderer: createFormalRenderer, verticalFov: 45, logarithmicDepthBuffer: true, autoFrame: Boolean(run.autoFrame),
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,

@@ -193,7 +193,7 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 正式场景在每次组装布局时读取可选的渲染服务。响应中的 `vegetationRenderer` 给出兼容的接口主版本、发行版本、同源模块路径和贴图根目录。服务缺失、描述不可读或主版本不兼容时该字段为 `null`。旧正式模块和 PNG 入口由正式插件按当前服务描述转发。[服务发现与升级次序](../adr/0001-seedthree-renderer.md)
 
-正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。
+正式页面的 import map 提供 Three 0.184.0 及其核心模块。宿主和渲染插件共享同一套几何、材质与纹理身份。正式视口在克隆和实例合批前记录 `userData.gltfPrimitive`，包括(glTF 节点、mesh、primitive)三个索引。渲染器将挂载的 mesh 与当前模型版本的已发布行匹配，创建各覆盖。宿主在主场景颜色绘制前调用更新，模型或视口退出时释放覆盖。渐进装载模型期间，有活动植被的槽位只保留一帧在 GPU 上执行，让远卡烘焙与模型加载继续推进。模型挂齐后，仅在主画面需要透射遍时限制在途帧。
 
 布局用 `assets:<modelId>/<versionId>` 和 `terrain:<modelId>/<versionId>` 标识 `vegetationInputs`。植被覆盖沿用模型的世界矩阵。正式视口按平直地表种植，省略可选的 `terrainBend` 回调。同一覆盖面的高度与法线查询共享地形三角形索引。每个视口可独立提供 `wind()` 和 `sunLight`；使用完整旧环境结构时，`registerSceneEnvironment(renderer, scene, { zone, resolved: { config } })` 返回该视口的注销函数。阴影策略沿用近环投射、近中环接收，随宿主灯光开关更新。
 
@@ -283,7 +283,9 @@ ALTER TABLE tunnel_view.vegetation_instance_mesh_bindings
 
 两个入口都导出 `createSceneContainerInstance`，共有 `mount`、`setEnvironment`、`setCamera`、`focus`、`dispose` 方法。正式页面另外在 `setImageAdjustments` 更新图像调整，在 `applySelection` 应用已解析的摆放命令。页面按 `/twin/scene-verification/assets/scene-viewport.js` 加载验证入口，按 `/twin/formal-scene/assets/scene-viewport.js` 加载正式入口。
 
-内核不认识具体场景，差异由入口以选项注入。`verticalFov`、`logarithmicDepthBuffer`、`autoFrame`、`minFar` 调整渲染与取景。两个策略决定模型怎么装、镜头取多远：`mountModel(signal)` 负责下载、解析并把模型根节点放进 `placement`，返回值即 `mount()` 的结果；`frameDistance(view)` 收到按包围球算出的默认距离，返回实际采用的距离。
+内核不认识具体场景，差异由入口以选项注入。`verticalFov`、`logarithmicDepthBuffer`、`autoFrame`、`minFar` 调整渲染与取景。模型装配与取景距离分别由以下策略控制：`mountModel(signal)` 负责下载、解析并把模型根节点放进 `placement`，返回值即 `mount()` 的结果；`frameDistance(view)` 收到按包围球算出的默认距离，返回实际采用的距离。
+
+正式入口通过 `createRenderer` 注入每格独立的深度输出。在支持反向深度及四倍多采样浮点深度附件的 WebGL2 设备上，主画面使用反向 D32F，再把颜色解析到画布，供 Bloom 和 SMAA 读取。初始化条件不满足时使用对数深度。验证入口使用内核默认的渲染器。[正式视口深度输出](../../web/formal-depth-output.js)
 
 正式视口按槽位登记可降级的薄玻璃。单个网格或实例批的最大投影尺寸连续 250 毫秒不超过 64 个 CSS 像素时，主绘制使用透明材质；达到 96 像素即恢复原透射。材质变体随视口释放。[远景玻璃策略](../../web/formal-glass-transmission.js)
 
