@@ -63,8 +63,11 @@ export async function configureSources(page, base) {
       await expect(page.getByText('fan · jet_fan · 在线')).toBeVisible()
     } else await expect(page.getByLabel('凭据引用 secretRef')).toHaveValue('')
     await page.getByRole('tab', { name: '调试与故障诊断' }).click()
+    const diagnostics = page.getByRole('tabpanel', { name: '调试与故障诊断' })
+    await diagnostics.getByRole('button', { name: '手动刷新' }).click()
+    await expect(diagnostics.getByText('诊断已刷新。', { exact: true })).toBeVisible()
     await expect(
-      page.getByText(kind === 'simulator' ? '模拟源配置变更' : '网关源配置变更').first(),
+      diagnostics.getByText(kind === 'simulator' ? '模拟源配置变更' : '网关源配置变更').first(),
     ).toBeVisible()
     await page.locator('#plugin-diagnostic-clear').click()
     await expect(page.getByText('调试事件已清空。')).toBeVisible()

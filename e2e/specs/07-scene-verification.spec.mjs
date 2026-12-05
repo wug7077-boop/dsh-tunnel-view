@@ -33,10 +33,14 @@ async function startRun(page) {
   return response.json()
 }
 
-async function savedRun(page, id) {
+async function savedRuns(page) {
   const response = await page.request.get(runsPath)
   expect(response.status()).toBe(200)
-  const run = (await response.json()).find(row => row.id === id)
+  return response.json()
+}
+
+async function savedRun(page, id) {
+  const run = (await savedRuns(page)).find(row => row.id === id)
   expect(run, `运行记录 ${id}`).toBeDefined()
   return run
 }
@@ -113,6 +117,11 @@ test('专用验证呈现合成 GLB，聚焦后保存完整轨迹 @packed @smoke 
 
 test('验证视口在原画布应用阴影、雾、体积云和太阳染色并保存回执 @packed @webgl', async ({ page, browser }, testInfo) => {
   await page.goto(verificationPage)
+  const historical = await startRun(page)
+  await page.getByRole('button', { name: '聚焦模型' }).click()
+  await expect(traceStep(page, 'focus-landed')).toContainText('完整入镜')
+  expect((await savedRun(page, historical.id)).status).toBe('passed')
+  await page.goto(verificationPage)
   const run = await startRun(page)
   // 预设下拉旁可就地刷新，不必整页重载。
   const refreshed = responseFor(page, `${verificationApi}/presets`, 'GET')
@@ -178,12 +187,15 @@ test('验证视口在原画布应用阴影、雾、体积云和太阳染色并�
   // 历史记录可按状态筛选；回看旧记录时提示视口仍为当前运行，回到当前运行后清除筛选。
   const history = page.locator('#scene-history')
   const status = page.locator('#scene-history-status')
-  await expect(history.locator('option')).toHaveCount(2)
+  const records = await savedRuns(page)
+  const optionIds = () => history.locator('option').evaluateAll(options => options.map(option => option.value))
+  await expect.poll(optionIds).toEqual(records.map(record => record.id))
   await status.selectOption('failed')
   await expect(history).toBeDisabled()
   await expect(page.locator('#scene-summary')).toHaveText('没有符合筛选条件的验证记录。')
   await status.selectOption('passed')
-  await expect(history.locator('option')).toHaveCount(1)
+  await expect.poll(optionIds).toEqual(records.filter(record => record.status === 'passed').map(record => record.id))
+  await history.selectOption(historical.id)
   const banners = page.locator('[data-review-banner]')
   await expect(banners.first()).toBeVisible()
   await expect(banners.last()).toBeVisible()
