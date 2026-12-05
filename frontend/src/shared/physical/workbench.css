@@ -107,6 +107,13 @@
   code {
     overflow-wrap: anywhere;
   }
+  .identifier {
+    color: var(--muted);
+    background: #edf2f7;
+    border-radius: 4px;
+    padding: 0 4px;
+    font-weight: normal;
+  }
   & > small {
     display: block;
     margin-bottom: 5px;
@@ -189,13 +196,19 @@
     background: #eef2f6;
     color: var(--muted);
   }
-  .online {
+  .online,
+  .quality-good {
     background: #e2f2ea;
     color: var(--good);
   }
-  .offline {
+  .offline,
+  .quality-bad {
     background: #f7e9e5;
     color: var(--bad);
+  }
+  .quality-stale {
+    background: #f7eed9;
+    color: #795820;
   }
   .toolbar {
     margin-bottom: 14px;
@@ -216,10 +229,25 @@
     font-size: 13px;
     color: var(--muted);
   }
-  .field input,
+  .field input:not([type='checkbox']),
   .field select {
     width: 100%;
     color: var(--ink);
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    flex-direction: row;
+    width: auto;
+    justify-self: start;
+  }
+  .check input[type='checkbox'] {
+    flex: none;
+    width: auto;
+    margin: 0;
+    accent-color: var(--accent);
   }
   .stats {
     display: grid;
@@ -252,8 +280,7 @@
     color: var(--muted);
     font-size: 12px;
   }
-  .table td strong,
-  .table td code {
+  .table td strong {
     display: block;
   }
   .table td small {
@@ -295,6 +322,21 @@
   }
   dialog .fields {
     grid-template-columns: 1fr;
+  }
+  dialog .enum-values {
+    min-width: 0;
+    margin: 0;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  dialog .enum-values .row {
+    align-items: end;
+    margin: 0 0 8px;
+  }
+  dialog .enum-values .field {
+    flex: 1 1 120px;
+    min-width: 0;
   }
   dialog h2 {
     margin-bottom: 12px;
@@ -342,6 +384,19 @@
   }
   .controls label {
     font-size: 12px;
+  }
+  .measurement {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .measurement input {
+    flex: 1 1 70px;
+  }
+  .references {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
   }
   input[type='range'] {
     accent-color: var(--accent);

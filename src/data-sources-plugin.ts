@@ -148,6 +148,12 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
   }
 
   const conflict = () => new HttpDomainError(409, '设备已有在途命令或写点。')
+  function assertSourceIdle(kind: string, id: string) {
+    if (
+      [...sessions.values()].some(s => (s.pending || s.writing) && s.raw.driverKind === kind && s.raw.sourceId === id) ||
+      [...contributors].some(c => c.busy(kind, id))
+    ) throw new HttpDomainError(409, '配置更新或指令执行中。')
+  }
   function releaseCommand(state: PhysicalSession, id: string) {
     const pending = state.pending
     if (pending?.id === id) pending.finish('unknown', new HttpDomainError(504, '命令等待结束。'))
@@ -198,7 +204,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
       if (state.pending !== pending) clearTimeout(timer)
     }
   }
-  function notify(type: 'sample' | 'reset', kind: string, sourceId?: string, message?: DriverMessage) {
+  function notify(type: 'sample' | 'reset' | 'directory', kind: string, sourceId?: string, message?: DriverMessage) {
     for (const listener of listeners) listener({ type, kind, sourceId, message })
   }
   function reset(kind: string, id?: string) {
@@ -381,6 +387,16 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
           log('设备采集不可用 ' + kind + ' ' + id, 'warn')
         }
       }
+      notify('directory', kind, id)
+    },
+    async changeDirectory(kind, id, change) {
+      return guardSource(kind, id, async () => {
+        assertSourceIdle(kind, id)
+        const { result, resetSessions } = await change()
+        if (resetSessions) reset(kind, id)
+        await service.refreshDirectory(kind, id)
+        return result
+      })
     },
     async referencingEndpoints(kind, id) {
       return (await Promise.all([...contributors].map(c => c.referencingEndpoints?.(kind, id) ?? []))).flat()
@@ -413,10 +429,7 @@ export async function apply(ctx: Context, config: { stateFile?: string; storageC
     changing: (kind, id) => locks.has(JSON.stringify([kind, id])),
     async changeSource(kind, id, change, remove = false) {
       return guardSource(kind, id, async () => {
-        if (
-          [...sessions.values()].some(s => (s.pending || s.writing) && s.raw.driverKind === kind && s.raw.sourceId === id) ||
-          [...contributors].some(c => c.busy(kind, id))
-        ) throw new HttpDomainError(409, '配置更新或指令执行中。')
+        assertSourceIdle(kind, id)
         if (remove) await service.assertUnreferenced({ driverKind: kind, sourceId: id })
         const result = await change()
         reset(kind, id)

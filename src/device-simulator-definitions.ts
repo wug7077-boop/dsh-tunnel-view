@@ -45,6 +45,14 @@ interface Seed {
   sourceId: string
 }
 const stable = (...parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex')
+const pointNames: Record<string, string> = {
+  running: '运行状态',
+  direction: '运转方向',
+  rpm: '风机转速',
+  fault: '故障报警',
+  mode: '指示模式',
+  coPpm: 'CO 浓度',
+}
 export function templatePoints(template: string, initial: Record<string, unknown> = {}) {
   const schema = Object.hasOwn(deviceProfiles, template) ? deviceTemplate(template)!.points : {}
   const defaults: Record<string, unknown> =
@@ -57,10 +65,13 @@ export function templatePoints(template: string, initial: Record<string, unknown
           : {}
   return Object.entries({ ...defaults, ...initial }).map(([pointKey, raw]) => {
     const value = typeof raw === 'object' ? record(raw).value : raw
-    const values = (schema as Record<string, unknown>)[pointKey]
+    const values =
+      template === 'lane_indicator' && pointKey === 'mode' && value !== 'green_arrow' && value !== 'red_cross'
+        ? ['forward', 'prohibited', 'reverse', 'off']
+        : (schema as Record<string, unknown>)[pointKey]
     return pointDefinition({
       pointKey,
-      name: pointKey,
+      name: Object.hasOwn(defaults, pointKey) ? pointNames[pointKey] : pointKey,
       type: Array.isArray(values) ? 'enum' : typeof value,
       access: 'ro',
       initialValue: value,
@@ -129,42 +140,43 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
     externalDeviceKey: string,
     input: Record<string, unknown>,
     remove = false,
+    validateEdit?: (definition: PointDefinition) => void,
   ) {
     const pointKey = identifier(input.pointKey),
       deviceId = stable(sourceId, externalDeviceKey)
     const definition = remove ? undefined : pointDefinition(input)
     if (definition && definition.initialValue === undefined) invalid('缺少初始点值。')
-    return db.mutate(
-      'points',
-      {
-        deviceId,
-        id: stable(sourceId, externalDeviceKey, pointKey),
-        pointKey,
-        definition,
-        expectRevision: input.expectRevision,
-      },
-      remove,
-    )
+    const row = {
+      deviceId,
+      id: stable(sourceId, externalDeviceKey, pointKey),
+      pointKey,
+      definition,
+      expectRevision: input.expectRevision,
+    }
+    return db.mutate('points', row, remove, definition && validateEdit ? (current) => {
+      if (current) validateEdit(definition)
+      return row
+    } : undefined)
   }
   async function saveDevice(sourceId: string, input: Record<string, unknown>, remove = false) {
     const externalDeviceKey = identifier(input.externalDeviceKey ?? input.deviceId ?? input.id)
-    const template = String(input.template ?? input.profileKey ?? '')
+    const values = (current?: Device) => ({
+      id: stable(sourceId, externalDeviceKey),
+      sourceId,
+      externalDeviceKey,
+      name: input.name ?? current?.name ?? externalDeviceKey,
+      enabled: input.initialOnline ?? current?.enabled ?? true,
+      template: String(input.template ?? input.profileKey ?? current?.template ?? ''),
+    })
     return db.atomic(async () => {
       const row = await db.mutate(
         'devices',
-        {
-          id: stable(sourceId, externalDeviceKey),
-          sourceId,
-          externalDeviceKey,
-          name: input.name ?? externalDeviceKey,
-          enabled: input.initialOnline ?? true,
-          template,
-          expectRevision: input.expectRevision,
-        },
+        { ...values(), expectRevision: input.expectRevision },
         remove,
+        !remove && input.expectRevision !== 0 ? values : undefined,
       )
-      if (!remove && input.expectRevision === 0)
-        for (const def of templatePoints(template, record(input.points ?? {})))
+      if (row && !remove && input.expectRevision === 0)
+        for (const def of templatePoints(row.template, record(input.points ?? {})))
           await savePoint(sourceId, externalDeviceKey, { ...def, expectRevision: 0 })
       return row
     })

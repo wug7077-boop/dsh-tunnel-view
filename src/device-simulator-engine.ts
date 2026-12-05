@@ -10,6 +10,8 @@ import type { DeviceCommand } from './data-sources-contract.js'
 import { matchesPoint } from './physical-points.js'
 import { asRecord, HttpDomainError } from './domain-error.js'
 
+const legacyLaneModes = new Map([['green_arrow', 'forward'], ['red_cross', 'prohibited']])
+
 export function requireProfile(value: unknown): ProfileKey {
   if (typeof value !== 'string' || !Object.hasOwn(deviceProfiles, value))
     throw new HttpDomainError(400, '未知设备档案。')
@@ -60,6 +62,13 @@ export class SimulatedDeviceAdapter {
         ]
       }),
     )
+    // Definition-only changes keep the existing sample sequence and timestamps.
+    if (
+      previous &&
+      previous.profileKey === device.profileKey &&
+      Object.keys(previous.points).length === defs.size &&
+      Object.entries(points).every(([key, point]) => previous.points[key] === point)
+    ) return
     this.publish({
       deviceId: id,
       profileKey: device.profileKey!,
@@ -108,6 +117,9 @@ export class SimulatedDeviceAdapter {
     if (!device) throw new HttpDomainError(404, '设备不存在。')
     return device
   }
+  pointValue(id: string, pointKey: string) {
+    return this.devices.get(id)?.points[pointKey]?.value
+  }
   update(id: string, points: unknown, online?: unknown) {
     const device = this.device(id),
       ts = this.clock()
@@ -117,6 +129,10 @@ export class SimulatedDeviceAdapter {
     if (defs)
       for (const [key, p] of Object.entries(changes)) {
         const def = defs.get(key)
+        if (device.profileKey === 'lane_indicator' && key === 'mode' && def?.type === 'enum' && typeof p.value === 'string') {
+          const canonical = legacyLaneModes.get(p.value)
+          if (canonical && !matchesPoint(def, p.value) && matchesPoint(def, canonical)) p.value = canonical
+        }
         if (!def || !matchesPoint(def, p.value)) throw new HttpDomainError(400, '点位不存在或类型不符。')
       }
     if (Object.hasOwn(changes, 'rpm')) this.targets.delete(id)

@@ -586,8 +586,8 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 | 路径 | 约定 |
 | --- | --- |
-| `/twin/api/data-sources/{drivers,sources,devices,points,snapshot,stream}` | GET 查驱动、源、设备、点位、原始快照及 SSE。目录按 driverKind、sourceId 筛选，点位再按 externalDeviceKey 筛选。PUT/DELETE sources 执行源修订 CAS |
-| `/twin/api/device-simulator/{point-definitions,scenarios,command-log,stream}` | 按 sourceId 查询及编辑自由点位，POST scenarios 演练，GET command-log 核对下行，GET stream 订阅现场值 |
+| `/twin/api/data-sources/{drivers,sources,devices,points,snapshot,stream}` | GET 查驱动、源、设备、点位、原始快照及 SSE。目录按 driverKind、sourceId 筛选，点位再按 externalDeviceKey 筛选。绑定引用可带 businessName。目录更新提交后 SSE 通知 directory。PUT/DELETE sources 执行源修订 CAS |
+| `/twin/api/device-simulator/{point-definitions,scenarios,command-log,stream}` | GET point-definitions 按 sourceId 和 externalDeviceKey 查询，PUT point-definitions 按 expectRevision 保存定义，POST scenarios 演练，GET command-log 核对下行，GET stream 订阅现场值 |
 | `/twin/api/device-runtime/profiles` | GET 读取风机与车道指示器的逻辑点名和动作 |
 | `/twin/api/device-runtime/{devices,endpoints,bindings,role-maps}` | GET 列表，PUT 保存完整行，DELETE 传入 id、expectRevision。绑定可按 businessId、placementId 筛选 |
 | `/twin/api/device-runtime/role-maps/confirm` | POST 提交 id、expectRevision、人工预览的 sha256 与 moduleRevision |
@@ -595,7 +595,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 | `/twin/api/device-runtime/commands` | POST 携带 bindingId、快照 fingerprint、clientRequestId、action 与可选 rpm，收到 202 后按 queryUrl 查询 |
 | `/twin/api/device-runtime/commands/{commandId}` | GET 返回设备执行进度，超时或断连为 outcome-unknown。晚到回执可更新为 late-executed 或 late-failed |
 | `/twin/api/device-simulator/sources` | GET、PUT、DELETE 管理独立修订模拟场景。scenario.devices 是种子列表，receipt 可取 success、failure、delayed、late、drop，gatewayAcceptance 与 delayMs 可单独配置；删除仍被端点引用的来源返回 409 并列出受影响端点 |
-| `/twin/api/device-simulator/{devices,points}` | GET devices 按 sourceInstanceId 查询，POST devices 注册设备，POST points 修改测点或 online |
+| `/twin/api/device-simulator/{devices,points}` | GET devices 按 sourceInstanceId 查询，POST devices 注册设备，PUT devices 按 expectRevision 编辑设备（可仅提交新名称），POST points 修改测点或 online |
 | `/twin/api/device-gateway/sources` | GET、PUT、DELETE 管理网关。baseUrl 使用 HTTPS，本机测试可用 HTTP。secretRef 对应部署环境变量 DSH_GATEWAY_SECRET_ 加引用名，响应仅显示遮罩；删除仍被端点引用的网关返回 409 并列出受影响端点 |
 | `/twin/api/business-detail-contributions` | GET 发现只读详情提供方，传 businessId 读取声明式数据卡 |
 
@@ -609,7 +609,7 @@ npm run snapshot:export -- http://127.0.0.1:3080 4983 /tmp/line-4983.json --excl
 
 ### 设备联动工作台
 
-在「资源管理 → 数据源管理」新增模拟源或平台网关源，查看设备、原始点位、实时值和绑定引用。网关换 origin 须重填凭据引用。模拟源可直接打开「场景运维 → 设备模拟台」，新建空白设备或从模板初始化，添加点位并拨动现场输出。
+在「资源管理 → 数据源管理」新增模拟源或平台网关源，查看设备、原始点位、实时值和带业务名称的绑定引用。网关换 origin 须重填凭据引用。模拟源可直接打开「场景运维 → 设备模拟台」，新建空白设备或从模板初始化，添加点位并拨动现场输出。设备详情里的「编辑设备」可改名，点位操作列里的「编辑」可调整名称、单位、访问权限、枚举集或自动波动参数。枚举项逐条编辑，移除正在输出的枚举项前须先切换当前输出。设备或点位编辑发生修订冲突时，弹窗保留草稿并重读目录，关闭后可按最新修订重开。元数据保存后数据源目录同步更新，原采集会话继续收数。
 
 在「场景运维 → 设备联动」选择装配实例，建立逻辑设备和活动端点。展开自由配对表，从物理目录下拉选择点位，可配置数值缩放、枚举转换及状态必需项，再按需绑定旋转、可见性或故障高亮。保存后可在联动工作台查看所有监测点。生产部署可单独卸载模拟器。
 「资源管理 → 装配管理」在人工状态下展示可见时每五秒更新的物理实时卡；设备联动离线或未绑定时自动隐藏。原型与实包的对照方法见 [实包验收](e2e/README.md)。

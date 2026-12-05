@@ -10,11 +10,16 @@ import {
   Badge,
   Field,
   Modal,
+  PhysicalName,
+  QualityBadge,
   Section,
+  accessLabels,
+  formatPointValue,
   kinds,
   message,
   mount,
   mutate,
+  pointTypeLabel,
   queryString,
   useRaw,
   useRows,
@@ -24,16 +29,16 @@ const base = '/data-sources/'
 const identity = (s: Source) => JSON.stringify([s.driverKind, s.id])
 function References({ row }: { row: DirectoryEntry }) {
   if (!row.referencesAvailable) return <>引用信息不可用</>
-  return (
-    <>
-      {row.references.length
-        ? row.references.map((r) => (
-            <a key={r.bindingId} href={'/twin/device-linkage?businessId=' + encodeURIComponent(r.businessId)}>
-              {r.businessId}{' '}
-            </a>
-          ))
-        : '无绑定引用'}
-    </>
+  return row.references.length ? (
+    <span className="references">
+      {row.references.map((r) => (
+        <a key={r.bindingId} href={'/twin/device-linkage?businessId=' + encodeURIComponent(r.businessId)}>
+          {r.businessName ? `${r.businessName} (#${r.businessId})` : `#${r.businessId}`}
+        </a>
+      ))}
+    </span>
+  ) : (
+    <>无绑定引用</>
   )
 }
 function Device({ row, raw }: { row: CatalogDevice; raw?: RawState }) {
@@ -52,7 +57,7 @@ function Device({ row, raw }: { row: CatalogDevice; raw?: RawState }) {
   return (
     <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {row.name} · <code>{row.externalDeviceKey}</code> <Badge online={raw?.online ?? row.online} />{' '}
+        <PhysicalName name={row.name} identifier={row.externalDeviceKey} /> <Badge online={raw?.online ?? row.online} />{' '}
         {row.retired ? '已退役' : ''}{' '}
         <small>
           <References row={row} />
@@ -73,16 +78,19 @@ function Device({ row, raw }: { row: CatalogDevice; raw?: RawState }) {
               {points.data?.map((p) => (
                 <tr key={p.pointKey}>
                   <td data-label="原始点位">
-                    <strong>{p.name}</strong>
-                    <code>{p.pointKey}</code>
-                    {p.retired ? '已退役' : ''}
+                    <div>
+                      <PhysicalName name={p.name} identifier={p.pointKey} />
+                      {p.retired && <small>已退役</small>}
+                    </div>
                   </td>
-                  <td data-label="类型 / 单位">
-                    {p.type} {p.unit}
+                  <td data-label="类型 / 单位">{pointTypeLabel(p)}</td>
+                  <td data-label="访问">
+                    <span title={accessLabels[p.access].full}>{accessLabels[p.access].label}</span>
                   </td>
-                  <td data-label="访问">{p.access.toUpperCase()}</td>
-                  <td data-label="实时值">{String(raw?.points[p.pointKey]?.value ?? '—')}</td>
-                  <td data-label="质量">{raw?.points[p.pointKey]?.quality ?? '—'}</td>
+                  <td data-label="实时值">{formatPointValue(p, raw?.points[p.pointKey]?.value)}</td>
+                  <td data-label="质量">
+                    <QualityBadge quality={raw?.points[p.pointKey]?.quality} />
+                  </td>
                   <td data-label="绑定引用">
                     <References row={p} />
                   </td>
@@ -162,8 +170,9 @@ function Editor({
           <small>更换网关 origin 后请重新填写凭据引用。</small>
         </>
       )}
-      <label>
-        <input type="checkbox" name="enabled" defaultChecked={source?.enabled ?? true} /> 启用数据源
+      <label className="check">
+        <input type="checkbox" name="enabled" defaultChecked={source?.enabled ?? true} />
+        <span>启用数据源</span>
       </label>
       {source && (
         <div>

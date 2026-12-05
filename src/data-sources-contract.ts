@@ -49,6 +49,7 @@ export interface SourceAdapter {
 export interface Reference extends PhysicalAddress {
   pointKeys: string[]
   businessId: string
+  businessName?: string
   bindingId: string
 }
 export interface DeviceEndpoint {
@@ -128,12 +129,17 @@ export interface DataSources extends DeviceDrivers {
   mutateSource(kind: string, input: Record<string, unknown>, remove?: boolean): Promise<SourceRecord>
   importSources(kind: string, rows: Array<{ id: string; revision: number } & object>): Promise<void>
   refreshDirectory(kind: string, id: string): Promise<void>
+  changeDirectory<T>(
+    kind: string,
+    id: string,
+    change: () => Promise<{ result: T; resetSessions: boolean }>,
+  ): Promise<T>
   assertUnreferenced(address: Partial<PointAddress>): Promise<void>
   guardReferences<T>(kind: string, id: string, operation: () => Promise<T>): Promise<T>
   registerReferenceContributor(contributor: ReferenceContributor): () => void
   snapshot(): RawState[]
   subscribe(
-    listener: (event: { type: 'sample' | 'reset'; kind: string; sourceId?: string; message?: DriverMessage }) => void,
+    listener: (event: { type: 'sample' | 'reset' | 'directory'; kind: string; sourceId?: string; message?: DriverMessage }) => void,
   ): () => void
   watch(kind: string, address: DriverAddress, listener: (event: DriverMessage) => void): DriverSession
   changing(kind: string, id: string): boolean

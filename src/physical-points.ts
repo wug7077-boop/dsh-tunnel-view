@@ -31,7 +31,8 @@ export function pointDefinition(input: Record<string, unknown>): PointDefinition
   const { type, access = 'ro', unit = '', enumValues, initialValue, fluctuation } = input
   if (
     !['boolean', 'number', 'enum', 'string'].includes(String(type)) ||
-    !['ro', 'rw'].includes(String(access)) ||
+    typeof access !== 'string' ||
+    (access !== 'ro' && access !== 'rw') ||
     typeof unit !== 'string'
   )
     invalid()
@@ -48,7 +49,7 @@ export function pointDefinition(input: Record<string, unknown>): PointDefinition
     name,
     type: type as PointDefinition['type'],
     unit: unit as string,
-    access: access as PointDefinition['access'],
+    access,
   }
   if (input.quality !== undefined) {
     if (input.quality !== 'good' && input.quality !== 'bad' && input.quality !== 'stale') invalid()

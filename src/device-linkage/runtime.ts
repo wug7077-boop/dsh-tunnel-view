@@ -197,6 +197,7 @@ export function createRuntime(
         const all = await db.snapshot()
         return all.bindings.flatMap((b) => {
           const e = all.endpoints.find((e) => e.id === b.activeEndpointId)
+          const device = all.devices.find((d) => d.id === b.deviceId)
           return e
             ? [
                 {
@@ -205,9 +206,10 @@ export function createRuntime(
                   externalDeviceKey: e.externalDeviceKey,
                   pointKeys: (
                     b.pairing ??
-                    legacyPairing(all.devices.find((d) => d.id === b.deviceId)?.profileKey ?? '', e.pointMap)
+                    legacyPairing(device?.profileKey ?? '', e.pointMap)
                   ).pointBindings.map((p) => p.physicalKey),
                   businessId: b.businessId,
+                  ...(device?.name ? { businessName: device.name } : {}),
                   bindingId: b.id,
                 },
               ]

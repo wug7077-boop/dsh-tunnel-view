@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@shared/api/client'
+import { nameWithKey, usePhysicalCatalog } from '@shared/physical/workbench'
 import type { CommandReceipt, CommandStatus } from '../../../../../src/device-runtime-contract'
 import { base, errorText, get, label, sourceNames, type Entry, type Live } from './data'
 import Instrument from './Instrument'
@@ -269,6 +270,10 @@ function Simulator({ live }: { live: Live }) {
   )
 }
 export default function Telemetry({ entry, live, error }: { entry: Entry; live?: Live; error: string }) {
+  const { device, points } = usePhysicalCatalog(live?.sourceInstanceId && live.externalDeviceKey
+    ? { driverKind: live.sourceMode, sourceId: live.sourceInstanceId, externalDeviceKey: live.externalDeviceKey }
+    : undefined)
+  const pointNames = new Map(points.data?.map((p) => [p.pointKey, p.name]))
   const fields =
     live?.fields ??
     Object.entries(live?.logicalPoints ?? {}).map(([key, point]) => ({
@@ -324,7 +329,7 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
           <span className="reading mono">
             {live?.profileKey === 'jet_fan' && live.logicalPoints?.rpm
               ? live.logicalPoints.rpm.value + ' RPM'
-              : (live?.externalDeviceKey ?? '—')}
+              : nameWithKey(device?.name, live?.externalDeviceKey || '—')}
           </span>
         </div>
         {live && ['jet_fan', 'lane_indicator'].includes(live.profileKey) && <Instrument live={live} />}
@@ -371,7 +376,7 @@ export default function Telemetry({ entry, live, error }: { entry: Entry; live?:
                       {p.label}
                       {p.label !== p.key && <small> {p.key}</small>}
                     </td>
-                    <td>{p.physicalKey}</td>
+                    <td>{nameWithKey(pointNames.get(p.physicalKey), p.physicalKey)}</td>
                     <td>
                       {String(p.value ?? '—')} {p.unit}
                     </td>
