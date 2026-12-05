@@ -193,7 +193,6 @@ test('复用容器按选中的布局槽位显示原场景范围和模型 @packed
     await page.goto('/twin/scene-containers?container=scene-s2')
     const choice = page.getByLabel('预览槽位')
     const scope = page.locator('#container-space-current')
-    const rows = page.locator('#container-hit-list tr')
     for (const [layout, slot, label, scopeText, modelIds] of [
       ['layout-work', 'screen-b', '作业三格 · 分段 · 分段 #5117', '#5117', []],
       [extra.id, 'screen-a', '复用分段容器 · 全线资产 · 无主题限定', '田东隧道右线', [model.id]],
@@ -210,9 +209,8 @@ test('复用容器按选中的布局槽位显示原场景范围和模型 @packed
       expect((await response).status()).toBe(200)
       await expect(choice.locator('option:checked')).toHaveText(label)
       await expect(scope).toContainText(scopeText)
-      await expect(rows).toHaveCount(modelIds.length)
-      if (modelIds.length) await expect(rows.first()).toContainText(model.name + ' #' + model.id)
-      else await expect(page.locator('#container-hit-summary')).toHaveText('当前选择没有命中任何模型。')
+      await expect(page.locator('#container-hit-summary'))
+        .toHaveText(modelIds.length ? /共 1 个模型、\d+ 个摆放实例。/ : '当前选择没有命中任何模型。')
     }
     for (const [width, height] of [[1440, 1000], [390, 844]]) {
       await page.setViewportSize({ width, height })
@@ -282,8 +280,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     await settings.goto(base + '/twin/scene-containers?container=scene-s0')
     const field = name => settings.getByLabel(name)
     const summary = settings.locator('#container-hit-summary')
-    const rows = settings.locator('#container-hit-list tr')
-    // 预览在每次改动后防抖发出，后来的改动会中止在途的那一次；等最后一份草稿的预览结束再读清单。
+    // 预览在每次改动后防抖发出，后来的改动会中止在途的那一次；等最后一份草稿的预览结束再读汇总。
     const previews = { draft: undefined, request: null, done: false }
     settings.on('request', request => {
       if (request.url() !== base + bindingPath + '/preview') return
@@ -319,18 +316,8 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     await field('追加摆放').selectOption(String(appended.id))
     await settle(draft)
     const tunedPreview = await previewOf(draft)
-    const { spaces } = await readBindings(base)
-    const pathOf = id => {
-      const names = []
-      for (let node = spaces.find(row => row.id === id); node; node = spaces.find(row => row.id === node.parentId)) names.unshift(node.name)
-      return names.join(' / ')
-    }
-    const [hitModel] = tunedPreview.models
     await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
     await expect(settings.locator('#container-hit-issues')).toBeHidden()
-    await expect(rows).toHaveCount(1)
-    expect(await rows.first().locator('td').allTextContents()).toEqual([hitModel.modelName + ' #' + hitModel.modelId,
-      '#' + hitModel.versionId, '2', '空间命中与追加', [right, next].map(pathOf).join('；'), '—'])
     // 手机宽度下，已选了长名称摆放的多选列表和清单都不把页面撑出横向滚动。
     await settings.setViewportSize({ width: 390, height: 844 })
     for (const [kind, placement] of [['exclude', excluded], ['include', appended]]) {
@@ -342,7 +329,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
       expect(await caption.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
     }
     expect(await settings.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
-    await recordShot(testInfo, 'container-hit-list-390', await settings.screenshot({ fullPage: true }))
+    await recordShot(testInfo, 'container-hit-summary-390', await settings.screenshot({ fullPage: true }))
     await settings.setViewportSize({ width: 1440, height: 900 })
 
     // 同一模型既排除又追加时，页面上就拦下，不给出保存入口。
@@ -365,7 +352,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
       must(await call(base, bindingPath, { method: 'POST', body: { id: 'scene-s0', expectRevision: revision, ...body } }), status, '拒绝 ' + JSON.stringify(body))
     }
 
-    await recordShot(testInfo, 'container-hit-list', await settings.screenshot())
+    await recordShot(testInfo, 'container-hit-summary', await settings.screenshot())
     const slot = await save()
     await expect(canvas).toHaveAttribute('data-mounted-count', '2', { timeout: 60_000 })
     expect(identities(slot.geometries)).toEqual(identitiesOf(tunedPreview.models))
@@ -376,7 +363,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     // 重新打开页面时，沿用开关、多选的节点和各组规则都按保存的绑定回填。
     const selected = name => field(name).evaluate(node => [...node.selectedOptions].map(option => Number(option.value)))
     await settings.reload()
-    await expect(rows).toHaveCount(1)
+    await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
     expect(await field('沿用原场景范围').isChecked()).toBe(false)
     expect(await Promise.all(['空间节点', '排除子空间', '排除模型', '排除摆放', '追加模型', '追加摆放'].map(selected)))
       .toEqual([draft.spaceIds, [], [], [excluded.id], [], [appended.id]])
@@ -387,7 +374,6 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     await settle(widened)
     await expect(settings.locator('#container-hit-issues li')).toHaveText(['模型 ' + model.id + ' · 实例 ' + pending.id + ' · 尚未设置定位锚点。'])
     await expect(summary).toHaveText('共 1 个模型、2 个摆放实例。')
-    await expect(rows).toHaveCount(1)
     await recordShot(testInfo, 'container-hit-issues', await settings.screenshot())
     const widenedPreview = await previewOf(widened)
     const widenedSlot = await save()
@@ -403,7 +389,7 @@ test('多选空间与微调规则的命中清单同正式场景逐项一致，�
     await expect(summary).toHaveText('共 1 个模型、1 个摆放实例。')
     await expect(field('排除模型')).toHaveValues([String(model.id)])
     const filteredSlot = await save()
-    expect(identities(filteredSlot.geometries)).toEqual([[appended.id, model.id, hitModel.versionId]])
+    expect(identities(filteredSlot.geometries)).toEqual([[appended.id, model.id, tunedPreview.models[0].versionId]])
     expect((await readBindings(base)).containers.find(row => row.id === draft.id).excludeModelIds).toEqual([model.id])
     await expect(field('排除模型')).toHaveValues([String(model.id)])
     await record(testInfo, '容器命中清单', evidence)
