@@ -157,12 +157,12 @@ node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/bridge.json" "$
 
 reload 用例在同一个 Chromium profile、上下文和标签页中导航两次。两次文档的 timeOrigin 必须不同。规格覆盖只影响页面读取的 JSON，浏览器使用正常 HTTP 缓存。cacheReceipts 记录缓存命中事件、磁盘缓存、实际网络状态、缓存响应头、传输字节和资源路径。冷页通过 pagehide 报告释放；热页完成里程碑后才安装离页探针。程序首帧来自旧应用加载诊断或新视口 firstFrameAt，地形首绘和近树颜色提交另记采样观察上界，六面首次全部清零和重复稳定时间也分别记录。
 
-交叉核验可以在等量过滤之后，单独回放旧场景的两座桥。输入必须为本轮从旧运行时活动实例索引和锚点导出的 3669 项清单。生成器验证所有模型键与坐标，仅将 9770、9773 从父标签 14259 改用 14260、14261 及其已观察到的位置。其余几何与正式实例保持各自输入。命令将这一次冷近景 A/B 保存在独立运行目录。
+交叉核验可以在等量过滤之后，把新规格与旧运行时的成员逐项比对。输入必须为本轮从旧运行时活动实例索引和锚点导出的 3669 项清单。生成器要求每个模型与实例键、坐标都与清单相同，不改写任何摆放。正式目录按旧运行时定位所用的最具体标签记录两座桥（9770 用 14260、9773 用 14261）后，新规格与旧运行时逐项一致；此前目录把两座桥记在父标签 14259 的 `[0,105,120]`，2026-11-26 那一轮靠回放补齐，结果见下文。命令将这一次冷近景 A/B 保存在独立运行目录。
 
 ```sh
-jq '.old.captureTransforms=true | .new.captureFormalMembers=true' "$P" > "$OUT/replay-deploy.json"
-node scripts/verify/verify-seedthree-performance-match.mjs "$OUT/replay-deploy.json" "$OUT/original.json" "$OUT/replay.json" "$OLD_MEMBERS"
-node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/replay.json" "$OUT" old-overview new-overview
+jq '.old.captureTransforms=true | .new.captureFormalMembers=true' "$P" > "$OUT/cross-deploy.json"
+node scripts/verify/verify-seedthree-performance-match.mjs "$OUT/cross-deploy.json" "$OUT/original.json" "$OUT/cross.json" "$OLD_MEMBERS"
+node scripts/verify/verify-seedthree-performance-smoke.mjs "$OUT/cross.json" "$OUT" old-overview new-overview
 ```
 
 旧成员文件的每条记录按数组编码，依次为模型与实例键、场景锚点，可选第三项为旧批次的摆放矩阵。新侧补充核验通过 Three 的 observe 事件读取已挂业务网格的 placements，按共享的摆放对象去重。新成员文件记录身份、位置、旋转与模型变换。未逐顶点核验的材质、裁剪、后处理与界面仍须结合固定截图解释。

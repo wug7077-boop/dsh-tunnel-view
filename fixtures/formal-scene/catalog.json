@@ -260,31 +260,37 @@
       ]
     },
     {
-      "tagId": 14259,
+      "tagId": 14260,
       "modelId": 9770,
       "position": [
-        0,
+        -30.125,
         105,
-        120
+        320
       ],
       "rotation": [
         0,
         0,
         0
+      ],
+      "legacySpacePath": [
+        14259
       ]
     },
     {
-      "tagId": 14259,
+      "tagId": 14261,
       "modelId": 9773,
       "position": [
-        0,
+        30.125,
         105,
-        120
+        320
       ],
       "rotation": [
         0,
         0,
         0
+      ],
+      "legacySpacePath": [
+        14259
       ]
     }
   ],

@@ -19,13 +19,13 @@ const ground = { containerId: 'scene-s0', revision: 7, extensionModuleUrl: terra
   asset: { ...pose, terrainModelId: 5, terrainVersionId: 8, name: '地形', assetKey: sha256,
     url: '/twin/api/terrain/assets/8', bytes: 42, meshPattern: 'ground' } }
 
-async function formalBoard(t, { legacy = false, placements = [], override = false } = {}) {
+async function formalBoard(t, { legacy = false, placements = [], override = false, legacyAssets } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'formal-terrain-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const catalog = JSON.parse(await readFile(new URL('../fixtures/formal-scene/catalog.json', import.meta.url)))
   const overview = catalog.containers.find(row => row.id === 'scene-s0')
   const input = modelId => ({ modelId, tagId: 1, position: [0, 0, 0], rotation: [0, 0, 0] })
-  catalog.legacyAssets = legacy ? [input(1), input(9757)] : []
+  catalog.legacyAssets = legacyAssets ?? (legacy ? [input(1), input(9757)] : [])
   if (legacy) {
     overview.definition.assetRefs.meshRefs = [{ role: 'terrain', modelId: 1, meshPattern: 'ground' }]
     catalog.terrainRules = [{ enabled: true, owner: { templateId: overview.id }, params: { mode: 'altitude' } }]
@@ -62,6 +62,28 @@ test('随包全线纵览移除旧地形并保留非地形历史资产', async ()
   assert.deepEqual(terrainRules, [])
   assert.ok(!legacyAssets.some(row => row.modelId === 1))
   assert.ok(legacyAssets.some(row => row.modelId === 9757))
+})
+
+test('随包全线纵览的两座桥各按最具体标签定位，不共用父标签的位置', async () => {
+  const { legacyAssets } = await loadFormalCatalog()
+  // 旧运行时按离根最远的标签解析普通模型的定位。两座桥同时直接挂在父标签 14259 下，
+  // 父标签的 [0, 105, 120] 只负责把它们带进场景。
+  assert.deepEqual(legacyAssets.filter(row => [9770, 9773].includes(row.modelId)), [
+    { tagId: 14260, modelId: 9770, position: [-30.125, 105, 320], rotation: [0, 0, 0], legacySpacePath: [14259] },
+    { tagId: 14261, modelId: 9773, position: [30.125, 105, 320], rotation: [0, 0, 0], legacySpacePath: [14259] },
+  ])
+})
+
+test('历史资产的定位标签不在容器引用内时，按旧空间祖先链判定归属', async t => {
+  const bridge = { tagId: 14260, modelId: 9770, position: [-30.125, 105, 320], rotation: [0, 0, 0] }
+  const inside = await formalBoard(t, { legacyAssets: [{ ...bridge, legacySpacePath: [14259] }, bridge] })
+  const view = await inside.read()
+  assert.deepEqual(inside.queries[0].legacyAssets, [{ ...bridge, legacySpacePath: [14259] }])
+  assert.deepEqual(view.slots[0].geometries.map(row => [row.modelId, row.position]),
+    [[9770, [-30.125, 105, 320]]])
+  const outside = await formalBoard(t, { legacyAssets: [{ ...bridge, legacySpacePath: [7] }] })
+  await outside.read()
+  assert.deepEqual(outside.queries[0].legacyAssets, [])
 })
 
 test('旧 catalogFile 的历史注入和空间摆放两路均排除地形，保留其余模型及相机预设', async t => {
