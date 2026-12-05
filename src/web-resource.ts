@@ -49,7 +49,7 @@ export function registerProtectedHandler(
 
 /** Numeric version URLs can resolve against a different storage profile on the next visit. */
 export async function sendPrivateFile(
-  req: IncomingMessage, res: ServerResponse, stream: Readable,
+  req: IncomingMessage, res: ServerResponse, stream: Readable | null,
   metadata: { type: string; size: number; sha256: string; headers?: Record<string, string> }, signal?: AbortSignal,
 ) {
   const etag = '"' + metadata.sha256 + '"'
@@ -60,12 +60,13 @@ export async function sendPrivateFile(
     return tag === etag || tag === 'W/' + etag
   })
   if (matches) {
-    stream.destroy()
+    stream?.destroy()
     res.writeHead(304, headers).end()
     return
   }
   res.writeHead(200, { ...headers, 'content-type': metadata.type, 'content-length': metadata.size })
-  if (req.method === 'HEAD') { stream.destroy(); res.end(); return }
+  if (req.method === 'HEAD') { stream?.destroy(); res.end(); return }
+  if (!stream) { res.end(); return }
   await pipeline(stream, res, { signal })
 }
 

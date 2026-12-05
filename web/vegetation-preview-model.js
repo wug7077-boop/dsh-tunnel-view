@@ -1,6 +1,6 @@
 import { LoadingManager } from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { configureGltfLoader, needsCompressedDecoders, readGlbExtensions } from './glb-decoders.js'
+import { configureGltfLoader, ktx2SupportSignature, needsCompressedDecoders, readGlbExtensions } from './glb-decoders.js'
 import { tagGltfPrimitiveIdentities } from './gltf-primitive-identity.js'
 import { digestGlb } from './vegetation-preview-sha256.js'
 
@@ -32,20 +32,31 @@ async function parseGlb(buffer, signal, options) {
     if (/^(blob:|data:)/.test(url)) return url
     throw Error('已发布的 GLB 包含外部资源，无法校验其内容。')
   })
-  const abort = () => manager.abort()
-  signal.addEventListener('abort', abort, { once: true })
+  let onAbort
+  const abortPromise = new Promise((_resolve, reject) => {
+    onAbort = () => {
+      manager.abort()
+      reject(signal.reason ?? new DOMException('已取消', 'AbortError'))
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
   const loader = new GLTFLoader(manager)
   const extensions = readGlbExtensions(buffer)
   let cleanup = () => {}
+  let failed = false
   try {
     if (needsCompressedDecoders(extensions)) {
       cleanup = await configureGltfLoader(loader, extensions, options)
       signal.throwIfAborted()
     }
-    return await loader.parseAsync(buffer, '')
+    return await Promise.race([loader.parseAsync(buffer, ''), abortPromise])
+  } catch (error) {
+    failed = !signal.aborted
+    throw error
   } finally {
-    cleanup()
-    signal.removeEventListener('abort', abort)
+    cleanup({ failed })
+    signal.removeEventListener('abort', onAbort)
   }
 }
 
@@ -93,7 +104,8 @@ export function createPreviewModelCache({
     } catch (error) { disposeModel(gltf.scene); throw error }
   }
   return function acquire(model, options) {
-    const key = JSON.stringify([model.assetSource ?? 'assets', model.modelId, model.versionId, model.glbUrl, model.sha256.toLowerCase()])
+    const capSig = ktx2SupportSignature(options?.renderer)
+    const key = JSON.stringify([model.assetSource ?? 'assets', model.modelId, model.versionId, model.glbUrl, model.sha256.toLowerCase(), capSig])
     let entry = entries.get(key)
     if (!entry) {
       const controller = new AbortController()
@@ -102,6 +114,10 @@ export function createPreviewModelCache({
         if (controller.signal.aborted) { asset.dispose(); controller.signal.throwIfAborted() }
         entry.asset = asset
         return asset
+      }).catch(error => {
+        // 瞬态网络或解码失败立即逐出缓存项，确保后续重试能够重新拉取。
+        if (entries.get(key) === entry) entries.delete(key)
+        throw error
       })
       entries.set(key, entry)
     }
@@ -111,7 +127,7 @@ export function createPreviewModelCache({
       if (released) return
       released = true
       if (--entry.count) return
-      entries.delete(key)
+      if (entries.get(key) === entry) entries.delete(key)
       entry.controller.abort()
       entry.asset?.dispose()
     } }

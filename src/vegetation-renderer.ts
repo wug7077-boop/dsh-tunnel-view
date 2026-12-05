@@ -47,7 +47,11 @@ export function registerLegacyVegetationRoutes(ctx: Context, prefix: string): vo
   ctx.effect(() => registerProtectedResource(ctx, textures, async request => {
     const suffix = new URL(request.url).pathname.slice(textures.length)
     if (!/^\/(bark|leaves|ground)\/[a-z0-9_]+\.(png|webp)$/.test(suffix)) return missing()
+    // 地表贴图已统一迁移为 WebP，兼容旧版客户端对 ground/*.png 的请求时重定向至同名 WebP。
+    const targetSuffix = suffix.startsWith('/ground/') && suffix.endsWith('.png')
+      ? suffix.slice(0, -4) + '.webp'
+      : suffix
     const description = vegetationRenderer(ctx)
-    return description ? redirect(description.textureRoot.replace(/\/$/, '') + suffix) : missing()
+    return description ? redirect(description.textureRoot.replace(/\/$/, '') + targetSuffix) : missing()
   }, 'prefix'))
 }

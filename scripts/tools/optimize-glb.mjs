@@ -289,6 +289,32 @@ function hasCommand(name) {
   return result.status === 0
 }
 
+export function resolveStrictTranscodeOptions(opts) {
+  if (opts.geometry === 'draco') {
+    throw new Error('严格保结构模式不支持 --geometry draco（会破坏节点/图元结构）；请改用 --geometry meshopt|none 或显式加 --full-optimize。')
+  }
+  if (opts.geometry !== 'meshopt' && opts.geometry !== 'none') {
+    throw new Error('不支持的 --geometry 模式：' + opts.geometry)
+  }
+  if (opts.textures !== 'ktx2' && opts.textures !== 'webp' && opts.textures !== 'none') {
+    throw new Error('不支持的 --textures 模式：' + opts.textures)
+  }
+  if (opts.ktx2Mode !== 'uastc' && opts.ktx2Mode !== 'etc1s') {
+    throw new Error('不支持的 --ktx2-mode 模式：' + opts.ktx2Mode)
+  }
+  if (Number.isFinite(opts.simplify) && opts.simplify > 0 && opts.simplify < 1) {
+    throw new Error('--simplify 仅在 --full-optimize 模式下可用，严格保结构模式禁止简化网格。')
+  }
+  return {
+    maxTextureSize: opts.textureSize,
+    enableMeshopt: opts.geometry === 'meshopt',
+    ktx2Mode: opts.ktx2Mode,
+    ...(opts.textures === 'none'
+      ? { encodeImage: async () => null }
+      : { textureFormat: opts.textures }),
+  }
+}
+
 export function buildGltfTransformArgs(input, output, opts) {
   const args = ['optimize', input, output]
   if (opts.geometry === 'meshopt') args.push('--compress', 'meshopt')
@@ -382,15 +408,26 @@ async function main(argv) {
 
   const output = resolve(opts.output ?? join(dirname(input), basename(input, extname(input)) + '.optimized.glb'))
   if (!opts.fullOptimize) {
+    let strictOptions
+    try {
+      strictOptions = resolveStrictTranscodeOptions(opts)
+    } catch (error) {
+      console.error('参数错误:', error instanceof Error ? error.message : String(error))
+      process.exitCode = 1
+      return
+    }
     const { transcodeGlbPreservingStructure } = await import('../../dist/glb-delivery.js')
     console.log('\n执行严格保结构压缩（内置 KTX2/WebP + Meshopt，不动节点/图元索引，兼容植被绑定）...')
-    if (opts.dryRun) return
-    const textureFormat = opts.textures === 'webp' ? 'webp' : opts.textures === 'none' ? undefined : 'ktx2'
-    const result = await transcodeGlbPreservingStructure(input, output, {
-      maxTextureSize: opts.textureSize,
-      enableMeshopt: opts.geometry !== 'none',
-      ...(opts.textures === 'none' ? { encodeImage: async () => null } : { textureFormat }),
-    })
+    if (opts.dryRun) {
+      console.log('严格模式参数:', JSON.stringify({
+        geometry: opts.geometry,
+        textures: opts.textures,
+        ktx2Mode: opts.ktx2Mode,
+        textureSize: opts.textureSize,
+      }))
+      return
+    }
+    const result = await transcodeGlbPreservingStructure(input, output, strictOptions)
     if (result.status !== 'optimized') {
       console.log('未生成更小的保结构派生文件：' + (result.reason ?? '已是紧凑格式'))
       return

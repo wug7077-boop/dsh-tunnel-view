@@ -77,9 +77,12 @@ function addSceneLighting(scene, { enabled, ambient, hemisphere, directional }, 
   }
 }
 
-export function disposeModel(root) {
+export function disposeModel(root, options = {}) {
   if (!root) return
+  const protectedTextures = options.protectedTextures
+  const protectedSources = options.protectedSources
   const textures = new Set()
+  const sources = new Set()
   const materials = new Set()
   const geometries = new Set()
   root.traverse(node => {
@@ -87,6 +90,9 @@ export function disposeModel(root) {
     if (node.isInstancedMesh) node.dispose()
     if (node.material) {
       for (const material of [].concat(node.material)) materials.add(material)
+    }
+    if (node.userData?.wrappedOriginalMaterials) {
+      for (const material of [].concat(node.userData.wrappedOriginalMaterials)) if (material) materials.add(material)
     }
     node.skeleton?.dispose()
   })
@@ -96,8 +102,12 @@ export function disposeModel(root) {
     material.dispose()
   }
   for (const texture of textures) {
+    if (protectedTextures?.has(texture)) continue
+    if (texture.source && !protectedSources?.has(texture.source)) sources.add(texture.source)
     texture.dispose()
-    texture.source?.data?.close?.()
+  }
+  for (const source of sources) {
+    source.data?.close?.()
   }
 }
 
@@ -129,6 +139,7 @@ export function parseGlb(buffer, signal, onGltfParsed, options) {
     const loader = new GLTFLoader(manager)
     const extensions = readGlbExtensions(buffer)
     let cleanup = () => {}
+    let failed = false
     const parsed = needsCompressedDecoders(extensions)
       ? configureGltfLoader(loader, extensions, options).then(dispose => {
         cleanup = dispose
@@ -145,9 +156,12 @@ export function parseGlb(buffer, signal, onGltfParsed, options) {
         disposeModel(gltf.scene)
         reject(error)
       }
-    }, () => reject(new Error('GLB 解析失败，请检查模型内容和所需解码器。')))
+    }, () => {
+      failed = !signal.aborted
+      reject(new Error('GLB 解析失败，请检查模型内容和所需解码器。'))
+    })
       .finally(() => {
-        cleanup()
+        cleanup({ failed })
         signal.removeEventListener('abort', abort)
       })
   })

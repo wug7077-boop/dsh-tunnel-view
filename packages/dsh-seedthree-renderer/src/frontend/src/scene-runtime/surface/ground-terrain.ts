@@ -193,13 +193,16 @@ export async function buildGroundTerrainMaterial(opts: {
     fog: false,
   })
   mat.name = 'GroundTerrainMaterial'
+  const hasArrays = Boolean(arrays)
+  mat.customProgramCacheKey = () =>
+    hasArrays ? 'ground-terrain-arrays-v1' : 'ground-terrain-fallback-v1'
 
   const yMin = opts.heightRange?.min ?? 0
   const yMax = opts.heightRange?.max ?? 1
   const uniforms: Record<string, THREE.IUniform> = {
     uWorldUvScale: { value: 1 / tileSize },
     uGrassMap: { value: gAlbedo },
-    uGrassNormal: { value: gNormal ?? whiteTex },
+    uGrassNormal: { value: gNormal ?? flatNormalTex },
     uGrassRoughness: { value: gRough ?? whiteTex },
     uBrush: { value: brush ?? whiteTex },
     uYMin: { value: yMin },
@@ -210,20 +213,19 @@ export async function buildGroundTerrainMaterial(opts: {
     uRockDepth: { value: 1 },
     uDetailAmount: { value: detailAmount },
     uSpom: { value: opts.config.spom ? 1 : 0 },
-    uUseArrays: { value: arrays ? 1 : 0 },
+    uUseArrays: { value: hasArrays ? 1 : 0 },
   }
-  const ownedTextures: THREE.Texture[] = [
-    gAlbedo,
-    gNormal ?? whiteTex,
-    gRough ?? whiteTex,
-    brush ?? whiteTex,
-  ]
+  const ownedSet = new Set<THREE.Texture>([whiteTex, flatNormalTex, gAlbedo])
+  if (gNormal) ownedSet.add(gNormal)
+  if (gRough) ownedSet.add(gRough)
+  if (brush) ownedSet.add(brush)
   if (arrays) {
     uniforms.uAlbedoArray = { value: arrays.alb }
     uniforms.uNormalArray = { value: arrays.nrm }
-    ownedTextures.push(arrays.alb, arrays.nrm)
+    ownedSet.add(arrays.alb)
+    ownedSet.add(arrays.nrm)
   }
-  mat.userData.seedthreeOwnedTextures = ownedTextures
+  mat.userData.seedthreeOwnedTextures = Array.from(ownedSet)
 
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms)
@@ -250,27 +252,20 @@ export async function buildGroundTerrainMaterial(opts: {
 	vRoughnessMapUv = vGWorldPos.xz * uWorldUvScale;
 #endif`,
       )
-    // fragment：uniforms + 噪声态 + SPOM march（sampler2DArray 由默认 GLSL3 转换支持）
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <common>',
-      `#include <common>
-uniform sampler2DArray uAlbedoArray;
+    // fragment：rock 数组不可用时直接编译掉 sampler2DArray 声明与分支，
+    // 防止 WebGL2 未绑定 sampler2DArray 与 sampler2D 冲突触发 GL_INVALID_OPERATION (1282)。
+    const arrayUniformAndHelpers = hasArrays
+      ? `uniform sampler2DArray uAlbedoArray;
 uniform sampler2DArray uNormalArray;
-uniform sampler2D uGrassMap;
-uniform sampler2D uGrassNormal;
-uniform sampler2D uGrassRoughness;
 uniform sampler2D uBrush;
-uniform float uWorldUvScale;
 uniform float uYMin;
 uniform float uYRange;
 uniform float uVarFreq;
 uniform float uNoiseFreq;
 uniform float uPoMScale;
 uniform float uRockDepth;
-uniform float uDetailAmount;
 uniform float uSpom;
 uniform float uUseArrays;
-varying vec3 vGWorldPos;
 float gHash( vec2 p ) {
 	p = fract( p * vec2( 234.34, 435.345 ) );
 	p += dot( p, p + 34.23 );
@@ -319,11 +314,23 @@ vec2 gSpomUv( vec2 uv, vec2 viewXY, float depth, float dom ) {
 		if ( ( i / layers ) <= hCur ) hit = 1.0;
 	}
 	return uvC;
-}`,
-    )
+}`
+      : ''
+
     shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#ifdef USE_MAP
+      '#include <common>',
+      `#include <common>
+uniform sampler2D uGrassMap;
+uniform sampler2D uGrassNormal;
+uniform sampler2D uGrassRoughness;
+uniform float uWorldUvScale;
+uniform float uDetailAmount;
+varying vec3 vGWorldPos;
+${arrayUniformAndHelpers}`,
+    )
+
+    const mapFragmentBody = hasArrays
+      ? `#ifdef USE_MAP
 	float gHNorm = clamp( ( vGWorldPos.y - uYMin ) / uYRange, 0.0, 1.0 );
 	float gNbase = gFbm( vGWorldPos.xz * uNoiseFreq );
 	float gRockness = smoothstep( 0.35, 0.7, gHNorm * 0.8 + 0.2 * gNbase );
@@ -363,31 +370,38 @@ vec2 gSpomUv( vec2 uv, vec2 viewXY, float depth, float dom ) {
 	vec3 gGrassCol = texture( uGrassMap, gGrassUv ).rgb;
 	vec3 gBase = mix( gGrassCol, gRockCol, gRockness * ( uUseArrays > 0.5 ? 1.0 : 0.0 ) );
 	diffuseColor.rgb = gBase;
-#endif`,
-    )
+#endif`
+      : `#ifdef USE_MAP
+	vec2 gGrassUv = vGWorldPos.xz * uWorldUvScale;
+	diffuseColor.rgb = texture( uGrassMap, gGrassUv ).rgb;
+#endif`
+
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', mapFragmentBody)
+
+    const normalMixSnippet = hasArrays
+      ? `\tif ( uUseArrays > 0.5 ) {\n\t\tgMapN = mix( gMapN, gRockNrm, gRockness );\n\t}\n`
+      : ''
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <normal_fragment_maps>',
       `#if defined( USE_NORMALMAP_TANGENTSPACE )
 	vec3 gMapN = texture( uGrassNormal, gGrassUv ).rgb;
-	if ( uUseArrays > 0.5 ) {
-		gMapN = mix( gMapN, gRockNrm, gRockness );
-	}
-	vec3 gMapNormal = gMapN * 2.0 - 1.0;
+${normalMixSnippet}	vec3 gMapNormal = gMapN * 2.0 - 1.0;
 	gMapNormal.xy *= normalScale;
 	normal = normalize( tbn * gMapNormal );
 #elif defined( USE_BUMPMAP )
 	normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );
 #endif`,
     )
+
+    const roughMixSnippet = hasArrays
+      ? `\tif ( uUseArrays > 0.5 ) {\n\t\tgRghTex = mix( gRghTex, gRockRgh, gRockness );\n\t}\n`
+      : ''
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `float roughnessFactor = roughness;
 #ifdef USE_ROUGHNESSMAP
 	float gRghTex = texture( uGrassRoughness, gGrassUv ).g;
-	if ( uUseArrays > 0.5 ) {
-		gRghTex = mix( gRghTex, gRockRgh, gRockness );
-	}
-	roughnessFactor *= gRghTex + uDetailAmount * 0.1;
+${roughMixSnippet}	roughnessFactor *= gRghTex + uDetailAmount * 0.1;
 #endif`,
     )
   }

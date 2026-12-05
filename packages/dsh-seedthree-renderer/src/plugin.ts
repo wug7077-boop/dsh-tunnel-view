@@ -67,6 +67,19 @@ export function apply(ctx: Context): void {
         headers.set('content-length', String(bytes.length))
         return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), { headers })
       } catch {
+        // 滚动升级期间兼容已缓存旧模块对 ground/*.png 的直连请求，存在同名 WebP 时 307 重定向。
+        if (/^seedthree-assets\/ground\/[a-z0-9_]+\.png$/.test(suffix)) {
+          const webpSuffix = suffix.slice(0, -4) + '.webp'
+          try {
+            await readFile(fileURLToPath(new URL('./public/' + webpSuffix, import.meta.url)))
+            return new Response(null, {
+              status: 307,
+              headers: { location: `${versionedPrefix}/${webpSuffix}`, 'cache-control': 'no-store' },
+            })
+          } catch {
+            // 同名 WebP 也不存在时落回 404
+          }
+        }
         return new Response(null, { status: 404 })
       }
     } })
