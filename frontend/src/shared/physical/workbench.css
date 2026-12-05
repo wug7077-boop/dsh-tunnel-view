@@ -323,6 +323,21 @@
   dialog .fields {
     grid-template-columns: 1fr;
   }
+  dialog .enum-values {
+    min-width: 0;
+    margin: 0;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+  dialog .enum-values .row {
+    align-items: end;
+    margin: 0 0 8px;
+  }
+  dialog .enum-values .field {
+    flex: 1 1 120px;
+    min-width: 0;
+  }
   dialog h2 {
     margin-bottom: 12px;
   }

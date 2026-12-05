@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { policySaveRevision, reconcilePolicy, samePolicy, type PolicyDraft, type Scenario } from './policy-draft'
 import { useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import type { PointDefinition } from '../../../../../src/data-sources-contract'
 import type { DeviceSample, Point } from '../../../../../src/device-state-rules'
 import {
@@ -107,9 +108,9 @@ function PointForm({
   save: (data: object) => Promise<void>
 }) {
   const previousWave = definition?.fluctuation
-  const previousEnums = definition?.enumValues?.join(', ') ?? ''
   const [type, setType] = useState<Def['type']>(definition?.type ?? 'number'),
-    [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false)
+    [wave, setWave] = useState(!!previousWave && previousWave.enabled !== false),
+    [enumValues, setEnumValues] = useState(definition?.enumValues ?? [''])
   return (
     <Modal
       title={definition ? '编辑点位' : '新增点位'}
@@ -117,11 +118,11 @@ function PointForm({
       submit={async (f) => {
         const get = (k: string) => String(f.get(k) ?? '')
         const initial = get('initialValue')
-        const enumInput = get('enumValues')
-        const enumValues = enumInput === previousEnums
-          ? definition?.enumValues
-          : enumInput.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
-        if (type === 'enum' && !enumValues?.includes(initial)) throw new Error('初始值须包含在枚举集中。')
+        if (type === 'enum') {
+          if (!enumValues.length || enumValues.some((value) => value.length === 0)) throw new Error('请填写每个枚举项。')
+          if (new Set(enumValues).size !== enumValues.length) throw new Error('枚举项不能重复。')
+          if (!enumValues.includes(initial)) throw new Error('初始值须包含在枚举集中。')
+        }
         await save({
           pointKey: get('pointKey'),
           name: get('name').trim(),
@@ -165,9 +166,31 @@ function PointForm({
         </select>
       </Field>
       {type === 'enum' && (
-        <Field label="枚举集（逗号分隔）">
-          <input required name="enumValues" defaultValue={previousEnums} />
-        </Field>
+        <fieldset className="enum-values">
+          <legend>枚举项</legend>
+          {enumValues.map((value, i) => (
+            <div className="row" key={i}>
+              <Field label={`枚举项 ${i + 1}`}>
+                <input
+                  required
+                  value={value}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setEnumValues((values) => values.map((v, index) => index === i ? next : v))
+                  }}
+                />
+              </Field>
+              <button
+                type="button"
+                aria-label={`删除枚举项 ${i + 1}`}
+                onClick={() => setEnumValues((values) => values.filter((_, index) => index !== i))}
+              >
+                删除
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => setEnumValues((values) => [...values, ''])}>＋ 添加枚举项</button>
+        </fieldset>
       )}
       <Field label="初始值">
         {type === 'boolean' ? (
@@ -472,6 +495,23 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
     if (refresh) await reload()
     return result
   }
+  async function saveDefinition(
+    path: 'devices' | 'point-definitions',
+    method: 'put' | 'post',
+    body: object,
+    editing: boolean,
+  ) {
+    try {
+      await act(path, method, body)
+    } catch (error) {
+      if (!editing || !isAxiosError(error) || error.response?.status !== 409) throw error
+      const latest = await (path === 'devices' ? devices : defs).refetch()
+      const hint = latest.isSuccess
+        ? '已刷新最新数据，请关闭弹窗后重开编辑。'
+        : '重读最新数据失败，请稍后重试。'
+      throw new Error(`${message(error)} ${hint}`)
+    }
+  }
   const run = async (fn: () => Promise<unknown>) => {
     try {
       await fn()
@@ -618,7 +658,9 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
           device={form.device}
           close={() => setForm(undefined)}
           save={async (key, data) => {
-            await act('devices', form.device ? 'put' : 'post', { ...data, externalDeviceKey: key })
+            await saveDefinition(
+              'devices', form.device ? 'put' : 'post', { ...data, externalDeviceKey: key }, !!form.device,
+            )
             choose(key)
             report('已保存设备')
           }}
@@ -629,7 +671,9 @@ function Console({ source, report }: { source: SimSource; report: (s: string) =>
           definition={form.definition}
           close={() => setForm(undefined)}
           save={async (data) => {
-            await act('point-definitions', 'put', { ...data, externalDeviceKey: form.externalDeviceKey })
+            await saveDefinition(
+              'point-definitions', 'put', { ...data, externalDeviceKey: form.externalDeviceKey }, !!form.definition,
+            )
             report('已保存点位')
           }}
         />

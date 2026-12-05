@@ -290,6 +290,8 @@ async function events(url) {
         const n = buffer.indexOf('\n\n'),
           [name, data] = buffer.slice(0, n).split('\n')
         buffer = buffer.slice(n + 2)
+        if (type === undefined && name.startsWith('event: '))
+          return { type: name.slice(7), data: JSON.parse(data.slice(6)) }
         if (name === 'event: ' + type) return JSON.parse(data.slice(6))
       }
     },
@@ -1022,7 +1024,7 @@ test('统一源目录、四类现场 I/O、绑定引用与用户自定义监测�
 })
 
 for (const backend of ['SQLite', 'PostgreSQL'])
-  test(backend + ' 模拟设备和点位 CAS 编辑立即投影到统一目录', {
+  test(backend + ' 模拟设备和点位 CAS 编辑立即投影到统一目录并保留采集会话', {
     skip: backend === 'PostgreSQL' && !databaseUrl,
     timeout: 15000,
   }, async (t) => {
@@ -1036,18 +1038,32 @@ for (const backend of ['SQLite', 'PostgreSQL'])
     const stream = await events(f.origin + sourceApi + '/stream?' + sourceQuery)
     t.after(stream.close)
     await stream.next('snapshot')
+    const watchEvents = []
+    const watch = f.ctx.get('tunnelDataSources').watch('simulator', {
+      sourceInstanceId: 'S', externalDeviceKey: 'F', profileKey: 'jet_fan', sessionEpoch: 'test-watch',
+    }, (e) => watchEvents.push(e))
+    t.after(() => watch.close())
+    const raw = async () => (await f.api(sourceApi + '/snapshot?' + sourceQuery))[0]
+    const fingerprint = (await f.detail()).fingerprint
+    const epoch = (await raw()).sessionEpoch
     const [before] = await f.api(sim + '/devices?sourceId=S')
-    await f.api(sim + '/points', 'POST', { ...address, online: false, points: { rpm: 600 } })
+    await f.api(sim + '/points', 'POST', { ...address, online: false, points: { rpm: 601 } })
+    await stream.next('sample')
     const rename = { ...address, name: '左洞轴流风机', expectRevision: before.revision }
     await f.api(sim + '/devices', 'PUT', rename)
-    assert.equal((await stream.next('directory')).sourceId, 'S')
+    const renamed = await stream.next()
+    assert.equal(renamed.type, 'directory')
+    assert.equal(renamed.data.sourceId, 'S')
+    assert.equal((await raw()).sessionEpoch, epoch)
+    assert.equal((await f.detail()).fingerprint, fingerprint)
     const [catalogDevice] = await f.api(sourceApi + '/devices?' + sourceQuery)
     assert.equal(catalogDevice.name, rename.name)
     assert.equal(catalogDevice.profileKey, 'jet_fan')
     assert.equal(catalogDevice.references[0].businessName, device.name)
     const [after] = await f.api(sim + '/devices?sourceId=S')
     assert.equal(after.online, false)
-    assert.equal(after.points.rpm.value, 600)
+    assert.equal(after.points.rpm.value, 601)
+    assert.equal((await raw()).points.rpm.value, 601)
     assert.equal(after.revision, before.revision + 1)
     await f.api(sim + '/devices', 'PUT', { ...rename, name: '过期编辑' }, 409)
 
@@ -1057,7 +1073,9 @@ for (const backend of ['SQLite', 'PostgreSQL'])
     const fluctuation = { min: 0, max: 1200, step: 20, enabled: false }
     const edited = { ...address, ...rpm, name: '电机转速', unit: '转/分', access: 'rw', fluctuation, expectRevision: rpm.revision }
     await f.api(sim + '/point-definitions', 'PUT', edited)
-    await stream.next('directory')
+    assert.equal((await stream.next()).type, 'directory')
+    assert.equal((await raw()).sessionEpoch, epoch)
+    assert.equal((await f.detail()).fingerprint, fingerprint)
     await f.api(sim + '/point-definitions', 'PUT', { ...edited, name: '过期编辑' }, 409)
     const points = await f.api(sourceApi + '/points?' + pointQuery)
     const projected = points.find((p) => p.pointKey === 'rpm')
@@ -1070,8 +1088,65 @@ for (const backend of ['SQLite', 'PostgreSQL'])
     const enumValues = ['forward', 'reverse', 'maintenance']
     await f.api(sim + '/point-definitions', 'PUT', { ...address, ...direction, enumValues, expectRevision: direction.revision })
     assert.deepEqual((await f.api(sourceApi + '/points?' + pointQuery)).find((p) => p.pointKey === 'direction').enumValues, enumValues)
+    assert.equal((await stream.next()).type, 'directory')
+    await f.api(sim + '/points', 'POST', { ...address, points: { rpm: 602 } })
+    assert.equal((await stream.next()).data.message.points.rpm.value, 602)
+    assert.equal(watchEvents.at(-1).points.rpm.value, 602)
+    assert.equal(watchEvents.at(-1).sessionEpoch, 'test-watch')
     stream.close()
   })
+
+test('模拟台拒绝移除正在输出的枚举值，保留原现场值和质量', async (t) => {
+  const f = await fixture(t)
+  await f.api(sim + '/sources', 'PUT', f.source)
+  const address = { sourceId: 'S', externalDeviceKey: 'F' }
+  const pointPath = sim + '/point-definitions?' + new URLSearchParams(address)
+  const readDefinition = async () => (await f.api(pointPath)).find((p) => p.pointKey === 'direction')
+  const before = await readDefinition()
+  await f.api(sim + '/points', 'POST', { ...address, pointKey: 'direction', value: 'reverse', quality: 'bad' })
+  const readPoint = async () => (await f.api(sim + '/devices?sourceId=S'))[0].points.direction
+  const original = await readPoint()
+  const edit = { ...address, ...before, expectRevision: before.revision }
+  const refused = await fetch(f.origin + sim + '/point-definitions', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...edit, enumValues: ['forward', 'maintenance'] }),
+  })
+  assert.equal(refused.status, 400)
+  assert.match((await refused.json()).message, /当前实时值「reverse」不在新枚举集中/)
+  assert.deepEqual(await readDefinition(), before)
+  assert.deepEqual(await readPoint(), original)
+  const valid = { ...edit, enumValues: ['forward', 'reverse', 'maintenance'] }
+  await f.api(sim + '/point-definitions', 'PUT', { ...valid, access: ['rw'] }, 400)
+  assert.deepEqual(await readDefinition(), before)
+  await f.api(sim + '/point-definitions', 'PUT', valid)
+  assert.deepEqual((await readDefinition()).enumValues, valid.enumValues)
+  assert.deepEqual(await readPoint(), original)
+})
+
+test('旧车道指示种子以 off 或缺省初值导入后，现场写点仍兼容旧枚举', async (t) => {
+  const f = await fixture(t)
+  await f.api(sim + '/sources', 'PUT', {
+    ...f.source,
+    scenario: { devices: [
+      { id: 'off', profileKey: 'lane_indicator', points: { mode: 'off' } },
+      { id: 'default', profileKey: 'lane_indicator' },
+      { id: 'legacy', profileKey: 'lane_indicator', points: { mode: 'green_arrow' } },
+    ] },
+  })
+  for (const externalDeviceKey of ['off', 'default', 'legacy']) {
+    const address = { sourceId: 'S', externalDeviceKey }
+    const defs = await f.api(sim + '/point-definitions?' + new URLSearchParams(address))
+    if (externalDeviceKey !== 'legacy')
+      assert.deepEqual(defs.find((p) => p.pointKey === 'mode').enumValues, ['forward', 'prohibited', 'reverse', 'off'])
+    for (const [legacy, canonical] of [['green_arrow', 'forward'], ['red_cross', 'prohibited']]) {
+      await f.api(sim + '/points', 'POST', { ...address, pointKey: 'mode', value: legacy, quality: 'bad' })
+      const row = (await f.api(sim + '/devices?sourceId=S')).find((d) => d.externalDeviceKey === externalDeviceKey)
+      assert.equal(row.points.mode.value, externalDeviceKey === 'legacy' ? legacy : canonical)
+      assert.equal(row.points.mode.quality, 'bad')
+    }
+  }
+})
 
 test('生产网关配置及原始采集独立于模拟器与联动生命周期', async (t) => {
   const f = await fixture(t, { bare: true })

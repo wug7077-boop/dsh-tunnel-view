@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { registerInstanceAssets } from './plugin-instance-management.js'
 import type { Context } from '@deepseek-ai/cordis'
-import { dataSourcesService, type DeviceDriverFactory } from './data-sources-contract.js'
+import { dataSourcesService, type DeviceDriverFactory, type PointDefinition } from './data-sources-contract.js'
 import type { DeviceSample } from './device-state-rules.js'
 import { readSimulatorSources, simulatorDefinitions } from './device-simulator-definitions.js'
 import { SimulatedDeviceAdapter } from './device-simulator-engine.js'
@@ -89,6 +89,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     ts: number
   }[] = []
   const active = new Map<string, { sourceId: string; deviceId: string }>()
+  const editingDefinitions = new Map<string, Promise<void>>()
   const receiptHooks = new Map<string, (commandId: string, success: boolean) => void>()
   function observe(
     sourceId: string,
@@ -325,6 +326,10 @@ export async function apply(ctx: Context, config: Config = {}) {
               let success = source.scenario.receipt !== 'failure'
               if (success)
                 try {
+                  // Late commands may still be scheduled after the source releases their dispatch lock.
+                  let editing
+                  while ((editing = editingDefinitions.get(address.sourceInstanceId))) await editing
+                  if (session.signal.aborted) return
                   await source.engine.command(id, command)
                 } catch {
                   success = false
@@ -403,6 +408,8 @@ export async function apply(ctx: Context, config: Config = {}) {
     const source = sources.get(id)
     if (!source || (service && !managed.has(id))) throw new HttpDomainError(404, '模拟源不存在。')
     const device = input.externalDeviceKey ?? input.deviceId ?? params.get('externalDeviceKey')
+    if (method === 'POST' && (path === '/points' || path === '/scenarios') && editingDefinitions.has(id))
+      throw new HttpDomainError(409, '设备或点位定义正在更新，请重试。')
     if (path === '/stream' && method === 'GET') {
       const send = rawStream(res)
       const off = source.engine.subscribe((s) => send('sample', s))
@@ -463,28 +470,46 @@ export async function apply(ctx: Context, config: Config = {}) {
         const remove = method === 'DELETE',
           externalDeviceKey = identifier(device ?? input.id)
         const change = async () => {
+          const activeSource = sources.get(id)
+          if (!activeSource || (service && !managed.has(id))) throw new HttpDomainError(404, '模拟源不存在。')
+          const current = activeSource.directory.find((d) => d.externalDeviceKey === externalDeviceKey)
+          const pointKey = devices ? undefined : identifier(input.pointKey)
+          const point = current?.points.find((p) => p.pointKey === pointKey)
+          const metadataOnly = method === 'PUT' && (
+            devices
+              ? !!current &&
+                (input.template ?? input.profileKey ?? current.template) === current.template &&
+                (input.initialOnline ?? current.enabled) === current.enabled
+              : !!point && input.type === point.type
+          )
           if (remove) {
             if (!service) throw new HttpDomainError(409, '引用信息不可用。')
-            await service.assertUnreferenced({
-              driverKind: 'simulator',
-              sourceId: id,
-              externalDeviceKey,
-              pointKey: devices ? undefined : identifier(input.pointKey),
-            })
+            await service.assertUnreferenced({ driverKind: 'simulator', sourceId: id, externalDeviceKey, pointKey })
           }
+          const validateEdit = metadataOnly && point?.type === 'enum' ? (definition: PointDefinition) => {
+            const value = activeSource.engine.pointValue(externalDeviceKey, point.pointKey)
+            if (typeof value === 'string' && !definition.enumValues?.includes(value))
+              throw new HttpDomainError(400, `当前实时值「${value}」不在新枚举集中，请先切换当前输出值后再移除该枚举项。`)
+          } : undefined
           const result = devices
             ? await defs.saveDevice(
                 id,
                 { ...input, externalDeviceKey, expectRevision: method === 'POST' ? 0 : input.expectRevision },
                 remove,
               )
-            : await defs.savePoint(id, externalDeviceKey, input, remove)
+            : await defs.savePoint(id, externalDeviceKey, input, remove, validateEdit)
           await syncDirectory(id)
-          return result
+          return { result, resetSessions: !metadataOnly }
         }
-        const result = service ? await service.changeSource('simulator', id, change) : await change()
-        await service?.refreshDirectory('simulator', id)
-        return result
+        if (editingDefinitions.has(id)) throw new HttpDomainError(409, '设备或点位定义正在更新，请重试。')
+        let finishEdit!: () => void
+        editingDefinitions.set(id, new Promise<void>((resolve) => { finishEdit = resolve }))
+        try {
+          return service ? await service.changeDirectory('simulator', id, change) : (await change()).result
+        } finally {
+          editingDefinitions.delete(id)
+          finishEdit()
+        }
       }
     }
     if (path === '/points' && method === 'POST')

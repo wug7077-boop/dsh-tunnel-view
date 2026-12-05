@@ -105,7 +105,11 @@ async function addPoint(page, key, name, type, value, unit = '') {
   await d.getByLabel('点位名称').fill(name)
   await d.getByLabel('点位类型').selectOption(type)
   await d.getByLabel('单位', { exact: true }).fill(unit)
-  if (type === 'enum') await d.getByLabel('枚举集（逗号分隔）').fill('idle,active')
+  if (type === 'enum') {
+    await d.getByLabel('枚举项 1', { exact: true }).fill('idle')
+    await d.getByRole('button', { name: '＋ 添加枚举项' }).click()
+    await d.getByLabel('枚举项 2', { exact: true }).fill('active')
+  }
   if (type === 'boolean') {
     await expect(d.getByRole('option', { name: '关闭 (false)' })).toHaveAttribute('value', 'false')
     await expect(d.getByRole('option', { name: '开启 (true)' })).toHaveAttribute('value', 'true')
@@ -113,6 +117,19 @@ async function addPoint(page, key, name, type, value, unit = '') {
   } else await d.getByLabel('初始值').fill(value)
   await d.getByRole('button', { name: '保存' }).click()
   await expect(d).toHaveCount(0)
+}
+function waitForSimulatorPut(page, collection) {
+  return page.waitForResponse(
+    (r) => r.url().endsWith('/device-simulator/' + collection) && r.request().method() === 'PUT',
+  )
+}
+async function expectEditConflict(page, monitor, collection) {
+  const dialog = page.getByRole('dialog')
+  monitor.expectStatus('PUT', '/twin/api/device-simulator/' + collection, 409)
+  const response = waitForSimulatorPut(page, collection)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  expect((await response).status()).toBe(409)
+  await expect(dialog.getByRole('alert')).toContainText('已刷新最新数据，请关闭弹窗后重开编辑。')
 }
 test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产装卸 @smoke @packed @webgl', async ({
   page,
@@ -208,10 +225,13 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
     await d.getByRole('button', { name: '保存' }).click()
     await addPoint(page, 'temp', '温度', 'number', '20', '°C')
     await addPoint(page, 'co', '一氧化碳', 'number', '0', 'mg/m³')
+    await addPoint(page, 'rpm', '转速', 'number', '0', 'rpm')
     await addPoint(page, 'enabled', '灯面', 'boolean', 'true')
     await addPoint(page, 'alarm', '告警', 'boolean', 'false')
     await addPoint(page, 'mode', '运行模式', 'enum', 'idle')
     await addPoint(page, 'note', '备注', 'string', '正常')
+    const address = { sourceId: 'console', externalDeviceKey: 'probe' }
+    const simulatorApi = '/twin/api/device-simulator/'
     const directory = await context.newPage()
     const updatedDeviceName = '左洞 K1+100 通风监测探头'
     const updatedPointName = '一氧化碳浓度'
@@ -224,12 +244,19 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       await page.getByRole('button', { name: '编辑设备', exact: true }).click()
       await expect(d.getByLabel('设备键')).toHaveJSProperty('readOnly', true)
       await expect(d.getByLabel('设备键')).toHaveValue('probe')
+      await d.getByLabel('设备名称').fill('本地设备草稿')
+      await req(simulatorApi + 'devices', 'PUT', { ...address, name: '远端通风监测探头', expectRevision: 1 })
+      await expectEditConflict(page, monitor, 'devices')
+      await expect(d.getByLabel('设备名称')).toHaveValue('本地设备草稿')
+      await d.getByRole('button', { name: '取消' }).click()
+      await page.getByRole('button', { name: '编辑设备', exact: true }).click()
+      await expect(d.getByLabel('设备名称')).toHaveValue('远端通风监测探头')
       await d.getByLabel('设备名称').fill(updatedDeviceName)
-      const savedDevice = page.waitForResponse(
-        (r) => r.url().endsWith('/device-simulator/devices') && r.request().method() === 'PUT',
-      )
+      const savedDevice = waitForSimulatorPut(page, 'devices')
       await d.getByRole('button', { name: '保存', exact: true }).click()
-      expect((await savedDevice).request().postDataJSON()).toMatchObject({ expectRevision: 1, name: updatedDeviceName })
+      const savedDeviceResponse = await savedDevice
+      expect(savedDeviceResponse.status()).toBe(200)
+      expect(savedDeviceResponse.request().postDataJSON()).toMatchObject({ expectRevision: 2, name: updatedDeviceName })
       await expect(page.getByRole('heading', { name: updatedDeviceName })).toBeVisible()
       await expect(summary).toContainText(updatedDeviceName)
 
@@ -237,15 +264,24 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       await expect(d.getByLabel('点位键名')).toHaveJSProperty('readOnly', true)
       await expect(d.getByLabel('点位类型')).toBeDisabled()
       await expect(d.getByRole('option', { name: '数值 (number)' })).toHaveAttribute('value', 'number')
+      await d.getByLabel('点位名称').fill('本地点位草稿')
+      await req(simulatorApi + 'point-definitions', 'PUT', {
+        ...address, pointKey: 'co', name: '远端一氧化碳', type: 'number', unit: 'mg/m³', initialValue: 0, expectRevision: 1,
+      })
+      await expectEditConflict(page, monitor, 'point-definitions')
+      await expect(d.getByLabel('点位名称')).toHaveValue('本地点位草稿')
+      await d.getByRole('button', { name: '取消' }).click()
+      await page.getByRole('row').filter({ hasText: '远端一氧化碳' }).getByRole('button', { name: '编辑', exact: true }).click()
+      await expect(d.getByLabel('点位名称')).toHaveValue('远端一氧化碳')
       await d.getByLabel('点位名称').fill(updatedPointName)
       await d.getByLabel('单位', { exact: true }).fill('ppm')
       await d.getByLabel('访问权限').selectOption({ label: '读写 (RW)' })
-      const savedPoint = page.waitForResponse(
-        (r) => r.url().endsWith('/device-simulator/point-definitions') && r.request().method() === 'PUT',
-      )
+      const savedPoint = waitForSimulatorPut(page, 'point-definitions')
       await d.getByRole('button', { name: '保存', exact: true }).click()
-      expect((await savedPoint).request().postDataJSON()).toMatchObject({
-        expectRevision: 1, name: updatedPointName, unit: 'ppm', access: 'rw',
+      const savedPointResponse = await savedPoint
+      expect(savedPointResponse.status()).toBe(200)
+      expect(savedPointResponse.request().postDataJSON()).toMatchObject({
+        expectRevision: 2, name: updatedPointName, unit: 'ppm', access: 'rw',
       })
       await expect(page.getByLabel(updatedPointName + '输出')).toBeVisible()
       const row = directory.getByRole('row').filter({ hasText: updatedPointName })
@@ -256,7 +292,8 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       await directory.close()
     }
     await page.getByRole('row').filter({ hasText: '运行模式' }).getByRole('button', { name: '编辑', exact: true }).click()
-    await d.getByLabel('枚举集（逗号分隔）').fill('idle,active,off')
+    await d.getByRole('button', { name: '＋ 添加枚举项' }).click()
+    await d.getByLabel('枚举项 3', { exact: true }).fill('off')
     await d.getByRole('button', { name: '保存', exact: true }).click()
     await expect(d).toHaveCount(0)
     await expect(page.getByRole('row').filter({ hasText: '运行模式' }).getByRole('button', { name: '关闭' })).toBeVisible()
@@ -265,6 +302,20 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       'aria-pressed',
       'true',
     )
+    const phase = { ...address, pointKey: 'phase', name: '作业阶段', type: 'enum', initialValue: 'ready' }
+    await req(simulatorApi + 'point-definitions', 'PUT', { ...phase, enumValues: ['ready', 'stage,hold'], expectRevision: 0 })
+    // A fresh simulator view reads the point created by an external API client.
+    await page.reload()
+    await page.getByRole('row').filter({ hasText: '作业阶段' }).getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(d.getByLabel('枚举项 2', { exact: true })).toHaveValue('stage,hold')
+    await d.getByRole('button', { name: '＋ 添加枚举项' }).click()
+    await d.getByLabel('枚举项 3', { exact: true }).fill('done')
+    const savedEnum = waitForSimulatorPut(page, 'point-definitions')
+    await d.getByRole('button', { name: '保存', exact: true }).click()
+    const enumResponse = await savedEnum
+    expect(enumResponse.status()).toBe(200)
+    expect(enumResponse.request().postDataJSON().enumValues).toEqual(['ready', 'stage,hold', 'done'])
+    await expect(d).toHaveCount(0)
     await page.getByLabel('备注输出').fill('现场检查')
     await page.getByLabel('备注输出').press('Enter')
     await expect
@@ -502,6 +553,17 @@ test('自由物理 I/O、下拉配对、动作与只读卡，三尺寸和生产�
       'href',
       '/twin/device-linkage?businessId=' + instanceId,
     )
+    await req(simulatorApi + 'points', 'POST', { ...address, online: false, points: { rpm: 601 } })
+    const rpmRow = page.getByRole('row').filter({ has: page.getByText('转速', { exact: true }) })
+    await expect(rpmRow).toContainText('601 rpm')
+    await sim.getByRole('button', { name: '编辑设备', exact: true }).click()
+    const simDialog = sim.getByRole('dialog', { name: '编辑设备' })
+    await simDialog.getByLabel('设备名称').fill(updatedDeviceName + '（巡检）')
+    await simDialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(page.locator('.physical summary')).toContainText(updatedDeviceName + '（巡检）')
+    await expect(page.locator('.physical summary')).toContainText('离线')
+    await expect(rpmRow).toContainText('601 rpm')
+    await req(simulatorApi + 'points', 'POST', { ...address, online: true })
     await openBoard(page, '/twin/scene-overview?focusPlacement=' + instanceId)
     await markCanvases(page)
     const canvas = page.locator('.formal-part canvas').first()

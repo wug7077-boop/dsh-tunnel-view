@@ -140,22 +140,23 @@ export async function simulatorDefinitions(config: PluginStorageConfig) {
     externalDeviceKey: string,
     input: Record<string, unknown>,
     remove = false,
+    validateEdit?: (definition: PointDefinition) => void,
   ) {
     const pointKey = identifier(input.pointKey),
       deviceId = stable(sourceId, externalDeviceKey)
     const definition = remove ? undefined : pointDefinition(input)
     if (definition && definition.initialValue === undefined) invalid('缺少初始点值。')
-    return db.mutate(
-      'points',
-      {
-        deviceId,
-        id: stable(sourceId, externalDeviceKey, pointKey),
-        pointKey,
-        definition,
-        expectRevision: input.expectRevision,
-      },
-      remove,
-    )
+    const row = {
+      deviceId,
+      id: stable(sourceId, externalDeviceKey, pointKey),
+      pointKey,
+      definition,
+      expectRevision: input.expectRevision,
+    }
+    return db.mutate('points', row, remove, definition && validateEdit ? (current) => {
+      if (current) validateEdit(definition)
+      return row
+    } : undefined)
   }
   async function saveDevice(sourceId: string, input: Record<string, unknown>, remove = false) {
     const externalDeviceKey = identifier(input.externalDeviceKey ?? input.deviceId ?? input.id)
