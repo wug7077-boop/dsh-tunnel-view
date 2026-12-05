@@ -4,6 +4,7 @@ const get = id => document.getElementById(id)
 const state = get('container-status')
 const list = get('container-list')
 const formalForm = get('formal-container-form')
+// 空间节点树；排除子空间由同一棵树维护，并与微调规则里的标签同步。
 const spaceChoice = get('container-space')
 const previewSlot = get('preview-slot')
 const originalChoice = get('container-space-original')
@@ -11,7 +12,7 @@ const hit = get('container-hit')
 const hitSummary = get('container-hit-summary')
 const hitIssues = get('container-hit-issues')
 const rules = {
-  excludeSpaceIds: get('container-exclude-spaces'), excludeModelIds: get('container-exclude-models'),
+  excludeModelIds: get('container-exclude-models'),
   excludePlacementIds: get('container-exclude-placements'), includeModelIds: get('container-include-models'),
   includePlacementIds: get('container-include-placements'),
 }
@@ -77,9 +78,13 @@ function spacePath(id) {
   return names.join(' / ') || ('空间 #' + id + '（已不存在）')
 }
 
+// 树上的勾选按目录顺序输出，与原多选列表的选中项一致；已不存在的编号排在末尾。
+const treeIds = (ids, stale) => formal.spaces.filter(space => ids.has(space.id)).map(space => space.id).concat(stale)
+
 // 表单里当前的选择；尚未保存，保存和预览都用它。
 function draft() {
-  return { id: selectedId, spaceIds: originalChoice.checked ? null : chosen(spaceChoice),
+  return { id: selectedId, spaceIds: originalChoice.checked ? null : treeIds(tree.picked, staleSpaceIds),
+    excludeSpaceIds: treeIds(tree.excluded, staleExcludedIds),
     ...Object.fromEntries(Object.entries(rules).map(([key, node]) => [key, chosen(node)])) }
 }
 
@@ -92,8 +97,9 @@ let layoutSnapshot = ''
 function spaceDraftState() {
   return JSON.stringify({
     usesOriginal: originalChoice.checked,
-    spaceIds: originalChoice.checked ? [] : sortedIds(chosen(spaceChoice)),
-    rules: Object.fromEntries(Object.entries(rules).map(([key, node]) => [key, sortedIds(chosen(node))])),
+    spaceIds: originalChoice.checked ? [] : sortedIds([...tree.picked, ...staleSpaceIds]),
+    rules: { excludeSpaceIds: sortedIds([...tree.excluded, ...staleExcludedIds]),
+      ...Object.fromEntries(Object.entries(rules).map(([key, node]) => [key, sortedIds(chosen(node))])) },
   })
 }
 
@@ -148,15 +154,13 @@ function fillModels(row) {
   fillMulti(rules.includeModelIds, models, row.includeModelIds)
 }
 
-function formalFields(row) {
+function formalFields(row, keepTree) {
   spaceBase = { revision: formal.revision, selection: row.assetSelection }
-  const spaces = formal.spaces.map(space => ({ id: space.id, name: spacePath(space.id) }))
-  // 新建且无原场景范围的容器不再提供「沿用原场景范围」，直接开放空间多选。
+  // 新建且无原场景范围的容器不再提供「沿用原场景范围」，直接开放空间树。
   const standalone = (row.sourceSpaceIds?.length ?? 0) === 0 && !row.assetSelection?.usesOriginal
   originalChoice.closest('label').hidden = standalone
   originalChoice.checked = row.usesOriginal
-  fillMulti(spaceChoice, spaces, row.usesOriginal ? [] : row.spaceIds)
-  fillMulti(rules.excludeSpaceIds, spaces, row.excludeSpaceIds)
+  renderTree(row.usesOriginal ? [] : row.spaceIds, row.excludeSpaceIds, keepTree)
   hitModelIds = new Set()
   fillModels(row)
   const names = new Map(formal.models.map(model => [model.id, model.name]))
@@ -179,12 +183,280 @@ function syncSpaceField() {
     caption.textContent = [...node.selectedOptions].map(option => option.text).join('；')
     caption.hidden = !caption.textContent
   }
-  spaceChoice.disabled = !formal?.editable || originalChoice.checked
+  syncTreeLock()
   updateSpaceSave()
 }
 
 function updateSpaceSave() {
   get('container-space-save').disabled = !formal?.editable || !draftValid
+}
+
+// ── 空间节点树 ──────────────────────────────────────────────────────────────
+// 树只换选择方式：表单仍只保存显式勾选与排除的编号，下级由服务端继承。
+const spaceSearch = get('container-space-search')
+const spaceExpand = get('container-space-expand')
+const spaceCollapse = get('container-space-collapse')
+const spaceExclude = get('container-exclude-spaces')
+const tree = { kids: new Map(), roots: [], path: new Map(), direct: new Map(), picked: new Set(), excluded: new Set(),
+  expanded: new Set(), scope: new Set(), matches: null, query: '' }
+let treeRows = []
+// 已保存但目录里已不存在的编号留在草稿里，列在树下方供移除。
+let staleSpaceIds = []
+let staleExcludedIds = []
+const caretSvg = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l5 4-5 4z" fill="currentColor"/></svg>'
+const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const flatName = text => text.toLowerCase().replaceAll('_', '').replaceAll('-', '')
+
+function renderTree(picked, excluded, keep) {
+  const known = new Set(formal.spaces.map(space => space.id))
+  tree.picked = new Set(picked.filter(id => known.has(id)))
+  tree.excluded = new Set(excluded.filter(id => known.has(id)))
+  staleSpaceIds = picked.filter(id => !known.has(id))
+  staleExcludedIds = excluded.filter(id => !known.has(id))
+  tree.kids = new Map(formal.spaces.map(space => [space.id, []]))
+  tree.roots = []
+  // 上级不在目录里的节点按根节点列出。
+  for (const space of formal.spaces) (tree.kids.get(space.parentId) ?? tree.roots).push(space)
+  tree.path = new Map()
+  const ordered = []
+  const walk = (space, path) => {
+    tree.path.set(space.id, path)
+    ordered.push(space)
+    for (const kid of tree.kids.get(space.id)) if (!path.includes(kid.id)) walk(kid, [...path, kid.id])
+  }
+  for (const root of tree.roots) walk(root, [root.id])
+  // 层级成环的节点到不了根，各自按根列出，页面不至于卡死。
+  for (const space of formal.spaces) {
+    if (tree.path.has(space.id)) continue
+    tree.roots.push(space)
+    walk(space, [space.id])
+  }
+  // 只统计已摆放的实例，与命中清单的口径一致。
+  tree.direct = new Map()
+  const loose = []
+  for (const item of formal.placements) {
+    if (!tree.path.has(item.spaceId)) loose.push(item)
+    else if (item.placed) tree.direct.set(item.spaceId, (tree.direct.get(item.spaceId) ?? 0) + 1)
+  }
+  // 未归属到任何节点的摆放不随空间选择进入场景。
+  const note = get('container-space-unbound')
+  note.textContent = loose.length ? '另有 ' + loose.length + ' 个摆放未归属空间，不随空间选择进入场景（如 ' +
+    loose.slice(0, 2).map(item => '#' + item.id + ' ' + item.name).join('、') + '）。' : ''
+  note.hidden = !loose.length
+  const top = keep ? spaceChoice.scrollTop : 0
+  treeRows = ordered.map(space => {
+    const path = tree.path.get(space.id)
+    const row = document.createElement('div')
+    row.className = 'space-row'
+    row.dataset.id = space.id
+    row.dataset.branch = String(tree.kids.get(space.id).length > 0)
+    row.style.setProperty('--depth', path.length - 1)
+    row.title = spacePath(space.id)
+    const caret = document.createElement('button')
+    caret.type = 'button'
+    caret.className = 'space-caret'
+    caret.setAttribute('aria-label', '展开或收起 ' + space.name)
+    caret.innerHTML = caretSvg
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.className = 'space-box'
+    const label = document.createElement('span')
+    label.className = 'space-name'
+    const badge = document.createElement('span')
+    badge.className = 'space-badge'
+    badge.hidden = true
+    const count = document.createElement('span')
+    count.className = 'space-count'
+    row.append(caret, box, label, badge, count)
+    return { id: space.id, name: space.name, path, ancestors: path.slice(0, -1), row, caret, box, label, badge, count }
+  })
+  spaceChoice.replaceChildren(...treeRows.map(item => item.row))
+  if (!keep) {
+    // 默认展开根节点和已选、已排除节点的上级，选中枝节点的下级一眼可见。
+    tree.expanded = new Set(tree.roots.map(root => root.id))
+    for (const id of [...tree.picked, ...tree.excluded, ...tree.scope]) {
+      for (const node of tree.path.get(id) ?? []) tree.expanded.add(node)
+    }
+    spaceSearch.value = ''
+    tree.matches = null
+    tree.query = ''
+  }
+  syncTree()
+  spaceChoice.scrollTop = top
+  if (!keep) revealTree()
+}
+
+const spaceStateText = {
+  on: '已选，含下级', 'on-inherit': '随上级进入，点击将排除该节点', mixed: '部分下级已选，点击将整枝选入',
+  off: '未选，点击选入', excluded: '已排除，点击恢复', 'excluded-inherit': '上级已排除',
+}
+// 沿用原场景范围时的提示语：选入的是原范围，能做的只有排除和恢复。
+const lockedStateText = {
+  on: '原场景范围，点击将排除该节点', 'on-inherit': '随上级进入，点击将排除该节点', mixed: '部分下级在原场景范围内，点击将整枝排除',
+  off: '不在原场景范围内',
+}
+
+// 沿用原场景范围时，树上按原范围显示选中态，草稿里的勾选暂不生效；排除子空间属于微调规则，照常生效。
+function syncTree() {
+  const locked = originalChoice.checked
+  const picked = locked ? tree.scope : tree.picked
+  const excluded = tree.excluded
+  const within = id => {
+    const path = tree.path.get(id)
+    return path.some(node => picked.has(node)) && !path.some(node => excluded.has(node))
+  }
+  // 各节点子树里的摆放总数与进入场景的数量；下级任一层有勾选的节点算部分选中。
+  const totals = new Map()
+  const inside = new Map()
+  const partial = new Set()
+  let total = 0
+  let scoped = 0
+  for (const [id, count] of tree.direct) {
+    const path = tree.path.get(id)
+    total += count
+    if (path.some(node => tree.scope.has(node))) scoped += count
+    for (const node of path) totals.set(node, (totals.get(node) ?? 0) + count)
+    if (!within(id)) continue
+    for (const node of path) inside.set(node, (inside.get(node) ?? 0) + count)
+  }
+  for (const id of picked) for (const node of tree.path.get(id) ?? []) partial.add(node)
+  // 搜索时只留命中节点及其上级。
+  const shown = new Set()
+  if (tree.matches) for (const id of tree.matches) for (const node of tree.path.get(id)) shown.add(node)
+  const words = locked ? { ...spaceStateText, ...lockedStateText } : spaceStateText
+  for (const item of treeRows) {
+    const { id, path, row } = item
+    const kind = excluded.has(id) ? 'excluded' : path.some(node => excluded.has(node)) ? 'excluded-inherit'
+      : picked.has(id) ? 'on' : path.some(node => picked.has(node)) ? 'on-inherit' : partial.has(id) ? 'mixed' : 'off'
+    const out = kind === 'excluded' || kind === 'excluded-inherit'
+    const open = tree.expanded.has(id)
+    const own = inside.get(id) ?? 0
+    const all = totals.get(id) ?? 0
+    row.dataset.state = kind
+    row.dataset.in = String(own > 0)
+    item.caret.dataset.open = String(open)
+    item.caret.dataset.leaf = row.dataset.branch === 'false'
+    item.caret.setAttribute('aria-expanded', row.dataset.branch === 'true' ? String(open) : 'false')
+    item.box.checked = kind === 'on' || kind === 'on-inherit'
+    item.box.indeterminate = kind === 'mixed'
+    // 沿用原场景范围时，与原范围无关的节点不可点。
+    item.box.disabled = !formal?.editable || kind === 'excluded-inherit' || (locked && kind === 'off')
+    item.box.setAttribute('aria-label', spacePath(id) + '：' + words[kind])
+    if (tree.matches?.has(id)) item.label.innerHTML = highlight(item.name, tree.query) ?? escapeHtml(item.name)
+    else item.label.textContent = item.name
+    item.badge.hidden = !out && !tree.scope.has(id)
+    item.badge.dataset.kind = out ? 'excluded' : 'scope'
+    item.badge.textContent = out ? '已排除' : '原场景范围'
+    item.count.innerHTML = row.dataset.branch === 'false' ? String(all)
+      : own > 0 && own < all ? '<b>' + own + '</b> / ' + all
+        : own > 0 ? '<b>' + all + '</b>' : '共 ' + all
+    row.hidden = tree.matches ? !shown.has(id) : !item.ancestors.every(node => tree.expanded.has(node))
+  }
+  const entered = tree.roots.reduce((sum, root) => sum + (inside.get(root.id) ?? 0), 0)
+  const excludedNote = count => '<span class="ex">排除 ' + count + ' 个</span>'
+  get('container-space-stat').innerHTML = tree.matches && !tree.matches.size ? '没有匹配的空间节点。' : locked
+    ? '沿用原场景范围（树上以「原场景范围」标记，' + (excluded.size
+      ? '进入场景 <b>' + entered + '</b> / ' + scoped + ' 个摆放 · ' + excludedNote(excluded.size) : '共 <b>' + entered + '</b> 个摆放') + '）'
+    : '已选 <b>' + tree.picked.size + '</b> 个节点 · 进入场景 <b>' + entered + '</b> / ' + total + ' 个摆放 · ' + excludedNote(tree.excluded.size)
+  renderSpaceChips()
+  renderStaleSpaces()
+}
+
+// 搜索忽略名称里的下划线和连字符；纯数字的查询还按节点编号匹配。
+function searchTree() {
+  const query = flatName(spaceSearch.value.trim())
+  tree.query = query
+  tree.matches = query ? new Set(formal.spaces.filter(space => flatName(space.name).includes(query) ||
+    (/^\d+$/.test(query) && String(space.id).includes(query))).map(space => space.id)) : null
+  syncTree()
+}
+
+// 高亮命中的片段；名称里的下划线和连字符不参与匹配，夹在片段里时一并高亮。
+function highlight(name, query) {
+  const kept = []
+  for (let index = 0; index < name.length; index++) if (!'_-'.includes(name[index])) kept.push([name[index].toLowerCase(), index])
+  const at = kept.map(([char]) => char).join('').indexOf(query)
+  if (at < 0) return null
+  const from = kept[at][1]
+  const to = kept[at + query.length - 1][1] + 1
+  return escapeHtml(name.slice(0, from)) + '<mark>' + escapeHtml(name.slice(from, to)) + '</mark>' + escapeHtml(name.slice(to))
+}
+
+// 未进入场景的节点整枝选入，它下面原先单独勾选的节点并入其中。已进入场景的节点取消时：上级仍会把它带进来的转为排除，否则取消勾选。
+// 沿用原场景范围时以原范围为准：原范围内的节点，或含原范围节点的枝，点了记入排除。
+function toggleSpace(id) {
+  if (tree.excluded.delete(id)) return
+  const locked = originalChoice.checked
+  const picked = locked ? tree.scope : tree.picked
+  const within = node => {
+    const path = tree.path.get(node)
+    return path.some(item => picked.has(item)) && !path.some(item => tree.excluded.has(item))
+  }
+  if (locked) {
+    if (within(id) || [...picked].some(scope => tree.path.get(scope)?.includes(id))) tree.excluded.add(id)
+  } else if (!within(id)) {
+    for (const node of tree.picked) if (node !== id && tree.path.get(node)?.includes(id)) tree.picked.delete(node)
+    tree.picked.add(id)
+  } else if (tree.path.get(id).slice(0, -1).some(within)) tree.excluded.add(id)
+  else tree.picked.delete(id)
+}
+
+// 树上的改动冒泡成表单的 change：同步保存按钮并重新预览。
+const treeChanged = () => spaceChoice.dispatchEvent(new Event('change', { bubbles: true }))
+
+// 沿用原场景范围时不能选入范围外的节点；展开、收起和搜索不受影响。
+function syncTreeLock() {
+  spaceChoice.dataset.locked = String(originalChoice.checked)
+  spaceSearch.disabled = spaceExpand.disabled = spaceCollapse.disabled = !formal?.editable
+  syncTree()
+}
+
+function toggleBranch(id) {
+  if (tree.expanded.has(id)) tree.expanded.delete(id)
+  else tree.expanded.add(id)
+  syncTree()
+}
+
+// 把首个选中或排除的节点滚到树的中部。
+function revealTree() {
+  const first = treeRows.find(item => !item.row.hidden && ['on', 'excluded'].includes(item.row.dataset.state))
+  if (first) spaceChoice.scrollTop = first.row.offsetTop - spaceChoice.clientHeight / 2 + first.row.offsetHeight / 2
+}
+
+// 空间标签；目录不可写时不能移除。
+function spaceChip(id, text, hint, remove) {
+  const chip = document.createElement('span')
+  chip.className = 'space-chip'
+  chip.dataset.id = id
+  chip.append(text)
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = '×'
+  button.setAttribute('aria-label', hint + ' ' + text)
+  button.disabled = !formal?.editable
+  button.onclick = remove
+  chip.append(button)
+  return chip
+}
+
+// 排除的节点在微调规则里列成标签，点 × 恢复。
+function renderSpaceChips() {
+  const chips = formal.spaces.filter(space => tree.excluded.has(space.id)).map(space => spaceChip(space.id, '⊟ ' + spacePath(space.id), '恢复', () => {
+    tree.excluded.delete(space.id)
+    treeChanged()
+  }))
+  spaceExclude.replaceChildren(...(chips.length ? chips : ['无']))
+}
+
+function renderStaleSpaces() {
+  const stale = [...staleSpaceIds.map(id => ['已选', id, staleSpaceIds]), ...staleExcludedIds.map(id => ['排除', id, staleExcludedIds])]
+  const host = get('container-space-stale')
+  host.replaceChildren(...(stale.length ? ['已保存的空间节点不在当前目录里：'] : []),
+    ...stale.map(([kind, id, ids]) => spaceChip(id, kind + ' 空间 #' + id + '（已不存在）', '移除', () => {
+      ids.splice(ids.indexOf(id), 1)
+      treeChanged()
+    })))
+  host.hidden = !stale.length
 }
 
 function renderHit({ models, issues }) {
@@ -502,9 +774,12 @@ function subjectLabel(subject) {
 function renderOriginalScope(row) {
   const address = previewAddress()
   const subject = layouts.find(layout => layout.id === address.layout)?.slots.find(slot => slot.id === address.slot)?.initial.subject
-  const scope = subject?.kind === 'segment' ? [spacePath(Number(subject.id))] : row.sourceSpaceIds.map(spacePath)
+  const scopeIds = subject?.kind === 'segment' ? [Number(subject.id)] : row.sourceSpaceIds
+  const scope = scopeIds.map(spacePath)
   if (subject?.kind === 'component') scope.push(subjectLabel(subject))
   get('container-space-current').textContent = scope.length ? '原场景范围：' + scope.join('；') : '原场景未配置可选空间节点。'
+  tree.scope = new Set(scopeIds)
+  syncTree()
 }
 
 function renderHeader(row) {
@@ -592,7 +867,7 @@ async function loadCatalog(section, savedId) {
   if (section === 'camera') renderCameras(row)
   // 容器属性、镜头和空间写入均会推进容器修订。自己的写入后，先核对
   // 相邻表单所依据的字段；其他操作者改过这些字段时，保留原修订让服务器检测冲突。
-  if (section === 'spaces') formalFields(row)
+  if (section === 'spaces') formalFields(row, true)
   if ((section === 'container' || section === 'spaces') && JSON.stringify(cameraBase.cameras) === JSON.stringify(row.cameras)) {
     cameraBase = row
   }
@@ -737,6 +1012,39 @@ formalForm.addEventListener('change', event => {
     renderOriginalScope(selected())
     void refreshPreview()
   } else previewTimer = setTimeout(refreshPreview, 200)
+})
+// 枝节点点行展开或收起，点复选框才改选择；叶子整行可点。
+spaceChoice.addEventListener('click', event => {
+  const row = event.target.closest('.space-row')
+  if (!row) return
+  const box = row.querySelector('.space-box')
+  if (event.target !== box && row.dataset.branch === 'true') return toggleBranch(Number(row.dataset.id))
+  if (box.disabled) return
+  toggleSpace(Number(row.dataset.id))
+  treeChanged()
+})
+let searchTimer
+spaceSearch.addEventListener('input', () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(searchTree, 120)
+})
+// 搜索只影响树的显示：回车不提交表单，改动也不触发表单的重新预览。
+spaceSearch.addEventListener('keydown', event => { if (event.key === 'Enter') event.preventDefault() })
+spaceSearch.addEventListener('change', event => event.stopPropagation())
+spaceExpand.onclick = () => {
+  for (const item of treeRows) if (item.row.dataset.branch === 'true') tree.expanded.add(item.id)
+  syncTree()
+}
+spaceCollapse.onclick = () => {
+  tree.expanded = new Set(tree.roots.map(root => root.id))
+  syncTree()
+}
+// 勾选沿用后展开原场景范围，并把它的节点滚到视野中部。
+originalChoice.addEventListener('change', () => {
+  if (!originalChoice.checked) return
+  for (const id of tree.scope) for (const node of tree.path.get(id) ?? []) tree.expanded.add(node)
+  syncTree()
+  revealTree()
 })
 submit('formal-container-form', async () => {
   const selection = draft()
