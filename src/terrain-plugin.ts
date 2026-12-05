@@ -2,7 +2,9 @@ import { ensureSceneSlotContributorRegistry } from './slot-contributor-registry.
 import type { Context } from '@deepseek-ai/cordis'
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { dirname, join } from 'node:path'
 import { HttpDomainError } from './domain-error.js'
+import { createGlbDeliveryManager } from './glb-delivery.js'
 import { formalContainerDirectoryService, type FormalContainerDirectoryService } from './formal-scene-contract.js'
 import { ensureContainerConfigRegistry } from './container-config-registry.js'
 import { architectureOf } from './plugin-detail-diagram-specs.js'
@@ -105,6 +107,12 @@ export async function apply(ctx: Context, config: Config = {}) {
     return { path, body, type }
   }))
   const store = await openTerrainStore({ ...config, root: ctx.root })
+  const telemetry = terrainTelemetry()
+  const delivery = createGlbDeliveryManager({
+    ephemeral: config.stateFile === ':memory:',
+    cacheDir: config.stateFile && config.stateFile !== ':memory:' ? join(dirname(config.stateFile), 'glb-variants') : undefined,
+    onEvent: event => telemetry.append(event),
+  })
   const stopping = new AbortController()
   const requests = new Map<IncomingMessage, Promise<void>>()
   const referenceWrites = new Set<Promise<unknown>>()
@@ -114,10 +122,12 @@ export async function apply(ctx: Context, config: Config = {}) {
       // Wake stalled request-body iterators before waiting for their upload compensation and temporary-file cleanup.
       for (const req of requests.keys()) req.destroy()
       await Promise.allSettled([...requests.values(), ...referenceWrites])
+      await delivery.close()
       await store.close()
     })
   } catch (error) {
     // The fiber may already have been disposed while the database connection was opening.
+    await delivery.close()
     await store.close()
     throw error
   }
@@ -202,7 +212,6 @@ export async function apply(ctx: Context, config: Config = {}) {
       headers: { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' },
     })))
   }
-  const telemetry = terrainTelemetry()
   const routes: Route[] = [
     [/^$/, { GET: () => snapshot() }],
     [/^\/models$/, { POST: async req => store.createModel((await readInput(req)).name) }],
@@ -234,11 +243,29 @@ export async function apply(ctx: Context, config: Config = {}) {
         // Allow size/GLB failures to return an HTTP envelope while the incoming request is still open.
         const data = await store.upload(positiveId(param), url.searchParams.get('upload'), req.iterator({ destroyOnReturn: false }), stopping.signal)
         telemetry.append({ level: 'info', event: 'upload', message: '已发布地形版本 ' + data.versionId })
+        void delivery.warm({
+          sha256: data.sha256,
+          size: data.fileSize,
+          openOriginal: async () => (await store.download(data.versionId)).stream,
+        })
         return data
       },
-      GET: async (req, param, _url, res) => {
-        const file = await store.download(positiveId(param))
-        await sendPrivateFile(req, res, file.stream, { type: 'model/gltf-binary', size: file.size, sha256: file.sha256 }, stopping.signal)
+      GET: async (req, param, url, res) => {
+        const info = await store.assetInfo(positiveId(param))
+        const variantParam = url.searchParams.get('variant')
+        const requestedVariant = variantParam === 'preview' ? 'preview' : variantParam === 'optimized' ? 'optimized' : 'original'
+        const resolved = await delivery.resolveForDelivery({
+          sha256: info.sha256,
+          size: info.size,
+          openOriginal: info.open,
+          requestedVariant,
+        })
+        await sendPrivateFile(req, res, resolved.stream, {
+          type: 'model/gltf-binary',
+          size: resolved.size,
+          sha256: resolved.sha256,
+          headers: resolved.headers,
+        }, stopping.signal)
       },
     }],
     [/^\/instances$/, { POST: async req => store.createInstance(await readInput(req)) }],

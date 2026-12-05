@@ -6,9 +6,121 @@ import { createFormalRenderer } from './formal-depth-output.js'
 import { createFormalSceneShadows } from './formal-scene-shadows.js'
 import { createGlassTransmissionController } from './formal-glass-transmission.js'
 import { createFormalVegetation } from './formal-vegetation.js'
-import { tagGltfPrimitiveIdentities, tagGltfMeshPaths } from './gltf-primitive-identity.js'
+import { tagGltfPrimitiveIdentities, tagGltfMeshPaths, gltfPrimitiveOf } from './gltf-primitive-identity.js'
 export { createBufferLoader } from './formal-scene-downloads.js'
 import { createFormalOutline, placementAt } from './formal-scene-selection.js'
+
+const upgradeableTextureSlots = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'bumpMap', 'alphaMap']
+
+function meshIdentityKey(mesh, fallbackIndex) {
+  const prim = gltfPrimitiveOf(mesh.userData)
+  if (prim && typeof prim.gltfNodeIndex === 'number' && typeof prim.gltfMeshIndex === 'number' && typeof prim.primitiveIndex === 'number') {
+    return `prim:${prim.gltfNodeIndex}:${prim.gltfMeshIndex}:${prim.primitiveIndex}`
+  }
+  if (typeof mesh.userData?.meshPath === 'string' && mesh.userData.meshPath) {
+    return `path:${mesh.userData.meshPath}#${fallbackIndex}`
+  }
+  return `idx:${fallbackIndex}`
+}
+
+/**
+ * 原位热替换已挂载资产的材质贴图（用于 LOD0 512px 预览 → 全清优化版无缝升级）：
+ * - 不移除场景树网格，不触碰地形弯曲着色器与植被空间索引，无闪烁；
+ * - 若网格已被 SeedThree 替换为程序化地表材质（GroundTerrainMaterial），跳过覆盖；
+ * - 将高清贴图所有权转移至目标材质，安全释放被替代的旧预览贴图与临时解析树。
+ */
+export function upgradeAssetTextures(targetAsset, fullScene, release = disposeModel) {
+  const targetMeshes = []
+  const fullMeshes = []
+  targetAsset.traverse(node => { if (node.isMesh) targetMeshes.push(node) })
+  fullScene.traverse(node => { if (node.isMesh) fullMeshes.push(node) })
+
+  const fullByKey = new Map()
+  fullMeshes.forEach((mesh, index) => {
+    const key = meshIdentityKey(mesh, index)
+    if (!fullByKey.has(key)) fullByKey.set(key, mesh)
+  })
+
+  const retiredTextures = new Set()
+  const transferredTextures = new Set()
+  let upgradedMeshes = 0
+  let upgradedTextures = 0
+
+  targetMeshes.forEach((targetMesh, index) => {
+    const key = meshIdentityKey(targetMesh, index)
+    const fullMesh = fullByKey.get(key) ?? fullMeshes[index]
+    if (!fullMesh) return
+    const targetMats = Array.isArray(targetMesh.material) ? targetMesh.material : [targetMesh.material]
+    const fullMats = Array.isArray(fullMesh.material) ? fullMesh.material : [fullMesh.material]
+    let meshTouched = false
+    for (let i = 0; i < Math.min(targetMats.length, fullMats.length); i++) {
+      const targetMat = targetMats[i]
+      const fullMat = fullMats[i]
+      if (!targetMat || !fullMat || targetMat.name === 'GroundTerrainMaterial') continue
+      let matTouched = false
+      for (const slot of upgradeableTextureSlots) {
+        const nextTex = fullMat[slot]
+        if (!nextTex || nextTex === targetMat[slot]) continue
+        const prevTex = targetMat[slot]
+        if (prevTex) retiredTextures.add(prevTex)
+        targetMat[slot] = nextTex
+        transferredTextures.add(nextTex)
+        upgradedTextures++
+        matTouched = true
+      }
+      if (matTouched) {
+        targetMat.needsUpdate = true
+        meshTouched = true
+      }
+    }
+    if (meshTouched) upgradedMeshes++
+  })
+
+  // 全部匹配完成后再解除临时材质对已转交高清贴图的引用，兼容多网格共享材质且避免 release(fullScene) 误释放。
+  for (const fullMesh of fullMeshes) {
+    const fullMats = Array.isArray(fullMesh.material) ? fullMesh.material : [fullMesh.material]
+    for (const fullMat of fullMats) {
+      if (!fullMat) continue
+      for (const slot of upgradeableTextureSlots) {
+        if (fullMat[slot] && transferredTextures.has(fullMat[slot])) {
+          fullMat[slot] = null
+        }
+      }
+    }
+  }
+
+  // 仅释放不再被目标资产任何材质引用的旧预览贴图（兼容多网格共享贴图）。
+  const activeTextures = new Set()
+  for (const mesh of targetMeshes) {
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const mat of mats) {
+      if (!mat) continue
+      for (const slot of upgradeableTextureSlots) {
+        if (mat[slot]) activeTextures.add(mat[slot])
+      }
+    }
+  }
+  for (const tex of retiredTextures) {
+    if (!activeTextures.has(tex)) tex.dispose?.()
+  }
+  release(fullScene)
+  return { upgradedMeshes, upgradedTextures }
+}
+
+function waitAbortable(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 function defaultPicking({ canvas, signal, isInteractive, raycast, select }) {
   let start
@@ -52,6 +164,8 @@ export function createSceneContainerInstance(host, run, onContextLost) {
   let imageSettings = run.imageAdjustments
   let focusExpanded = false
   const forestAssets = new Set(run.geometries.filter(row => row.vegetationEnabled).map(row => row.assetKey))
+  const terrainAssetKeys = new Set(run.geometries.filter(row => row.assetSource === 'terrain').map(row => row.assetKey))
+  const previewUpgrades = new Map()
 
   const glass = createGlassTransmissionController()
   const glassLifecycle = {
@@ -199,6 +313,38 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     if (report.loadedBounds.isEmpty()) return false
     if (!core.bounds.isEmpty()) core.recordBounds()
 
+    const scheduleTerrainUpgrade = () => {
+      const key = asset.userData.assetKey
+      const previewInfo = asset.userData.assetSource === 'terrain' ? previewUpgrades.get(key) : undefined
+      if (!previewInfo || !run.assetBufferMeta) return
+      previewUpgrades.delete(key)
+      canvas.dataset.terrainUpgradeState = 'preview'
+      void (async () => {
+        try {
+          if (!previewInfo.fullReady) await waitAbortable(2000, core.signal)
+          if (core.signal.aborted) return
+          canvas.dataset.terrainUpgradeState = 'upgrading'
+          const res = await run.assetBufferMeta(key, core.signal, { variant: 'optimized' })
+          if (core.signal.aborted) return
+          const fullScene = await parseGlb(res.buffer, core.signal, gltf => {
+            if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
+            tagGltfMeshPaths(gltf)
+          }, { renderer: core.renderer })
+          if (core.signal.aborted) {
+            disposeModel(fullScene)
+            return
+          }
+          upgradeAssetTextures(asset, fullScene, disposeModel)
+          canvas.dataset.terrainUpgradeState = 'full'
+          if (!core.renderer.getContext().isContextLost()) core.draw()
+        } catch {
+          // 后台高清升级失败或中断时保留已可见的 LOD0 预览，不破坏交互。
+          if (!core.signal.aborted && canvas.dataset.terrainUpgradeState === 'upgrading') {
+            canvas.dataset.terrainUpgradeState = 'preview'
+          }
+        }
+      })()
+    }
     const notifyTerrain = () => {
       if (asset.userData.vegetationBound && forestAssets.has(asset.userData.assetKey)) void forest.attach({
         root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId, assetSource: asset.userData.assetSource,
@@ -207,6 +353,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
         root: asset, modelId: asset.userData.modelId, versionId: asset.userData.versionId,
         scene: core.scene, renderer: core.renderer, camera: core.camera, signal: core.signal, draw: core.draw,
       })
+      scheduleTerrainUpgrade()
     }
     if (interactive) {
       notifyTerrain()
@@ -258,13 +405,33 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     core.placement.add(model)
     // 下载按字节进度和尝试次数限时；各次解析与绘制从实际开始时单独计时。
     const phaseSignal = () => AbortSignal.any([signal, AbortSignal.timeout(90000)])
+    if (run.prefetchAssets && run.geometries.length > 1) {
+      const priority = row => row.assetSource === 'terrain' ? 0
+        : row.vegetationBound === true && row.vegetationEnabled === true ? 1 : 2
+      const ordered = [...run.geometries].sort((a, b) => priority(a) - priority(b))
+      const firstKey = ordered[0]?.assetKey
+      const prefetchKeys = []
+      for (const row of ordered) {
+        if (row.assetKey && row.assetKey !== firstKey && !prefetchKeys.includes(row.assetKey)) prefetchKeys.push(row.assetKey)
+      }
+      if (prefetchKeys.length) void run.prefetchAssets(prefetchKeys)
+    }
     const report = await loadFormalModels(model, run.geometries, async (key, current) => {
-      const bytes = await run.assetBuffer(key, current)
+      let bytes
+      if (terrainAssetKeys.has(key) && run.assetBufferMeta) {
+        const res = await run.assetBufferMeta(key, current, { variant: 'preview' })
+        bytes = res.buffer
+        if (res.variant === 'preview') {
+          previewUpgrades.set(key, { fullReady: res.fullReady !== false })
+        }
+      } else {
+        bytes = await run.assetBuffer(key, current)
+      }
       return parseGlb(bytes, phaseSignal(), gltf => {
         if (forestAssets.has(key)) tagGltfPrimitiveIdentities(gltf)
         tagGltfMeshPaths(gltf)
         run.onGltfParsed?.(gltf)
-      })
+      }, { renderer: core.renderer })
     }, signal, disposeModel, (asset, current, terrainMeshes) =>
       attachFormalAsset(asset, current, terrainMeshes, phaseSignal()), terrain, modelExtension?.placementIds)
     forest?.finishLoadingModels()

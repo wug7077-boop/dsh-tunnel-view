@@ -511,7 +511,8 @@
         { "path": "src/plugin-detail-diagram-specs.ts", "note": "各插件专属功能架构图的声明式规格：三列泳道、真实代码锚点与处理步骤" }
       ],
       "L2": [
-        { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒" },
+        { "path": "src/glb-inspect.ts", "note": "资产与地形共享的流式 GLB 头解析、逐面索引及包围盒（含量化顶点缩放还原）" },
+        { "path": "src/glb-delivery.ts", "note": "资产与地形共享的保结构 GLB 派生转码与内容寻址分发缓存：随包内置 KTX2/WebP + Meshopt 与 LOD0 512px 预览变体，保留原件与图元索引" },
         { "path": "src/storage-settings.ts", "note": "读取并校验 PostgreSQL 与 MinIO 配置，并提供根作用域与磁盘指针级激活数据源统一解析" },
         { "path": "src/device-table-schema.ts", "note": "运行库与管理员预配共用的设备表结构" },
         { "path": "src/revision-table.ts", "note": "独立行修订表与引用完整性" },
@@ -540,6 +541,7 @@
       "core": "web/viewport-core.js",
       "entries": ["web/scene-viewport.js", "web/verification-viewport.js"],
       "baseEnvStack": [
+        "web/glb-decoders.js",
         "web/scene-shadows.js",
         "web/scene-fog.js",
         "web/scene-sky.js",

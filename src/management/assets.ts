@@ -6,6 +6,7 @@ import { dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { inspectGlbStream } from '../glb-inspect.js'
+import type { GlbDeliveryManager, GlbRequestedVariant } from '../glb-delivery.js'
 import { allowOrigin, sendPrivateFile } from '../web-resource.js'
 import { failure, label, newId, now, type Catalog, type Model, type Resource, type State } from './store.js'
 
@@ -67,13 +68,15 @@ export async function acceptAsset(catalog: Catalog, id: number, token: string | 
     }
     if (size !== exact) return failure(400, '文件大小与声明值不一致，请重新上传。')
     const geometry = await inspectGlb(temporary, size)
+    const digest = hash.digest('hex')
     await catalog.write(draft => {
       const row = draft.resources.find(item => item.id === id)
       if (!row || row.uploadToken !== token || row.sha256) return failure(409, '该版本已上传或已失效。')
       geometry.meshes.forEach(mesh => { mesh.id = newId(draft) })
-      Object.assign(row, geometry, { sha256: hash.digest('hex') })
+      Object.assign(row, geometry, { sha256: digest })
       return catalog.publishAsset(row, temporary)
     })
+    return { sha256: digest, fileSize: exact }
   } finally {
     await rm(temporary, { force: true })
   }
@@ -85,12 +88,35 @@ export async function inspectGlb(file: string, size: number) {
 
 export { inspectGlbStream } from '../glb-inspect.js'
 
-export async function sendAsset(catalog: Catalog, resource: Resource, req: IncomingMessage, res: ServerResponse) {
+export async function sendAsset(
+  catalog: Catalog,
+  resource: Resource,
+  req: IncomingMessage,
+  res: ServerResponse,
+  options: { delivery?: GlbDeliveryManager; wantOptimized?: boolean; requestedVariant?: GlbRequestedVariant } = {},
+) {
   if (!resource.sha256 || resource.uploadToken) return failure(404, resource.objectKey ? '旧对象库缺少该资源文件。' : '该版本尚未确认上传。')
-  const file = await catalog.openAsset(resource).catch(error => {
+  const openOriginal = () => catalog.openAsset(resource).catch(error => {
     if (['ENOENT', 'NoSuchKey', 'NotFound'].includes((error as NodeJS.ErrnoException).code ?? '')) return failure(404, '模型文件缺失。')
     throw error
   })
+  const requestedVariant: GlbRequestedVariant = options.requestedVariant ?? (options.wantOptimized ? 'optimized' : 'original')
+  if (options.delivery && requestedVariant !== 'original') {
+    const resolved = await options.delivery.resolveForDelivery({
+      sha256: resource.sha256,
+      size: resource.fileSize,
+      openOriginal,
+      requestedVariant,
+    })
+    await sendPrivateFile(req, res, resolved.stream, {
+      type: 'model/gltf-binary',
+      size: resolved.size,
+      sha256: resolved.sha256,
+      headers: resolved.headers,
+    })
+    return
+  }
+  const file = await openOriginal()
   await sendPrivateFile(req, res, file, { type: 'model/gltf-binary', size: resource.fileSize, sha256: resource.sha256 })
 }
 
