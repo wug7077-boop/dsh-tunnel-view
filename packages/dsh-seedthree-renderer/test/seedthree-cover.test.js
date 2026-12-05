@@ -406,7 +406,32 @@ test('异步地表材质使用给定目录，归还中途卸载与正常卸载�
       cover.dispose()
     }
     assert.equal(mesh.material, original)
-    assert.ok(received.includes('/textures/ground/desert_ground_albedo.png'))
+    assert.ok(received.includes('/textures/ground/desert_ground_albedo.webp'))
     assert.deepEqual([...released].sort(), [...received].sort())
+  }
+})
+
+test('地质地表着色器粗糙度不再错误除以 255，且草地法线在数组降级时仍生效', async t => {
+  t.mock.method(InternalThree.TextureLoader.prototype, 'loadAsync', async () => new InternalThree.Texture())
+  const renderer = { domElement: Object.assign(new EventTarget(), { clientWidth: 64, clientHeight: 64 }),
+    capabilities: { isWebGL2: true, maxTextureSize: 1024 } }
+  const preset = { id: 'ground-temperate', name: '温带', type: 'ground', config: { biome: 'temperate' } }
+  const mesh = new InternalThree.Mesh(new InternalThree.PlaneGeometry(4, 4), new InternalThree.MeshStandardMaterial())
+  const cover = mountSeedthreeCover({ renderer, scene: new InternalThree.Scene(), mesh, textureRoot: '/textures/', presetId: 'veg',
+    surfacePreset: preset, config: { enabled: true, trees: { enabled: false }, surface: { presetId: preset.id } } })
+  try {
+    await setImmediate()
+    assert.equal(mesh.material.name, 'GroundTerrainMaterial')
+    const shader = {
+      uniforms: {},
+      vertexShader: '#include <uv_pars_vertex>\n#include <uv_vertex>',
+      fragmentShader: '#include <common>\n#include <map_fragment>\n#include <normal_fragment_maps>\n#include <roughnessmap_fragment>',
+    }
+    mesh.material.onBeforeCompile(shader)
+    assert.ok(!shader.fragmentShader.includes('/ 255.0'), 'sampler2DArray 返回已归一化值，不得再除以 255.0')
+    assert.ok(shader.fragmentShader.includes('clamp( c0.a * w0 + c1.a * w1 + c2.a * w2, 0.0, 1.0 )'))
+    assert.ok(shader.fragmentShader.includes('vec3 gMapN = texture( uGrassNormal, gGrassUv ).rgb;'))
+  } finally {
+    cover.dispose()
   }
 })

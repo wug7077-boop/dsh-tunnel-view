@@ -33,18 +33,18 @@ export const GROUND_TERRAIN_GROUPS: Record<string, GroundTerrainGroup> = {
   temperate: {
     key: 'grass',
     ground: {
-      albedo: 'grass_albedo.png',
-      normal: 'grass_normal.png',
-      roughness: 'grass_roughness.png',
+      albedo: 'grass_albedo.webp',
+      normal: 'grass_normal.webp',
+      roughness: 'grass_roughness.webp',
     },
     rocks: ['rock2', 'rock3', 'rock4'],
   },
   desert: {
     key: 'desert_ground',
     ground: {
-      albedo: 'desert_ground_albedo.png',
-      normal: 'desert_ground_normal.png',
-      roughness: 'desert_ground_roughness.png',
+      albedo: 'desert_ground_albedo.webp',
+      normal: 'desert_ground_normal.webp',
+      roughness: 'desert_ground_roughness.webp',
     },
     rocks: ['desert_rock2', 'desert_rock3', 'desert_rock4'],
   },
@@ -60,14 +60,22 @@ const loadTex = async (url: string, srgb: boolean): Promise<THREE.Texture | null
   }
 }
 
-function texToImageData(tex: THREE.Texture, size: number): ImageData | null {
-  const img = tex.image as ({ width?: number } & HTMLImageElement) | undefined
-  if (!img || typeof document === 'undefined' || !img.width) return null
+function createScratchCanvas(size: number): CanvasRenderingContext2D | null {
+  if (typeof document === 'undefined') return null
   const cv = document.createElement('canvas')
   cv.width = size
   cv.height = size
-  const ctx = cv.getContext('2d')
-  if (!ctx) return null
+  return cv.getContext('2d', { willReadFrequently: true })
+}
+
+function texToImageData(
+  tex: THREE.Texture,
+  size: number,
+  ctx: CanvasRenderingContext2D | null,
+): ImageData | null {
+  const img = tex.image as ({ width?: number } & HTMLImageElement) | undefined
+  if (!img || !ctx || !img.width) return null
+  ctx.clearRect(0, 0, size, size)
   ctx.drawImage(img as CanvasImageSource, 0, 0, size, size)
   return ctx.getImageData(0, 0, size, size)
 }
@@ -80,10 +88,10 @@ async function buildGroundRockArrays(
   const layers = await Promise.all(
     rocks.map(async p => {
       const [a, n, r, h] = await Promise.all([
-        loadTex(`${base}${p}_albedo.png`, true),
-        loadTex(`${base}${p}_normal.png`, false),
-        loadTex(`${base}${p}_roughness.png`, false),
-        loadTex(`${base}${p}_height.png`, false),
+        loadTex(`${base}${p}_albedo.webp`, true),
+        loadTex(`${base}${p}_normal.webp`, false),
+        loadTex(`${base}${p}_roughness.webp`, false),
+        loadTex(`${base}${p}_height.webp`, false),
       ])
       return { a, n, r, h }
     }),
@@ -95,12 +103,14 @@ async function buildGroundRockArrays(
   const count = layers.length
   const albData = new Uint8Array(size * size * 4 * count)
   const nrmData = new Uint8Array(size * size * 4 * count)
+  const scratchCtx = createScratchCanvas(size)
   try {
+    if (!scratchCtx) return null
     for (const [i, L] of layers.entries()) {
-      const ai = texToImageData(L.a!, size)
-      const ni = texToImageData(L.n!, size)
-      const ri = L.r ? texToImageData(L.r, size) : null
-      const hi = L.h ? texToImageData(L.h, size) : null
+      const ai = texToImageData(L.a!, size, scratchCtx)
+      const ni = texToImageData(L.n!, size, scratchCtx)
+      const ri = L.r ? texToImageData(L.r, size, scratchCtx) : null
+      const hi = L.h ? texToImageData(L.h, size, scratchCtx) : null
       if (!ai || !ni) return null
       const baseOff = i * size * size * 4
       for (let yi = 0; yi < size; yi++) {
@@ -155,7 +165,7 @@ export async function buildGroundTerrainMaterial(opts: {
     loadTex(base + group.ground.albedo, true),
     loadTex(base + group.ground.normal, false),
     loadTex(base + group.ground.roughness, false),
-    loadTex(base + 'blend_brush.png', false),
+    loadTex(base + 'blend_brush.webp', false),
   ])
   if (!gAlbedo) {
     for (const texture of [gNormal, gRough, brush]) texture?.dispose()
@@ -343,7 +353,8 @@ vec2 gSpomUv( vec2 uv, vec2 viewXY, float depth, float dom ) {
 		vec4 c1 = gSampleA( gRockUvP, 1.0 );
 		vec4 c2 = gSampleA( gRockUvP, 2.0 );
 		gRockCol = c0.rgb * w0 + c1.rgb * w1 + c2.rgb * w2;
-		gRockRgh = clamp( c0.a * w0 + c1.a * w1 + c2.a * w2, 0.0, 255.0 ) / 255.0;
+		// sampler2DArray 采样返回已归一化的 [0.0, 1.0] 浮点值，不可再除以 255.0。
+		gRockRgh = clamp( c0.a * w0 + c1.a * w1 + c2.a * w2, 0.0, 1.0 );
 		gRockNrm = gSampleN( gRockUvP, 0.0 ).rgb * w0 + gSampleN( gRockUvP, 1.0 ).rgb * w1 + gSampleN( gRockUvP, 2.0 ).rgb * w2;
 		float macro = gSampleA( vGWorldPos.xz * uWorldUvScale * 0.11, 0.0 ).r * 0.8 + 0.58;
 		gRockCol = gRockCol * macro;
@@ -357,10 +368,9 @@ vec2 gSpomUv( vec2 uv, vec2 viewXY, float depth, float dom ) {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <normal_fragment_maps>',
       `#if defined( USE_NORMALMAP_TANGENTSPACE )
-	vec3 gMapN = vec3( 0.5, 0.5, 1.0 );
+	vec3 gMapN = texture( uGrassNormal, gGrassUv ).rgb;
 	if ( uUseArrays > 0.5 ) {
-		vec3 gGrassN = texture( uGrassNormal, gGrassUv ).rgb;
-		gMapN = mix( gGrassN, gRockNrm, gRockness );
+		gMapN = mix( gMapN, gRockNrm, gRockness );
 	}
 	vec3 gMapNormal = gMapN * 2.0 - 1.0;
 	gMapNormal.xy *= normalScale;

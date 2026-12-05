@@ -405,9 +405,9 @@ export const ELEMENT_META: Record<ElementMeta['key'], ElementMeta> = {
     hasFallbackToggle: false,
     deliverable: true,
     textures: [
-      { path: 'ground/rock_albedo.png', required: true, role: '岩石 albedo（triplanar）' },
-      { path: 'ground/rock_normal.png', required: true, role: '岩石法线' },
-      { path: 'ground/rock_roughness.png', required: true, role: '岩石粗糙度' },
+      { path: 'ground/rock_albedo.webp', required: true, role: '岩石 albedo（triplanar）' },
+      { path: 'ground/rock_normal.webp', required: true, role: '岩石法线' },
+      { path: 'ground/rock_roughness.webp', required: true, role: '岩石粗糙度' },
     ],
   },
   fallenLimbs: {

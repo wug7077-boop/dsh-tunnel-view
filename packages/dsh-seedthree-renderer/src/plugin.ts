@@ -42,14 +42,16 @@ export function apply(ctx: Context): void {
       if (!pathname.startsWith(versionedPrefix + '/')) return new Response(null, { status: 404 })
       const suffix = pathname.slice(versionedPrefix.length + 1)
       const isModule = suffix === 'renderer.js'
-      const isTexture = /^seedthree-assets\/(bark|leaves|ground)\/[a-z0-9_]+\.png$/.test(suffix)
+      const isTexture = /^seedthree-assets\/(bark|leaves|ground)\/[a-z0-9_]+\.(png|webp)$/.test(suffix)
       if (!isModule && !isTexture) {
         return new Response(null, { status: 404 })
       }
       try {
         const file = fileURLToPath(new URL('./public/' + suffix, import.meta.url))
         const bytes = await readFile(file)
-        const contentType = isModule ? 'application/javascript; charset=utf-8' : 'image/png'
+        const contentType = isModule
+          ? 'application/javascript; charset=utf-8'
+          : suffix.endsWith('.webp') ? 'image/webp' : 'image/png'
         const headers = new Headers({ 'content-type': contentType,
           'cache-control': isModule ? 'private, no-cache' : 'private, max-age=31536000, immutable' })
         if (isModule) {
