@@ -6,7 +6,9 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   const canvas = renderer.domElement
   const gl = renderer.getContext()
   let loadingModels = true
-  let fence
+  const frameFences = []
+  let frameLimit = 1
+  let forestReady = false
   let frame
   let runtime
   let runtimePromise
@@ -31,13 +33,20 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     return true
   }
 
-  function releaseFence() {
-    if (fence && !gl.isContextLost()) gl.deleteSync(fence)
-    fence = undefined
+  function releaseOldestFrame() {
+    const fence = frameFences.shift()
+    if (!gl.isContextLost()) gl.deleteSync(fence)
+  }
+
+  function resetFrames() {
+    while (frameFences.length) releaseOldestFrame()
+    frameLimit = 1
+    forestReady = false
+    lastEvidence = -Infinity
   }
 
   function clear() {
-    releaseFence()
+    resetFrames()
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     queue.length = 0
@@ -85,7 +94,7 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
       if (queue.length || covers.length) schedule()
     })
   }
-  canvas.addEventListener('webglcontextlost', releaseFence, { signal })
+  canvas.addEventListener('webglcontextlost', resetFrames, { signal })
   canvas.addEventListener('webglcontextrestored', schedule, { signal })
   signal.addEventListener('abort', clear, { once: true })
 
@@ -137,35 +146,45 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
             surfacePreset: resolvedSurfacePresets.find(preset => preset.id === surfacePresetId) ?? null,
           }
         }))
-        if (queue.length) schedule()
+        if (queue.length) {
+          forestReady = false
+          schedule()
+        }
       } catch (error) {
         if (!signal.aborted) message(error)
       }
     },
     finishLoadingModels() { loadingModels = false },
     canDraw() {
-      if (!fence) return true
-      if (gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) return false
-      releaseFence()
-      return !gl.isContextLost()
+      while (frameFences.length) {
+        if (gl.clientWaitSync(frameFences[0], 0, 0) === gl.TIMEOUT_EXPIRED) break
+        releaseOldestFrame()
+      }
+      return !gl.isContextLost() && frameFences.length < frameLimit
     },
     beforeDraw(sunFrame) {
       for (const { cover } of covers) cover.update(camera, sunFrame)
     },
     afterDraw() {
       if (!covers.length) return
-      // 模型渐进挂载时限制在途主帧，给同一 GPU 上的远卡烘焙留出执行机会。
-      // 挂齐后只对需要重绘整场的透射遍限流。
-      if (gl.fenceSync && !gl.isContextLost() && (loadingModels || renderer.renderLists.get(scene, 0).transmissive.length)) {
-        fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-        if (fence) gl.flush()
+      const now = performance.now()
+      if (now - lastEvidence >= 200) {
+        lastEvidence = now
+        const current = covers.map(({ meshNodeId, cover }) => ({ meshNodeId, ...cover.stats() }))
+        forestReady = !loadingModels && !queue.length && current.every(row => row.pending === 0)
+          && current.some(row => row.slots > 0 && Object.values(row.firstDrawMs ?? {}).some(ms => ms != null))
+        canvas.dataset.vegetation = JSON.stringify({ queued: queue.length, covers: current })
       }
-      if (performance.now() - lastEvidence < 200) return
-      lastEvidence = performance.now()
-      canvas.dataset.vegetation = JSON.stringify({
-        queued: queue.length,
-        covers: covers.map(({ meshNodeId, cover }) => ({ meshNodeId, ...cover.stats() })),
-      })
+      if (!gl.fenceSync || gl.isContextLost()) return
+      // 模型装载和透射遍各自占一帧。森林稳定后允许 CPU 准备下一帧，同时限制积压的旧镜头。
+      if (loadingModels || renderer.renderLists.get(scene, 0).transmissive.length) frameLimit = 1
+      else if (forestReady) frameLimit = 2
+      else return
+      const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      if (fence) {
+        frameFences.push(fence)
+        gl.flush()
+      }
     },
   }
 }

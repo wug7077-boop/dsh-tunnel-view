@@ -92,7 +92,7 @@ async function mountViewport(t, config = { enabled: true }, hooks = {}) {
       vegetationEnabled: config?.enabled === true,
       transform: { upAxis: 'y', forwardAxis: 'z' } }],
     vegetationInputs: config && { 'assets:1/2': { sha256: 'ground', meshes: [{ presetId: 'trees' }],
-      presets: [{ id: 'trees', config }] } },
+      presets: [{ id: 'trees', config }, ...(hooks.extraPresets ?? [])] } },
     vegetationRenderer: { apiMajor: 1, version: 'test', moduleUrl: '/twin/formal-scene/assets/seedthree-viewport.js',
       textureRoot: '/twin/formal-scene/assets/seedthree-assets/' },
     onVegetationIssue: message => issues.push(message),
@@ -348,4 +348,103 @@ test('GPU 忙时合并森林与相机的整场绘制，恢复及离页清理每�
   instance.dispose()
   assert.equal(created.length, 4)
   assert.deepEqual(deleted, [created[0], created[1], created[3]])
+})
+
+test('森林素材就绪且出现真实首绘后允许两个在途帧，第三帧等待队首并采用最新镜头', async t => {
+  let now = 1000
+  t.mock.method(performance, 'now', () => now)
+  const created = [], deleted = [], polls = []
+  let slots = 50, firstDraw = null, pending = 1, statsReads = 0, fail = false
+  const config = {
+    enabled: true,
+    onCoverMount({ renderer }) {
+      renderer.renderLists = { get: () => ({ transmissive: [] }) }
+      Object.assign(renderer.getContext(), {
+        SYNC_GPU_COMMANDS_COMPLETE: 1, CONDITION_SATISFIED: 2, TIMEOUT_EXPIRED: 3, WAIT_FAILED: 4,
+        fenceSync() { const sync = { status: 3 }; created.push(sync); return sync },
+        deleteSync(sync) { deleted.push(sync) },
+        clientWaitSync(sync, flags, timeout) {
+          assert.deepEqual([flags, timeout], [0, 0])
+          polls.push(sync)
+          return sync.status
+        },
+        flush() {},
+      })
+    },
+    mountCover: () => ({
+      update() { if (fail) throw Error('cover failed') }, dispose() {},
+      stats() { statsReads++; return { slots, pending: 0, firstDrawMs: { far: firstDraw } } },
+    }),
+  }
+  const extraPresets = [{ id: 'offscreen', config: { enabled: true, mountCover: () => ({
+    update() {}, dispose() {}, stats: () => ({ slots: 10, pending, firstDrawMs: { far: null } }),
+  }) } }]
+  const { canvas, refresh, move, instance, issues } = await mountViewport(t, config, { extraPresets })
+  const loading = created[0]
+  loading.status = 2
+  now += 201
+  refresh()
+  firstDraw = 0
+  now += 201
+  refresh()
+  assert.equal(created.length, 1, '另一面还有素材任务，普通帧继续不设围栏')
+  pending = 0
+  firstDraw = null
+  now += 201
+  refresh()
+  assert.equal(created.length, 1, '全部任务已完成但还没有真实首绘')
+  firstDraw = 0
+  slots = 0
+  now += 201
+  refresh()
+  assert.equal(created.length, 1, '零树位不算可见树木首绘')
+  slots = 50
+  now += 201
+  refresh()
+  const first = created[1]
+  assert.ok(first, '已绘植被允许对普通帧限流，未入镜的面不会卡住')
+  const reads = statsReads, poses = canvas.poses.length
+  refresh()
+  assert.equal(created.length, 3)
+  const second = created[2]
+  move(10)
+  refresh()
+  assert.equal(canvas.poses.length, poses + 1, '队首未完成，第三帧推迟')
+  assert.equal(polls.at(-1), first)
+  first.status = 2
+  refresh()
+  assert.equal(canvas.poses.length, poses + 2)
+  assert.notDeepEqual(canvas.poses.at(-1), canvas.poses.at(-2))
+  assert.deepEqual(deleted, [loading, first])
+  assert.equal(polls.at(-1), second)
+  assert.equal(statsReads, reads, '队列轮询不增加植被统计采样')
+  for (const fence of created) fence.status = 2
+  refresh()
+  created.at(-1).status = 2
+  refresh()
+  assert.equal(canvas.poses.length, poses + 4, '低负载的已完成帧不阻塞连续绘制')
+  refresh()
+  const invalidated = created.slice(-2)
+  canvas.contextLost = true
+  canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+  firstDraw = null
+  canvas.contextLost = false
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.equal(canvas.dataset.contextState, 'restored')
+  assert.deepEqual(created.slice(-2), invalidated, '恢复首绘前不复用旧围栏或旧的就绪状态')
+  firstDraw = 0
+  now += 201
+  refresh()
+  refresh()
+  const restored = created.slice(-2)
+  assert.ok(restored.every(sync => !invalidated.includes(sync)))
+  restored[0].status = 4
+  fail = true
+  refresh()
+  refresh()
+  assert.deepEqual(issues, ['cover failed'])
+  const valid = created.filter(sync => !invalidated.includes(sync))
+  assert.deepEqual(deleted, valid, '等待失败或绘制异常时只释放当前上下文的同步对象')
+  instance.dispose()
+  assert.deepEqual(deleted, valid, '重复清理不重复释放')
 })
