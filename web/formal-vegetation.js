@@ -14,6 +14,11 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
   let runtimePromise
   let fog
   let fogSun
+  let farShadow = null
+  let pushedFarShadow = false
+  let lastFarShadowKey = ''
+  let lastFarShadowTexture = null
+  let lastFarShadowFallback = null
   let lastEvidence = -Infinity
   let cameraDrawPending = false
   let retryingDraw = false
@@ -38,6 +43,45 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     if (!gl.isContextLost()) gl.deleteSync(fence)
   }
 
+  function farShadowKeyOf(snapshot) {
+    if (!snapshot) return 'null'
+    const rawMatrix = snapshot.matrix?.elements ?? snapshot.matrix
+    let matKey = ''
+    if (rawMatrix && rawMatrix.length === 16) {
+      for (let i = 0; i < 16; i++) matKey += (i ? ',' : '') + rawMatrix[i]
+    }
+    const sun = snapshot.sunDirection
+    const sunKey = sun && sun.length === 3 ? `${sun[0]},${sun[1]},${sun[2]}` : ''
+    const ox = snapshot.tileOffset?.[0] ?? ''
+    const oy = snapshot.tileOffset?.[1] ?? ''
+    return [
+      snapshot.ready ? 1 : 0,
+      snapshot.version ?? '',
+      snapshot.strength ?? '',
+      snapshot.depthBias ?? '',
+      snapshot.normalBias ?? '',
+      snapshot.radiusTexels ?? '',
+      snapshot.edgeFade ?? '',
+      ox,
+      oy,
+      snapshot.tileScale ?? '',
+      snapshot.tileSize ?? '',
+      snapshot.reversedDepth === undefined ? 'auto' : (snapshot.reversedDepth ? '1' : '0'),
+      snapshot.texture?.compareFunction ?? '',
+      snapshot.fallbackTexture?.compareFunction ?? '',
+      sunKey,
+      matKey,
+    ].join('|')
+  }
+
+  function resetFarShadowCache() {
+    farShadow = null
+    pushedFarShadow = false
+    lastFarShadowKey = ''
+    lastFarShadowTexture = null
+    lastFarShadowFallback = null
+  }
+
   function resetFrames() {
     while (frameFences.length) releaseOldestFrame()
     frameLimit = 1
@@ -47,11 +91,13 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
 
   function clear() {
     resetFrames()
+    resetFarShadowCache()
     if (frame !== undefined) cancelAnimationFrame(frame)
     frame = undefined
     queue.length = 0
     for (const { cover } of covers.splice(0)) cover.dispose()
     runtime?.setSeedthreeMountainFog?.(renderer, null, null)
+    runtime?.setSeedthreeFarShadow?.(renderer, null, { dispose: true })
     runtime = undefined
   }
 
@@ -94,7 +140,11 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
       if (queue.length || covers.length) schedule()
     })
   }
-  canvas.addEventListener('webglcontextlost', resetFrames, { signal })
+  canvas.addEventListener('webglcontextlost', () => {
+    resetFrames()
+    resetFarShadowCache()
+    runtime?.setSeedthreeFarShadow?.(renderer, null, { dispose: true })
+  }, { signal })
   canvas.addEventListener('webglcontextrestored', schedule, { signal })
   signal.addEventListener('abort', clear, { once: true })
 
@@ -106,6 +156,26 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
     },
     configureShadow(treeShadow) {
       for (const { cover } of covers) cover.setTreeShadow?.(treeShadow)
+    },
+    configureFarShadow(snapshot) {
+      farShadow = snapshot ?? null
+      if (!runtime?.setSeedthreeFarShadow) return
+      const nextKey = farShadowKeyOf(farShadow)
+      const nextTexture = farShadow?.texture ?? null
+      const nextFallback = farShadow?.fallbackTexture ?? null
+      if (
+        pushedFarShadow
+        && nextKey === lastFarShadowKey
+        && nextTexture === lastFarShadowTexture
+        && nextFallback === lastFarShadowFallback
+      ) {
+        return
+      }
+      pushedFarShadow = true
+      lastFarShadowKey = nextKey
+      lastFarShadowTexture = nextTexture
+      lastFarShadowFallback = nextFallback
+      runtime.setSeedthreeFarShadow(renderer, farShadow)
     },
     drawOnCameraChange() {
       // A queued mount can fail without drawing. Hidden slots may not receive a refresh.
@@ -135,6 +205,13 @@ export function createFormalVegetation({ inputs, surfacePresets = [], vegetation
         }
         if (!runtime) {
           module.setSeedthreeMountainFog?.(renderer, fog, fogSun)
+          if (module.setSeedthreeFarShadow) {
+            pushedFarShadow = true
+            lastFarShadowKey = farShadowKeyOf(farShadow)
+            lastFarShadowTexture = farShadow?.texture ?? null
+            lastFarShadowFallback = farShadow?.fallbackTexture ?? null
+            module.setSeedthreeFarShadow(renderer, farShadow)
+          }
           runtime = module
         }
         const { bindings, diagnostics } = runtime.resolveSeedthreeBindings(root, input, { modelId, versionId })

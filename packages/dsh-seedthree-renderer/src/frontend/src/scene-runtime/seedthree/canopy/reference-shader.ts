@@ -4,6 +4,7 @@ import {
   REFERENCE_FOREST_LIGHT_GLSL,
 } from './reference-recipe.js'
 import { SUN_VIS_SOFTNESS } from '../far-cards/terrain-sun-occlusion'
+import { HOST_FAR_SHADOW_PARS, stripHostFarShadowUniforms } from '../far-cards/host-far-shadow'
 import {
   MOUNTAIN_FOG_VERTEX_PARS,
   MOUNTAIN_FOG_FRAGMENT_PARS,
@@ -57,7 +58,7 @@ if (texel.a<.46) discard;
 if (fract(sin(dot(vUv*uFadeGrain+vShade*17.0,vec2(12.9898,78.233)))*43758.5453)>=referenceFade) discard;
 `
 
-function vertex(): string {
+function vertex(depth: boolean): string {
   return (
     `#include <common>
 ${MOUNTAIN_FOG_VERTEX_PARS}
@@ -65,7 +66,7 @@ ${MOUNTAIN_FOG_VERTEX_PARS}
 uniform vec3 uCamLocal;
 attribute vec3 aReferenceGroundNormal;
 varying vec3 vReferenceGroundNormal;
-${FILTER_PARS}
+${depth ? '' : 'varying vec3 vReferenceShadeWorld;\n'}${FILTER_PARS}
 ${REFERENCE_CARD_VERTEX}`
       .replace('cameraPosition-root', 'uCamLocal-root')
       .replace('void main(){', `void main(){vReferenceGroundNormal=aReferenceGroundNormal;`)
@@ -77,13 +78,13 @@ ${REFERENCE_CARD_VERTEX}`
         `vReferenceVariant=fract(sin(root.x*7.31+root.z*19.58)*3194.19);
 vReferenceDistance=distance(uFadeCamLocal,root);vUv=uv;`,
       )
-      // ★ 2026-10-01 雾统一：卡片顶点自行产出场景山体雾所需的世界坐标 varying
-      // （参考 shader 无 project_vertex 锚点，写点语义与 MOUNTAIN_FOG_VERTEX_INJECT
-      // 一致：modelMatrix × 已含实例变换的最终位置；卡池 mesh 恒在恒等变换）。
+      // ★ 2026-10-01 雾统一：颜色/深度几何与山影采样点统一施加 modelMatrix，
+      // 保证父节点存在平移/旋转/缩放时，色遍、深度遍、雾世界坐标与山影采样点完全重合。
       .replace(
         'gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0);',
-        `vMFWorld=(modelMatrix*vec4(world,1.0)).xyz;
-gl_Position=projectionMatrix*viewMatrix*vec4(world,1.0);
+        `vec4 referenceWorldPos=modelMatrix*vec4(world,1.0);
+vMFWorld=referenceWorldPos.xyz;
+${depth ? '' : 'vReferenceShadeWorld=(modelMatrix*vec4(root+vec3(0.0,3.0,0.0),1.0)).xyz;\n'}gl_Position=projectionMatrix*viewMatrix*referenceWorldPos;
 #include <logdepthbuf_vertex>`,
       )
   )
@@ -99,7 +100,10 @@ export function compileReferenceCardShader(
   mfSunUniforms?: MountainFogViewportSunUniforms,
   renderer?: object,
 ): void {
-  Object.assign(shader.uniforms, values)
+  Object.assign(
+    shader.uniforms,
+    depth ? stripHostFarShadowUniforms(values as Record<string, unknown>) : values,
+  )
   // 雾统一（用户口径「不要做双线」）：外环卡的雾 = 场景山体雾——
   // 场景配置组（雾色/密度/起点/上限/高度衰减/总门）直连全局单例
   // （SeedthreeFog publishMountainFog 发布即全局生效，本卡零参数副本）；太阳三件套
@@ -110,14 +114,19 @@ export function compileReferenceCardShader(
     getMountainFogUniforms(renderer ?? NEUTRAL_FOG_RENDERER),
     mfSunUniforms ?? createMountainFogSunUniforms(),
   )
-  shader.vertexShader = vertex()
+  shader.vertexShader = vertex(depth)
+  const hostShadowDecl = depth ? '' : `varying vec3 vReferenceShadeWorld;\n${HOST_FAR_SHADOW_PARS}\n`
+  const hostShadowBranch = depth
+    ? ''
+    : '  if(uHostFarShadowParams.x>.5) return hostFarShadowVisibility(vReferenceShadeWorld,0.0);\n'
+  const legacySamplePos = depth ? 'p' : 'vReferenceShadeWorld'
   const host = /* glsl */ `
 #include <common>
 #include <packing>
 #include <logdepthbuf_pars_fragment>
 ${FILTER_PARS}
 ${MOUNTAIN_FOG_FRAGMENT_PARS}
-uniform vec3 uSun;
+${hostShadowDecl}uniform vec3 uSun;
 uniform vec3 uSunColor;
 uniform float uSunIntensity;
 uniform float uVolume;
@@ -130,8 +139,9 @@ uniform vec4 uSunVisParams;
 varying vec3 vReferenceGroundNormal;
 vec3 groundN(vec2 p){return normalize(vReferenceGroundNormal);}
 float mountainShadow(vec3 p){
-  if(uSunVisParams.x<.5 || uShadows<.5) return 1.0;
-  vec4 projected=uSunVisMatrix*vec4(p,1.0);
+  if(uShadows<.5) return 1.0;
+${hostShadowBranch}  if(uSunVisParams.x<.5) return 1.0;
+  vec4 projected=uSunVisMatrix*vec4(${legacySamplePos},1.0);
   vec3 coord=projected.xyz/projected.w;
   if(any(lessThan(coord,vec3(0))) || any(greaterThan(coord,vec3(1))))return 1.0;
   float stored=unpackRGBAToDepth(texture2D(uSunVisMap,coord.xy));

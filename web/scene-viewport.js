@@ -196,8 +196,10 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     receiveTiers: core.environment?.shadow?.canvasEnabled && core.environment.shadow.modelReceiveShadow ? [0, 1] : [],
   })
 
+  let vegetationCore
   const vegetation = forestAssets.size && {
     onInit(core) {
+      vegetationCore = core
       forest = createFormalVegetation({
         inputs: run.vegetationInputs, surfacePresets: run.surfacePresets, vegetationRenderer: run.vegetationRenderer,
         signal: core.signal, scene: core.scene, renderer: core.renderer, camera: core.camera, draw: core.draw,
@@ -212,11 +214,18 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     survivesContextLoss: () => interactive,
     canDraw: () => forest.canDraw(),
     beforeDraw: frame => forest.beforeDraw(frame.sunFrame),
+    // 在阴影图集更新后、主渲染与玻璃透射遍之前同步共享远景阴影快照，确保首帧即一致。
+    render: (_scene, _camera, drawScene) => {
+      forest.configureFarShadow(vegetationCore?.shadows.getFarShadowSnapshot?.() ?? null)
+      return drawScene()
+    },
     afterDraw: () => forest.afterDraw(),
     onEnvironmentChanged: (environment, core) => {
       forest.configureFog(environment?.fog, environment?.lighting?.enabled ? core.lighting.sunFrame : null)
       forest.configureShadow(treeShadowPolicy(core))
+      forest.configureFarShadow(core.shadows.getFarShadowSnapshot?.() ?? null)
     },
+    onContextLost: () => forest.configureFarShadow(null),
     onCameraChange: draw => forest.drawOnCameraChange(draw),
   }
 
@@ -603,7 +612,7 @@ export function createSceneContainerInstance(host, run, onContextLost) {
     // 远景地形弯曲后伸出裁剪球，远裁剪面保底覆盖它。
     minFar: run.terrain ? 45000 : 0,
     mountModel: mountFormalModels, frameDistance: frameFormalDistance,
-    extensions: [modelLifecycle, glassLifecycle, imageAdjustments, { dispose: () => terrain?.dispose() }, selection, vegetation, interactionLifecycle].filter(Boolean),
+    extensions: [modelLifecycle, vegetation, glassLifecycle, imageAdjustments, { dispose: () => terrain?.dispose() }, selection, interactionLifecycle].filter(Boolean),
   })
   core.controls.enabled = false
   // 先恢复轨道控制，再让 OrbitControls 的同一次输入接管镜头。

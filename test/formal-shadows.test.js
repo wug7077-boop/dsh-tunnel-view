@@ -499,18 +499,42 @@ test('大场景阴影控制器：关闭阴影不绑 null、共享材质跨视口
   hotClonedMat.onBeforeCompile(compiledHot, rendererA)
   assert.match(compiledHot.fragmentShader, /formalShadowEvaluate/)
 
-  // 仅调整 modelShadowStrength（纯采样参数）：不触发任何深度图重烘
+  // 仅调整 modelShadowStrength（纯采样参数）：不触发任何深度图重烘，但远影快照强度与版本号同步更新
+  const snapFull = shadowsA.getFarShadowSnapshot()
+  assert.ok(snapFull && snapFull.ready)
+  assert.deepEqual(snapFull.tileOffset, [0.5, 0.5])
+  assert.equal(snapFull.strength, defaultShadowPreset.modelShadowStrength)
+  assert.ok(snapFull.fallbackTexture?.isDepthTexture)
   const beforeStrength = shadowsA.stats().slotRenders
   shadowsA.configure({ ...defaultShadowPreset, modelShadowStrength: 0.45 }, true, focusBounds, worldBounds)
   shadowsA.beforeDraw({ camera, sunFrame })
   assert.deepEqual(shadowsA.stats().slotRenders, beforeStrength)
   assert.equal(shadowsA.uniforms.uFormalShadowMeta.value.y, 0.45)
+  const snapWeak = shadowsA.getFarShadowSnapshot()
+  assert.ok(snapWeak && snapWeak.strength === 0.45 && snapWeak.version > snapFull.version)
 
-  // 关闭接收（ON → receive OFF）：不绑 null，且 meta.x 降为 0
+  // 关闭接收（ON → receive OFF）：不绑 null，meta.x 降为 0，且 getFarShadowSnapshot 返回 null
   shadowsA.configure({ ...defaultShadowPreset, modelReceiveShadow: false }, true, focusBounds, worldBounds)
   shadowsA.beforeDraw({ camera, sunFrame })
   assert.ok(shadowsA.uniforms.uFormalShadowAtlas.value !== null)
   assert.equal(shadowsA.uniforms.uFormalShadowMeta.value.x, 0)
+  assert.equal(shadowsA.getFarShadowSnapshot(), null)
+
+  // 小场景单级模式（shadowsB）：Slot 0 渲染完成后也提供共享远影快照（tileOffset = [0, 0]）
+  shadowsB.beforeDraw({ camera, sunFrame })
+  const snapSingle = shadowsB.getFarShadowSnapshot()
+  assert.ok(snapSingle && snapSingle.ready)
+  assert.deepEqual(snapSingle.tileOffset, [0, 0])
+  assert.equal(snapSingle.strength, 0.25)
+
+  // formalShadowHandled=true 的材质（如远卡/外环树卡）由自身消费共享远影，宿主不再重复注入防双重压暗
+  const handledMat = new MeshStandardMaterial()
+  handledMat.userData.formalShadowHandled = true
+  const handledMesh = new Mesh(new BoxGeometry(2, 2, 2), handledMat)
+  handledMesh.receiveShadow = true
+  sceneB.add(handledMesh)
+  shadowsB.beforeDraw({ camera, sunFrame })
+  assert.equal(handledMat.customProgramCacheKey().includes('/formal-csm-far-shadow'), false)
 
   terrainExt.dispose()
   shadowsA.dispose()

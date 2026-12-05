@@ -10,6 +10,12 @@ import {
   TERRAIN_SUN_OCCLUSION_DEFAULTS,
   TERRAIN_SUN_VIS_STYLE_NEUTRAL,
 } from './terrain-sun-occlusion'
+import {
+  HOST_FAR_SHADOW_PARS,
+  createHostFarShadowUniforms,
+  refreshHostFarShadowUniforms,
+  type HostFarShadowUniforms,
+} from './host-far-shadow'
 // 灯光批 B 流（太阳拆锚）：环境模式太阳权威 = 环境配置直连（三态解析纯函数，
 // 不依赖灯对象）；消费侧按帧从 store 快照取 env（zustand vanilla 用法，仓内既有先例）。
 // 【过渡】旧三态帧（步 3 迁移到 environment-light-frame 新合同后删，RET-05）
@@ -646,18 +652,19 @@ varying vec3 vFarCardWorldPos;
 #ifdef FAR_CARD_INSTANCE_TINT
 varying vec3 vFarCardTint;
 #endif
+${HOST_FAR_SHADOW_PARS}
 `
 
-// M4-C 山体太阳遮挡（terrain-sun-occlusion.ts 提供区域级共享深度数据）：
-// 只乘**太阳直射项**，环境项 uAmbientColor 不乘；enabled=0（
-// uSunVisParams.x ≤ 0.5）时分支整体关闭，farCardSunVis 恒 1.0，输出公式与旧实现
-// 逐值一致（IEEE x·1.0 = x）。uv/z 越界 = uncovered → 可见度 1，不假装遮阳。
+// M4-C 山体太阳遮挡（优先复用宿主共享远景深度图集，缺省回退 terrain-sun-occlusion.ts）：
+// 只乘**太阳直射项**，环境项 uAmbientColor 不乘；enabled=0 时分支关闭，farCardSunVis 恒 1.0。
 const FRAGMENT_INJECT = /* glsl */ `
   vec3 farCardNLocal = farCardVolumeNormal( vFarCardLocalPos, uCanopyCenterLocal, uCanopyRadius, uUpBias );
   vec3 farCardNWorld = normalize( vFarCardRot * farCardNLocal );
   float farCardNdotL = max( dot( farCardNWorld, normalize( uSunDirection ) ), 0.0 );
   float farCardSunVis = 1.0;
-  if ( uSunVisParams.x > 0.5 ) {
+  if ( uHostFarShadowParams.x > 0.5 ) {
+    farCardSunVis = hostFarShadowVisibility( vFarCardWorldPos, uSunVisFloor );
+  } else if ( uSunVisParams.x > 0.5 ) {
     vec4 farCardSuv = uSunVisMatrix * vec4( vFarCardWorldPos, 1.0 );
     vec2 farCardSuvUv = farCardSuv.xy / farCardSuv.w;
     float farCardSuvZ = farCardSuv.z / farCardSuv.w;
@@ -750,7 +757,7 @@ export function findSceneSun(scene: THREE.Object3D): THREE.DirectionalLight | nu
 }
 
 /** canopy 复用：光照/相机 uniform 基础形状 */
-export interface FarCardUniforms {
+export interface FarCardUniforms extends HostFarShadowUniforms {
   uCanopyCenterLocal: { value: THREE.Vector3 }
   uCanopyRadius: { value: number }
   uUpBias: { value: number }
@@ -803,7 +810,7 @@ function makeSunVisUniforms(): Pick<
   | 'uSunVisFloor'
   | 'uSunVisBand'
   | 'uSunVisFilterRadius'
-> {
+> & HostFarShadowUniforms {
   return {
     uSunVisMap: { value: getSunVisFallbackTexture() },
     uSunVisMatrix: { value: new THREE.Matrix4() },
@@ -813,6 +820,7 @@ function makeSunVisUniforms(): Pick<
     uSunVisFloor: { value: TERRAIN_SUN_VIS_STYLE_NEUTRAL.floor },
     uSunVisBand: { value: TERRAIN_SUN_VIS_STYLE_NEUTRAL.softness },
     uSunVisFilterRadius: { value: TERRAIN_SUN_VIS_STYLE_NEUTRAL.filterRadius },
+    ...createHostFarShadowUniforms(),
   }
 }
 
@@ -897,6 +905,7 @@ export function createFarCardMaterial(
   applyFarCardEffectiveEnvUniforms(uniforms, null)
 
   material.onBeforeCompile = (shader, renderer) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${FAR_CARD_VOLUME_GLSL}\n${VERTEX_PARS}`)
@@ -925,6 +934,8 @@ export function createFarCardMaterial(
   const farCardFogSunUniforms = createMountainFogSunUniforms()
   material.userData.farCardFogSunUniforms = farCardFogSunUniforms
   material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
+    // 优先同步宿主共享远景深度图集（零额外烘焙遍，支持 reversedDepth）
+    refreshHostFarShadowUniforms(uniforms, renderer)
     // M4-C 山体太阳遮挡：与「太阳来源」无关，每帧先刷可见度（无 baker/未 ready → enabled=0）；
     // 按 renderer 键控取本视口 baker（分屏多 Canvas 深度纹理不跨上下文）
     const wasSunVis = sunVisActive
@@ -981,6 +992,7 @@ export function createFarCardMaterial(
   // M5-B：雾注入已在创建路径内完成（onBeforeCompile 内 applyMountainFogShader）——
   // 置 handled 标记，MountainFogAdapter 扫场景时跳过（防同材质双重雾注入）
   material.userData.mountainFogHandled = true
+  material.userData.formalShadowHandled = true
   /** AO 已在烘焙期预合成进底色——运行时不得再次乘 AO；此标记供测试与 区分 */
   material.userData.aoComposited = true
   trackFarCardMaterial(material)
@@ -1270,16 +1282,19 @@ const BALANCED_MAP_INJECT = /* glsl */ `
   diffuseColor.a *= farCardAlpha;
 `
 
-/** 片元注入②：法线解码/混合/世界变换 + AO 环境项（替换 outgoingLight 一行） */
+/** 片元注入②：法线解码/混合/世界变换 + AO 环境项 + 宿主共享远影（替换 outgoingLight 一行） */
 const BALANCED_FRAGMENT_INJECT = /* glsl */ `
   vec3 farCardNdetail = normalize( farCardNao * 2.0 - 1.0 );
   vec3 farCardNVolume = farCardVolumeNormal( vFarCardLocalPos, uCanopyCenterLocal, uCanopyRadius, uUpBias );
   vec3 farCardNLocal = normalize( farCardNVolume + BALANCED_DETAIL_STRENGTH * farCardNdetail );
   vec3 farCardNWorld = normalize( vFarCardRot * farCardNLocal );
   float farCardAo = mix( 1.0, farCardAoSum, BALANCED_AO_STRENGTH );
+  float farCardSunVis = uHostFarShadowParams.x > 0.5
+    ? hostFarShadowVisibility( vBalancedWorldPos, uSunVisFloor )
+    : 1.0;
   vec3 farCardAmbient = mix( uAmbientColor, mix( uGroundAmbient, uSkyAmbient, clamp( farCardNWorld.y * 0.5 + 0.5, 0.0, 1.0 ) ), uAmbientMode );
   vec3 farCardLight = farCardAmbient * farCardAo
-    + uSunColor * uSunIntensity * max( dot( farCardNWorld, normalize( uSunDirection ) ), 0.0 );
+    + uSunColor * uSunIntensity * max( dot( farCardNWorld, normalize( uSunDirection ) ), 0.0 ) * farCardSunVis;
   #ifdef FAR_CARD_INSTANCE_TINT
     vec3 farCardTint = vFarCardTint;
   #else
@@ -1367,6 +1382,8 @@ export function createBalancedFarCardMaterial(
   const farCardFogSunUniforms = createMountainFogSunUniforms()
   material.userData.farCardFogSunUniforms = farCardFogSunUniforms
   material.onBeforeRender = (renderer, _scene, _camera, _geometry, object) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
+    uniforms.uSunVisFloor.value = activeTerrainSunVisStyle(renderer).floor
     // S1：每帧按绘制 renderer 校准 lighting 三 uniform（同 createFarCardMaterialImpl）
     refreshFarCardLightingUniforms(uniforms as FarCardUniforms, renderer)
     // M5-A/残留②：每帧读本 gl 有效环境（fill 接管 ⇒ mode=1，否则 0 回配置底座）
@@ -1407,17 +1424,21 @@ export function createBalancedFarCardMaterial(
   }
 
   material.onBeforeCompile = (shader, renderer) => {
+    refreshHostFarShadowUniforms(uniforms, renderer)
     Object.assign(shader.uniforms, uniforms)
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\n${FAR_CARD_VOLUME_GLSL}\n${BALANCED_VERTEX_PARS}`,
+        `#include <common>\n${FAR_CARD_VOLUME_GLSL}\n${BALANCED_VERTEX_PARS}\nvarying vec3 vBalancedWorldPos;`,
       )
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${BALANCED_VERTEX_INJECT}`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>\n${BALANCED_VERTEX_INJECT}\nvec4 balancedCardWorld = vec4( transformed, 1.0 );\n#ifdef USE_INSTANCING\n  balancedCardWorld = instanceMatrix * balancedCardWorld;\n#endif\nvBalancedWorldPos = ( modelMatrix * balancedCardWorld ).xyz;`,
+      )
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${FAR_CARD_VOLUME_GLSL}\n${BALANCED_FRAGMENT_PARS}`,
+        `#include <common>\n${FAR_CARD_VOLUME_GLSL}\n${BALANCED_FRAGMENT_PARS}\nvarying vec3 vBalancedWorldPos;\nuniform float uSunVisFloor;\n${HOST_FAR_SHADOW_PARS}`,
       )
       .replace('#include <map_fragment>', BALANCED_MAP_INJECT)
       .replace(OUTGOING_LINE, BALANCED_FRAGMENT_INJECT)
@@ -1439,6 +1460,7 @@ export function createBalancedFarCardMaterial(
   material.userData.farCardVolume = { ...volume }
   // M5-B：同节能档——创建路径已注入山地雾，置 handled 标记防适配器重复注入
   material.userData.mountainFogHandled = true
+  material.userData.formalShadowHandled = true
   /** 均衡档 AO 未预合成：运行时仅乘环境项 */
   material.userData.aoComposited = false
   material.userData.balancedViewMix = mix

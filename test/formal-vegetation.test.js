@@ -24,7 +24,9 @@ function fixture(load, enabled = true, hooks = {}) {
       vegetation.afterDraw()
     }, ...adapterHooks,
   })
-  return { controller, canvas, renderer, configureFog: (...args) => vegetation.configureFog(...args),
+  return { controller, canvas, renderer,
+    configureFog: (...args) => vegetation.configureFog(...args),
+    configureFarShadow: (...args) => vegetation.configureFarShadow(...args),
     attach: () => vegetation.attach({ root, modelId: 1, versionId: 9779 }) }
 }
 
@@ -224,4 +226,73 @@ test('单帧绘制异常可恢复，持续失败时报告并释放覆盖', async
   await view.attach({ root: {}, modelId: 1, versionId: 2, assetSource: 'terrain' })
   assert.deepEqual(seen, ['asset', 'terrain'])
   controller.abort()
+})
+
+test('正式植被视口在渲染器懒加载期间保存最新远影快照，支持同版本去重、热更新、上下文丢失与卸载清理', async () => {
+  const deferred = Promise.withResolvers()
+  const calls = []
+  const view = fixture(() => deferred.promise)
+  const tex1 = { id: 'atlas-1' }
+  const tex2 = { id: 'atlas-2' }
+  const firstSnap = { ready: true, texture: tex1, strength: 1, version: 1 }
+  const latestSnap = { ready: true, texture: tex1, strength: 0.7, version: 2 }
+  const nextSnap = { ready: true, texture: tex2, strength: 0.7, version: 3 }
+
+  view.configureFarShadow(firstSnap)
+  const attaching = view.attach()
+  view.configureFarShadow(latestSnap)
+  deferred.resolve({
+    setSeedthreeFarShadow: (...args) => calls.push(args),
+    resolveSeedthreeBindings: () => ({ bindings: [], diagnostics: [] }),
+    prioritizeSeedthreeBindings: rows => rows,
+  })
+  await attaching
+  assert.deepEqual(calls, [[view.renderer, latestSnap]])
+
+  // 同版本同全部采样字段连续帧去重，不重复写
+  view.configureFarShadow({ ...latestSnap })
+  assert.equal(calls.length, 1)
+
+  // 同版本但太阳方向、偏置、象限或极小矩阵缩放发生变化时，必须立即推送（不得被同版本误去重或舍入混淆）
+  const baseMatrix = [1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5, 0, 0.5, 0.5, 0.5, 1]
+  const resizedMatrix = [1.25e-5, 0, 0, 0, 0, 1.25e-5, 0, 0, 0, 0, 1.25e-5, 0, 0.5, 0.5, 0.5, 1]
+  const sameVersionSun = { ...latestSnap, sunDirection: [1, 0, 0], depthBias: 0.0004, tileOffset: [0, 0], matrix: baseMatrix }
+  view.configureFarShadow(sameVersionSun)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], [view.renderer, sameVersionSun])
+
+  const sameVersionFineMatrix = { ...sameVersionSun, matrix: resizedMatrix }
+  view.configureFarShadow(sameVersionFineMatrix)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[2], [view.renderer, sameVersionFineMatrix])
+
+  // 显式 reversedDepth: false 与省略 reversedDepth（由 renderer 推断）不得碰撞去重
+  const explicitStandard = { ...sameVersionFineMatrix, reversedDepth: false }
+  const inferredDepth = { ...sameVersionFineMatrix, reversedDepth: undefined }
+  view.configureFarShadow(explicitStandard)
+  assert.equal(calls.length, 4)
+  view.configureFarShadow(inferredDepth)
+  assert.equal(calls.length, 5)
+  assert.deepEqual(calls[4], [view.renderer, inferredDepth])
+
+  // 版本或纹理更新立即推送
+  view.configureFarShadow(nextSnap)
+  assert.equal(calls.length, 6)
+  assert.deepEqual(calls[5], [view.renderer, nextSnap])
+
+  // 关闭阴影推送 null，重复 null 去重
+  view.configureFarShadow(null)
+  view.configureFarShadow(null)
+  assert.equal(calls.length, 7)
+  assert.deepEqual(calls[6], [view.renderer, null])
+
+  // 上下文丢失触发释放
+  view.configureFarShadow(nextSnap)
+  view.canvas.dispatchEvent(new Event('webglcontextlost'))
+  assert.deepEqual(calls[8], [view.renderer, null, { dispose: true }])
+
+  // 容器卸载触发释放
+  view.configureFarShadow(nextSnap)
+  view.controller.abort()
+  assert.deepEqual(calls[calls.length - 1], [view.renderer, null, { dispose: true }])
 })

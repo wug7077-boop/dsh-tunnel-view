@@ -200,15 +200,14 @@ const dirLightHookReplacement = /* glsl */ `getDirectionalLightInfo( directional
 
 const FORMAL_SHADOW_KEY_SUFFIX = '/formal-csm-far-shadow'
 
-/** 判断材质是否为可接入正式方向光 CSM + Far 阴影采样的 Three 受光内置材质。 */
+/** 判断材质是否为可接入正式方向光 CSM + Far 阴影采样的 Three 受光内置材质（已自行消费共享远影的材质跳过防双重压暗）。 */
 export function supportsFormalShadowMaterial(material) {
+  if (!material || material.userData?.formalShadowHandled === true) return false
   return Boolean(
-    material && (
-      material.isMeshStandardMaterial
-      || material.isMeshLambertMaterial
-      || material.isMeshPhongMaterial
-      || material.isMeshToonMaterial
-    ),
+    material.isMeshStandardMaterial
+    || material.isMeshLambertMaterial
+    || material.isMeshPhongMaterial
+    || material.isMeshToonMaterial,
   )
 }
 
